@@ -110,7 +110,7 @@ def passing_fault(exc: BaseException) -> str | None:
     """Which kind of passing fault this is, or ``None`` when repeating cannot help."""
     status = _status(exc)
     if status == 429:
-        return None if out_of_quota(str(exc)) else RATE_LIMIT
+        return None if out_of_quota(status, str(exc)) else RATE_LIMIT
     if status is not None:
         return SERVER if status in {408, 425} or (status >= 500 and status != 501) else None
     return TRANSPORT if isinstance(exc, _TRANSPORT_ERRORS) else None
@@ -121,7 +121,7 @@ def explain_embedding_failure(exc: BaseException) -> EmbeddingFailure | None:
     for error in _chain(exc):
         status = _status(error)
         text = str(error)
-        if status == 402 or (status in {403, 429} and out_of_quota(text)):
+        if status is not None and out_of_quota(status, text):
             return _QUOTA
         if status in {401, 403}:
             return _KEY

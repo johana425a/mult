@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { expect, it, vi } from 'vitest'
 import { WorkspaceNavigation } from '@/components/workspaces/WorkspaceNavigation'
 import { WorkspaceRuntimeBoundary } from '@/components/workspaces/WorkspaceRuntimeBoundary'
+import * as routes from '@/lib/learning-routes'
 import { navigateTask, selectWorkspace } from '@/lib/workspace-scope'
 import { invalidateClientCache, withClientCache } from '@/lib/client-cache'
 
@@ -38,6 +39,36 @@ it('preserves an explicit default-workspace binding instead of inheriting anothe
   fireEvent.click(screen.getByText('Saved default book'))
   await act(async () => {})
   expect(fixture.push).toHaveBeenCalledWith('/learning/books?book_id=saved&dt_workspace=')
+})
+
+it('opens a goal, a folder and a book of the default workspace there, also from another workspace', async () => {
+  window.history.replaceState(null, '', '/learning/mastery?dt_workspace=physics')
+  const links = [
+    routes.masteryTopicRoute('p1', ''),
+    routes.masterySessionRoute('p1', 's1', ''),
+    routes.readingFolderRoute('rw_1', ''),
+    routes.readingCollectionRoute('rw_1', ''),
+    routes.readingSessionRoute('rw_1', 's1', ''),
+    routes.bookRoute('b1', 'page', ''),
+    routes.watchingRoute('s1', ''),
+  ]
+  render(<><WorkspaceNavigation />{links.map((href, at) => <a key={href} href={href}>{`link ${at}`}</a>)}</>)
+  for (const [at, href] of links.entries()) {
+    fixture.push.mockClear()
+    fireEvent.click(screen.getByText(`link ${at}`))
+    await act(async () => {})
+    expect(new URL(href, window.location.origin).searchParams.get('dt_workspace')).toBe('')
+    expect(fixture.push).toHaveBeenCalledExactlyOnceWith(href)
+  }
+})
+
+it('leads to the workspace of the page when a route is given none, and leaves it out for one who adds it', () => {
+  window.history.replaceState(null, '', '/learning?dt_workspace=physics')
+  expect(routes.masteryTopicRoute('p1')).toBe('/learning/mastery/p1?dt_workspace=physics')
+  expect(routes.masteryTopicRoute('p1', undefined)).toBe('/learning/mastery/p1?dt_workspace=physics')
+  expect(routes.masterySessionsRoute('p1', undefined, null)).toBe('/learning/mastery/p1/sessions')
+  window.history.replaceState(null, '', '/learning')
+  expect(routes.masteryTopicRoute('p1')).toBe('/learning/mastery/p1')
 })
 
 it('inherits task scope in programmatic feature navigation without storing a global preference', () => {

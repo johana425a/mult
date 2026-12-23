@@ -2015,7 +2015,7 @@ class KnowledgeBaseManager:
         if not folder.is_dir():
             raise ValueError(f"Path is not a directory: {folder}")
 
-        files = FileTypeRouter.collect_supported_files(folder, recursive=True)
+        files = FileTypeRouter.collect_linked_files(folder)
 
         # Generate folder ID
 
@@ -2143,7 +2143,7 @@ class KnowledgeBaseManager:
 
         files = [
             str(file_path)
-            for file_path in FileTypeRouter.collect_supported_files(folder, recursive=True)
+            for file_path in FileTypeRouter.collect_linked_files(folder)
         ]
 
         return sorted(files)
@@ -2178,7 +2178,7 @@ class KnowledgeBaseManager:
         new_files = []
         modified_files = []
 
-        for file_path in FileTypeRouter.collect_supported_files(folder_path, recursive=True):
+        for file_path in FileTypeRouter.collect_linked_files(folder_path):
             file_str = str(file_path)
             file_mtime = datetime.fromtimestamp(file_path.stat().st_mtime)
 

@@ -1128,6 +1128,9 @@ class ResearchPipeline:
             notes.append(self._t("sources.block_look", listing=self._sources.listing()))
         if "workspace_list" in prompt_tool_names:
             notes.append(workspace_lookup_note(images=False))
+        # "Don't go online" was gone from the topic, and the step searched the web.
+        if self._wishes:
+            notes.append(self._wished())
         system_prompt = append_language_directive("\n\n".join(notes), self.language)
 
         sibling_topics = self._render_sibling_topics(queue, block)
@@ -1178,7 +1181,7 @@ class ResearchPipeline:
             queue.mark_failed(block.block_id)
             return ResearchedBlock(block=block, knowledge="")
 
-        knowledge = (outcome.final_text or "").strip()
+        knowledge = host.knowledge((outcome.final_text or "").strip())
         if outcome.completed:
             queue.mark_completed(block.block_id)
         else:
@@ -3100,7 +3103,8 @@ class _BlockLoopHost:
         #: The block began with passages of the learner's material.
         self._has_evidence = has_evidence
         self._tool_rounds_used = 0
-        self._finish_refused = False
+        #: What the model wrote before it was asked to look something up.
+        self._unsourced: str | None = None
 
     async def guard_context_window(self, messages: list[dict[str, Any]]) -> None:
         # Per-block budgets keep messages bounded; no trimming for v1.
@@ -3195,14 +3199,24 @@ class _BlockLoopHost:
             label == LABEL_FINISH
             and not self._has_evidence
             and self._tool_rounds_used <= 0
-            and not self._finish_refused
+            and self._unsourced is None
             and self._pipeline._use_native_block_tools()
         ):
             # DeepSteam: once. A model that finishes again without a tool will
             # not call one, and asking until the limit gave the same text.
-            self._finish_refused = True
+            self._unsourced = text.strip()
             return "finish_without_tool"
         return None
+
+    def knowledge(self, final_text: str) -> str:
+        """What was found out about the sub-topic.
+
+        DeepSteam: a learner who said "don't look anything up" is right. The
+        model then only confirms its ``FINISH``, and the text stands above it.
+        """
+        if self._tool_rounds_used or not self._unsourced:
+            return final_text
+        return max(final_text, self._unsourced, key=len)
 
     async def _summarise_and_record(
         self,

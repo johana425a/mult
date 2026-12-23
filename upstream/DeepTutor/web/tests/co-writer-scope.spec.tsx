@@ -5,7 +5,7 @@ import { createCoWriterDocument, importCoWriterDocx, listCoWriterDocuments } fro
 
 const { push }=vi.hoisted(()=>({push:vi.fn()}));
 vi.mock('next/navigation',()=>({useRouter:()=>({push})}));
-vi.mock('react-i18next',()=>({useTranslation:()=>({t:(key:string)=>key})}));
+vi.mock('react-i18next',()=>({useTranslation:()=>({t:(key:string)=>key,i18n:{language:'zh-CN'}})}));
 vi.mock('@/lib/co-writer-events',()=>({notifyCoWriterChanged:vi.fn()}));
 vi.mock('@/lib/co-writer-api',()=>({createCoWriterDocument:vi.fn(),importCoWriterDocx:vi.fn(),listCoWriterDocuments:vi.fn(),deleteCoWriterDocument:vi.fn()}));
 beforeEach(()=>{vi.clearAllMocks();window.history.replaceState({},'', '/co-writer?dt_workspace=ws_original');vi.mocked(listCoWriterDocuments).mockResolvedValue([]);});
@@ -34,4 +34,12 @@ it('retains the same store when importing Word',async()=>{
  const {container}=render(<CoWriterHomePage/>);
  fireEvent.change(container.querySelector('input[type="file"]')!,{target:{files:[new File(['fixture'],'中文 笔记.docx')]}});
  await waitFor(()=>expect(push).toHaveBeenCalledWith('/co-writer/imported-1?dt_workspace=ws_original'));
+});
+
+it('starts from the sample text in the language of the app',async()=>{
+ vi.mocked(createCoWriterDocument).mockResolvedValue({id:'sample-1',title:'智能写作示例',content:'',created_at:1,updated_at:1});
+ render(<CoWriterHomePage/>);
+ fireEvent.click(await screen.findByRole('button',{name:'Start from template'}));
+ await waitFor(()=>expect(push).toHaveBeenCalledWith('/co-writer/sample-1?dt_workspace=ws_original'));
+ expect(vi.mocked(createCoWriterDocument).mock.calls[0][0]?.content).toMatch(/^# 智能写作示例\n/);
 });

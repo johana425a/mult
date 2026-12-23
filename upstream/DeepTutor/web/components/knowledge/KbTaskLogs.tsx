@@ -46,7 +46,6 @@ export default function KbTaskLogs({
         logs={logs}
         executing={executing}
         title={t("Process Logs")}
-        emptyMessage={t("Waiting for output...")}
       />
       {executing && (
         <div className="flex items-center gap-3">

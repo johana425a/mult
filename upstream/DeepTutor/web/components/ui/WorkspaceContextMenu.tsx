@@ -12,6 +12,9 @@ export interface WorkspaceContextMenuItem {
   danger?: boolean
 }
 
+/** `w-52` below, for the first frame; the menu is measured before it is painted. */
+const MENU_WIDTH = 208
+
 /** Shared workspace row controls; callers own all registration mutations. */
 export function WorkspaceContextMenu({ children, items, disabled = false, label = 'Workspace actions', className = '' }: {
   children: ReactNode
@@ -20,7 +23,8 @@ export function WorkspaceContextMenu({ children, items, disabled = false, label 
   label?: string
   className?: string
 }) {
-  const [anchor, setAnchor] = useState<{ x: number; y: number } | null>(null)
+  // `end`: `x` is where the menu ends, not where it starts.
+  const [anchor, setAnchor] = useState<{ x: number; y: number; end: boolean } | null>(null)
   const [position, setPosition] = useState({ left: 0, top: 0 })
   // A row that becomes disabled drops its open menu (without moving focus).
   // Adjusting state during render closes it before the stale menu can paint,
@@ -35,21 +39,29 @@ export function WorkspaceContextMenu({ children, items, disabled = false, label 
     if (restore && previousFocus.current?.isConnected) previousFocus.current.focus()
   }, [])
 
-  const open = (x: number, y: number, source: HTMLElement | null) => {
+  const open = (x: number, y: number, source: HTMLElement | null, end = false) => {
     if (disabled || !items.length) return
     previousFocus.current = source
-    setPosition({ left: Math.max(8, Math.min(x, window.innerWidth - 216)), top: Math.max(8, y) })
-    setAnchor({ x, y })
+    setPosition({ left: Math.max(8, Math.min(end ? x - MENU_WIDTH : x, window.innerWidth - MENU_WIDTH - 8)), top: Math.max(8, y) })
+    setAnchor({ x, y, end })
   }
   const openFromRow = (source: HTMLElement | null) => {
     const bounds = row.current?.getBoundingClientRect()
     if (bounds) open(bounds.left, bounds.bottom + 4, source)
   }
+  // The button stands at the end of its row. In a row as wide as the page the
+  // menu used to open at the other end, far from the pointer.
+  const openFromTrigger = () => {
+    const bounds = trigger.current?.getBoundingClientRect()
+    if (bounds) open(bounds.right, bounds.bottom + 4, trigger.current, true)
+  }
 
   useLayoutEffect(() => {
     if (!anchor || !menu.current) return
     const bounds = menu.current.getBoundingClientRect()
-    setPosition({ left: Math.max(8, Math.min(anchor.x, window.innerWidth - bounds.width - 8)), top: Math.max(8, Math.min(anchor.y, window.innerHeight - bounds.height - 8)) })
+    // `offsetWidth`: the menu grows into place, and its box is still smaller now.
+    const left = anchor.end ? anchor.x - menu.current.offsetWidth : anchor.x
+    setPosition({ left: Math.max(8, Math.min(left, window.innerWidth - bounds.width - 8)), top: Math.max(8, Math.min(anchor.y, window.innerHeight - bounds.height - 8)) })
     menu.current.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus()
   }, [anchor])
   useEffect(() => {
@@ -96,7 +108,7 @@ export function WorkspaceContextMenu({ children, items, disabled = false, label 
     {children}
     <button ref={trigger} type="button" aria-label={label} aria-haspopup="menu" aria-expanded={Boolean(anchor)} disabled={disabled}
       className="absolute right-1 top-2 z-10 flex size-6 items-center justify-center rounded-md text-[var(--muted-foreground)] transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)] disabled:opacity-40"
-      onClick={event => { event.stopPropagation(); if (anchor) close(true); else openFromRow(trigger.current) }}>
+      onClick={event => { event.stopPropagation(); if (anchor) close(true); else openFromTrigger() }}>
       <MoreHorizontal size={14} />
     </button>
     {anchor && createPortal(<div data-anim="pop" ref={menu} role="menu" aria-label={label} onKeyDown={menuKeys} onContextMenu={event => event.preventDefault()}

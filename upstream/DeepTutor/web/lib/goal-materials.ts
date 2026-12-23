@@ -3,6 +3,7 @@ import type { TopicSource } from '@/lib/learning-api'
 import { masteryTopicRoute } from '@/lib/learning-routes'
 import { followMaterials, hasFiles, isUnusable, materialProgress } from '@/lib/materials'
 import { notify } from '@/lib/notifications'
+import { activeWorkspaceId } from '@/lib/workspace-scope'
 
 //: The first message about a goal waits nearly as long for its files (`OUTLINE_SECONDS`).
 const PATIENCE_SECONDS = 60
@@ -36,7 +37,7 @@ export async function tellWhenRead(
   const files = sources.filter(hasFiles)
   if (!files.length || followed.has(pathId)) return
   followed.add(pathId)
-  const href = masteryTopicRoute(pathId)
+  const href = masteryTopicRoute(pathId, activeWorkspaceId())
   try {
     const rows = await followMaterials(files, { whole: true, pathId })
     // The goal's own page shows how far they are.

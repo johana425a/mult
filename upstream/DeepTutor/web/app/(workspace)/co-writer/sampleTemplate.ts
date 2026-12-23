@@ -2,7 +2,7 @@ import { PRODUCT_NAME } from "@/lib/product-brand";
 
 const FENCE = "```";
 
-export const CO_WRITER_SAMPLE_TEMPLATE = `# ${PRODUCT_NAME} Co-Writer
+const ENGLISH = `# ${PRODUCT_NAME} Co-Writer
 
 > ${PRODUCT_NAME}'s built-in writing canvas for notes, reports, tutorials, and AI-assisted drafts.
 
@@ -183,3 +183,81 @@ ${FENCE}
 
 ### End
 `;
+
+const CHINESE = `# 智能写作示例
+
+> 这是一份示例草稿，用来看看这里能写什么。左边写，右边马上看到效果。放心改，改错了可以撤销。
+
+## 一、文字
+
+一段普通的话里可以有**加粗**、*斜体*、~~删掉的字~~和 \`代码\`。
+
+上标和下标这样写：Ca<sup>2+</sup>、H<sub>2</sub>O。
+
+> 引用别人的话，前面加一个大于号。
+>
+> “酶能加快反应，但不改变反应的平衡点。”
+
+## 二、列表
+
+- 一个要点
+  - 往里缩两格，就是下一级
+- 另一个要点
+
+1. 先列提纲
+2. 再补例子
+3. 最后通读一遍
+
+- [x] 整理课堂笔记
+- [ ] 补两道例题
+- [ ] 核对引用的页码
+
+## 三、表格
+
+| 抑制类型 | K<sub>m</sub> | V<sub>max</sub> |
+| --- | --- | --- |
+| 竞争性抑制 | 增大 | 不变 |
+| 非竞争性抑制 | 不变 | 减小 |
+| 反竞争性抑制 | 减小 | 减小 |
+
+## 四、公式
+
+写在一行里：当 $[S] = K_m$ 时，$v = V_{\\max}/2$。
+
+单独占一行：
+
+$$
+v = \\frac{V_{\\max}[S]}{K_m + [S]}
+$$
+
+## 五、代码
+
+${FENCE}python
+def velocity(s, vmax, km):
+    """米氏方程：底物浓度为 s 时的反应速度"""
+    return vmax * s / (km + s)
+
+
+print(velocity(s=5, vmax=100, km=5))  # 50.0
+${FENCE}
+
+## 六、流程图
+
+${FENCE}mermaid
+flowchart TD
+    A[读一节教材] --> B{合上书能讲清楚吗}
+    B -->|能| C[做两道题]
+    B -->|不能| D[重读没讲清的地方]
+    D --> B
+    C --> E[把做错的记进笔记]
+${FENCE}
+
+## 七、让 AI 帮忙改
+
+选中一段文字，就可以让 AI 重写、精简或扩写，也可以写下你的要求。改完不满意，撤销就能回到原来的样子。
+`;
+
+/** The draft that "From template" begins with, in the language of the page. */
+export function coWriterSample(language: string | undefined): string {
+  return language?.toLowerCase().startsWith("zh") ? CHINESE : ENGLISH;
+}

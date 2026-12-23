@@ -17,7 +17,7 @@ const THOUGHT_MISSING = /passed back|must be passed|is missing/, THOUGHT_UNKNOWN
 const NO_THOUGHT = ' ';
 const LENGTHS = ['max_tokens', 'max_completion_tokens', 'max_output_tokens'];
 const LONGEST = /(?:at most|up to|no more than|less than or equal to|smaller than or equal to|<=|≤|不能超过|不超过|小于等于)\W{0,3}(\d[\d,]*)|\[\s*\d+\s*[,，]\s*(\d+)\s*\]|>\s*(\d[\d,]*), which is the maximum/gi;
-const INPUT = /([\d,]+) (?:input tokens|(?:tokens )?(?:in|from) the (?:messages|input|prompt))/;
+const INPUT = /([\d,]+) (?:input tokens|(?:tokens )?(?:in|from) the (?:messages|input|prompt))|context limit: ([\d,]+) \+/;
 /** A shorter answer than this is not worth it: the conversation is shortened instead. */
 const LEAST_ROOM = 4096;
 const number = digits => Number(digits.replaceAll(',', ''));
@@ -54,7 +54,7 @@ export function refusedSetting(error, request, extras = []) {
   if (length) {
     const asked = request[length], window = statedContextLimit(message);
     if (window) {
-      const used = INPUT.exec(message), room = used ? window - number(used[1]) : 0;
+      const used = INPUT.exec(message), room = used ? window - number(used[1] ?? used[2]) : 0;
       return room >= LEAST_ROOM && room < asked ? ['room', room] : null;
     }
     const longest = LENGTHS.some(name => message.includes(name)) ? longestAnswer(message, asked) : null;

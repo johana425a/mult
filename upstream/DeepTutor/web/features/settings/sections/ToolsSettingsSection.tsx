@@ -11,6 +11,7 @@ import { useTranslation } from "react-i18next";
 import { useSettings } from "@/features/settings/store/SettingsStore";
 import { SettingsPageHeader } from "@/components/settings/shared";
 import { apiFetch, apiUrl } from "@/lib/api";
+import { isInReadersLanguage } from "@/lib/readers-language";
 import { describeKnownTool } from "@/lib/trace-tools";
 import {
   toolAvailabilityCopy,
@@ -71,7 +72,7 @@ export function toolSummary(
   t: (key: string, opts?: Record<string, unknown>) => string,
 ): string {
   const own = hints.short_description || tool.description;
-  if (language !== "zh" || /[\u4e00-\u9fff]/.test(own)) return own;
+  if (isInReadersLanguage(own, language)) return own;
   return describeKnownTool(tool.name, undefined, t)?.verb ?? own;
 }
 

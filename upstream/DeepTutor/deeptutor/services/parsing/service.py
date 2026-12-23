@@ -100,9 +100,22 @@ class ParseService:
         return get_path_service().get_parse_cache_root()
 
     def active_engine(self) -> str:
-        return str(
+        """The engine that reads here: the chosen one, if this computer has it.
+
+        The settings may come from another version or computer, and choosing an
+        engine does not install it. Every document was then refused until the
+        choice was changed. The built-in reader stands in for it.
+        """
+        chosen = str(
             load_document_parsing_settings().get("engine") or _DEFAULT_DOCUMENT_PARSING_ENGINE
         )
+        if is_engine_available(chosen):
+            return chosen
+        parser = get_parser(chosen)
+        # A server elsewhere needs no package here.
+        if parser.is_ready(parser.resolve_config()).ready:
+            return chosen
+        return _DEFAULT_DOCUMENT_PARSING_ENGINE
 
     def supports(self, source_path: str | Path, *, engine: Optional[str] = None) -> bool:
         """Return whether the selected engine advertises support for this path.

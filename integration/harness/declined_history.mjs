@@ -1,5 +1,5 @@
 /**
- * What a provider's safety check declined once does not end the conversation (ADR 0101).
+ * What a provider refused once does not end the conversation (ADR 0101).
  *
  * A model reads the whole conversation with every question. When its service
  * declines one part, a question about a toxin or a page that a tool read, it
@@ -8,14 +8,22 @@
  * the current question alone. What was in the way stays out of the later requests
  * to this model, and a note tells the model so. The session keeps every message,
  * and another model gets all of them.
+ *
+ * The same goes for a refusal that gives no reason we know, as relays write them
+ * ("bad response status code 400"). It is asked once more as it was, because a relay
+ * may have sent it to another service. A long conversation then first goes without
+ * its older half, because it is most likely too long. When the question alone is
+ * refused too, the conversation is not the reason, and nothing is left out later.
  */
 import { createUserMessage } from '@deepseek-ai/dsh-llm';
 import { SEED } from './execution_tasks.mjs';
 import { isDeclined, libraryFailure } from './model_failures.mjs';
 
-const LEFT_OUT = '[Part of the earlier conversation is left out here, because the safety check of the model service declined it. '
+/** From this many characters on, an unexplained refusal may mean that the conversation is too long. */
+const LONG = 40_000;
+const LEFT_OUT = '[Part of the earlier conversation is left out here, because the model service refused it. '
   + 'If the learner refers to it, say that you cannot see that part and ask for what you need in other words. Do not guess what it said.]';
-const WITHHELD = '[The safety check of the model service declined this result, so you did not get it. Do not guess what it says: '
+const WITHHELD = '[The model service refused this result, so you did not get it. Do not guess what it says: '
   + 'tell the learner that this model could not read it, and that another model may.]';
 
 const textOf = message => (message.content ?? []).filter(block => block.type === 'text').map(block => block.text).join('\n');
@@ -24,6 +32,7 @@ const isNote = message => message.role === 'user' && !isQuestion(message);
 export const isContext = message => message.source?.kind === 'runtime-context';
 export const isAnswer = message => message.role === 'assistant';
 const ids = messages => messages.map(message => message.id);
+const isUnexplained = failure => libraryFailure(failure).code === 'model_request_rejected';
 const read = ({ left = [], withheld = [], unquoted = false } = {}) => ({ left: new Set(left), withheld: new Set(withheld), unquoted });
 
 /** Where each turn begins: at its question, or at the notes of the loop before it. */
@@ -62,8 +71,19 @@ export function reduced(messages, out) {
   });
 }
 
+const sizeOf = messages => JSON.stringify(messages.map(message => message.content)).length;
+
+/** The older half of a long conversation, in whole turns; nothing of a short one. */
+function olderHalf(turns, messages) {
+  if (sizeOf(messages) < LONG) return [];
+  const sizes = turns.map(sizeOf), half = sizes.reduce((sum, size) => sum + size, 0) / 2;
+  let gone = 0, count = 0;
+  while (gone < half) gone += sizes[count++];
+  return turns.slice(0, count).flat();
+}
+
 /** What to leave out next, the least first. An answer in the conversation shows that the model read all that was before it. */
-export function narrower(messages, out) {
+export function narrower(messages, out, unexplained = false) {
   const turns = turnsOf(messages), current = turns.pop() ?? messages;
   const earlier = messages.slice(0, messages.indexOf(current[0])).filter(message => !['system', 'developer'].includes(message.role));
   // Each context replaces the ones before it, so only the newest one counts.
@@ -73,7 +93,8 @@ export function narrower(messages, out) {
   const unread = known.filter(turn => !turn.some(isAnswer) || lastAnswer < 0 && turn === known.at(-1)).flat();
   const withheld = new Set([...out.withheld, ...ids(current.slice(lastAnswer + 1).filter(message => message.role === 'tool'))]);
   const without = parts => new Set([...out.left, ...ids(parts.filter(message => message !== context))]);
-  const steps = [{ left: without(unread), withheld, unquoted: out.unquoted }, { left: without(earlier), withheld, unquoted: true }];
+  const older = unexplained ? olderHalf(known, reduced(messages, out)) : [];
+  const steps = [{ ...out, left: without(older) }, { left: without([...older, ...unread]), withheld, unquoted: out.unquoted }, { left: without(earlier), withheld, unquoted: true }];
   const words = step => JSON.stringify(reduced(messages, step).map(message => message.content)), asked = new Set([words(out)]);
   return steps.filter(step => { const asks = words(step); return !asked.has(asks) && asked.add(asks); });
 }
@@ -104,19 +125,21 @@ export function installDeclinedHistory(ctx, { modelOf, saved, save }) {
       if (chunk.type === 'text-delta') request.spoken = true;
       const failure = chunk.type === 'finish' && chunk.reason.kind === 'error' ? chunk.reason.failure : null;
       // A shorter conversation that is refused for its form is no news for the learner.
-      yield failure && request.refusal && libraryFailure(failure).code === 'model_request_rejected'
+      yield failure && request.refusal && isUnexplained(failure)
         ? { ...chunk, reason: { ...chunk.reason, failure: request.refusal } } : chunk;
       if (chunk.type !== 'finish' || ['error', 'aborted'].includes(chunk.reason.kind)) continue;
       requests.delete(signal);
-      if (request.step) await remember(sessionId, request, request.step);
+      if (request.step && request.step !== request.out) await remember(sessionId, request, request.step);
     }
   })());
   ctx.on('agent/request-error', async ({ agent, failure, signal }, next) => {
     const request = requests.get(signal);
-    if (!request || request.spoken || signal.aborted || !isDeclined(failure.message)) return next();
+    const declined = isDeclined(failure.message);
+    if (!request || request.spoken || signal.aborted || !declined && !isUnexplained(failure)) return next();
     request.refusal ??= failure;
-    request.steps ??= narrower(request.messages, request.out);
+    request.steps ??= [...declined ? [] : [request.out], ...narrower(request.messages, request.out, !declined)];
     if (request.steps.length) { request.step = request.steps.shift(); return { kind: 'retry' }; }
+    if (!declined) return next();
     // The question itself is in the way, so the later ones do without it.
     const question = turnsOf(request.messages).at(-1) ?? [];
     await remember(agent.id, request, { ...request.out, left: new Set([...request.out.left, ...ids(question)]) });

@@ -17,7 +17,7 @@ const mocks = vi.hoisted(() => ({
   video: vi.fn(),
 }));
 
-vi.mock("react-i18next", () => ({ useTranslation: () => ({ t }) }));
+vi.mock("react-i18next", () => ({ useTranslation: () => ({ t, i18n: { language: "zh-CN" } }) }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("@/lib/datetime", async (original) => ({
   ...(await original<typeof import("@/lib/datetime")>()),

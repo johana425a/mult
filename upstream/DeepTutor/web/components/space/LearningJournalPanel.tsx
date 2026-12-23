@@ -3,8 +3,20 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useTranslation } from "react-i18next";
+import { interfaceLocale } from "@/lib/datetime";
 import { getLearningJournal, type LearningJournal } from "@/lib/learning-journal-api";
 import SpaceSectionHeader from "./SpaceSectionHeader";
+
+/** The service stores UTC; the learner reads their own clock. */
+function Moment({ at }: { at: string }) {
+  const date = new Date(at);
+  if (Number.isNaN(date.getTime())) return null;
+  return (
+    <time className="text-xs text-[var(--muted-foreground)]" dateTime={at}>
+      {date.toLocaleString(interfaceLocale(), { dateStyle: "medium", timeStyle: "short" })}
+    </time>
+  );
+}
 
 export default function LearningJournalPanel() {
   const { t } = useTranslation();
@@ -40,7 +52,7 @@ export default function LearningJournalPanel() {
               <p className="font-medium break-words">{journal.mission.topic}</p>
               {journal.mission.why && <p className="whitespace-pre-wrap break-words">{journal.mission.why}</p>}
               {journal.mission.level && <p className="text-sm">{t("Level")}: {journal.mission.level}</p>}
-              {journal.mission.updated_at && <time className="text-xs text-[var(--muted-foreground)]" dateTime={journal.mission.updated_at}>{journal.mission.updated_at}</time>}
+              <Moment at={journal.mission.updated_at} />
             </> : <p>{t("Your tutor has no mission for you yet. Ask it to set one in conversation.")}</p>}
           </section>
           <section className={card} aria-label={t("Last-session handoff")}>
@@ -48,7 +60,7 @@ export default function LearningJournalPanel() {
             {journal.last_session.summary || journal.last_session.next_focus ? <>
               <p className="whitespace-pre-wrap break-words">{journal.last_session.summary}</p>
               {journal.last_session.next_focus && <p className="whitespace-pre-wrap break-words"><strong>{t("Next focus")}: </strong>{journal.last_session.next_focus}</p>}
-              {journal.last_session.updated_at && <time className="text-xs text-[var(--muted-foreground)]" dateTime={journal.last_session.updated_at}>{journal.last_session.updated_at}</time>}
+              <Moment at={journal.last_session.updated_at} />
             </> : <p>{t("No session handoff yet.")}</p>}
           </section>
           <section className={card} aria-label={t("Confirmed learning records")}>
@@ -56,7 +68,7 @@ export default function LearningJournalPanel() {
             {journal.records.length ? <ol className="space-y-4">{journal.records.map((record) => <li key={record.id}>
               <h3 className="font-medium break-words">{record.title}</h3>
               <p className="whitespace-pre-wrap break-words">{record.insight}</p>
-              {record.created_at && <time className="text-xs text-[var(--muted-foreground)]" dateTime={record.created_at}>{record.created_at}</time>}
+              <Moment at={record.created_at} />
             </li>)}</ol> : <p>{t("No confirmed learning records yet.")}</p>}
           </section>
         </>}

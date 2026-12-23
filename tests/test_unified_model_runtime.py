@@ -254,6 +254,42 @@ async def test_cancelling_consumer_cancels_provider(runtime):
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize('hangs_up', [True, False])
+async def test_an_answer_sent_whole_ends_with_the_caller(runtime, hangs_up):
+    """A deleted lesson used to have its page written to the end, and paid for."""
+    from fastapi import FastAPI
+    broker, provider, _ = runtime
+    provider.mode = 'cancel' if hangs_up else 'success'
+    execution = broker.freeze()
+    app = FastAPI()
+    install_unified_model_routes(app, lambda request: None, runtime=broker)
+    incoming, sent = asyncio.Queue(), []
+    await incoming.put({'type': 'http.request', 'body': json.dumps(body(execution)).encode(), 'more_body': False})
+    async def send(message):
+        sent.append(message)
+    async def measure(call, **kwargs):
+        kwargs.pop('provider')
+        return await call(**kwargs)
+    path = '/api/contest/internal/model/v1/chat/completions'
+    with patch('deeptutor.services.llm.metrics.measure_provider_call', measure):
+        call = asyncio.create_task(app({'type': 'http', 'asgi': {'version': '3.0'}, 'http_version': '1.1',
+            'method': 'POST', 'scheme': 'http', 'path': path, 'raw_path': path.encode(), 'query_string': b'',
+            'root_path': '', 'server': ('127.0.0.1', 3791), 'client': ('127.0.0.1', 50000),
+            'headers': [(b'authorization', authorization(execution).encode())]}, incoming.get, send))
+        if hangs_up:
+            while not provider.calls:
+                await asyncio.sleep(0.01)
+            assert not call.done()
+            await incoming.put({'type': 'http.disconnect'})
+        await asyncio.wait_for(call, 5)
+    assert provider.cancelled is hangs_up
+    if not hangs_up:
+        assert sent[0]['status'] == 200
+        answer = json.loads(b''.join(part.get('body', b'') for part in sent[1:]))
+        assert answer['choices'][0]['message']['content'] == 'fixture answer'
+
+
+@pytest.mark.anyio
 async def test_a_model_that_thinks_for_long_is_not_taken_for_dead(runtime):
     """The Host ends a body that stays silent for 300 seconds."""
     broker, provider, _ = runtime

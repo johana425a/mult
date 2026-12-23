@@ -5,19 +5,15 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 import contextlib
 from contextvars import ContextVar
-import re
 
-_OUT_OF_QUOTA = re.compile(
-    r"insufficient[ _](?:quota|balance|user quota)|exceeded your current quota|arrear"
-    r"|billing|余额不足|额度(?:不足|已用完|已用尽)|欠费",
-    re.IGNORECASE,
-)
+from deeptutor.services.llm.turn_recovery import is_empty_account
+
 _on_wait: ContextVar[Callable[[float], None] | None] = ContextVar("embedding_wait", default=None)
 
 
-def out_of_quota(text: str) -> bool:
-    """Whether a provider's words say that waiting cannot help."""
-    return bool(_OUT_OF_QUOTA.search(text))
+def out_of_quota(status: int | None, text: str) -> bool:
+    """Whether waiting cannot help, by the same words as for a chat model."""
+    return is_empty_account(status, text.lower())
 
 
 def rate_limit_wait(

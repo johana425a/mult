@@ -81,7 +81,9 @@ protocol:
   finish_with_tools: |
     ``FINISH`` is terminal — no tool calls. Finish without tools, or emit ``TOOL`` and FINISH on the next turn.
   finish_without_tool: |
-    You tried to ``FINISH`` before collecting evidence. The block has research tools available, so your next turn MUST be ``TOOL`` with at least one evidence-gathering call. Do not answer from memory.
+    You tried to ``FINISH`` before collecting evidence.
+    - If the user said not to go online, not to look things up, or to write from what you know: reply with ``FINISH`` alone and nothing below it. What you just wrote is kept as it is.
+    - Otherwise: the block has research tools available, so your next turn MUST be ``TOOL`` with at least one evidence-gathering call. Do not answer from memory.
   label_with_tools: |
     Tool calls are only allowed on a ``TOOL`` turn. Switch the label or drop the tool calls.
   unknown_action: |
@@ -180,6 +182,7 @@ research_step:
     - If you decide the next action is search/retrieval/code, do not merely say "I will use TOOL"; actually choose ``TOOL`` and emit native tool calls.
     - Once a tool result already covers the sub-topic, the next turn can be FINISH — do not run extra calls just to fill the iteration budget.
     - If the "Tools available" list is empty, FINISH directly. When the existing knowledge holds no evidence either, state plainly in the body that no external evidence was retrieved and DO NOT invent ``[CIT-...]`` markers.
+    - **Where the user has said what to rely on, do as they say; the rule above that asks for at least one ``TOOL`` call then no longer holds.** If they said not to go online, call no tool that uses the internet (for example web_search, paper_search, preprint, research_lit, research_audit); their own material may still be looked up. If they said to use only certain material, look only there. If they asked you to write from what you know, FINISH at once, state in the body that it rests on what you already know, and write no ``[CIT-...]``.
 
     {kb_note}
 

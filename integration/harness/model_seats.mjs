@@ -1,16 +1,16 @@
 /** Every request to a model provider takes a seat first (ADR 0104).
  *
  * The chat, the features of the backend and the work behind the screens use the
- * same connections. What the learner does now never waits. Work behind the
- * screens keeps a place free for it, and does not ask while a provider refuses,
- * so that it cannot use up the limit that the next question needs.
+ * same connections. What the learner does now never waits for work behind the
+ * screens. That keeps a place free for it, and does not ask while a provider
+ * refuses, so that it cannot use up the limit that the next question needs.
  *
  * A request that does not say what it is for counts as "now": a feature that
  * forgets to name itself behaves as before and is never held back.
  */
 import { createHash } from 'node:crypto';
 import { createSeats, PRIORITIES, SEAT_NEEDED } from './background_seats.mjs';
-import { failureDetails, libraryFailure, ModelFailure } from './model_failures.mjs';
+import { failureDetails, isFull, libraryFailure, ModelFailure } from './model_failures.mjs';
 
 export const WORK_HEADER = 'x-deepsteam-work';
 /** Tells whoever asked which connection it was, so that its work can wait for this one. */
@@ -46,7 +46,7 @@ export async function takeSeat(seats, name, { model, signal, ...work }) {
   const seat = await seats.acquire(name, { ...work, model, signal });
   return { signal: seat.signal, release(outcome) {
     const cut = signal?.aborted || seat.signal.aborted;
-    seat.release(outcome instanceof Error ? cut ? undefined : new ModelFailure(failureDetails(outcome), outcome) : outcome);
+    seat.release(outcome instanceof Error ? cut ? undefined : new ModelFailure({ ...failureDetails(outcome), full: isFull(outcome) }, outcome) : outcome);
   } };
 }
 

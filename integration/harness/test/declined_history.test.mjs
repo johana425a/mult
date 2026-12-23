@@ -105,3 +105,52 @@ test('a shorter conversation that is refused for its form does not hide the reas
   const result = await host({ failure }).send([...turn(1), ...turn(2), context(3), question(3, 'TOXIN?')]);
   assert.deepEqual([result.asked.length, result.finish.failure.message], [3, DECLINED]);
 });
+
+/** As the library passes our sentence on: without the status. */
+const UNSAID = { message: 'The model could not accept this request as sent. It was not retried unchanged.', code: 'PI_AI_ERROR' };
+
+test('a refusal without a known reason does not end the conversation either', async () => {
+  const { send, start } = host({ failure: UNSAID }), history = [...turn(1), context(2), question(2), answer(2, 'TOXIN'), context(3), question(3)];
+  const first = await send(history);
+  assert.deepEqual([first.finish, first.asked.length], [{ kind: 'stop' }, 3]);
+  assert.equal(text(first.asked[1]), text(first.asked[0]));
+  assert.match(text(first.asked[2]), /answer 1[^]*left out here[^]*question 3/);
+  history.push(answer(3), context(4), question(4));
+  start();
+  assert.equal((await send(history)).asked.length, 1, 'what was refused is not sent again');
+});
+
+test('a conversation that is too long in words we do not know goes on with its newer half', async () => {
+  const long = number => `${number} ${'x'.repeat(12_000)}`, limit = 50_000;
+  const { send } = host({ declines: { test: sent => sent.length > limit }, failure: UNSAID }), history = [];
+  const asked = [];
+  for (let number = 1; number <= 9; number += 1) {
+    history.push(context(number), question(number, long(number)));
+    const result = await send(history);
+    assert.deepEqual(result.finish, { kind: 'stop' });
+    asked.push(result.asked.length);
+    if (number > 1) assert.ok(text(result.asked.at(-1)).includes(long(number - 1)), 'the newest part stays');
+    history.push(answer(number));
+  }
+  assert.ok(Math.max(...asked) === 3 && asked.filter(count => count === 3).length <= 3, `${asked}`);
+});
+
+test('a refusal that does not come twice leaves nothing out', async () => {
+  let count = 0;
+  const { send } = host({ declines: { test: () => ++count === 1 }, failure: UNSAID }), history = [...turn(1), ...turn(2), context(3), question(3)];
+  assert.deepEqual((await send(history)).finish, { kind: 'stop' });
+  history.push(answer(3), context(4), question(4));
+  const { asked } = await send(history);
+  assert.equal(asked.length, 1);
+  assert.doesNotMatch(text(asked[0]), /left out here/);
+});
+
+test('when the question alone is refused too, the conversation keeps everything', async () => {
+  const broken = { now: true }, { send } = host({ declines: { test: () => broken.now }, failure: count => ({ ...UNSAID, message: `${UNSAID.message} ${count}` }) });
+  const history = [...turn(1), ...turn(2), context(3), question(3)], result = await send(history);
+  assert.ok(result.asked.length <= 4);
+  assert.match(result.finish.failure.message, / 1$/, 'the reason of the whole request is shown');
+  broken.now = false; // The learner corrected the settings.
+  history.push(context(4), question(4));
+  assert.doesNotMatch(text((await send(history)).asked[0]), /left out here/);
+});

@@ -421,12 +421,12 @@ export async function createBackgroundWork({
   }
   /** A runner that does not answer a stop loses its number. */
   function endWithin(live) {
-    const timer = setTimeout(() => {
+    live.grace = setTimeout(() => {
       if (lives.get(live.work.id) !== live || live.releasing) return;
       live.void = true;
       void release(live);
     }, stopGraceMs);
-    void live.ended.promise.then(() => clearTimeout(timer));
+    void live.ended.promise.then(() => clearTimeout(live.grace));
   }
   async function stop(id, { by = 'learner', workspace } = {}) {
     const work = find(id, workspace), live = lives.get(id);
@@ -820,7 +820,7 @@ export async function createBackgroundWork({
       for (const live of [...lives.values()]) {
         // It did not answer in time, or works in another process, which ends as
         // well. The end was orderly, so it is no crash.
-        live.void = true;
+        clearTimeout(live.grace); live.void = true;
         for (const step of live.work.steps) if (step.state === 'running') putBack(step, true);
         Object.assign(live.work, live.work.state === 'stopping' ? { state: 'stopped', grant: null } : { state: 'queued', grant: null });
         void keep(live.work);

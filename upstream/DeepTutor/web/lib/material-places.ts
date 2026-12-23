@@ -38,7 +38,7 @@ export async function placeOfMaterial(
     openOriginal(`/mastery-paths/topics/${encodeURIComponent(pathId)}`, source.id, there, document)
   switch (kind) {
     case 'book':
-      return at(bookRoute(id, null, ''))
+      return at(bookRoute(id, null, null))
     case 'notebook':
       return at(notebookRoute(id))
     case 'knowledge_base':
@@ -48,7 +48,7 @@ export async function placeOfMaterial(
     case 'cowriter':
       return at(`/co-writer/${encodeURIComponent(id)}`)
     case 'question_bank':
-      return at(questionBankRoute(new URLSearchParams({ question: id }), ''))
+      return at(questionBankRoute(new URLSearchParams({ question: id }), null))
     case 'partner_group':
       return at(`/partners/groups/${encodeURIComponent(id.split(':')[0])}`)
     case 'chat':
@@ -89,7 +89,7 @@ async function routeOfReading(
     unit &&
       saveReadingPosition(materialId, { locator: unit, source_anchor: '' }, workspaceId).catch(() => undefined),
   ])
-  return readingCollectionRoute(workspace_id, '')
+  return readingCollectionRoute(workspace_id, null)
 }
 
 /** Where a file behind a book can be seen; the book knows it by the id of its source. */

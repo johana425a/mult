@@ -135,17 +135,30 @@ _AUTH_MARKERS = (
     # integration/model_failures.py; the Host passes on only its message.
     "account needs authorization",
 )
-_QUOTA_MARKERS = (
-    "insufficient quota",
-    "insufficient_quota",
-    "insufficient balance",
-    "insufficient_balance",
-    "usage quota exceeded",
-    "quota exceeded",
-    "exceeded your current quota",
-    "billing",
-    "余额不足",
-    "a usage limit for this account",
+#: An account with nothing left, or a plan that has ended, whatever the status says: Alibaba Cloud answers
+#: with 400, Volcengine, SiliconFlow and most relays with 403, GLM with the 429 of a limit that passes.
+#: The words are those of their error pages. The same as in integration/harness/model_failures.mjs.
+_USED_UP = re.compile(
+    r"insufficient[ _](?:user[ _])?(?:quota|balance|credits?|funds)|(?:balance|quota) is (?:insufficient|not enough)"
+    r"|(?<!disk )quota exceeded|exceeded_current_quota|exceeded your current quota|requires billing|credit balance|a usage limit for this account"
+    r"|overdue|arrear|in good standing|unpaid fees|free tier of the model has been exhausted"
+    r"|key limit exceeded|set usage limit|budgetlimitexceeded|free-models-per-day"
+    r"|欠费|余额不足|额度不足|额度已|额度失败|使用上限|套餐已|订阅套餐|公平使用策略"
+    r"|usage[ _]limit (?:has been )?reached|limit exhausted|(?:subscription|package) has expired|plan does not yet include|fair usage policy"
+)
+#: With the status of a limit these mean the same. Elsewhere they are too common.
+_OF_AN_ACCOUNT = re.compile(r"quota|balance|billing|余额")
+_OF_A_DAY = re.compile(r"per[ -]?day|\b[rt]pd\b|daily|每日|每天")
+#: Limits that pass by themselves although they speak of a quota: of requests at one time, of a minute
+#: (Gemini), and of Alibaba Cloud, which has the sentence of OpenAI's empty account for it.
+_PASSING = re.compile(
+    r"concurren|simultaneous|并发|同时请求|per ?minute|每分钟"
+    r"|(?<!free )(?<!hour )(?<!week )(?<!month )allocated quota exceeded"
+    r"|current quota.*(?:aliyun|alibabacloud|qwencloud)",
+    re.DOTALL,
+)
+_WAIT = re.compile(
+    r"(?:retry|try again) (?:in|after) (?:(\d+)h)?(?:(\d+)m(?!s))?(?:(\d+(?:\.\d+)?) ?(ms|s)(?:ec(?:ond)?s?)?\b)?"
 )
 _STRONG_REJECT_MARKERS = (
     "invalid_request",
@@ -259,6 +272,40 @@ _STATUS_PATTERNS = (
 # ---------------------------------------------------------------------------
 
 
+def stated_wait(words: str) -> float | None:
+    """Seconds that the text itself asks to wait: "Please retry in 34.2s", "try again after 26 seconds"."""
+    for hours, minutes, number, unit in _WAIT.findall(words):
+        if hours or minutes or number:
+            seconds = float(number or 0) / (1000 if unit == "ms" else 1)
+            return int(hours or 0) * 3600 + int(minutes or 0) * 60 + seconds
+    return None
+
+
+def is_used_up(words: str) -> bool:
+    """Whether a refused account has to be topped up, or passes by itself (lower-case *words*).
+
+    Gemini calls its limit per minute a quota too, and names a wait of half a
+    minute even when the allowance of the day is used up. Only the name of the
+    limit tells them apart; without a name, a stated wait does.
+    """
+    wait = stated_wait(words)
+    if _OF_A_DAY.search(words):
+        return wait is None or bool(_USED_UP.search(words) or _OF_AN_ACCOUNT.search(words))
+    if _PASSING.search(words) or wait is not None:
+        return False
+    return bool(_USED_UP.search(words) or _OF_AN_ACCOUNT.search(words))
+
+
+def names_used_up_account(words: str) -> bool:
+    """Whether the text alone says so, without the status of a limit."""
+    return bool(_USED_UP.search(words))
+
+
+def is_empty_account(status: int | None, words: str) -> bool:
+    """Whether a service refused because the account has nothing left (lower-case *words*)."""
+    return status == 402 or (names_used_up_account(words) or status == 429) and is_used_up(words)
+
+
 def exception_chain(exc: BaseException | None, limit: int = 8) -> list[BaseException]:
     chain: list[BaseException] = []
     current = exc
@@ -346,7 +393,7 @@ def classify_failure(
     if status is None:
         status = status_code_of(exc) or status_from_text(words)
 
-    if any(marker in words for marker in _QUOTA_MARKERS) or status == 402:
+    if is_empty_account(status, words):
         return QUOTA
     if status in _AUTH_STATUSES or any(marker in words for marker in _AUTH_MARKERS):
         return AUTH
@@ -1030,7 +1077,7 @@ _OPTIONAL_PARAMS = (
 )
 _REASONING_PARAMS = ("reasoning_effort", "reasoning", "thinking", "enable_thinking", "thinking_budget")
 _MISSING_MODEL = re.compile(
-    r"\bmodel\b[^\n]{0,160}?\b(?:not exist|not found|not available)\b|not found the model|模型不存在",
+    r"\bmodel\b[^\n]{0,160}?\b(?:not exist|not found|not available)\b|not found the model|\bunknown model\b|模型不存在",
     re.IGNORECASE,
 )
 
@@ -1046,6 +1093,18 @@ def is_oversized_request(text: str) -> bool:
     return "context" in hints and "image" not in hints
 
 
+#: How providers say it without the usual words: GLM, SiliconFlow, Volcengine, Alibaba Cloud, Gemini, xAI,
+#: Kimi, Claude, Groq, vLLM, llama.cpp. They speak of the text, so a picture beside it changes nothing.
+#: The same as in integration/harness/model_failures.mjs.
+_TOO_LONG = re.compile(
+    r"prompt (?:exceeds max length|超长)|(?:prompt_|total_|input)token\w*\W.{0,60}max_(?:model_)?seq_len"
+    r"|(?:prompt |input )token count.{0,40}exceeds|(?:model token|token length exceed model) limit"
+    r"|maximum (?:prompt|model|allowed input) length|range of input length|max message tokens"
+    r"|reduce the length of (?:the|your) (?:messages|prompt|input)|context (?:size|limit)"
+    r"|(?:输入|提示词|内容)(?:超长|过长)|上下文(?:长度|窗口)?.{0,6}(?:超|过长)|超[过出].{0,12}上下文",
+    re.IGNORECASE,
+)
+
 # The wording differs per provider, and most messages also give the size of the
 # request. The first pattern that matches decides, so the exact ones come first.
 _CONTEXT_LIMITS = tuple(
@@ -1053,10 +1112,13 @@ _CONTEXT_LIMITS = tuple(
     for pattern in (
         r"maximum context length(?: of| is)?\s*\(?([\d,]+)",
         r"\bn_ctx\W{1,5}([\d,]+)",
-        r"(?:maximum prompt length|maximum allowed input length|maximum number of tokens allowed"
+        r"(?:maximum (?:prompt|model|allowed input) length|maximum number of tokens allowed"
         r"|context (?:length|window|size)|token limit|exceeds the limit)(?: of| is|:)?\s*\(?([\d,]+)",
         r"input length should be \[\d+,\s*([\d,]+)\]",
         r"([\d,]+)(?: tokens?)? maximum\b",
+        r"_tokens\b.{0,60}max_seq_len\s*\(?([\d,]+)",
+        r"max_model_seq_len\w*, [\d,]+ vs ([\d,]+)",
+        r"context limit: [\d,]+ \+ [\d,]+ > ([\d,]+)",
     )
 )
 
@@ -1074,9 +1136,10 @@ def stated_context_limit(text: str) -> int | None:
 def request_hints(text: str) -> set[str]:
     words = (text or "").lower()
     hints: set[str] = set()
-    if any(m in words for m in ("image", "vision", "multimodal", "multi-modal", "picture")):
+    too_long = bool(_TOO_LONG.search(words))
+    if not too_long and any(m in words for m in ("image", "vision", "multimodal", "multi-modal", "picture")):
         hints.add("image")
-    if any(
+    if too_long or any(
         m in words
         for m in (
             "context length",

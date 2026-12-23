@@ -136,6 +136,28 @@ def systemic_failure(page: Page) -> dict[str, Any]:
     return systemic[0]
 
 
+def _passes(block: Block) -> bool:
+    """Whether *block* was refused for a reason that goes away by itself."""
+    failure = (block.metadata or {}).get("failure") or {}
+    return block.status == BlockStatus.ERROR and bool(failure.get("code") and failure.get("retryable"))
+
+
+def passing_failure(page: Page) -> dict[str, Any]:
+    """The failure that has left gaps in *page* and passes by itself — empty if there is none."""
+    if any(row.get("lasting") for row in _failures(page)):
+        return {}
+    return next((block.metadata["failure"] for block in page.blocks if _passes(block)), {})
+
+
+def take_back_failures(page: Page) -> None:
+    """The parts that the provider did not deliver are still to be written, not failed."""
+    for block in page.blocks:
+        if _passes(block):
+            block.status, block.error = BlockStatus.PENDING, ""
+            block.metadata = {name: row for name, row in block.metadata.items() if name != "failure"}
+    page.status, page.error = PageStatus.PENDING, ""
+
+
 def waits_for_the_model(page: Page) -> bool:
     """Whether a readable page still lacks parts that the provider did not deliver."""
     return page.status == PageStatus.PARTIAL and any(
@@ -207,8 +229,14 @@ class BookCompiler:
         knowledge_bases: list[str] | None = None,
         language: str = "en",
         depth: str | None = None,
+        can_wait: bool = False,
     ) -> Page:
-        """Plan (if needed) and generate every block on *page*."""
+        """Plan (if needed) and generate every block on *page*.
+
+        With ``can_wait`` the rest is left for later once the model does not
+        answer. The next blocks would meet the same, and a story must not go on
+        without the part that is missing.
+        """
         await stream.book_event(
             "page_compile_started",
             {
@@ -269,6 +297,8 @@ class BookCompiler:
             for block in list(page.blocks):
                 if block.status != BlockStatus.READY:
                     await _run(block, prev)
+                    if can_wait and _passes(block):
+                        break
                 prev = block
         else:
             # Concurrent path uses planning order to derive prev pointers.

@@ -20,6 +20,7 @@ SDKS = {
     "wecom": "wecom_aibot_sdk",
     "zulip": "zulip",
 }
+ENGINES = ("docling", "markitdown", "pymupdf4llm", "liteparse")
 FIND_SPEC = importlib.util.find_spec
 
 
@@ -52,6 +53,42 @@ class UnavailableChoiceTests(unittest.TestCase):
         self.assertIs(engines["lightrag"]["installed"], False)
         # An engine that only needs a key stays on offer.
         self.assertNotIn("installed", engines["pageindex"])
+
+    def reader(self, engine, *, own_mineru=False, server=False):
+        """Which engine reads a document when *engine* was chosen and has no package here."""
+        from deeptutor.services.parsing import service
+        from deeptutor.services.parsing.engines.docling import engine as docling
+        from integration import mineru_local
+
+        remote = docling.DoclingConfig(mode="remote", api_base_url="http://localhost:5001")
+        local = docling.DoclingConfig(mode="local")
+        with (
+            mock.patch.object(service, "load_document_parsing_settings", return_value={"engine": engine}),
+            mock.patch.object(mineru_local, "installed", return_value=own_mineru),
+            mock.patch.object(docling, "resolve_docling_config", return_value=remote if server else local),
+            mock.patch.object(importlib.util, "find_spec",
+                              lambda name, package=None: None if name in ENGINES else FIND_SPEC(name, package)),
+        ):
+            return service.ParseService().active_engine()
+
+    def test_the_built_in_reader_stands_in_for_an_engine_that_is_not_here(self):
+        # Every upload failed until the learner found the setting. For MinerU no
+        # installation helps: DeepSteam runs its own only, and the installer has none.
+        for engine in ("mineru", *ENGINES):
+            with self.subTest(engine=engine):
+                self.assertEqual(self.reader(engine), "text_only")
+        self.assertEqual(self.reader("mineru", own_mineru=True), "mineru")
+        self.assertEqual(self.reader("docling", server=True), "docling", "a server needs no package here")
+        self.assertEqual(self.reader("text_only"), "text_only")
+
+    def test_mineru_is_offered_only_where_it_runs(self):
+        from deeptutor.services.parsing.engines.factory import list_engines
+        from integration import mineru_local
+
+        for here in (False, True):
+            with mock.patch.object(mineru_local, "installed", return_value=here):
+                engines = {row["id"]: row["available"] for row in list_engines()}
+            self.assertIs(engines["mineru"], here)
 
     def without_manim(self, name="deeptutor.book.agents.page_planner.manim_available"):
         return mock.patch(name, return_value=False)

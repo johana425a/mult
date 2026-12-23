@@ -47,6 +47,7 @@ import { ReviewTrail } from "@/components/space/learning/ReviewTrail";
 import { SessionCamp } from "@/components/space/learning/SessionCamp";
 import { useMasteryPathActivity } from "@/hooks/useMasteryPathActivity";
 import { useMaterialProgress } from "@/hooks/useMaterialProgress";
+import { useOutsideClick } from "@/hooks/use-outside-click";
 import {
   deleteProgress,
   fetchMasteryTopic,
@@ -93,7 +94,8 @@ export default function MasteryTopicPage() {
   const [retentionBusy, setRetentionBusy] = useState(false);
   const [retentionError, setRetentionError] = useState<string | null>(null);
   const editorTriggerRef = useRef<HTMLElement | null>(null);
-  const confirmTriggerRef = useRef<HTMLElement | null>(null);
+  const menuRef = useRef<HTMLDetailsElement>(null);
+  const menuButtonRef = useRef<HTMLElement>(null);
   const activity = useMasteryPathActivity(pathId || null);
 
   const openEditor = (trigger: HTMLButtonElement) => {
@@ -101,11 +103,11 @@ export default function MasteryTopicPage() {
     setEditorOpen(true);
   };
 
-  const openConfirmation = (
-    action: "reset" | "delete",
-    trigger: HTMLButtonElement,
-  ) => {
-    confirmTriggerRef.current = trigger;
+  const closeMenu = () => menuRef.current?.removeAttribute("open");
+  useOutsideClick(menuRef, true, closeMenu);
+
+  const openConfirmation = (action: "reset" | "delete") => {
+    closeMenu();
     setConfirmAction(action);
   };
 
@@ -352,26 +354,31 @@ export default function MasteryTopicPage() {
               <PencilRuler className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">{t("Edit modules")}</span>
             </button>
-            <details data-menu className="relative">
-              <summary className="flex h-8 w-8 cursor-pointer list-none items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)] transition hover:text-[var(--foreground)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]/40">
+            <details
+              ref={menuRef}
+              data-menu
+              className="relative"
+              onKeyDown={(event) => {
+                if (event.key !== "Escape") return;
+                closeMenu();
+                menuButtonRef.current?.focus();
+              }}
+            >
+              <summary ref={menuButtonRef} className="flex h-8 w-8 cursor-pointer list-none items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)] transition hover:text-[var(--foreground)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]/40">
                 <MoreHorizontal className="h-4 w-4" />
                 <span className="sr-only">{t("More actions")}</span>
               </summary>
               <div className="absolute right-0 z-20 mt-2 w-44 rounded-xl border border-[var(--border)] bg-[var(--popover)] p-1.5 text-xs shadow-xl">
                 <button
                   type="button"
-                  onClick={(event) =>
-                    openConfirmation("reset", event.currentTarget)
-                  }
+                  onClick={() => openConfirmation("reset")}
                   className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-[var(--accent)]"
                 >
                   <RotateCcw className="h-3.5 w-3.5" /> {t("Reset progress")}
                 </button>
                 <button
                   type="button"
-                  onClick={(event) =>
-                    openConfirmation("delete", event.currentTarget)
-                  }
+                  onClick={() => openConfirmation("delete")}
                   className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-red-600 hover:bg-red-500/10"
                 >
                   <Trash2 className="h-3.5 w-3.5" /> {t("Delete topic")}
@@ -668,7 +675,7 @@ export default function MasteryTopicPage() {
           confirmLabel={t("Confirm reset")}
           cancelLabel={t("Cancel")}
           busy={mutationBusy}
-          returnFocusRef={confirmTriggerRef}
+          returnFocusRef={menuButtonRef}
           onConfirm={() => void handleReset()}
           onClose={() => setConfirmAction(null)}
         />
@@ -683,7 +690,7 @@ export default function MasteryTopicPage() {
           cancelLabel={t("Cancel")}
           destructive
           busy={mutationBusy}
-          returnFocusRef={confirmTriggerRef}
+          returnFocusRef={menuButtonRef}
           onConfirm={() => void handleDelete()}
           onClose={() => setConfirmAction(null)}
         />
