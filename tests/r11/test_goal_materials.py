@@ -92,10 +92,11 @@ class HowFarTheyAreRead(AGoal):
         with patch("deeptutor.learning.workspace_sources.reading_progress", progress):
             self.client.post("/api/mastery-paths/topics", json={
                 "name": "代谢", "goal": "能画出糖酵解",
-                "sources": [material("糖酵解.pdf"), {"kind": "knowledge_base", "source_id": "kb", "label": "库"}],
+                "sources": [material("糖酵解.pdf"), {"kind": "notebook", "source_id": "nb", "label": "笔记"}],
             })
+            self.assertEqual(begun, [("糖酵解.pdf", True, 0.0)])
             self.client.patch(f"{self.path}/sources", json={"add": [material("第三章.pdf")]})
-        self.assertEqual(begun, [("糖酵解.pdf", True, 0.0), ("第三章.pdf", True, 0.0)])
+        self.assertIn(("第三章.pdf", True, 0.0), begun)
 
     def ask(self, *sources, status: int = 200, **body) -> list[dict]:
         response = self.client.post(
@@ -109,11 +110,11 @@ class HowFarTheyAreRead(AGoal):
 
         asked = []
 
-        async def progress(source, *, whole):
+        async def progress(source, *, whole, wait):
             asked.append((source.source_id, whole))
             return Progress("reading", units_read=6, unit_count=300, seconds_left=441.0, recognized=True)
 
-        with patch.object(mastery_path, "reading_progress", progress):
+        with patch("deeptutor.learning.workspace_sources.reading_progress", progress):
             rows = self.ask(
                 {"kind": "knowledge_base", "source_id": "kb", "label": "知识库"}, material("扫描版.pdf")
             )

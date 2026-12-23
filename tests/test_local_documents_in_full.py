@@ -1039,7 +1039,7 @@ class PicturesNobodyLookedAt(unittest.TestCase):
                 'assets': [{'id': f'pdf-page:{number}', 'mime_type': 'image/png', 'locator': {'page': number}}] * pictures}
 
     def collect(self, *sources, sees=True):
-        async def asset(_workspace_id, **request):
+        async def asset(_identity, **request):
             import base64
 
             return {'ok': True, 'asset': {'id': request['asset_id'], 'mime_type': 'image/png',
@@ -1051,7 +1051,7 @@ class PicturesNobodyLookedAt(unittest.TestCase):
 
         with mock.patch.object(workspace_sources, 'current_workspace_id', lambda: 'w1'), \
                 mock.patch.object(workspace_visuals, 'assert_visual_model', visual), \
-                mock.patch.object(workspace_visuals, '_read_asset', asset):
+                mock.patch.object(workspace_visuals, 'picture_of', asset):
             return asyncio.run(workspace_visuals.collect_workspace_visuals(list(sources)))
 
     def test_a_model_without_eyes_still_gets_the_text(self):

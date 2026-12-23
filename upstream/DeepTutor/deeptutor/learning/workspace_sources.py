@@ -3,27 +3,32 @@
 Source metadata identifies a document; it never authorizes a root or switches
 the active workspace. Text and provenance come only from the document reader.
 
-A source with a ``material_id`` is a document of the reading library, which
-:mod:`~deeptutor.learning.reading_documents` opens (ADR 0069).
+Two kinds of documents lie outside of the workspace. One with a ``material_id``
+belongs to the reading library, which :mod:`~deeptutor.learning.reading_documents`
+opens (ADR 0069). One with a ``kb_name`` belongs to a knowledge base, which
+:mod:`~deeptutor.learning.knowledge_documents` opens (ADR 0098).
 """
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Callable, Iterable, Sequence
+import bisect
+from collections.abc import AsyncIterator, Callable, Collection, Sequence
 import contextlib
 import copy
 from dataclasses import replace
 from functools import partial
 import hashlib
+import itertools
 import json
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
 import threading
 import time
+from types import ModuleType
 from typing import Any
 
-from deeptutor.learning import reading_documents, whole_documents
+from deeptutor.learning import knowledge_documents, reading_documents, whole_documents
 from deeptutor.learning.models import TopicSource, TopicSourceKind
 from deeptutor.services.workspace.context import current_workspace_id
 
@@ -100,12 +105,13 @@ def _locator(value: Any) -> dict[str, Any]:
 def validate_workspace_source(source: TopicSource) -> dict[str, Any]:
     """Resolve identity from the active trusted context, never source origins.
 
-    A document of the reading library may be in any workspace of the account:
-    like a notebook, it names its own, and the library checks it.
+    A document of the reading library or of a knowledge base may be in any
+    workspace of the account: like a notebook, it names its own, and the library
+    or the base checks it.
     """
     metadata = source.metadata or {}
-    if metadata.get("material_id"):
-        return _with_version(reading_documents.identify(metadata), metadata)
+    if elsewhere := _keeper_of(metadata):
+        return _with_version(elsewhere.identify(metadata), metadata)
     trusted = _trusted_workspace_id()
     if metadata.get("workspace_id") != trusted:
         raise ValueError("workspace_document_scope_mismatch")
@@ -130,6 +136,13 @@ def validate_workspace_source(source: TopicSource) -> dict[str, Any]:
         },
         metadata,
     )
+
+
+def _keeper_of(metadata: dict[str, Any]) -> ModuleType | None:
+    """Who opens a document that is not a file of the workspace."""
+    if metadata.get("material_id"):
+        return reading_documents
+    return knowledge_documents if metadata.get("kb_name") else None
 
 
 def _with_version(identity: dict[str, Any], metadata: dict[str, Any]) -> dict[str, Any]:
@@ -177,9 +190,20 @@ def readable_id(identity: dict[str, Any]) -> str:
 
 
 async def _ask_reader(identity: dict[str, Any], **request) -> dict[str, Any]:
-    if identity.get("material_id"):
-        return await reading_documents.answer(identity, "read", **request)
+    if elsewhere := _keeper_of(identity):
+        return await elsewhere.answer(identity, "read", **request)
     return await _read_document(identity["workspace_id"], **request)
+
+
+async def picture_of(identity: dict[str, Any], **request) -> dict[str, Any]:
+    """One picture of the document that *identity* names, as the reader gives it."""
+    if elsewhere := _keeper_of(identity):
+        return await elsewhere.answer(identity, "asset", **request)
+    from integration.workspace_documents import document_request
+
+    return await document_request(
+        identity["workspace_id"], "asset", path=identity["path"], **request
+    )
 
 
 async def _read_document(workspace_id: str, **request) -> dict[str, Any]:
@@ -616,10 +640,62 @@ async def _read_here(metadata: dict[str, Any], *, limit: int) -> dict[str, Any]:
     return document
 
 
-async def begin_reading(sources: Iterable[TopicSource]) -> None:
-    """Have the files among some materials read to their end, behind what comes next."""
-    files = [source for source in sources if source.kind == TopicSourceKind.WORKSPACE_FILE]
-    await asyncio.gather(*(reading_progress(source, whole=True, wait=0.0) for source in files))
+async def begin_reading(
+    sources: Sequence[TopicSource], *, goal: str = "", taught: Collection[str] = ()
+) -> None:
+    """Have the files among some materials read to their end, behind what comes next.
+
+    *goal* and *taught* say which ones of a large knowledge base are read
+    (:func:`~deeptutor.learning.knowledge_documents.files_of`).
+    """
+    await materials_progress(sources, whole=True, goal=goal, taught=taught, wait=0.0)
+
+
+async def materials_progress(
+    sources: Sequence[TopicSource],
+    *,
+    whole: bool,
+    goal: str = "",
+    taught: Collection[str] = (),
+    wait: float = whole_documents.NOTE_SECONDS,
+) -> list[whole_documents.Progress]:
+    """How far each of some materials has been read. Asking begins the reading.
+
+    What is no file has nothing to wait for and counts as ready. So does a base
+    that the learner is only looking at: nobody reads dozens of documents for that.
+    """
+    found = await asyncio.to_thread(
+        knowledge_documents.files_of, sources, goal=goal, taught=taught
+    )
+
+    async def of(source: TopicSource, files: knowledge_documents.Files) -> Any:
+        in_base = source.kind == TopicSourceKind.KNOWLEDGE_BASE
+        if not files.documents or in_base and not whole:
+            return whole_documents.Progress("ready")
+        rows = await asyncio.gather(
+            *(reading_progress(document, whole=whole, wait=wait) for document in files.documents)
+        )
+        return _of_all(rows) if in_base else rows[0]
+
+    return list(await asyncio.gather(*map(of, sources, found)))
+
+
+def _of_all(rows: Sequence[whole_documents.Progress]) -> whole_documents.Progress:
+    """How far the documents of a base have been read. One that cannot be read is done with."""
+    under_way = [row for row in rows if row.state in {"reading", "waiting"}]
+    known = [row.seconds_left for row in under_way if row.seconds_left is not None]
+    failed = [row.error for row in rows if row.state == "failed" and not row.units_read]
+    state = "reading" if under_way else "failed" if len(failed) == len(rows) else "ready"
+    return whole_documents.Progress(
+        state,
+        units_read=len(rows) - len(under_way),
+        unit_count=len(rows),
+        format="documents",
+        recognized=any(row.recognized for row in under_way),
+        # Those that have not begun say nothing about their time yet.
+        seconds_left=sum(known) if known and len(known) == len(under_way) else None,
+        error=failed[0] if state == "failed" else "",
+    )
 
 
 async def reading_progress(
@@ -671,6 +747,7 @@ async def _read_on(
     chosen another way of reading since then. Neither is a file whose content was
     read in another place.
     """
+    number = next(_numbers)
     looks = await asyncio.to_thread(_looks_of, metadata)
     text = _Text(metadata, limit=whole_documents.MAX_LIBRARY_CHARS)
     position: dict[str, Any] = {}
@@ -702,7 +779,7 @@ async def _read_on(
     while True:
         pictures = pace.pictures()
         began = time.monotonic()
-        async with _one_at_a_time() if pictures else contextlib.nullcontext():
+        async with _in_turn(metadata, pictures, number):
             await text.ask(
                 min(text.room, _REQUEST_CHARS),
                 max_units=_REQUEST_UNITS,
@@ -746,7 +823,7 @@ async def read_pages(
                 break
             last = page
         began = time.monotonic()
-        async with _one_at_a_time() if pictures else contextlib.nullcontext():
+        async with _in_turn({}, pictures):
             answer = await text.ask(
                 _REQUEST_CHARS,
                 start_unit=first,
@@ -787,18 +864,68 @@ def _further(one: dict[str, Any], other: dict[str, Any]) -> bool:
     return one["complete"] or one["units_read"] > other["units_read"]
 
 
+class _Queue:
+    """Lets so many through at once; whoever has the lowest number goes next."""
+
+    def __init__(self, places: int) -> None:
+        self._places = places
+        self._inside: set[tuple[int, int]] = set()
+        self._line: list[tuple[int, int]] = []
+        self._moved = threading.Condition()
+
+    def line_up(self, number: tuple[int, int]) -> None:
+        with self._moved:
+            bisect.insort(self._line, number)
+            self._move()
+
+    def wait(self, number: tuple[int, int]) -> None:
+        with self._moved:
+            self._moved.wait_for(lambda: number not in self._line)
+
+    def leave(self, number: tuple[int, int]) -> None:
+        """Out of the queue, also for one who has not been let through yet."""
+        with self._moved:
+            if number in self._line:
+                self._line.remove(number)
+            self._inside.discard(number)
+            self._move()
+
+    def _move(self) -> None:
+        while self._line and len(self._inside) < self._places:
+            self._inside.add(self._line.pop(0))
+        self._moved.notify_all()
+
+
 #: The reader recognizes for one request after the other. Scanned textbooks take
 #: turns here, because a request that waits there has a process of its own.
-_recognizing = threading.Lock()
+_recognizing = _Queue(1)
+#: Every request is a process. The dozens of documents of a knowledge base would
+#: start as many at once, and nothing else on the computer would move.
+_opening = _Queue(2)
+_numbers = itertools.count()
 
 
 @contextlib.asynccontextmanager
-async def _one_at_a_time() -> AsyncIterator[None]:
-    await asyncio.to_thread(_recognizing.acquire)
+async def _in_turn(
+    metadata: dict[str, Any], pictures: int, number: int = 0
+) -> AsyncIterator[None]:
+    """Until it is the turn of a request that may recognize so many *pictures*.
+
+    What the learner chose by itself goes before the documents of a base, and
+    these are read one after the other, by the *number* that each reading has.
+    """
+    in_base = bool(metadata.get("kb_name"))
+    queue = _recognizing if pictures else _opening if in_base else None
+    if queue is None:
+        yield
+        return
+    turn = (1, number) if in_base else (0, next(_numbers))
+    queue.line_up(turn)
     try:
+        await asyncio.to_thread(queue.wait, turn)
         yield
     finally:
-        _recognizing.release()
+        queue.leave(turn)
 
 
 def _spread(units: list[dict[str, Any]], limit: int) -> list[dict[str, Any]]:
@@ -823,6 +950,8 @@ def present_original(source: TopicSource) -> dict[str, Any]:
     metadata = validate_workspace_source(source)
     if metadata.get("material_id"):  # The library has a reader of its own.
         raise ValueError("workspace_document_path_invalid")
+    if metadata.get("kb_name"):
+        return knowledge_documents.present(metadata)
     service = get_content_workspace_service()
     binding = service.binding_by_id(metadata["workspace_id"])
     if not service.resolve(binding, metadata["path"]).is_file():
@@ -832,8 +961,8 @@ def present_original(source: TopicSource) -> dict[str, Any]:
 
 def _original(metadata: dict[str, Any]) -> Path | str:
     """The file of a document, or the version of one that was cut up at its import."""
-    if metadata.get("material_id"):
-        return reading_documents.original(metadata)
+    if elsewhere := _keeper_of(metadata):
+        return elsewhere.original(metadata)
     from deeptutor.services.workspace import get_content_workspace_service
 
     service = get_content_workspace_service()

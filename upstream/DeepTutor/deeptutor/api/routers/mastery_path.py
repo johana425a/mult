@@ -43,12 +43,12 @@ from deeptutor.learning.objective_relations import (
 from deeptutor.learning.service import LearningService
 from deeptutor.learning.storage import LearningConflictError, LearningStore
 from deeptutor.learning.topic_generation import MAX_MODULE_LIMIT
-from deeptutor.learning.whole_documents import Progress
+from deeptutor.learning.topic_materials import Chosen, chosen_for
 from deeptutor.learning.workspace_sources import (
     begin_reading,
     failure_code,
+    materials_progress,
     present_original,
-    reading_progress,
 )
 from deeptutor.services.settings.interface_settings import get_response_language
 from deeptutor.utils.json_parser import parse_json_response
@@ -318,6 +318,13 @@ class MaterialProgressRequest(BaseModel):
     #: Read them to their end. Without it, a scanned textbook is only looked at,
     #: to tell the learner who is still choosing how long it will take.
     whole: bool = False
+    #: The goal that has them. It decides which documents of a large base are read.
+    path_id: str = ""
+
+
+class OpenSourceRequest(BaseModel):
+    #: Which document of a knowledge base, as a knowledge point names it.
+    name: str = Field(default="", max_length=2048)
 
 
 class LearnerOverrideRequest(BaseModel):
@@ -680,7 +687,7 @@ async def create_topic(body: ConfirmTopicRequest):
         map_seed=store._default_map_seed(path_id),
     )
     # The first session asks for the text. By then a good part of it is there.
-    await begin_reading(sources)
+    await begin_reading(sources, goal=body.goal.strip() or body.name.strip())
     # A name is a different object from a goal: the goal is the sentence they
     # wrote, the name is the label they will recognise in a list months later.
     # The task model writes it; the truncated goal stands in when it cannot.
@@ -792,26 +799,37 @@ async def change_topic_sources(path_id: str, body: ChangeTopicSourcesRequest):
         raise HTTPException(status_code=404, detail="Mastery topic not found") from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    await begin_reading(added)
+    chosen = await asyncio.to_thread(chosen_for, path_id, LearningStore())
+    await begin_reading(chosen.sources, goal=chosen.goal or chosen.name, taught=chosen.taught)
     return await asyncio.to_thread(_topic_payload, LearningStore(), path_id)
 
 
 @router.post("/topics/{path_id}/sources/{source_id}/open")
-async def open_topic_source(path_id: str, source_id: str) -> dict:
+async def open_topic_source(
+    path_id: str, source_id: str, body: OpenSourceRequest | None = None
+) -> dict:
     """The file of a material, as something the file preview can show."""
     _validate_book_id(path_id)
-    topic = await asyncio.to_thread(LearningStore().get_topic, path_id)
-    if topic is None:
-        raise HTTPException(status_code=404, detail="Mastery topic not found")
-    for source in topic.sources:
-        if source.id == source_id and source.kind == TopicSourceKind.WORKSPACE_FILE:
-            break
-    else:
+    chosen = await asyncio.to_thread(chosen_for, path_id, LearningStore())
+    files = await asyncio.to_thread(chosen.files)
+    documents = [row for found in files for row in found.documents if row.id == source_id]
+    if not documents:
         raise HTTPException(status_code=404, detail="Material not found")
     try:
-        return {"item": await asyncio.to_thread(present_original, source)}
+        document = _named(documents, body.name if body else "")
+        return {"item": await asyncio.to_thread(present_original, document)}
     except (OSError, ValueError) as exc:
         raise HTTPException(status_code=404, detail={"code": failure_code(str(exc))}) from exc
+
+
+def _named(documents: list[TopicSource], name: str) -> TopicSource:
+    """The one of a knowledge base that a knowledge point names; a file is its only one."""
+    name = " ".join(name.split())
+    for document in documents:
+        in_base = document.metadata.get("kb_name")
+        if not in_base or name in ("", " ".join(document.label.split())):
+            return document
+    raise ValueError("workspace_document_gone")
 
 
 @router.post("/materials/progress")
@@ -819,15 +837,18 @@ async def material_progress(body: MaterialProgressRequest) -> dict:
     """How far the files among some materials have been read.
 
     Asking begins the reading, behind the request. Materials that are not files
-    (a knowledge base, a notebook) have nothing to wait for and count as ready.
+    (a notebook, a conversation) have nothing to wait for and count as ready.
     """
-
-    async def of(source: TopicSource) -> Progress:
-        if source.kind != TopicSourceKind.WORKSPACE_FILE:
-            return Progress("ready")
-        return await reading_progress(source, whole=body.whole)
-
-    rows = await asyncio.gather(*map(of, _topic_sources(body.sources)))
+    chosen = Chosen()
+    if body.path_id:
+        _validate_book_id(body.path_id)
+        chosen = await asyncio.to_thread(chosen_for, body.path_id, LearningStore())
+    rows = await materials_progress(
+        _topic_sources(body.sources),
+        whole=body.whole,
+        goal=chosen.goal or chosen.name,
+        taught=chosen.taught,
+    )
     return {"materials": [asdict(row) for row in rows]}
 
 

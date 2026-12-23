@@ -5037,8 +5037,9 @@ class MasteryBuildTool(BaseTool):
             description=(
                 "Create or extend the learner's mastery goal. Design modules and "
                 "their knowledge points from the notes on the learner's materials "
-                "(mastery_materials; rag for a knowledge base) and pass them "
-                "here, with a short path_name the learner will recognise. Each "
+                "(mastery_materials; rag for the rest of a knowledge base) and "
+                "pass them here, with a short path_name the learner will "
+                "recognise. Each "
                 "module needs an 'objective': one sentence saying what the "
                 "learner can do once it is cleared — it is shown beside the "
                 "module and is the contract mastery_revise reshapes its "

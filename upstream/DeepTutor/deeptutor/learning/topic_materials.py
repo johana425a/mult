@@ -24,18 +24,20 @@ knowledge point. Notebooks stay whole — they are already record-sized.
 
 Knowledge bases are listed but carry no ``source_id``: they are searched with
 ``rag``, not read. Listing them anyway is the point — the tutor must be able to
-tell what it has from what it merely knows the name of.
+tell what it has from what it merely knows the name of. DeepSteam: the documents
+in them are read like files, each with a row of its own (ADR 0098).
 """
 
 from __future__ import annotations
 
 import ast
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field, replace
 import logging
 import re
 from typing import Any, Iterable
 
-from deeptutor.learning.whole_documents import TURN_SECONDS
+from deeptutor.learning.whole_documents import NOTE_SECONDS, TURN_SECONDS
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +61,8 @@ MAX_CHAPTERS_PER_BOOK = 40
 # What a row says about a file whose text is still on its way. A tutor that knows
 # it does not call the file unreadable, and looks into it again later.
 STILL_BEING_READ = "still being read on this computer"
+# Of the documents in a base that have no row of their own.
+MAX_OTHER_NAMES = 12
 # Per-row hint length. Long enough to choose a chapter, short enough that a
 # 40-chapter book stays readable.
 MAX_OUTLINE_CHARS = 220
@@ -440,8 +444,8 @@ def _kind_of(source: Any) -> str:
     return str(getattr(kind, "value", None) or kind or "")
 
 
-def _read_files(sources: list[Any], wait: float) -> list[Any]:
-    """The text of the workspace files, all of them within the same *wait*."""
+def _read_files(sources: Sequence[Any], waits: Sequence[float]) -> list[Any]:
+    """The text of each file, as far as it has been read within its *waits* seconds."""
     import asyncio
 
     from deeptutor.learning.workspace_sources import ground_workspace_source
@@ -452,7 +456,7 @@ def _read_files(sources: list[Any], wait: float) -> list[Any]:
                 ground_workspace_source(
                     source, max_chars=MAX_BOOK_CHARS, whole=True, library=True, wait=wait
                 )
-                for source in sources
+                for source, wait in zip(sources, waits, strict=True)
             )
         )
 
@@ -477,6 +481,18 @@ def file_note(metadata: dict[str, Any]) -> str:
     return ""
 
 
+def _version(document: Any) -> str:
+    """The hash of a file, when it has been read."""
+    return str((document.metadata or {}).get("document_sha256") or "") if document else ""
+
+
+def _is_there(document: Any) -> bool:
+    """Whether a file has a text, or gets it while the conversation goes on."""
+    if document is None:
+        return False
+    return document.available or file_note(document.metadata).startswith(STILL_BEING_READ)
+
+
 def _pages_read(metadata: dict[str, Any]) -> tuple[int, int]:
     if metadata.get("format") not in {"pdf", "pptx"}:
         return 0, 0
@@ -484,7 +500,89 @@ def _pages_read(metadata: dict[str, Any]) -> tuple[int, int]:
     return int(metadata.get("units_read", count)), count
 
 
-def build_topic_materials(sources: Iterable[Any], *, wait: float = TURN_SECONDS) -> TopicMaterials:
+@dataclass
+class _Files:
+    """The room that the files of a goal share, and which files are there already."""
+
+    library: int
+    parts: int
+    #: By the hash of their content: the same file may lie in two bases, or be
+    #: chosen by itself beside its base.
+    versions: set[str] = field(default_factory=set)
+
+    def row(self, grounded: Any, name: str, kind: str) -> TopicMaterial:
+        """One file, whole, or in parts when the ones before it have used up the room."""
+        from deeptutor.learning.workspace_sources import overview_of_source, readable_id
+
+        if grounded is not None and self.library <= 0:
+            room = max(MIN_FILE_CHARS, min(MAX_BOOK_CHARS, self.parts))
+            grounded = overview_of_source(grounded, limit=room)
+            self.parts -= len(grounded.excerpt)
+        metadata = grounded.metadata if grounded is not None else {}
+        text = grounded.excerpt if grounded is not None and grounded.available else ""
+        self.library -= len(text)
+        note = file_note(metadata)
+        there = bool(text or note.startswith(STILL_BEING_READ))
+        return TopicMaterial(
+            sid=readable_id(metadata) if text else "",
+            kind=kind,
+            name=name,
+            full_text=text,
+            available=there,
+            note=note if there else metadata.get("read_error", "document could not be read"),
+            pages=_pages_read(metadata),
+        )
+
+    def rows_of_base(
+        self, kb_name: str, name: str, documents: Sequence[Any], others: Sequence[str]
+    ) -> list[TopicMaterial]:
+        """A knowledge base for the search, then each document of it that has a text."""
+        rows, refused = [], []
+        for document in documents:
+            version = _version(document)
+            if version and version in self.versions:
+                continue
+            self.versions.add(version)
+            row = self.row(document, _clean_name(document.label), "file")
+            if row.available:
+                rows.append(row)
+            else:
+                refused.append(f"{row.name} ({row.note.removeprefix('workspace_document_')})")
+        others = [*refused, *others]
+        note = f"search with rag: kb_name={kb_name!r}"
+        if rows:
+            note += f". {len(rows)} of its documents have rows of their own"
+        if rows and others:
+            note += f". Only this search reaches {', '.join(others[:MAX_OTHER_NAMES])}"
+            if len(others) > MAX_OTHER_NAMES:
+                note += f" and {len(others) - MAX_OTHER_NAMES} more"
+        return [TopicMaterial(sid="", kind="knowledge_base", name=name, note=note), *rows]
+
+    def row_from_base(self, kb_name: str, name: str, documents: Sequence[Any]) -> TopicMaterial:
+        """One document that the learner picked out of a knowledge base.
+
+        When it cannot be opened, its text may still be in the index of the base.
+        Saying which base and which document is the point: before this row
+        existed, hand-picking a file produced a material the tutor was told it
+        could never read.
+        """
+        row = self.row(documents[0], name, "file") if documents else None
+        if row is not None and row.readable:
+            return row
+        where = f"kb_name={kb_name!r}" if kb_name else "the attached knowledge base"
+        note = f"search with rag ({where}); this goal uses only this document"
+        if row is not None and row.growing:
+            return replace(row, note=f"{row.note}. Until then {note}")
+        return TopicMaterial(sid="", kind="file", name=name, note=note)
+
+
+def build_topic_materials(
+    sources: Iterable[Any],
+    *,
+    wait: float = TURN_SECONDS,
+    goal: str = "",
+    taught: Collection[str] = (),
+) -> TopicMaterials:
     """Resolve a topic's persisted sources into readable / searchable rows.
 
     Synchronous storage I/O — call it off the event loop. One unloadable source
@@ -492,23 +590,37 @@ def build_topic_materials(sources: Iterable[Any], *, wait: float = TURN_SECONDS)
     tutoring that silently loses a material is worse than tutoring that says so.
     A file that takes longer than *wait* seconds to read is there with the part
     that has been read, and with a note that says so.
+
+    *goal* and the names in *taught* say which documents of a large knowledge
+    base are read (:func:`~deeptutor.learning.knowledge_documents.files_of`).
     """
+    from deeptutor.learning.knowledge_documents import files_of
+
     result = TopicMaterials()
     # The files have a room of their own: three textbooks left nothing for the
     # notebook beside them.
     budget = MAX_TOTAL_CHARS
-    library = MAX_LIBRARY_TOTAL_CHARS
-    parts = MAX_PARTS_TOTAL_CHARS
     sources = sorted(sources, key=lambda item: getattr(item, "position", 0))
     # Validated against the topic's trusted current workspace before the legacy
     # cross-source origin switch below can change that context.
-    files = [source for source in sources if _kind_of(source) == "workspace_file"]
-    texts = dict(zip(map(id, files), _read_files(files, wait), strict=True))
+    found = files_of(sources, goal=goal, taught=taught)
+    waits = [
+        # A base has a search until its documents have been read.
+        min(wait, NOTE_SECONDS) if _kind_of(source) == "knowledge_base" else wait
+        for source, files_there in zip(sources, found, strict=True)
+        for _ in files_there.documents
+    ]
+    texts = iter(_read_files([row for there in found for row in there.documents], waits))
+    grounded = [[next(texts) for _ in files_there.documents] for files_there in found]
+    files = _Files(MAX_LIBRARY_TOTAL_CHARS, MAX_PARTS_TOTAL_CHARS)
+    for source, documents in zip(sources, grounded, strict=True):
+        if _kind_of(source) != "knowledge_base":
+            files.versions.update(filter(None, map(_version, documents)))
 
     def add(material: TopicMaterial) -> None:
         result.materials.append(replace(material, source=str(getattr(source, "id", "") or "")))
 
-    for source in sources:
+    for source, files_there, documents in zip(sources, found, grounded, strict=True):
         kind = _kind_of(source)
         label = _clean_name(str(getattr(source, "label", "") or "")) or "Untitled"
         source_id = str(getattr(source, "source_id", "") or "").strip()
@@ -518,34 +630,12 @@ def build_topic_materials(sources: Iterable[Any], *, wait: float = TURN_SECONDS)
         if kind == "goal":
             continue
         if kind == "workspace_file":
-            from deeptutor.learning.workspace_sources import overview_of_source, readable_id
-
-            grounded = texts.get(id(source))
-            if grounded is not None and library <= 0:
-                room = max(MIN_FILE_CHARS, min(MAX_BOOK_CHARS, parts))
-                grounded = overview_of_source(grounded, limit=room)
-                parts -= len(grounded.excerpt)
-            metadata = grounded.metadata if grounded is not None else {}
-            text = grounded.excerpt if grounded is not None and grounded.available else ""
-            note = file_note(metadata)
-            add(
-                TopicMaterial(
-                    sid=readable_id(metadata) if text else "",
-                    kind=kind,
-                    name=label,
-                    full_text=text,
-                    available=bool(text or note.startswith(STILL_BEING_READ)),
-                    note=note
-                    if text or note.startswith(STILL_BEING_READ)
-                    else metadata.get("read_error", "document could not be read"),
-                    pages=_pages_read(metadata),
-                )
-            )
-            library -= len(text)
+            add(files.row(documents[0], label, kind))
             if not result.materials[-1].available:
                 result.warnings.append(f"{kind}:{source_id}")
             continue
-        if not available or not source_id:
+        # The files of a base are there also when its index was not.
+        if not source_id or not (available or any(map(_is_there, documents))):
             add(
                 TopicMaterial(
                     sid="",
@@ -557,29 +647,12 @@ def build_topic_materials(sources: Iterable[Any], *, wait: float = TURN_SECONDS)
             )
             continue
         if kind == "knowledge_base":
-            add(
-                TopicMaterial(
-                    sid="", kind=kind, name=label, note=f"search with rag: kb_name={source_id!r}"
-                )
-            )
+            for row in files.rows_of_base(source_id, label, documents, files_there.others):
+                add(row)
             continue
         if kind == "file":
-            # One document the learner picked out of a knowledge base. Its text
-            # lives only inside that base's index — parsing the original here
-            # would mean re-running the ingest pipeline mid-turn — so it is
-            # searched, not read. Saying which base and which document is the
-            # point: before this row existed, hand-picking a file produced a
-            # material the tutor was told it could never read.
             kb_name = str((getattr(source, "metadata", None) or {}).get("kb_name") or "").strip()
-            where = f"kb_name={kb_name!r}" if kb_name else "the attached knowledge base"
-            add(
-                TopicMaterial(
-                    sid="",
-                    kind=kind,
-                    name=label,
-                    note=f"search with rag ({where}); this goal uses only this document",
-                )
-            )
+            add(files.row_from_base(kb_name, label, documents))
             continue
         if budget <= 0:
             add(
@@ -652,17 +725,55 @@ def build_topic_materials(sources: Iterable[Any], *, wait: float = TURN_SECONDS)
     return result
 
 
-def materials_of(path_id: str, *, wait: float = TURN_SECONDS) -> TopicMaterials:
-    """The materials of a goal; none when there is no such goal."""
+@dataclass(frozen=True)
+class Chosen:
+    """What the learner chose for a goal, and what decides about a large base in it."""
+
+    sources: list[Any] = field(default_factory=list)
+    name: str = ""
+    goal: str = ""
+    #: The names of the documents that the outline has pages of.
+    taught: frozenset[str] = frozenset()
+
+    def files(self) -> list[Any]:
+        """For each source the documents of it that can be opened."""
+        from deeptutor.learning.knowledge_documents import files_of
+
+        return files_of(self.sources, goal=self.goal or self.name, taught=self.taught)
+
+
+def chosen_for(path_id: str, store: Any = None) -> Chosen:
+    """The sources of a goal; none when there is no such goal."""
     from deeptutor.learning.storage import LearningStore
 
-    store = LearningStore()
+    store = store or LearningStore()
     progress = store.load(path_id)
     topic = store.get_topic(path_id, progress=progress) if progress is not None else None
-    if topic is None or not topic.sources:
+    if topic is None:
+        return Chosen()
+    points = [point for module in progress.modules for point in module.knowledge_points]
+    return Chosen(
+        topic.sources,
+        name=progress.name,
+        goal=topic.metadata.goal,
+        taught=frozenset(place.name for point in points for place in point.places),
+    )
+
+
+def documents_of(path_id: str) -> list[Any]:
+    """The documents of a goal that can be opened, those in its knowledge bases too."""
+    return [document for files in chosen_for(path_id).files() for document in files.documents]
+
+
+def materials_of(path_id: str, *, wait: float = TURN_SECONDS) -> TopicMaterials:
+    """The materials of a goal; none when there is no such goal."""
+    chosen = chosen_for(path_id)
+    if not chosen.sources:
         return TopicMaterials()
-    found = build_topic_materials(topic.sources, wait=wait)
-    return replace(found, goal=f"{progress.name} {topic.metadata.goal}".strip())
+    found = build_topic_materials(
+        chosen.sources, wait=wait, goal=chosen.goal or chosen.name, taught=chosen.taught
+    )
+    return replace(found, goal=f"{chosen.name} {chosen.goal}".strip())
 
 
 def render_topic_manifest(materials: TopicMaterials) -> tuple[str, dict[str, str]]:
@@ -731,9 +842,12 @@ def material_names(manifest: str) -> dict[str, str]:
 
 
 __all__ = [
+    "Chosen",
     "TopicMaterial",
     "TopicMaterials",
     "build_topic_materials",
+    "chosen_for",
+    "documents_of",
     "file_note",
     "material_names",
     "materials_of",
