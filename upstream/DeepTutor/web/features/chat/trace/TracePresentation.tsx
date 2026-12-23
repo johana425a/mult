@@ -1,6 +1,8 @@
 // Modified for DeepSteam on 2026-10-10: visible branding; upstream Apache-2.0 notices retained.
 "use client";
 import { planText } from "@/lib/plan-text";
+import { readPages } from "@/lib/page-list";
+import { unitPlaces } from "@/lib/reading-place";
 import { isWaitingForAnswer } from "@/lib/ask-user-state";
 import { PRODUCT_NAME } from "@/lib/product-brand";
 
@@ -53,6 +55,7 @@ import {
   hasRenderableCallTrace as selectHasRenderableCallTrace,
   hasSettledFinalRound,
   isChatLoopAnswerContent,
+  isProgressLine,
   isRetractedRound,
   isTracePending,
   selectTraceDisplayItems,
@@ -139,6 +142,9 @@ type ToolDescriptor = {
   /** Render the chip in a mono face (code / paths / commands). */
   mono: boolean;
 };
+
+/** The step does not say how long the source is; no book has more pages. */
+const MOST_PAGES = 20_000;
 
 /**
  * Maps a tool call to the activity-row vocabulary: a hand-drawn glyph (the
@@ -246,13 +252,16 @@ function describeToolCall(
         mono: true,
       };
     }
-    case "read_source":
+    case "read_source": {
+      const pages = readPages(str(a.pages), MOST_PAGES);
+      const where = pages.length > 0 ? unitPlaces(t, "page", pages) : "";
       return {
         verb: t("Reading source"),
         // The id means nothing to the reader; older traces hold no name.
-        chip: str(a.source_name) || null,
+        chip: [str(a.source_name), where].filter(Boolean).join(" · ") || null,
         mono: false,
       };
+    }
     case "read_file":
       return {
         verb: t("Reading file"),
@@ -813,12 +822,7 @@ function TraceRowBody({
   kind: string;
   t: (key: string) => string;
 }) {
-  const progressEvents = callEvents.filter((event) => {
-    if (event.type !== "progress") return false;
-    const traceKind = String(getTraceMeta(event).trace_kind || "");
-    if (traceKind === "call_status") return false;
-    return event.content.trim().length > 0;
-  });
+  const progressEvents = callEvents.filter(isProgressLine);
   const toolEvents = callEvents.filter(
     (event) => event.type === "tool_call" || event.type === "tool_result",
   );
@@ -983,12 +987,7 @@ function hasExpandableContent(
   group: string,
   role: string,
 ) {
-  const progressEvents = callEvents.filter((event) => {
-    if (event.type !== "progress") return false;
-    const traceKind = String(getTraceMeta(event).trace_kind || "");
-    if (traceKind === "call_status") return false;
-    return event.content.trim().length > 0;
-  });
+  const progressEvents = callEvents.filter(isProgressLine);
   const toolEvents = callEvents.filter(
     (event) => event.type === "tool_call" || event.type === "tool_result",
   );
@@ -1576,9 +1575,12 @@ function getQuietPhaseStatusLabel(
     }
     if (meta.trace_kind === "materials_reading") {
       if (meta.call_state !== "running") return null;
-      const { units_read: read, unit_count: count } = meta;
+      const { units_read: read, unit_count: count, recognizing } = meta;
       const pages = read && count ? t("{{read}} of {{count}} pages", { read, count }) : "";
-      return [t("Reading your materials…"), pages].filter(Boolean).join(" ");
+      const doing = recognizing
+        ? t("Recognizing the text of your materials…")
+        : t("Reading your materials…");
+      return [doing, pages].filter(Boolean).join(" ");
     }
     if (
       meta.trace_kind === "call_status" &&

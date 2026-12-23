@@ -18,7 +18,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { learnerActionNotice } from "@/lib/learner-failure";
 import { ActivityHeader } from "@/components/activity";
-import type { Block, BlockType, Page, QuizAttempt } from "@/lib/book-types";
+import type { Block, BlockType, Page, QuizAttempt, SourcePlace } from "@/lib/book-types";
 import {
   SCROLL_EDGE_TOLERANCE_PX,
   chapterReadingPercent,
@@ -35,6 +35,7 @@ import BlockRenderer from "./blocks/BlockRenderer";
 import type { QuizAttemptArgs } from "./blocks/QuizBlock";
 import PageOutlineNav from "./PageOutlineNav";
 import SelectionCapture from "./SelectionCapture";
+import { ChapterOrigin, isGeneralPage } from "./WrittenFrom";
 
 const INSERTABLE_TYPES: BlockType[] = [
   "text",
@@ -49,6 +50,7 @@ const INSERTABLE_TYPES: BlockType[] = [
   "deep_dive",
   "user_note",
 ];
+const NOWHERE: SourcePlace[] = [];
 const PENDING_CHAPTER_END_KEY = "deeptutor.book.pendingChapterEnd";
 const PENDING_CHAPTER_END_TTL_MS = 30_000;
 
@@ -106,6 +108,10 @@ export interface PageReaderProps {
   loading?: boolean;
   bookId?: string;
   bookLanguage?: string;
+  /** Somebody else made the book, and its materials are not here. */
+  shared?: boolean;
+  /** The pages of the materials that the chapter is written from. */
+  writtenFrom?: SourcePlace[];
   // ── Chapter navigation ──
   previousPage?: Page | null;
   nextPage?: Page | null;
@@ -142,6 +148,8 @@ export default function PageReader({
   loading = false,
   bookId,
   bookLanguage,
+  shared = false,
+  writtenFrom = NOWHERE,
   previousPage,
   nextPage,
   onNavigate,
@@ -452,6 +460,7 @@ export default function PageReader({
    */
   const hydrating =
     !writing && !queued && page.blocks.length === 0 && (page.block_count ?? 0) > 0;
+  const originSaid = !writtenFrom.length && isGeneralPage(page);
   const hasFailedBlocks = failedBlocks.length > 0;
   const canCaptureSelection =
     !!onCaptureSelection && !loading && page.blocks.length > 0;
@@ -484,6 +493,11 @@ export default function PageReader({
                   <li key={idx}>• {obj}</li>
                 ))}
               </ul>
+            )}
+            {!headerCollapsed && bookId && (
+              <div className="mt-3 empty:hidden">
+                <ChapterOrigin page={page} bookId={bookId} places={writtenFrom} shared={shared} />
+              </div>
             )}
           </div>
           <div className="flex shrink-0 items-center gap-2">
@@ -666,6 +680,8 @@ export default function PageReader({
                   attempts={attempts}
                   pendingDeepDiveTopic={pendingDeepDiveTopic}
                   bookId={bookId}
+                  shared={shared}
+                  originSaid={originSaid}
                   currentPageId={page.id}
                   bookLanguage={bookLanguage}
                 />

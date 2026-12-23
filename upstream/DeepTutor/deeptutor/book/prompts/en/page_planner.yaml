@@ -41,6 +41,10 @@ architect_system: |
   - Match block types to the content's nature: derivations need animation/code,
     concepts need figure (svg/chartjs/mermaid), interactive exploration needs
     interactive, practice needs quiz/code.
+  - When there are notes on the materials, the page as a whole explains all of
+    what they say about this chapter: share their topics out among the sections,
+    and name in every focus the concepts that this block alone covers. No two
+    blocks explain the same thing.
   - Do NOT emit deep_dive / user_note / concept_graph.
 
 architect_user: |
@@ -50,8 +54,5 @@ architect_user: |
   best block mix)
   Learning objectives:
   {objectives_block}
-
-  [Source exploration summary]
-  {exploration_summary}
 
   Design a rich, interleaved block sequence. Respond with JSON only.

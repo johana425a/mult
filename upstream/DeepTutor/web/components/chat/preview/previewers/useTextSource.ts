@@ -11,17 +11,21 @@ export type TextSourceState =
   | { kind: "ready"; text: string }
   | { kind: "error"; message: string };
 
+const fetchText = (url: string, signal: AbortSignal) => apiFetch(url, { signal });
+
 /**
  * Fetch the text content at *url* (HEAD-checked for size to avoid pulling
  * a 50 MB log into memory). Aborts on unmount.
  *
  * If *fallbackText* is provided and the URL is empty/missing, we render
  * that text instead of fetching. This handles the office-doc case where
- * the backend already extracted plain text.
+ * the backend already extracted plain text. *load* gets the text of a file
+ * that is none itself.
  */
 export function useTextSource(
   url: string | null,
   fallbackText?: string,
+  load: typeof fetchText = fetchText,
 ): TextSourceState {
   const [state, setState] = useState<TextSourceState>(() =>
     !url && fallbackText !== undefined
@@ -50,7 +54,7 @@ export function useTextSource(
 
     (async () => {
       try {
-        const res = await apiFetch(url, { signal: controller.signal });
+        const res = await load(url, controller.signal);
         if (!res.ok) {
           throw new Error(`HTTP ${res.status}`);
         }
@@ -75,7 +79,7 @@ export function useTextSource(
     return () => {
       controller.abort();
     };
-  }, [url, fallbackText]);
+  }, [url, fallbackText, load]);
 
   return state;
 }

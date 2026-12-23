@@ -174,7 +174,7 @@ export default function MasteryTopicPage() {
     [topic],
   );
   // The lessons need all of a file, so a goal's page sees to it that it is read.
-  const materialProgress = useMaterialProgress(materials, true);
+  const materialProgress = useMaterialProgress(materials, true, pathId);
   const stillReading = [...materialProgress.values()].some(
     ({ state }) => state === "reading" || state === "waiting",
   );

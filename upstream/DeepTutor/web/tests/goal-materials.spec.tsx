@@ -14,7 +14,7 @@ vi.mock('next/dynamic', () => ({
 }))
 vi.mock('@/lib/api', async original => ({ ...(await original<typeof import('@/lib/api')>()), apiFetch }))
 vi.mock('@/lib/notifications', async original => ({ ...(await original<typeof import('@/lib/notifications')>()), notify }))
-vi.mock('@/lib/goal-materials', () => ({ placeOfMaterial: place }))
+vi.mock('@/lib/material-places', () => ({ placeOfMaterial: place }))
 vi.mock('@/lib/learning-api', async original => ({ ...(await original<typeof import('@/lib/learning-api')>()), changeTopicSources: change }))
 vi.mock('@/components/workspaces/WorkspaceSourceStatus', () => ({ WorkspaceSourceStatus: () => null }))
 const book = vi.hoisted(() => ({ key: '["","book","b9"]', kind: 'book' as const, sourceId: 'b9', label: 'New book', detail: '', available: true, content_workspace_id: '' }))

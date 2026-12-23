@@ -199,7 +199,7 @@ function preparationRows(
     | undefined) || undefined;
   const explorationFailed =
     Boolean(book?.metadata?.exploration_failed) || stage("exploration").state === "error";
-  const sweepQueries = progress.exploration.queryCount;
+  const { queryCount: sweepQueries, pagesRead, pageCount } = progress.exploration;
   const sweepChunks = progress.exploration.chunkCount || quality?.chunk_count || 0;
   // No sources selected is not a failure and not a silence — it is why the
   // book reads the way it does, so it gets said outright.
@@ -224,7 +224,14 @@ function preparationRows(
               })
             : sweepChunks
               ? t("{{count}} chunks", { count: sweepChunks })
-              : t("Searching your knowledge bases…"),
+              : pageCount
+                ? `${t("Reading your materials…")} ${t("{{read}} of {{count}} pages", {
+                    read: pagesRead,
+                    count: pageCount,
+                  })}`
+                : book?.knowledge_bases?.length
+                  ? t("Searching your knowledge bases…")
+                  : t("Reading your materials…"),
       state: explorationFailed ? "error" : sweepDone ? "done" : "running",
     });
   }
@@ -434,7 +441,8 @@ export function buildBookActivity({
   } else if (liveChapter) {
     label = t("Writing {{title}}", { title: liveChapter.title.replace(/^\d+ · /, "") });
   } else if (runningPrep) {
-    label = runningPrep.title;
+    // Its detail stands nowhere else: the layer holds what is finished.
+    label = [runningPrep.title, runningPrep.detail].filter(Boolean).join(" · ");
   } else if (chaptersTotal) {
     // The chapter counter renders beside this line, so saying "Chapter 1 of
     // 2" here printed the same fact twice on one row. Name the work instead.

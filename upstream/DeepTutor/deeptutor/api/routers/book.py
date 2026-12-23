@@ -9,7 +9,7 @@ create / confirm / compile / read / delete + a per-book event stream.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 import hashlib
 import logging
@@ -31,6 +31,7 @@ from deeptutor.book.models import (
     LearningCapture,
     LearningCaptureStatus,
     Spine,
+    is_from_base,
 )
 from deeptutor.book.storage import get_book_storage
 from deeptutor.book.streaming import SOURCE as BOOK_SOURCE
@@ -48,6 +49,8 @@ from deeptutor.runtime.stream_bus import StreamBus
 router = APIRouter()
 ws_router = APIRouter()
 logger = logging.getLogger(__name__)
+
+_ALIVE_SECONDS = 30.0
 
 
 def get_book_engine():
@@ -335,6 +338,8 @@ def _draft_inputs(engine: Any, book: Any, resolved: ResolvedBook) -> dict[str, A
         return None
     sources = []
     for source in inputs.source_refs:
+        if is_from_base(source):
+            continue
         metadata = dict(source.get("metadata") or {})
         row = {key: source.get(key) for key in ("kind", "source_id", "label", "excerpt")}
         row["available"] = bool(source.get("available", True))
@@ -881,6 +886,41 @@ async def get_page(book_id: str, page_id: str) -> dict[str, Any]:
             else None
         ),
     }
+
+
+@router.post("/books/{book_id}/sources/{source_id}/open")
+async def open_book_source(book_id: str, source_id: str) -> dict[str, Any]:
+    """The original of a material: a file for the preview, or a document of the reading library.
+
+    DeepSteam: a page of the book names the pages that it is written from, and
+    the reader looks there. The materials stay with whoever made the book, so a
+    shared one has none to open.
+    """
+    from deeptutor.learning.models import TopicSource
+    from deeptutor.learning.workspace_sources import failure_code, present_original
+
+    resolved = _resolve_book_or_404(book_id)
+    inputs = None
+    if not resolved.is_shared:
+        inputs = await asyncio.to_thread(resolved.engine.storage.load_inputs, book_id)
+    for row in inputs.source_refs if inputs else []:
+        if row.get("id") == source_id and row.get("kind") == "workspace_file":
+            break
+    else:
+        raise HTTPException(status_code=404, detail="Material not found")
+    metadata = row.get("metadata") or {}
+    if metadata.get("material_id"):
+        return {
+            "reading": {
+                "material_id": metadata["material_id"],
+                "title": row.get("label") or "",
+                "workspace_id": metadata.get("content_workspace_id") or "",
+            }
+        }
+    try:
+        return {"item": await asyncio.to_thread(present_original, TopicSource.model_validate(row))}
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=404, detail={"code": failure_code(str(exc))}) from exc
 
 
 @router.delete("/books/{book_id}")
@@ -1653,6 +1693,18 @@ class _SocketFanout:
         self._tasks.clear()
 
 
+async def _signs_of_life(send: Callable[[dict[str, Any]], Awaitable[None]]) -> None:
+    """Tell the page from time to time that its action is still running.
+
+    DeepSteam: the page takes five silent minutes for a broken connection, and a
+    model that thinks about the outline of a long textbook can need more than
+    that for a single answer.
+    """
+    while True:
+        await asyncio.sleep(_ALIVE_SECONDS)
+        await send({"type": "working"})
+
+
 @ws_router.websocket("/books")
 async def book_websocket(ws: WebSocket) -> None:
     """Streaming endpoint.
@@ -1729,6 +1781,7 @@ async def book_websocket(ws: WebSocket) -> None:
                     continue
 
             activity = None
+            alive = asyncio.create_task(_signs_of_life(send))
             try:
                 from deeptutor.services.workspace.activity import acquire_activity
                 from deeptutor.services.workspace.context import (
@@ -1953,6 +2006,7 @@ async def book_websocket(ws: WebSocket) -> None:
                 logger.error(f"book ws action {msg_type} failed: {exc}", exc_info=True)
                 await send({"type": "error", "content": str(exc)})
             finally:
+                alive.cancel()
                 if activity is not None:
                     activity.close()
 

@@ -219,3 +219,4 @@ Partner が回答を保存する際には、公開形式の結果辞書と正式
 | 0096 | [途中経過はすぐ届け、読んだ記録だけを既読にする](adr-0096-live-progress-and-read-marks.md) |
 | 0097 | [記憶のページと小さな表示を学習者の言葉にする](adr-0097-pages-in-the-learners-words.md) |
 | 0098 | [書き終えた回答をもう一度読み、間違いはその下で訂正する](adr-0098-an-answer-is-read-again.md) |
+| 0099 | [学習目標の大綱と本の章立ては、資料を最後のページまで読んだメモから決め、使うページを覚える](adr-0099-plans-from-whole-materials.md) |

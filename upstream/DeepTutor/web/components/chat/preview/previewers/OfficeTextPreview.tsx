@@ -1,34 +1,57 @@
 "use client";
 
 import { Info, Loader2 } from "lucide-react";
+import { useCallback, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import FallbackPreview from "./FallbackPreview";
+import { requestPreview } from "./requestPreview";
 import { useTextSource } from "./useTextSource";
 
+/** The service's mark on a text that a message keeps only in part. */
+const CUT = /\.\.\. ?\(truncated, \d+ chars total(; \w+ quota hit)?\)/;
+
+/** Where the chapter named *heading* begins. The list of contents names it before that. */
+function startOf(text: string, heading?: string): number {
+  return heading ? Math.max(`\n${text}\n`.lastIndexOf(`\n${heading}\n`), 0) : 0;
+}
+
 /**
- * Fallback for PowerPoint and legacy Office files when PDF conversion is
- * unavailable. Showing extracted text also reveals what the assistant read.
+ * The text of a book, and of PowerPoint and legacy Office files when PDF
+ * conversion is unavailable. It also reveals what the assistant read. Without
+ * the whole text beside the file, the service takes it out of the file.
  */
 export default function OfficeTextPreview({
   filename,
   extractedText,
   extractedTextUrl,
   url,
+  heading,
 }: {
   filename: string;
   extractedText: string | undefined;
   extractedTextUrl?: string | null;
   url: string | null;
+  /** The chapter to open it at. */
+  heading?: string;
 }) {
   const { t } = useTranslation();
+  const textOfFile = useCallback(
+    (file: string, signal: AbortSignal) => requestPreview("text", file, filename, signal),
+    [filename],
+  );
+  const whole = extractedText && !(url && CUT.test(extractedText)) ? extractedText : undefined;
   const state = useTextSource(
-    extractedText ? null : extractedTextUrl || null,
-    extractedText,
+    whole ? null : extractedTextUrl || url,
+    whole,
+    extractedTextUrl ? undefined : textOfFile,
   );
 
-  if (!extractedText && !extractedTextUrl) {
-    return <FallbackPreview filename={filename} url={url} />;
-  }
+  const text = state.kind === "ready" ? state.text : extractedText;
+  const start = startOf(text ?? "", heading);
+  const chapter = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (start) chapter.current?.scrollIntoView({ block: "start" });
+  }, [start, state.kind]);
 
   if (state.kind === "loading") {
     return (
@@ -39,7 +62,7 @@ export default function OfficeTextPreview({
     );
   }
 
-  if (state.kind === "error") {
+  if (!text) {
     return <FallbackPreview filename={filename} url={url} />;
   }
 
@@ -55,7 +78,8 @@ export default function OfficeTextPreview({
       </div>
       <div className="flex-1 overflow-y-auto px-6 py-5">
         <pre className="whitespace-pre-wrap break-words font-sans text-[13px] leading-relaxed text-[var(--foreground)]">
-          {state.text}
+          {text.slice(0, start)}
+          <span ref={chapter}>{text.slice(start)}</span>
         </pre>
       </div>
     </div>

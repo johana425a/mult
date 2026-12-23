@@ -272,6 +272,39 @@ async def asked_prompt(session_id: str, knowledge_point_id: str) -> str:
         return ""
 
 
+async def remember_materials(session_id: str, path_id: str, names: dict[str, str]) -> None:
+    """Keep which materials this conversation has had the notes on, in the notes' order."""
+    if not session_id:
+        return
+    try:
+        from deeptutor.services.session import get_session_store
+
+        await get_session_store().update_session_preferences(
+            session_id, {"mastery_materials": {"path_id": path_id, "names": names}}
+        )
+    except Exception:
+        logger.warning(
+            "Failed to persist the materials given on session %s", session_id, exc_info=True
+        )
+
+
+async def materials_given(session_id: str, path_id: str) -> dict[str, str]:
+    """What :func:`remember_materials` kept for this path."""
+    if not session_id:
+        return {}
+    try:
+        from deeptutor.services.session import get_session_store
+
+        session = await get_session_store().get_session(session_id)
+        kept = ((session or {}).get("preferences") or {}).get("mastery_materials") or {}
+        return dict(kept["names"]) if kept.get("path_id") == path_id else {}
+    except Exception:
+        logger.warning(
+            "Failed to read the materials given on session %s", session_id, exc_info=True
+        )
+        return {}
+
+
 async def remember_pending_assess(session_id: str, kind: str) -> None:
     """Persist that a long-answer card is waiting for ``mastery_assess``."""
     if not session_id:
@@ -323,7 +356,9 @@ __all__ = [
     "PathBindingError",
     "change_mode",
     "leave_active_path",
+    "materials_given",
     "rebind_active_path",
+    "remember_materials",
     "remember_mode_on_session",
     "remember_pending_assess",
     "remember_next_kp",
