@@ -77,6 +77,11 @@ def model_work(what: str, priority: str = 'background') -> Iterator[ModelWork]:
         _work.reset(token)
 
 
+def work_here() -> ModelWork | None:
+    """What the model requests made here are for. Raising its ``priority`` counts from its next request on."""
+    return _work.get()
+
+
 def host_address() -> str:
     return f"http://127.0.0.1:{os.environ.get('DEEPSTEAM_HARNESS_PORT') or 3796}"
 

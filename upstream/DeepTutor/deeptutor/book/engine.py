@@ -22,8 +22,9 @@ Lifecycle
 Compilation queue
 -----------------
 
-Each book gets a ``_BookRuntime``: an ``asyncio.Queue`` of pending pages, one
-background worker, and an **in-flight table** keyed by page id. Every path that
+The ledger of the Harness Host decides when the next chapter is written
+(:mod:`.book_work`). Each book gets a ``_BookRuntime``: the worker that waits
+for it, and an **in-flight table** keyed by page id. Every path that
 can compile a page — the reader opening one, the worker reaching one, a forced
 regenerate — goes through :meth:`BookEngine.compile_page`, which consults that
 table so concurrent requests for the same page join a single run instead of
@@ -53,6 +54,7 @@ import uuid
 from deeptutor.agents._shared.turn_knowledge import library_name
 from deeptutor.runtime.stream_bus import StreamBus
 from deeptutor.services.workspace.activity import workspace_writer
+from integration.host_transport import ModelWork, work_here
 
 from . import book_work
 from . import progress as progress_ops
@@ -329,6 +331,8 @@ class _BookRuntime:
     # into compiling the same page twice.
     in_flight: dict[str, asyncio.Task[Page]] = field(default_factory=dict)
     in_flight_started_at: dict[str, float] = field(default_factory=dict)
+    #: What the model requests of these pages are for, so that a page can become urgent.
+    in_flight_work: dict[str, ModelWork | None] = field(default_factory=dict)
     #: Waits for the ledger while a run is under way.
     worker: asyncio.Task[None] | None = None
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -1253,6 +1257,7 @@ class BookEngine:
                     cancelled.append(task)
             runtime.in_flight.clear()
             runtime.in_flight_started_at.clear()
+            runtime.in_flight_work.clear()
             runtime.consecutive_page_failures = 0
         if cancelled:
             await asyncio.gather(*cancelled, return_exceptions=True)
@@ -1514,6 +1519,9 @@ class BookEngine:
         while True:
             async with runtime.lock:
                 running = runtime.in_flight.get(page_id)
+                behind = runtime.in_flight_work.get(page_id)
+                if behind is not None and work_here() is None:
+                    behind.priority = "now"  # The reader has opened what was written in the background.
                 if running is None or running.done():
                     task = asyncio.create_task(
                         self._compile_page_now(
@@ -1525,6 +1533,7 @@ class BookEngine:
                     )
                     runtime.in_flight[page_id] = task
                     runtime.in_flight_started_at[page_id] = time.time()
+                    runtime.in_flight_work[page_id] = work_here()
                     task.add_done_callback(partial(self._release_in_flight, runtime, page_id))
                     break
                 if not force:
@@ -1555,6 +1564,7 @@ class BookEngine:
         if runtime.in_flight.get(page_id) is task:
             runtime.in_flight.pop(page_id, None)
             runtime.in_flight_started_at.pop(page_id, None)
+            runtime.in_flight_work.pop(page_id, None)
 
     @workspace_writer
     @_with_book_sources

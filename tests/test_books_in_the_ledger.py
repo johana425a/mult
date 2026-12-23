@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import contextmanager
+from contextvars import Context
 from types import SimpleNamespace
 from unittest import mock
 
@@ -130,6 +131,29 @@ def test_a_chapter_that_the_reader_opens_is_not_written_twice(shelf):
         return states
     assert run(story()) == ['ready'] * 4
     assert sorted(shelf.began) == ['p1', 'p2', 'p3', 'p4']
+
+
+def test_a_chapter_that_is_opened_while_it_is_written_becomes_urgent(shelf):
+    from integration.host_transport import work_here
+    urgent = []
+
+    async def story():
+        async def open_it():
+            urgent.append(work_here().priority)
+            # A screen asks without saying what for, and so for the reader.
+            opened.append(asyncio.create_task(shelf.engine.compile_page(book_id='b1', page_id='p2'), context=Context()))
+            await asyncio.sleep(0.05)
+            urgent.append(work_here().priority)
+
+        async def the_next():
+            urgent.append(work_here().priority)
+        opened = []
+        shelf.at.update(p2=open_it, p3=the_next)
+        await shelf.engine.resume_book(book_id='b1')
+        return await shelf.written()
+    assert run(story()) == ['ready'] * 4
+    assert urgent == ['background', 'now', 'background']
+    assert shelf.began == ['p1', 'p2', 'p3', 'p4']
 
 
 def test_a_provider_that_fails_pauses_the_book_and_says_so(shelf):
