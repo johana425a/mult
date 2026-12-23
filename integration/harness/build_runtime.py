@@ -22,6 +22,8 @@ RUNTIME_SOURCE_FILES += ("step_retry.mjs", "compaction.mjs")
 RUNTIME_SOURCE_FILES += ("state_files.mjs",)
 # ADR-0088: arithmetic without a permission, imported by surface_tools.mjs.
 RUNTIME_SOURCE_FILES += ("calculator.mjs",)
+# ADR-0088: commands that only list files, imported by workspaces.mjs.
+RUNTIME_SOURCE_FILES += ("listing_commands.mjs",)
 # ADR-0093: the learner's question behind the Host's own context, imported by host.mjs.
 RUNTIME_SOURCE_FILES += ("question_last.mjs",)
 for name in RUNTIME_SOURCE_FILES:
