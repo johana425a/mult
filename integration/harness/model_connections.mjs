@@ -7,7 +7,7 @@
  * way back is one setting. Plans hold keys: they stay in memory.
  */
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { failureDetails, ProviderError, withRecovery } from './model_failures.mjs';
+import { DECLINED, failureDetails, ProviderError, withRecovery } from './model_failures.mjs';
 import { AnswerReader, readChat, readResponses } from './model_answers.mjs';
 import { KeptThoughts } from './kept_thoughts.mjs';
 import { RequestLimits } from './model_limits.mjs';
@@ -170,6 +170,7 @@ export class ModelConnections {
         try {
           const { ended, ...answer } = await read(response, out, { ...this.times, abort: () => stalled.abort() });
           if (this.#brokeOff(model, ended)) throw new ProviderError('The stream ended before the answer was complete', { network: true });
+          if (answer.finish === 'content_filter') throw new ProviderError(DECLINED, { status: 400 });
           seat.release('answered');
           return answer;
         } catch (error) { seat.release(signal?.aborted ? undefined : error); throw error; }

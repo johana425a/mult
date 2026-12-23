@@ -268,7 +268,7 @@ def test_a_declined_question_can_be_reworded():
     with Claude(events(stop='refusal')) as claude:
         answer, _ = claude.ask()
     assert answer.finish_reason == 'error'
-    assert failure_details(RuntimeError(answer.content))['code'] == 'model_request_rejected'
+    assert failure_details(RuntimeError(answer.content))['code'] == 'model_declined'
 
 
 def test_only_anthropic_itself_is_asked_for_a_stand_in():
