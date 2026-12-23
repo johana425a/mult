@@ -141,3 +141,35 @@ def test_files_are_added_to_a_knowledge_base_after_the_app_was_closed(tmp_path, 
     assert not {'a0', 'b10', 'b14'} & set(after) and {'a0', 'b10', 'b14'} < set(before) and after.count('b9') == 1, (before, after)
     kept = [path.read_text('utf8') for path in tmp_path.rglob('background-work/**/*.json')]
     assert kept and not any('sk-' in text or str(tmp_path) in text for text in kept)
+
+
+def test_the_memory_is_checked_to_its_end_after_the_app_was_closed(tmp_path, provider):  # noqa: F811
+    """The first part removes a line. The parts after it still mean the lines that they were shown."""
+    asked, reached, closed = [], threading.Event(), threading.Event()
+
+    def reply(request):
+        prompt = json.loads(request.body)['messages'][-1]['content']
+        asked.append(prompt)
+        if len(asked) == 2 and not closed.is_set():
+            reached.set()
+            closed.wait(60)
+            return
+        edits = [{'op': 'delete', 'line_start': 4, 'line_end': 4, 'reason': 'wrong'}] if len(asked) == 1 else []
+        chunk = {'id': 'c', 'object': 'chat.completion.chunk', 'created': 1, 'model': 'fixture-model',
+                 'choices': [{'index': 0, 'delta': {'role': 'assistant', 'content': json.dumps({'edits': edits})}, 'finish_reason': None}]}
+        end = {**chunk, 'choices': [{'index': 0, 'delta': {}, 'finish_reason': 'stop'}], 'usage': {'prompt_tokens': 1, 'completion_tokens': 1, 'total_tokens': 2}}
+        request.begin()
+        request.part(f'data: {json.dumps(chunk)}\n\ndata: {json.dumps(end)}\n\ndata: [DONE]\n\n')
+        request.part('')
+    provider.reply = reply
+
+    one = app(tmp_path, provider.url, 'first', 'memory')
+    assert reached.wait(90), one[0].poll()
+    close(*one)
+    closed.set()
+    told = what_came_of_it(tmp_path, provider.url, 'memory')
+    assert told == {'titles': ['L2/notebook'] * 2, 'entries': [f'mark-{number}' for number in range(1, 12)], 'left': []}
+    first, cut_off, *after = asked
+    # The finished part is not paid for again. The one that was cut off is asked once more, word for word.
+    assert first not in after and after.count(cut_off) == 1 and after[0] == cut_off
+    assert len(after) == len(set(after))

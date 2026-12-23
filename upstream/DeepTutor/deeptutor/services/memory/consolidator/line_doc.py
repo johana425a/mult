@@ -169,8 +169,16 @@ def render_view(doc: Document) -> LineView:
 # ── Apply edits ─────────────────────────────────────────────────────────
 
 
-def apply_edits(doc: Document, edits: Iterable[Edit]) -> tuple[Document, EditReport]:
+def apply_edits(
+    doc: Document, edits: Iterable[Edit], *, seen: LineView | None = None
+) -> tuple[Document, EditReport]:
     """Apply a batch of edits, in reverse line order, to a fresh copy.
+
+    The line numbers belong to *seen*, the view that the model was shown. The
+    document can have changed since: by an earlier part of the same pass, or by
+    the learner. A number then still means the entry that stood there, and an
+    entry with another text by now is left as it is. Without *seen* it is the
+    view of ``doc`` itself.
 
     Returns ``(new_doc, report)``. ``new_doc`` is always returned; if
     any edit was rejected, those are captured in ``report.rejected`` and
@@ -180,7 +188,7 @@ def apply_edits(doc: Document, edits: Iterable[Edit]) -> tuple[Document, EditRep
     Reverse order avoids line-number drift: removing line 5 does not
     affect the meaning of "line 3" since 3 < 5 and we process 5 first.
     """
-    view = render_view(doc)
+    view = seen or render_view(doc)
     edit_list = _sort_reverse(list(edits))
     report = EditReport()
 
@@ -232,6 +240,8 @@ def _apply_replace(edit: ReplaceLineOp, doc: Document, view: LineView) -> str:
     entry = _entry_in_doc(doc, line.entry_id)
     if entry is None:
         raise _Reject(f"entry {line.entry_id} not found in current doc")
+    if _changed_since(entry, view):
+        raise _Reject(f"entry {line.entry_id} has changed meanwhile")
     entry.text = edit.new_text.strip()
     entry.refs = list(edit.refs)
     return f"replace {entry.id}"
@@ -248,9 +258,14 @@ def _apply_delete(edit: DeleteLinesOp, doc: Document, view: LineView) -> str:
         ids_to_drop.add(line.entry_id)
     if not ids_to_drop:
         raise _Reject("range covers no entries")
+    dropped = 0
     for _name, entries in doc.sections:
-        entries[:] = [e for e in entries if e.id not in ids_to_drop]
-    return f"deleted {len(ids_to_drop)} entries"
+        kept = [e for e in entries if e.id not in ids_to_drop or _changed_since(e, view)]
+        dropped += len(entries) - len(kept)
+        entries[:] = kept
+    if not dropped:
+        raise _Reject("the entries have changed meanwhile")
+    return f"deleted {dropped} entries"
 
 
 def _apply_insert(edit: InsertAfterOp, doc: Document, view: LineView) -> str:
@@ -410,6 +425,10 @@ def _entry_in_doc(doc: Document, entry_id: str) -> Entry | None:
             if entry.id == entry_id:
                 return entry
     return None
+
+
+def _changed_since(entry: Entry, view: LineView) -> bool:
+    return entry.text != view.entry_by_id[entry.id].text
 
 
 def _section_entries(doc: Document, name: str) -> list[Entry]:

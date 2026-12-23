@@ -179,6 +179,33 @@ def library(_folder, _workspace):
     return ask, told
 
 
+def memory(_folder, _workspace):
+    """A long memory is checked part by part, and a second pass waits behind it. Closed during the second part."""
+    from deeptutor.services.memory import paths
+    from deeptutor.services.memory.consolidator import runs
+    from deeptutor.services.memory.document import Document, Entry, parse, serialize
+    from deeptutor.services.memory.ids import new_entry_id
+    from deeptutor.services.memory.settings import save_memory_settings
+
+    def start(mode):
+        return runs.get_run_manager().start(layer='L2', key='notebook', mode=mode, language='zh', budget=3)
+
+    async def ask():
+        save_memory_settings({'chunking': {'min_chunk_chars': 1000}})
+        path = paths.l2_file('notebook')
+        path.parent.mkdir(parents=True, exist_ok=True)
+        entries = [Entry(id=new_entry_id(), section='Topics', text=f'mark-{number} ' + 'enzyme ' * 20, refs=['notebook:n']) for number in range(12)]
+        path.write_text(serialize(Document(title='notebook memory', sections=[('Topics', entries)])), 'utf-8')
+        await start('audit')
+        await start('dedup')
+
+    async def told():
+        left = await runs.get_run_manager().list_for()
+        entries = parse(paths.l2_file('notebook').read_text('utf-8')).all_entries()
+        return {'entries': [entry.text.split()[0] for entry in entries], 'left': [run.mode for run in left if run.active]}
+    return ask, told
+
+
 if __name__ == '__main__':
     place, url, is_first = Path(sys.argv[1]).resolve(), sys.argv[2], sys.argv[3] == 'first'
     _, home = settle(place)
@@ -186,4 +213,4 @@ if __name__ == '__main__':
         choose_model(url + '/v1')
     process = begin_host(place, port(), 'http://127.0.0.1:9')
     print('host', process.pid, flush=True)
-    asyncio.run(run(process, is_first, *{'notes': notes, 'document': document, 'book': book, 'library': library}[sys.argv[4]](place, home)))
+    asyncio.run(run(process, is_first, *{'notes': notes, 'document': document, 'book': book, 'library': library, 'memory': memory}[sys.argv[4]](place, home)))

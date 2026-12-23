@@ -166,6 +166,8 @@ def go_on() -> None:
     import deeptutor.knowledge.library_work  # noqa: F401
     import deeptutor.learning.document_work  # noqa: F401
     import deeptutor.learning.material_notes  # noqa: F401
+    import deeptutor.services.cron.partner_work  # noqa: F401
+    import deeptutor.services.memory.consolidator.tidy_work  # noqa: F401
     from integration.model_connection import host_models_enabled
 
     if host_models_enabled():

@@ -14,7 +14,7 @@ can hold up a conversation. While the Host cannot be reached, the request raises
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractContextManager, nullcontext, suppress
 import contextvars
 from dataclasses import dataclass, field
@@ -33,6 +33,7 @@ from integration.model_connection import host_models_enabled
 log = logging.getLogger(__name__)
 
 RUNNER = 'deeptutor'
+ENDED = frozenset({'done', 'partial', 'failed', 'stopped'})
 #: The Host answers a waiting call after 25 seconds at the latest.
 _CLAIM_MS, _RENEW_MS, _ANSWER_SECONDS = 20_000, 10_000, 45.0
 #: How long to wait before the Host is asked again after it was away.
@@ -185,21 +186,35 @@ async def results_of(work_id: str, workspace: str) -> dict[str, Any]:
     return {step['key']: step['result'] for step in steps}
 
 
+def needs_the_learner(work: dict[str, Any]) -> bool:
+    """It waits, and nothing but the learner can change that."""
+    reason = work['reason'] or {}
+    return work['state'] == 'waiting' and (
+        reason['code'] in ('question', 'unclear', 'storage')
+        or reason['code'] == 'connection' and reason.get('again') == 'never')
+
+
 async def ended_work(work: dict[str, Any]) -> dict[str, Any]:
     """Wait for the end. Raises :class:`WorkEnded` when it brings no result, or none
     before the learner does something. The work itself goes on when that is done."""
-    while True:
-        state, reason = work['state'], work['reason'] or {}
-        if state in ('done', 'partial'):
-            return work
-        if state in ('failed', 'stopped') or state == 'waiting' and (
-                reason['code'] in ('question', 'unclear', 'storage')
-                or reason['code'] == 'connection' and reason.get('again') == 'never'):
+    async for work in views_of(work):
+        if work['state'] in ('done', 'partial'):
+            break
+        if work['state'] in ENDED or needs_the_learner(work):
             raise WorkEnded(work)
+    return work
+
+
+async def views_of(work: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
+    """The work as it is now, and again whenever that can have changed."""
+    rounds = _rounds.get(work['id'], 0)
+    while True:
+        yield work
         # The runner is in this process, so the end is mostly heard of at once.
-        rounds, until = _rounds.get(work['id'], 0), time.monotonic() + _LOOK_SECONDS
+        until = time.monotonic() + _LOOK_SECONDS
         while _rounds.get(work['id'], 0) == rounds and time.monotonic() < until:
             await asyncio.sleep(0.05)
+        rounds = _rounds.get(work['id'], 0)
         with suppress(HostAway):
             work = await seen_work(work['id'], work['workspace'])
 
@@ -216,6 +231,13 @@ async def work_of(workspace: str, wanted_by: str) -> list[dict[str, Any]]:
 
 async def stop_work(work_id: str, workspace: str) -> None:
     await _call('POST', f'/{work_id}/stop', {'workspace': workspace})
+    _rounds[work_id] = _rounds.get(work_id, 0) + 1  # Who waits looks at once.
+
+
+async def settle_step(work: dict[str, Any], *, again: bool) -> None:
+    """It broke off during a step with an effect outside: do that once more, or take it as done."""
+    await _call('POST', f"/{work['id']}/answer", {'workspace': work['workspace'],
+        'name': work['reason']['step'], 'answer': 'again' if again else 'done'})
 
 
 async def stop_work_of(workspace: str, wanted_by: str) -> None:

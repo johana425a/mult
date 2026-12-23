@@ -14,10 +14,11 @@ sys.path.insert(0, str(ROOT / 'upstream' / 'DeepTutor'))
 sys.path.insert(0, str(ROOT))
 
 from deeptutor.services.memory import paths  # noqa: E402
+from deeptutor.services.memory.consolidator import tidy_work  # noqa: E402
 from deeptutor.services.memory.consolidator.line_doc import parse_edits_payload  # noqa: E402
 from deeptutor.services.memory.consolidator.meta import load_l2_meta, load_l3_meta  # noqa: E402
 from deeptutor.services.memory.consolidator.modes import _runtime, dedup, update  # noqa: E402
-from deeptutor.services.memory.consolidator.runs import RunManager  # noqa: E402
+from deeptutor.services.memory.consolidator.runs import get_run_manager, reset_run_manager_for_tests  # noqa: E402
 from deeptutor.services.memory.settings import MemorySettings  # noqa: E402
 from deeptutor.services.memory.snapshot.entity import Entity  # noqa: E402
 
@@ -39,8 +40,6 @@ class UpdateMemory(unittest.TestCase):
         self.answers: list = []
         self.events: list[dict] = []
         settings = MemorySettings()
-        for pass_ in (settings.dedup, settings.merge):
-            object.__setattr__(pass_, 'auto_after_update', False)
         records = [Entity(id=f'n{i}', label=f'笔记 {i}', ts=f'2026-12-2{i}T08:00:00+00:00', content='渗透压。' * 260)
                    for i in (1, 2, 3)]
 
@@ -80,7 +79,7 @@ class UpdateMemory(unittest.TestCase):
         async def note(event: dict) -> None:
             self.events.append(event)
 
-        return asyncio.run(update.run_update(layer, key, language='zh', budget=3, on_event=note))
+        return asyncio.run(update.update_records(layer, key, language='zh', budget=3, on_event=note))
 
     def seen(self) -> set[str]:
         return load_l2_meta('notebook').seen_entity_refs
@@ -152,13 +151,19 @@ class UpdateMemory(unittest.TestCase):
         self.update(fact(1), fact(2), fact(3))
         self.answers = [self.offline]
         with self.assertRaises(_runtime.ModelDidNotAnswer):
-            asyncio.run(dedup.run_dedup('L2', 'notebook', language='zh', iterations=2))
+            asyncio.run(dedup.dedup_round('L2', 'notebook', 1, 2, language='zh'))
 
     def test_the_run_ends_as_an_error_with_that_sentence(self) -> None:
+        for name in ('activate_llm_selection', 'reset_llm_selection'):
+            patch = mock.patch(f'deeptutor.services.model_selection.runtime.{name}', return_value=(None, None))
+            patch.start()
+            self.addCleanup(patch.stop)
+
         async def run():
-            manager = RunManager()
-            handle = await manager.start(layer='L2', key='notebook', mode='update', params={}, language='zh',
-                                         runner=lambda note: update.run_update('L2', 'notebook', budget=3, on_event=note))
+            reset_run_manager_for_tests()
+            manager = get_run_manager()
+            with mock.patch.object(tidy_work, 'ask', side_effect=tidy_work.HostAway('no ledger')):
+                handle = await manager.start(layer='L2', key='notebook', mode='update', language='zh', budget=3)
             while handle.active:
                 await asyncio.sleep(0.01)
             return handle

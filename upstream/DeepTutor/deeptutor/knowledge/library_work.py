@@ -28,7 +28,6 @@ from integration import background_work as ledger
 from integration.background_work import HostAway, WorkEnded
 
 _KIND = "library"
-_ENDED = {"done", "partial", "failed", "stopped"}
 
 Run = Callable[[], Awaitable[Any]]
 #: ``(operation, kb_name, base_dir, task_id, order)`` does an order of an earlier run of the app.
@@ -96,7 +95,7 @@ async def unfinished(base_dir: str | Path, kb_name: str) -> list[dict[str, Any]]
 
     with suppress(HostAway, ledger.WorkRefused):
         work = await ledger.work_of(get_current_user().id, _target(base_dir, kb_name))
-        return [one for one in work if one["state"] not in _ENDED]
+        return [one for one in work if one["state"] not in ledger.ENDED]
     return []
 
 

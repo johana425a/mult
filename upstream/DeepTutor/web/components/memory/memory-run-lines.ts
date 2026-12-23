@@ -164,6 +164,13 @@ export function describeRun(
             : "The model gave no usable answer, so nothing was changed.",
         );
         break;
+      case "waiting":
+        note(
+          seq,
+          "warn",
+          "The model cannot be reached just now. This goes on by itself.",
+        );
+        break;
       case "done":
         // Joining double sources follows on its own and says nothing.
         if ("rewrote" in payload) break;

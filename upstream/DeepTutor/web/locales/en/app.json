@@ -1842,6 +1842,7 @@
   "One change did not fit and was left out": "One change did not fit and was left out",
   "The last change was taken back": "The last change was taken back",
   "The model gave no usable answer. This part is read again next time.": "The model gave no usable answer. This part is read again next time.",
+  "The model cannot be reached just now. This goes on by itself.": "The model cannot be reached just now. This goes on by itself.",
   "The model gave no usable answer, so nothing was changed.": "The model gave no usable answer, so nothing was changed.",
   "Nothing new to read": "Nothing new to read",
   "There is nothing here yet. Update it first.": "There is nothing here yet. Update it first.",
