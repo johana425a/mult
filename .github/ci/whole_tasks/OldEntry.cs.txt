@@ -1,0 +1,13 @@
+using System; using System.IO;
+namespace DeepSteamInstaller { internal static class OldEntry { [STAThread] static int Main(string[] args) {
+  int bad=0;
+  foreach (string name in new string[]{"plain","\u5b66\u4e60 \u8f6f\u4ef6","Jos\u00e9"}) {
+    string root=Path.Combine(args[0],name); Directory.CreateDirectory(root); string id=Guid.NewGuid().ToString("N");
+    File.WriteAllText(Path.Combine(root,UninstallRegistration.IdName),id);
+    string target="",arguments="";
+    try { UninstallRegistration.CreateUninstallShortcut(root);
+      ShellLink.Read(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs),"DeepSteam-"+id.Substring(0,8),"Uninstall DeepSteam.lnk"),out target,out arguments);
+      Console.WriteLine(name=="plain"||target==Path.Combine(root,"Uninstall-DeepSteam.exe") ? "as wanted" : "WRONG TARGET"); }
+    catch(Exception error) { Exception e=error; while(e.InnerException!=null) e=e.InnerException; Console.WriteLine("FAILED "+e.GetType().Name+" "+e.Message); bad++; }
+    byte[] raw=System.Text.Encoding.UTF8.GetBytes(name+" -> "+target); Console.WriteLine(Convert.ToBase64String(raw)); }
+  return bad; } } }
