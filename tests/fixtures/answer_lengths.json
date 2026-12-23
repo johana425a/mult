@@ -1,0 +1,29 @@
+{
+  "purpose": "How services refuse the longest answer that a request asks for, and what is asked for next. Read by tests/test_openai_model_limits.py and integration/harness/test/model_connections.test.mjs, because the rules stand twice (ADR 0057). 'then' is [name, length], or null when the refusal stands.",
+  "cases": [
+    {"from": "OpenRouter", "status": 402, "asked": 32768, "then": ["room", 9120], "text": "This request requires more credits, or fewer max_tokens. You requested up to 32768 tokens, but can only afford 9120. To increase, visit https://openrouter.ai/settings/credits and upgrade to a paid account"},
+    {"from": "OpenRouter, almost empty", "status": 402, "asked": 32768, "then": null, "text": "This request requires more credits, or fewer max_tokens. You requested up to 32768 tokens, but can only afford 310."},
+    {"from": "new-api", "status": 403, "asked": 32768, "then": ["room", 8192], "text": "预扣费额度失败, 用户剩余额度: ＄0.064942, 需要预扣费额度: ＄0.154526"},
+    {"from": "new-api, already short", "status": 403, "asked": 8192, "then": null, "text": "预扣费额度失败, 用户剩余额度: ＄0.064942, 需要预扣费额度: ＄0.154526"},
+    {"from": "shell-api", "status": 429, "asked": 32768, "then": ["room", 8192], "text": "user [1] quota [50264897] preConsumedQuota [154753475] is not enough"},
+    {"from": "OpenAI, more than a minute holds", "status": 429, "asked": 32000, "then": ["length", 8192], "text": "Request too large for gpt-4o in organization org-x on tokens per min (TPM): Limit 30,000, Requested 42000. The input or output tokens must be reduced in order to run successfully."},
+    {"from": "OpenAI, a small minute that is partly used", "status": 429, "asked": 32000, "then": ["length", 8192], "text": "Rate limit reached for gpt-4o in organization org-x on tokens per min (TPM): Limit 60000, Used 30000, Requested 42000. Please try again in 12s."},
+    {"from": "OpenAI, a large minute that is used up", "status": 429, "asked": 32000, "then": null, "text": "Rate limit reached for gpt-4o in organization org-x on tokens per min (TPM): Limit 2000000, Used 1990000, Requested 42000. Please try again in 960ms."},
+    {"from": "Groq", "status": 413, "asked": 32768, "then": ["length", 8192], "text": "Request too large for model `x` in organization `org_x` service tier `on_demand` on tokens per minute (TPM): Limit 18000, Requested 43000, please reduce your message size and try again."},
+    {"from": "Groq, still a little too much", "status": 413, "asked": 8192, "then": ["room", 7192], "text": "Request too large for model `x` in organization `org_x` service tier `on_demand` on tokens per minute (TPM): Limit 18000, Requested 19000, please reduce your message size and try again."},
+    {"from": "Groq, far too much", "status": 413, "asked": 8192, "then": null, "text": "Request too large for model `x` in organization `org_x` service tier `on_demand` on tokens per minute (TPM): Limit 6000, Requested 19000, please reduce your message size and try again."},
+    {"from": "Amazon Bedrock", "status": 429, "asked": 32768, "then": ["room", 8192], "text": "Too many tokens, please wait before trying again."},
+    {"from": "Anthropic, where only the question counts", "status": 429, "asked": 32768, "then": null, "text": "This request would exceed your organization's rate limit of 30,000 input tokens per minute."},
+    {"from": "a limit of requests", "status": 429, "asked": 32768, "then": null, "text": "Rate limit reached for m on requests per min (RPM): Limit 3, Used 3, Requested 1. Please try again in 20s."},
+    {"from": "an empty account", "status": 402, "asked": 32768, "then": null, "text": "Insufficient Balance"},
+    {"from": "a wrong key", "status": 403, "asked": 32768, "then": null, "text": "Invalid API key"},
+    {"from": "vLLM", "status": 400, "asked": 32768, "then": ["room", 12768], "text": "'max_tokens' or 'max_completion_tokens' is too large: 32768. This model's maximum context length is 32768 tokens and your request has 20000 input tokens (32768 > 32768 - 20000)."},
+    {"from": "a window without the size of the text", "status": 400, "asked": 32768, "then": ["room", 8192], "text": "This model's maximum context length is 65536 tokens. However, you requested 70000 tokens."},
+    {"from": "the same, already short", "status": 400, "asked": 8192, "then": null, "text": "This model's maximum context length is 65536 tokens. However, you requested 70000 tokens."},
+    {"from": "a small window", "status": 400, "asked": 16384, "then": null, "text": "This model's maximum context length is 8192 tokens. Please reduce the length of the messages."},
+    {"from": "a length without its limit", "status": 400, "asked": 32768, "then": ["length", 8192], "text": "Invalid value for max_tokens."},
+    {"from": "the same in Chinese", "status": 400, "asked": 32768, "then": ["length", 8192], "text": "max_tokens 参数超出模型限制"},
+    {"from": "OpenAI, an older model", "status": 400, "asked": 32000, "then": ["length", 16384], "text": "max_tokens is too large: 32000. This model supports at most 16384 completion tokens, whereas you provided 32000."},
+    {"from": "content that was declined", "status": 400, "asked": 32768, "then": null, "text": "The response was filtered due to the prompt triggering the content management policy."}
+  ]
+}

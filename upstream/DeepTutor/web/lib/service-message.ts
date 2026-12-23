@@ -143,6 +143,7 @@ const CODED_FAILURES: Record<string, string> = {
   MODEL_VISION_UNSUPPORTED: 'The selected model does not read pictures. Choose one that does, or leave the pictures out.',
   MODEL_ADDRESS_WRONG: 'There is no model service at the address of this connection. In model settings, enter the base URL from the documentation of the provider; it usually ends in /v1.',
   MODEL_ACCESS_BLOCKED: 'The model service takes no requests from this network, or the protection of its website stopped this one; the API key is not the reason. Check where your proxy or VPN leads, or choose a model of another provider.',
+  MODEL_OUTPUT_LIMIT: 'The answer is longer than the selected model can write, and its thinking counts too. Continue to get the rest, or ask for a smaller part.',
   MODEL_NOT_FOUND: 'The provider does not offer the selected model. Check its name and address in model settings.',
   MODEL_DECLINED: "The model's safety check declined this content. Word the question differently or choose another model.",
   MODEL_UNREACHABLE: 'The model service could not be reached. Check the network, and whether your proxy, VPN or the model on this computer is running.',

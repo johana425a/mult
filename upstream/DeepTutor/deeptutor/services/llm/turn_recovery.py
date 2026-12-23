@@ -49,6 +49,8 @@ RATE_LIMIT_BACKOFF = (8.0, 25.0, 30.0)
 MAX_REPAIR_RETRIES = 1
 #: Hard ceiling on capability attempts for one turn.
 MAX_ATTEMPTS = 4
+#: How often the Host goes on with an answer that is longer than one message of the model.
+MAX_CONTINUATIONS = 3
 #: Total time one turn may spend recovering before it ends calmly: the
 #: attempts in which the learner saw nothing plus the backoff between them.
 #: Retry layers stack (client idle timeouts inside an attempt, then the turn's
@@ -450,6 +452,7 @@ class RecoveryBudget:
     transient_retries: int = 0
     repair_retries: int = 0
     other_retries: int = 0
+    continuations: int = 0
 
 
 def is_rate_limited(*, text: str = "", code: str = "") -> bool:
@@ -479,6 +482,7 @@ def plan_recovery(
     side_effects: bool,
     resumable: bool,
     rate_limited: bool = False,
+    goes_on: bool = False,
 ) -> RecoveryPlan | None:
     """Decide whether one failed attempt is retried inside the same turn.
 
@@ -487,8 +491,14 @@ def plan_recovery(
     stays in its own run). Anything else is only retried when the learner has
     seen nothing yet and no tool/card side effect happened, so a retry can
     neither duplicate visible text nor repeat an action.
+
+    ``goes_on`` means the attempt did not fail: its last message only reached
+    the longest length of the model, and the Host writes the rest.
     """
-    if budget.attempts >= MAX_ATTEMPTS:
+    if goes_on:
+        more = resumable and budget.continuations < MAX_CONTINUATIONS
+        return RecoveryPlan(delay=0.0, reason="continue") if more else None
+    if budget.attempts - budget.continuations >= MAX_ATTEMPTS:
         return None
     if kind in (CANCELLED, AUTH, QUOTA):
         return None
@@ -552,6 +562,8 @@ def consume(budget: RecoveryBudget, plan: RecoveryPlan) -> None:
         budget.transient_retries += 1
     elif plan.reason == "rejected":
         budget.repair_retries += 1
+    elif plan.reason == "continue":
+        budget.continuations += 1
     else:
         budget.other_retries += 1
 
@@ -624,6 +636,8 @@ MODEL_DECLINED = "model_declined"
 MODEL_UNREACHABLE = "model_unreachable"
 DISK_FULL = "disk_full"
 MODEL_REPEATS = "model_repeats_itself"
+OUTPUT_LIMIT = "model_output_limit"
+EMPTY_ANSWER = "empty_response"
 TOOLS_UNSUPPORTED = "model_tools_unsupported"
 IMAGE_UNSUPPORTED_CODE = "image_input_unsupported"
 
@@ -660,6 +674,9 @@ CAUSE_RETRYABLE: dict[str, bool] = {
     DISK_FULL: True,
     # The learner words the question differently, or chooses another model.
     MODEL_REPEATS: True,
+    # The learner says "continue", or asks about a smaller part.
+    OUTPUT_LIMIT: True,
+    EMPTY_ANSWER: True,
     # The learner picks a model that calls tools, or reads images, then retries
     # the same question. No client retries it by itself.
     TOOLS_UNSUPPORTED: True,
@@ -703,6 +720,8 @@ _CAUSE_ALIASES: dict[str, str] = {
     DISK_FULL: DISK_FULL,
     "enospc": DISK_FULL,
     MODEL_REPEATS: MODEL_REPEATS,
+    OUTPUT_LIMIT: OUTPUT_LIMIT,
+    EMPTY_ANSWER: EMPTY_ANSWER,
 }
 #: Codes whose cause may still be retried inside the turn (a Host that is
 #: briefly restarting). Every other named cause ends the attempt at once:
@@ -797,6 +816,16 @@ _CAUSE_MESSAGES: dict[str, dict[str, str]] = {
         "en": "The model kept repeating the same step without getting further, so this answer was stopped. Word the question differently, or choose another model and press Retry; your question is saved.",
         "zh": "模型一直在重复同一个步骤，没有进展，所以停下了这次回答。换个说法再问，或者换一个模型后点「重试」；你的问题已经保存。",
         "ja": "モデルが同じ手順を繰り返すだけで進まなかったため、この回答を止めました。言い方を変えて質問するか、別のモデルを選んでから「再試行」を押してください。質問は保存されています。",
+    },
+    OUTPUT_LIMIT: {
+        "en": "This answer is longer than the model can write, and its thinking counts too. If part of it is there already, send “continue” to get the rest. Or ask about a smaller part, or lower the thinking strength.",
+        "zh": "这次回答超出了模型能写的长度，思考的内容也算在里面。如果已经写出一部分，发送「继续」就能接着写；也可以把问题拆小一点，或者调低思考强度再试。",
+        "ja": "この回答はモデルが書ける長さを超えました。思考の内容も長さに含まれます。途中まで書かれている場合は「続けて」と送ると続きを書きます。質問を小さく分けるか、思考の強さを下げてもかまいません。",
+    },
+    EMPTY_ANSWER: {
+        "en": "The model sent back an empty answer several times. Try again a little later, or choose another model; your question is saved.",
+        "zh": "模型连续几次都只返回了空白内容。稍后再试，或者换一个模型；你的问题已经保存。",
+        "ja": "モデルから何度も空の回答が返されました。少し待ってからやり直すか、別のモデルを選んでください。質問は保存されています。",
     },
     IMAGE_UNSUPPORTED_CODE: _MESSAGES["image_unsupported"],
     TOOLS_UNSUPPORTED: {
@@ -937,8 +966,10 @@ def cause_blocks_retry(cause: str, code: Any = "") -> bool:
     """Whether a named cause ends the attempt without an in-turn retry."""
     if not cause:
         return False
-    if cause == MODEL_UNREACHABLE:
-        return False  # A network comes back by itself after sleep.
+    if cause in (MODEL_UNREACHABLE, OUTPUT_LIMIT, EMPTY_ANSWER):
+        # A network comes back by itself after sleep, the Host goes on with a
+        # message that got too long, and an empty answer is often the only one.
+        return False
     if cause == HARNESS_UNAVAILABLE:
         return str(code or "").strip().lower() not in _IN_TURN_RETRY_CODES
     return True

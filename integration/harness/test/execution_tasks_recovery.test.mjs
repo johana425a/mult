@@ -140,6 +140,32 @@ test('Continue below an answer that broke off tells the model what the page alre
   } finally { await f.tasks.close(); }
 });
 
+test('a message that reached the longest length of the model is gone on with, not written again', async () => {
+  const f = await fixture();
+  try {
+    const { task } = await f.tasks.create({ ...f.request, task_key: 'long' });
+    const ends = async (count, outcome, text) => {
+      await until(() => f.turns.length === count, 'turn ' + count);
+      f.workspaces.finish(f.turns[count - 1].id, outcome, text);
+      return until(async () => { const now = (await f.tasks.get(task.id, 'learner')).task; return now.status !== 'running' && now; }, 'end ' + count);
+    };
+    const cut = await ends(1, 'max-tokens', 'First, the membrane');
+    assert.deepEqual([cut.status, cut.error.code, cut.cut], ['failed', 'MODEL_OUTPUT_LIMIT', undefined]);
+    await f.tasks.resume(task.id, 'learner');
+    await ends(2, 'error', ''); // The connection breaks before the model writes anything.
+    await f.tasks.resume(task.id, 'learner');
+    await ends(3, 'error', 'is made of lipids.');
+    await f.tasks.resume(task.id, 'learner');
+    await until(() => f.turns.length === 4);
+    const texts = f.turns.map(turn => turn.payload.text);
+    for (const text of texts.slice(1, 3)) {
+      assert.match(text, /attached directly to its last character.*A tool call that was not complete is lost/s);
+      assert.match(text, /Original task:\nBuild the notes$/);
+    }
+    assert.doesNotMatch(texts[3], /attached directly/, 'a whole message came after the cut one');
+  } finally { await f.tasks.close(); }
+});
+
 test('a very long unfinished answer reaches the model with its beginning, its end and the size of the gap', async () => {
   const f = await fixture();
   try {
