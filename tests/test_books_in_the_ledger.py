@@ -227,3 +227,101 @@ def test_what_an_earlier_run_has_left_is_written_without_being_asked_for(shelf):
     kinds = [block.type for block in shelf.storage.load_page('b1', 'p1').blocks]
     assert BlockType.QUIZ in kinds
     assert all(block.status == BlockStatus.READY for block in shelf.storage.load_page('b1', 'p1').blocks)
+
+
+def opened_one_by_one(shelf):
+    """The learner has chosen that a chapter is written when it is opened."""
+    book = shelf.storage.load_book('b1')
+    book.status, book.metadata = BookStatus.COMPILING, {'lazy_compile': True}
+    shelf.storage.save_book(book)
+
+
+def test_a_book_written_as_it_is_read_goes_on_only_with_what_was_opened(shelf):
+    opened_one_by_one(shelf)
+
+    async def story():
+        reached = asyncio.Event()
+
+        async def hold():
+            reached.set()
+            await asyncio.sleep(60)
+        shelf.at['p2'] = hold
+        opening = asyncio.create_task(shelf.engine.compile_page(book_id='b1', page_id='p2'))
+        await reached.wait()
+        await shelf.engine.pause_book(book_id='b1')
+        await asyncio.gather(opening, return_exceptions=True)
+        await shelf.engine.resume_book(book_id='b1')
+        return await shelf.written()
+    assert run(story()) == ['pending', 'ready', 'pending', 'pending']
+    assert shelf.began == ['p2', 'p2']
+    assert shelf.storage.load_book('b1').metadata['lazy_compile']
+
+
+def test_such_a_book_keeps_to_it_after_the_app_was_closed(shelf):
+    opened_one_by_one(shelf)
+    book = shelf.storage.load_book('b1')
+    book.metadata['run_pages'] = ['p1', 'p3']  # It went on with these two when the app was closed.
+    shelf.storage.save_book(book)
+
+    async def story():
+        background_work.lives_here()
+        work = await background_work.ask('book', 'b1', wanted_by='book:b1', title='生化', input={'run': 'before'}, targets=['book:b1'])
+        await bg.ended_work(work)
+        return await shelf.written()
+    assert run(story()) == ['ready', 'pending', 'ready', 'pending']
+    assert shelf.began == ['p1', 'p3']
+
+
+def test_a_second_pause_does_not_forget_the_chapters_still_to_come(shelf):
+    opened_one_by_one(shelf)
+    book = shelf.storage.load_book('b1')
+    book.status = BookStatus.PAUSED
+    book.metadata['stopped_pages'] = ['p1', 'p3']
+    shelf.storage.save_book(book)
+
+    async def story():
+        reached = asyncio.Event()
+
+        async def hold():
+            reached.set()
+            await asyncio.sleep(60)
+        shelf.at['p1'] = hold
+        await shelf.engine.resume_book(book_id='b1')
+        await reached.wait()
+        await shelf.engine.pause_book(book_id='b1')
+        assert shelf.storage.load_book('b1').metadata['stopped_pages'] == ['p1', 'p3']
+        await shelf.engine.resume_book(book_id='b1')
+        assert await shelf.written() == ['ready', 'pending', 'ready', 'pending']
+        # "Write all chapters" is still that.
+        await shelf.engine.resume_book(book_id='b1')
+        return await shelf.written()
+    assert run(story()) == ['ready'] * 4
+    assert shelf.began == ['p1', 'p1', 'p3', 'p2', 'p4']
+
+
+def test_a_provider_that_fails_does_not_lose_them_either(shelf):
+    opened_one_by_one(shelf)
+    book = shelf.storage.load_book('b1')
+    book.metadata['run_pages'] = ['p1', 'p3']
+    shelf.storage.save_book(book)
+
+    async def story():
+        runtime = await shelf.engine._get_or_create_runtime('b1')
+        await shelf.engine._pause_compilation(runtime, 'b1', 'no money', '')
+    run(story())
+    assert shelf.storage.load_book('b1').metadata['stopped_pages'] == ['p1', 'p3']
+
+
+def test_a_chapter_cut_off_while_it_was_opened_is_finished_and_no_other(shelf):
+    """Its page says that it is being written, so opening it asks for nothing."""
+    opened_one_by_one(shelf)
+    page = shelf.storage.load_page('b1', 'p2')
+    page.status = PageStatus.GENERATING
+    shelf.storage.save_page(page)
+
+    async def story():
+        assert await shelf.engine.maybe_resume_on_open('b1')
+        assert await shelf.written() == ['pending', 'ready', 'pending', 'pending']
+        return await shelf.engine.maybe_resume_on_open('b1')
+    assert run(story()) is False
+    assert shelf.began == ['p2']

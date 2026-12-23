@@ -46,7 +46,9 @@ rules_svg: |
     `marker-end="url(#arrow)"`）、`class="leader"`（虚线引导线）。
   - 颜色色板，加在 `<g>` 或形状上，从中选一个：`c-gray c-blue c-teal c-coral
     c-pink c-purple c-green c-amber c-red`。它同时设置形状的 fill+stroke 和内部
-    `<text>` 的颜色，明暗模式都适配。最多用 2-3 个色板；灰色用于中性 / 结构 / 起止。
+    `<text>` 的颜色，明暗模式都适配。曲线和线段（path / line / polyline）只取它的
+    stroke、不填充，以 Z 收尾的 path 才填充；粗细自己用 stroke-width 写。
+    最多用 2-3 个色板；灰色用于中性 / 结构 / 起止。
     通用类别优先用 purple/teal/coral；blue/green/amber/red 留给
     信息/成功/警告/错误语义。
   - 用法：把 `c-*` 色板加在包住形状和 `<text>` 的 `<g>` 上，文字会自动取到对应的

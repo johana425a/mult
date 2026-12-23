@@ -153,6 +153,13 @@ _UNFINISHED_PAGE_STATUSES = frozenset(
 )
 
 
+# What a book's manifest says about a pause, until the book goes on.
+_PAUSE_KEYS = frozenset({"pause_reason", "pause_kind", "stopped_pages"})
+# Which chapters a run writes in a book whose others wait to be opened. It is
+# on disk, so a run that goes on after the app was closed knows it as well.
+_RUN_KEYS = _PAUSE_KEYS | {"run_pages"}
+
+
 # Blocks whose content is a single run of prose the reader can correct in
 # place. Everything else carries structured payloads — a section's subsections,
 # a quiz's questions, a figure's source — where a plain text box would either
@@ -812,6 +819,7 @@ class BookEngine:
                     proposal=proposal,
                     exploration=exploration,
                     materials=materials,
+                    request=inputs.user_intent,
                     on_round=_on_round,
                 )
 
@@ -1218,7 +1226,7 @@ class BookEngine:
         metadata = {
             k: v
             for k, v in (book.metadata or {}).items()
-            if k not in {"pause_reason", "pause_kind"}
+            if k not in _RUN_KEYS
         }
         metadata["lazy_compile"] = not auto_compile
         # When this run started, durably. The reader's clock used to count
@@ -1301,6 +1309,7 @@ class BookEngine:
             **(book.metadata or {}),
             "pause_reason": reason,
             "pause_kind": "user",
+            "stopped_pages": self._stopped_pages(book),
         }
         book.updated_at = time.time()
         self.storage.save_book(book)
@@ -1341,6 +1350,10 @@ class BookEngine:
 
         Pages that are already ``READY`` are left exactly as they are, so
         resuming costs only the work that is genuinely missing.
+
+        A paused book whose chapters are written when they are opened goes on
+        with the chapters that the pause interrupted, and with no others: going
+        on after a pause used to write, and charge for, the whole book.
         """
         book = self.storage.load_book(book_id)
         if book is None:
@@ -1362,25 +1375,38 @@ class BookEngine:
             await self._maybe_finalize_book(book_id)
             return pages
 
+        metadata = book.metadata or {}
+        on_demand = book.status == BookStatus.PAUSED and bool(metadata.get("lazy_compile"))
+        if on_demand:
+            stopped = set(metadata.get("stopped_pages") or [])
+            pending = [
+                page
+                for page in pending
+                if page.blocks or page.status != PageStatus.PENDING or page.id in stopped
+            ]
         book.status = BookStatus.COMPILING
         book.metadata = {
             k: v
-            for k, v in (book.metadata or {}).items()
-            if k not in {"pause_reason", "pause_kind"}
+            for k, v in metadata.items()
+            if k not in _RUN_KEYS
         }
         # Resuming starts a new run: the clock counts this stretch of work,
         # not the wall time since the book was first confirmed.
         book.metadata["compile_started_at"] = time.time()
         book.updated_at = time.time()
-        # Resume queues every unfinished page, including in an on-demand book.
-        # Persist that choice so a new process can recover this background run.
-        book.metadata["lazy_compile"] = False
+        # Asked for while the book rests between two chapters, the rest of the
+        # book is written in one go. Persist that choice so a new process can
+        # recover this background run.
+        book.metadata["lazy_compile"] = on_demand
+        if on_demand:
+            book.metadata["run_pages"] = [page.id for page in pending]
         self.storage.save_book(book)
         self.storage.append_log(
             book_id, f"resume requested ({len(pending)} unfinished pages)", op="resume"
         )
 
-        await self._write_unfinished_pages(book_id)
+        if pending:
+            await self._write_unfinished_pages(book_id)
         return self.storage.list_pages(book_id)
 
     async def maybe_resume_on_open(self, book_id: str) -> bool:
@@ -1399,11 +1425,6 @@ class BookEngine:
         if book is None or book.status != BookStatus.COMPILING:
             return False
 
-        if (book.metadata or {}).get("lazy_compile"):
-            # The reader asked for chapters to be built as they open them.
-            # Resuming would queue the whole book and defeat that choice.
-            return False
-
         runtime = self._runtimes.get(book_id)
         if runtime is not None:
             # Liveness, not queue depth. A queue with items in it and no worker
@@ -1415,12 +1436,39 @@ class BookEngine:
             if runtime.worker is not None and not runtime.worker.done():
                 return False
         try:
+            if (book.metadata or {}).get("lazy_compile"):
+                # The reader asked for chapters to be built as they open them.
+                # Resuming would queue the whole book and defeat that choice.
+                return await self._go_on_with_opened_pages(book)
             await self.resume_book(book_id=book_id)
         except ValueError:
             return False
         except Exception:  # noqa: BLE001
             logger.warning(f"auto-resume failed for {book_id}", exc_info=True)
             return False
+        return True
+
+    async def _go_on_with_opened_pages(self, book: Book) -> bool:
+        """Write to their end the chapters in whose middle the app was closed.
+
+        Their pages say that they are being written, so opening them asks for
+        nothing, and the reader would wait for ever.
+        """
+        cut_off = [
+            page
+            for page in self.storage.list_pages(book.id)
+            if page.status in (PageStatus.PLANNING, PageStatus.GENERATING)
+        ]
+        if not cut_off:
+            return False
+        for page in cut_off:
+            page.status = PageStatus.PENDING
+            page.updated_at = time.time()
+            self.storage.save_page(page)
+        asked_for = [*(book.metadata.get("run_pages") or []), *(page.id for page in cut_off)]
+        book.metadata = {**book.metadata, "run_pages": list(dict.fromkeys(asked_for))}
+        self.storage.save_book(book)
+        await self._write_unfinished_pages(book.id)
         return True
 
     async def rebuild_book(
@@ -1662,6 +1710,27 @@ class BookEngine:
             if page.status in _UNFINISHED_PAGE_STATUSES or waits_for_the_model(page)
         ]
 
+    def pages_of_the_run(self, book_id: str) -> list[Page]:
+        """The unfinished chapters that are written without being opened."""
+        book = self.storage.load_book(book_id)
+        metadata = (book.metadata if book else None) or {}
+        pages = self.unfinished_pages(book_id)
+        if not metadata.get("lazy_compile"):
+            return pages
+        asked_for = metadata.get("run_pages") or []
+        return [page for page in pages if page.id in asked_for]
+
+    def _stopped_pages(self, book: Book) -> list[str]:
+        """The chapters that a pause interrupts, also those whose turn has not come."""
+        asked_for = set((book.metadata or {}).get("run_pages") or [])
+        if runtime := self._runtimes.get(book.id):
+            asked_for.update(runtime.in_flight)  # Not yet marked as begun, perhaps.
+        return [
+            page.id
+            for page in self.unfinished_pages(book.id)
+            if page.status in (PageStatus.PLANNING, PageStatus.GENERATING) or page.id in asked_for
+        ]
+
     async def _write_unfinished_pages(self, book_id: str) -> None:
         while True:
             runtime = await self._get_or_create_runtime(book_id)
@@ -1768,7 +1837,7 @@ class BookEngine:
             return
 
     async def _write_without_the_ledger(self, book_id: str) -> None:
-        for page in self.unfinished_pages(book_id):
+        for page in self.pages_of_the_run(book_id):
             try:
                 await self.write_in_turn(book_id, page.id)
             except BookPausedError:
@@ -1891,6 +1960,7 @@ class BookEngine:
                 **(book.metadata or {}),
                 "pause_reason": reason,
                 "pause_kind": "provider",
+                "stopped_pages": self._stopped_pages(book),
             }
             book.updated_at = time.time()
             self.storage.save_book(book)
@@ -1921,7 +1991,7 @@ class BookEngine:
                 book.metadata = {
                     k: v
                     for k, v in (book.metadata or {}).items()
-                    if k not in {"pause_reason", "pause_kind"}
+                    if k not in _RUN_KEYS
                 }
                 self.storage.save_book(book)
                 self.storage.append_log(book_id, "all pages ready → status=READY", op="finalize")

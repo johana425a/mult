@@ -98,6 +98,7 @@ class FigureGenerator(BlockGenerator):
             {
                 "render_type": render_type,
                 "code": {"language": lang_tag, "content": review.optimized_code},
+                "caption": analysis.caption,
                 "description": analysis.description,
                 "chart_type": analysis.chart_type,
             },

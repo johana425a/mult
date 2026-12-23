@@ -6,7 +6,9 @@ is closed meanwhile, the next start goes on with the first block that is
 missing, also when nobody opens the book.
 
 One run is one request to write what is missing: the outline was confirmed, or
-the reader has pressed *Continue*. Its steps are the unfinished chapters.
+the reader has pressed *Continue*. Its steps are the unfinished chapters, or, in
+a book whose chapters are written when they are opened, those that a pause has
+interrupted.
 """
 
 from __future__ import annotations
@@ -69,7 +71,7 @@ async def _steps(work: ledger.Work) -> list[ledger.Step]:
     over = {step["key"] for step in done}
     return done + [
         {"key": run + page.id, "title": page.title, "data": {"page": page.id}}
-        for page in get_book_engine().unfinished_pages(work.key)
+        for page in get_book_engine().pages_of_the_run(work.key)
         if run + page.id not in over
     ]
 
@@ -92,7 +94,7 @@ async def _product(work: ledger.Work) -> dict[str, Any] | None:
 
     engine = get_book_engine()
     begun = (await ledger.seen_work(work.id, work.workspace))["steps"]
-    if not begun and engine.unfinished_pages(work.key):
+    if not begun and engine.pages_of_the_run(work.key):
         return None
     # A chapter that could not be written says so itself, on its page.
     return {"pages": len(engine.list_pages(work.key))}

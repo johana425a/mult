@@ -7,19 +7,22 @@ page around them is.
 from __future__ import annotations
 
 import asyncio
+import base64
 from contextlib import nullcontext
 from pathlib import Path
+import re
 import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest import mock
+from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'upstream' / 'DeepTutor'))
 
 from deeptutor.api.routers import book as book_router  # noqa: E402
-from deeptutor.book import engine as engine_module  # noqa: E402
+from deeptutor.book import engine as engine_module, figure_picture  # noqa: E402
 from deeptutor.book.agents import spine_synthesizer  # noqa: E402
 from deeptutor.book.agents.page_planner import _named_block_type  # noqa: E402
 from deeptutor.book.blocks import base, callout, flash_cards, timeline  # noqa: E402
@@ -312,6 +315,42 @@ class ABookWrittenAsItIsRead(ABook):
         with self.assertRaises(engine_module.BookPausedError):
             self.engine.set_model_selection('b1', None)
 
+    async def goes_on_with(self, *, paused: bool, **statuses: PageStatus) -> list[str]:
+        """The chapters that are written when the reader lets the book go on."""
+        for name, status in statuses.items():
+            self.storage.save_page(Page(id=name, book_id='b1', chapter_id='c1', title=name, status=status))
+        if paused:
+            await self.engine.pause_book(book_id='b1')
+        with mock.patch.object(self.engine, '_write_unfinished_pages', mock.AsyncMock()) as begun:
+            await self.engine.resume_book(book_id='b1')
+        return [page.id for page in self.engine.pages_of_the_run('b1')] if begun.await_count else []
+
+    async def test_after_a_pause_only_the_chapters_go_on_that_it_interrupted(self):
+        self.confirmed(on_demand=True)
+        half = self.page()
+        half.blocks = [Block(type=BlockType.SECTION, status=BlockStatus.PENDING)]
+        self.storage.save_page(half)
+        self.assertEqual(['p1', 'planning'], sorted(await self.goes_on_with(
+            paused=True, planning=PageStatus.PLANNING, unopened=PageStatus.PENDING, ready=PageStatus.READY)))
+        book = self.storage.load_book('b1')
+        self.assertEqual(BookStatus.COMPILING, book.status)
+        self.assertTrue(book.metadata['lazy_compile'])
+        self.assertFalse({'pause_reason', 'pause_kind', 'stopped_pages'} & set(book.metadata))
+
+    async def test_a_pause_between_two_chapters_leaves_the_others_unwritten(self):
+        self.confirmed(on_demand=True)
+        self.assertEqual([], await self.goes_on_with(paused=True, unopened=PageStatus.PENDING))
+        self.assertTrue(self.engine.generation_overview(self.storage.load_book('b1'))['on_demand'])
+
+    async def test_all_other_chapters_are_written_when_that_was_asked_for(self):
+        self.confirmed(on_demand=True)
+        self.assertEqual(['p1', 'unopened'], sorted(await self.goes_on_with(paused=False, unopened=PageStatus.PENDING)))
+        self.assertFalse(self.storage.load_book('b1').metadata['lazy_compile'])
+
+    async def test_a_whole_book_goes_on_as_a_whole(self):
+        self.confirmed(on_demand=False)
+        self.assertEqual(['p1', 'unopened'], sorted(await self.goes_on_with(paused=True, unopened=PageStatus.PENDING)))
+
     async def test_an_open_chapter_hears_it_too(self):
         self.confirmed(on_demand=True)
         with mock.patch.object(
@@ -418,7 +457,7 @@ class WhatTheOverviewAdmits(unittest.TestCase):
         self.assertEqual(len(lines), 3)
         self.assertIn('教材.pdf', lines[0])
         self.assertIn('坏.pdf', lines[1])
-        self.assertIn('4 张图片', lines[2])
+        self.assertIn('4 处图、表格或公式', lines[2])
         self.assertNotIn('好.md', ''.join(lines))
         self.assertNotIn('选段.pdf', ''.join(lines))
 
@@ -487,8 +526,8 @@ class ABookTakenOut(unittest.TestCase):
     """The Markdown a reader takes away from the app."""
 
     @staticmethod
-    def of(kind, payload, language='zh'):
-        return render_block(Block(type=kind, status=BlockStatus.READY, payload=payload), language)
+    def of(kind, payload, language='zh', title=''):
+        return render_block(Block(type=kind, status=BlockStatus.READY, payload=payload, title=title), language)
 
     def test_nothing_gives_the_answer_away(self):
         text = self.of(BlockType.QUIZ, {'questions': [
@@ -511,12 +550,50 @@ class ABookTakenOut(unittest.TestCase):
     def test_a_figure_is_a_picture_and_a_program_is_folded(self):
         svg = self.of(BlockType.FIGURE, {'code': {'language': 'svg', 'content': '<svg>酶</svg>'}})
         self.assertTrue(svg.startswith('![图](data:image/svg+xml;base64,'))
+        drawn = base64.b64decode(svg.split('base64,')[1].rstrip(')')).decode()
+        self.assertRegex(drawn, r'^<svg><style>[^<]+</style>酶</svg>$')
+        code = {'language': 'mermaid', 'content': 'graph LR'}
+        told = self.of(BlockType.FIGURE, {'code': code, 'description': '让学习者看出……', 'caption': '酶的循环。'})
+        self.assertEqual(told, '酶的循环。\n\n```mermaid\ngraph LR\n```')
+        self.assertTrue(self.of(BlockType.FIGURE, {'code': code, 'description': '旧书的说明'}).startswith('旧书的说明'))
         widget = self.of(BlockType.INTERACTIVE, {'code': {'language': 'html', 'content': '<p>1</p>'}})
         self.assertIn('（此处有互动图，只能在应用里打开。）', widget)
         self.assertIn('<details><summary>互动图的源代码</summary>\n\n```html', widget)
         video = self.of(BlockType.ANIMATION, {'video_url': '/api/outputs/a.mp4', 'summary': '酶的循环'})
         self.assertNotIn('/api/', video)
         self.assertIn('酶的循环\n\n_（此处有动画，只能在应用里打开。）_', video)
+
+    def test_every_heading_stands_once_and_below_its_block(self):
+        """A passage is stored with its heading, and the export wrote it a second time."""
+        code = '```python\n# 注释\n```'
+        payload = {'intro': '先看能垒。', 'subsections': [
+            {'heading': '降低能垒', 'body': f'### 降低能垒\n\n一句。\n\n#### 例子\n\n{code}'},
+            {'heading': '只有正文', 'body': '第二句。'}]}
+        self.assertEqual(self.of(BlockType.SECTION, payload), (
+            '先看能垒。\n\n### 降低能垒\n\n一句。\n\n#### 例子\n\n' + code + '\n\n### 只有正文\n\n第二句。'))
+        self.assertEqual(self.of(BlockType.SECTION, payload, title='三种办法'), (
+            '### 三种办法\n\n先看能垒。\n\n#### 降低能垒\n\n一句。\n\n##### 例子\n\n' + code
+            + '\n\n#### 只有正文\n\n第二句。'))
+        self.assertEqual(self.of(BlockType.TEXT, {'body': '# 全书\n\n## 索引'}), '### 全书\n\n#### 索引')
+        self.assertEqual(self.of(BlockType.TIMELINE, {'events': [{'title': '一'}]}, title='接力'),
+                         '### 接力\n\n- **一**')
+
+    def test_a_figure_brings_its_colours_along(self):
+        """The classes of a drawing live in the app's style sheet: outside, all was black."""
+        app = (ROOT / 'upstream/DeepTutor/web/components/visualize/svg-theme.css').read_text('utf-8')
+        light = app.split('.dark .dt-svg-root')[0]
+        shown = {name: tuple(re.findall(r'--(?:fill|stroke|text): (#[0-9a-f]{6});', body))
+                 for name, body in re.findall(r'\.dt-svg-root \.c-(\w+) \{([^}]*)\}', light)}
+        self.assertEqual(shown, figure_picture.COLOURS)
+
+        svg = ('<svg viewBox="0 0 9 9" aria-label="a > b"><g id="h" class="c-teal"><rect width="9" height="9"/>'
+               '<text>$K_m$ &lt; 5</text></g><use href="#h"/><text>\\1 $5</text></svg>')
+        picture = figure_picture.picture_to_read_anywhere(svg)
+        self.assertTrue(picture.startswith('<svg viewBox="0 0 9 9" aria-label="a > b"><style>:root{'))
+        self.assertIn('.c-teal{--fill:#e1f5ee;--stroke:#0f6e56;--text:#085041;', picture)
+        self.assertIn('<text>Km &lt; 5</text>', picture)
+        self.assertIn('<text>\\1 $5</text>', picture)
+        ElementTree.fromstring(picture)
 
     def test_a_highlight_keeps_its_paragraphs(self):
         text = book_router._normalize_capture_text(' 酶  降低\t活化能。\r\n\n $K_m$  不变。 ')

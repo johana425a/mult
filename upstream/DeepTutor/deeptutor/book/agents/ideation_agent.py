@@ -84,7 +84,8 @@ class IdeationAgent(BaseAgent):
 
     @staticmethod
     def _coerce_proposal(data: dict[str, Any], ctx: IdeationContext) -> BookProposal:
-        estimated = whole_number(data.get("estimated_chapters") or None, 4, 2, 8)
+        # The learner can ask for one chapter of the book per chapter of a textbook.
+        estimated = whole_number(data.get("estimated_chapters") or None, 4, 1, 60)
 
         # Without a usable reply the learner's own words are the best title and
         # description there are; "Untitled Book" said nothing in any language.
