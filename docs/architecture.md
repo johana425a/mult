@@ -225,6 +225,7 @@ Partner が回答を保存する際には、公開形式の結果辞書と正式
 | 0096 | [途中経過はすぐ届け、読んだ記録だけを既読にする](adr-0096-live-progress-and-read-marks.md) |
 | 0097 | [記憶のページと小さな表示を学習者の言葉にする](adr-0097-pages-in-the-learners-words.md) |
 | 0098 | [書き終えた回答をもう一度読み、間違いはその下で訂正する](adr-0098-an-answer-is-read-again.md) |
+| 0099 | [学習目標の大綱と本の章立ては、資料を最後のページまで読んだメモから決め、使うページを覚える](adr-0099-plans-from-whole-materials.md) |
 | 0100 | [モデルの提供元には Harness Host が直接つなぐ](adr-0100-the-host-calls-the-model.md) |
 | 0101 | [失敗の名前と利用記録を一つにする](adr-0101-one-name-for-a-failure-and-one-record-of-use.md) |
 | 0102 | [モデルの設定と、モデルへの共通の決まりを一か所に置く](adr-0102-one-place-for-settings-and-rules.md) |

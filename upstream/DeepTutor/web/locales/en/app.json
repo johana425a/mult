@@ -6177,5 +6177,20 @@
   "The limit could not be saved. Try again.": "The limit could not be saved. Try again.",
   "{{spent}} of {{limit}} this month.": "{{spent}} of {{limit}} this month.",
   "{{spent}} of {{limit}} this month. New work waits until you raise the limit.": "{{spent}} of {{limit}} this month. New work waits until you raise the limit.",
-  "{{spent}} this month. No limit is set.": "{{spent}} this month. No limit is set."
+  "{{spent}} this month. No limit is set.": "{{spent}} this month. No limit is set.",
+  "Recognizing the text of your materials…": "Recognizing the text of your materials…",
+  "Going through all your materials": "Going through all your materials",
+  "Taught from": "Taught from",
+  "Written from": "Written from",
+  "{{name}} (knowledge base)": "{{name}} (knowledge base)",
+  "Your materials say nothing about this. It is general knowledge of the model.": "Your materials say nothing about this. It is general knowledge of the model.",
+  "Some pages of your materials are in no chapter.": "Some pages of your materials are in no chapter.",
+  "It names no pages. When it is written, its title and objectives are looked up in your materials.": "It names no pages. When it is written, its title and objectives are looked up in your materials.",
+  "Not in the book": "Not in the book",
+  "These pages of your materials are in no chapter. A cover, a table of contents or an index can stay here. If a topic is missing, make a chapter of its pages.": "These pages of your materials are in no chapter. A cover, a table of contents or an index can stay here. If a topic is missing, make a chapter of its pages.",
+  "Make it a chapter": "Make it a chapter",
+  "Put it back": "Put it back",
+  "Your materials say nothing about this chapter. It is general knowledge of the model.": "Your materials say nothing about this chapter. It is general knowledge of the model.",
+  "{{read}} of {{count}} documents": "{{read}} of {{count}} documents",
+  "None of its documents could be read in full. Only a search finds passages in them.": "None of its documents could be read in full. Only a search finds passages in them."
 }

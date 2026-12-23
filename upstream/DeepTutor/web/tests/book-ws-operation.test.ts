@@ -150,3 +150,25 @@ test("book operation times out when the socket stays open without progress", asy
   await assert.rejects(operation, /timed out waiting for compile_page_result/);
   assert.equal(socket.closeCalls, 1);
 });
+
+test("a book operation waits as long as the server says that it is working", async () => {
+  const socket = new FakeBookSocket();
+  const heard: string[] = [];
+  const operation = runBookSocketOperation(() => socket, {
+    message: { type: "confirm_proposal", book_id: "book-1" },
+    resultType: "confirm_proposal_result",
+    idleTimeoutMs: 60,
+    onEvent: (event) => heard.push(event.type),
+  });
+
+  socket.open();
+  for (let sign = 0; sign < 5; sign += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    socket.message({ type: "working" });
+  }
+  socket.message({ type: "confirm_proposal_result" });
+
+  await operation;
+  // It is no progress that a page could show.
+  assert.deepEqual(heard, ["confirm_proposal_result"]);
+});

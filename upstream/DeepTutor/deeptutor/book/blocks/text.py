@@ -13,7 +13,7 @@ from typing import Any
 from ..models import BlockType, SourceAnchor
 from ._llm_writer import llm_prose
 from ._prompts import get_book_prompt, load_book_prompts
-from ._rag_helpers import optional_rag_lookup
+from ._rag_helpers import came_from, optional_rag_lookup, told
 from .base import BlockContext, BlockGenerator, GenerationFailure
 
 _NONE_LABEL = {"zh": "(无)", "en": "(none)"}
@@ -40,15 +40,10 @@ class TextGenerator(BlockGenerator):
         role: str = str(params.get("role") or "explanation")
         previous_block_summary: str = str(params.get("previous_block_summary") or "")
 
-        focus = str(params.get("focus") or params.get("topic") or "")
-        rag = await optional_rag_lookup(
-            query=f"{chapter_title}: {focus or role}. {'; '.join(objectives)}",
-            ctx=ctx,
-        )
+        found = await optional_rag_lookup(query=ctx.about, ctx=ctx)
 
         prompts = load_book_prompts("text", ctx.language)
         none_label = _none_label(ctx.language)
-        rag_section = f"\n[Relevant source material]\n{rag.text}\n" if rag.text else ""
         prev_section = (
             f"\n[Previous block recap]\n{previous_block_summary}\n"
             if previous_block_summary
@@ -60,10 +55,9 @@ class TextGenerator(BlockGenerator):
             objectives_block=_format_objectives(objectives),
             role=role,
             previous_section=prev_section,
-            rag_section=rag_section,
         )
         body = await llm_prose(
-            user_prompt=user_prompt + ctx.emphasis(),
+            user_prompt=told(found, ctx.language) + user_prompt + ctx.emphasis(),
             system_prompt=get_book_prompt(prompts, "system"),
             max_tokens=1400,
             temperature=0.45,
@@ -78,8 +72,8 @@ class TextGenerator(BlockGenerator):
                 "body": body,
                 "role": role,
             },
-            rag.anchors,
-            {"used_rag": rag.used, "kb": ctx.primary_kb},
+            came_from(ctx, [found]),
+            {"used_rag": found.used, "kb": ctx.primary_kb},
         )
 
 

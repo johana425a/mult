@@ -6,13 +6,14 @@ outline_system: |
     "intro": "<= 70 words opening paragraph",
     "subsections": [
       {"heading": "H3 heading", "role": "core | example | derivation | application | comparison",
-       "focus": "1-sentence focus", "target_words": 280-360}
+       "focus": "1-sentence focus", "target_words": <int>}
     ],
     "key_takeaway": "<= 40 words crisp takeaway"
   }
-  Rules: 3-5 subsections; total target 1500-2500 words; concise headings;
-  align with the chapter's learning objectives; do NOT write the body —
-  only the plan.
+  Rules: 3-5 subsections, whose target_words add up to the target total; concise
+  headings; align with the chapter's learning objectives; do NOT write the
+  body — only the plan. When there is source text, plan from it: every focus
+  names the concepts, numbers or examples of the text that the part explains.
 
 outline_user: |
   Chapter: {chapter_title}
@@ -22,7 +23,9 @@ outline_user: |
   Section focus: {focus_topic}
   Section role: {section_role}
   Target total words: {target_words}
-  {rag_section}
+  The other parts of this page are about the following. Do not repeat them:
+  {others_block}
+
   Respond with the JSON outline only.
 
 subsection_system: |
@@ -42,5 +45,5 @@ subsection_user: |
   Subsection role: {role}
   Focus: {focus}
   Target words: {target_words}
-  {evidence_section}
+
   Write the Markdown body now (start with the H3 heading).

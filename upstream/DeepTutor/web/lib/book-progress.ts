@@ -84,7 +84,8 @@ export interface BookProgress {
   pages: Record<string, PageActivity>;
   /** When the first event of this run arrived — the run's clock. */
   startedAt: number;
-  exploration: { queryCount: number; chunkCount: number };
+  /** The page counts are those of the materials while they are being read, and 0 before and after. */
+  exploration: { queryCount: number; chunkCount: number; pagesRead: number; pageCount: number };
   synthesis: { rounds: number; conceptNodes: number };
   critique: { rounds: number; issues: number };
 }
@@ -111,7 +112,7 @@ export function emptyBookProgress(): BookProgress {
     stages,
     pages: {},
     startedAt: 0,
-    exploration: { queryCount: 0, chunkCount: 0 },
+    exploration: { queryCount: 0, chunkCount: 0, pagesRead: 0, pageCount: 0 },
     synthesis: { rounds: 0, conceptNodes: 0 },
     critique: { rounds: 0, issues: 0 },
   };
@@ -244,12 +245,24 @@ export function reduceBookEvent(
     case "proposal_ready":
       next = completeStage(startStage(next, "ideation"), "ideation");
       break;
+    case "materials_reading":
+      next = startStage(next, "exploration");
+      next = {
+        ...next,
+        exploration: {
+          ...next.exploration,
+          pagesRead: asNumber(meta.pages_read),
+          pageCount: asNumber(meta.page_count),
+        },
+      };
+      break;
     case "exploration_ready": {
       const coverage = meta.coverage as Record<string, unknown> | undefined;
       next = completeStage(startStage(next, "exploration"), "exploration");
       next = {
         ...next,
         exploration: {
+          ...emptyBookProgress().exploration,
           queryCount: asNumber(meta.queries),
           chunkCount: coverage
             ? Object.values(coverage).reduce<number>(

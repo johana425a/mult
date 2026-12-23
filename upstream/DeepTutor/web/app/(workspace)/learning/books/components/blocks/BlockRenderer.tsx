@@ -19,6 +19,7 @@ import { PartBoundary } from "@/shared/ui/PartBoundary";
 import Tooltip from "@/shared/ui/Tooltip";
 import { ResolvedModelBadge } from "@/components/common/ResolvedModelBadge";
 
+import { BlockOrigin } from "../WrittenFrom";
 import BlockBodyEditor from "./BlockBodyEditor";
 import TextBlock from "./TextBlock";
 import CalloutBlock from "./CalloutBlock";
@@ -83,6 +84,10 @@ export interface BlockRendererProps {
   onUpdateBody?: (block: Block, body: string) => Promise<void> | void;
   pendingDeepDiveTopic?: string | null;
   bookId?: string;
+  /** Somebody else made the book, and its materials are not here. */
+  shared?: boolean;
+  /** The head of the page has said it for all of its blocks. */
+  originSaid?: boolean;
   currentPageId?: string;
   bookLanguage?: string;
 }
@@ -103,6 +108,8 @@ export default function BlockRenderer({
   onUpdateBody,
   pendingDeepDiveTopic,
   bookId,
+  shared = false,
+  originSaid = false,
   currentPageId,
   bookLanguage,
 }: BlockRendererProps) {
@@ -401,6 +408,11 @@ export default function BlockRenderer({
         </div>
       )}
       <PartBoundary part={`book block ${block.type}`} content={block}>{body}</PartBoundary>
+      {bookId && !originSaid && (
+        <div className="mt-3 empty:hidden">
+          <BlockOrigin block={block} bookId={bookId} shared={shared} />
+        </div>
+      )}
     </div>
   );
 }

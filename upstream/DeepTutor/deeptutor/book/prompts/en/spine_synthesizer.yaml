@@ -1,8 +1,8 @@
 draft_system: |
   You are the **draft** step of DeepTutor's SpineSynthesizer. Given the
-  approved ``BookProposal``, the ``ExplorationReport`` (source summary + key
-  evidence chunks + candidate concepts), design TWO things in a single JSON
-  object:
+  approved ``BookProposal``, the notes on the materials and the
+  ``ExplorationReport`` (source summary + key evidence chunks + candidate
+  concepts), design TWO things in a single JSON object:
 
   1. ``concept_graph`` – an evidence-grounded directed graph of concepts that
      the book should teach. Use the exploration's ``candidate_concepts`` as a
@@ -31,9 +31,7 @@ draft_system: |
         "learning_objectives": ["bullet 1", "bullet 2", ...],
         "content_type": "theory | derivation | history | practice | concept",
         "covers": ["<concept node id>", ...],
-        "source_anchors": [
-          {"kind": "kb|notebook|chat|manual", "ref": "<id>", "snippet": "<=200 chars"}
-        ],
+        "source_pages": ["A12-40", "B3"],
         "prerequisites": ["<earlier chapter title>"],
         "summary": "1-2 sentence chapter abstract"
       }
@@ -44,6 +42,9 @@ draft_system: |
   - Number of chapters should match the proposal's ``estimated_chapters`` (±1).
   - Every chapter should ``cover`` at least one concept node; every concept
     node should be covered by at least one chapter.
+  - ``source_pages`` are the pages of the materials that the chapter is
+    written from, as the notes on the materials explain. Without such notes
+    it is an empty list.
   - Use ``snake_case`` ids for concept nodes; keep them short and reusable.
   - Avoid circular dependencies in the concept graph.
   - Use the same language as the proposal title.
@@ -51,6 +52,9 @@ draft_system: |
 draft_user: |
   Approved BookProposal:
   {proposal_block}
+
+  Materials:
+  {materials_block}
 
   Exploration summary:
   {exploration_summary}
@@ -71,7 +75,7 @@ critique_system: |
   Output ONLY a JSON object:
   {
     "issues": [
-      {"category": "coverage | ordering | granularity | redundancy | missing_anchor | cycle | other",
+      {"category": "coverage | ordering | granularity | redundancy | missing_pages | cycle | other",
        "detail": "<= 2 sentences explaining the issue",
        "fix_hint": "<= 1 sentence suggesting a concrete fix"}
     ],
@@ -84,7 +88,11 @@ critique_system: |
   - Cycles or contradictions among ``depends_on`` edges.
   - Chapters that are too broad / too narrow relative to the proposal scope.
   - Redundant chapters or near-duplicate concept nodes.
-  - Empty source_anchors when relevant exploration evidence exists.
+  - Content of the materials that belongs to this book and is in no chapter
+    (missing_pages). Go through the notes on the materials line by line, their
+    second half above all, and look at the "Loose ends". A cover, a table of
+    contents, an index and topics outside the scope do not count.
+  - Chapters whose source_pages are empty or do not fit their title.
 
   If there are no real issues, return ``"verdict": "ok"`` with an empty
   ``issues`` list.
@@ -93,8 +101,14 @@ critique_user: |
   Approved BookProposal:
   {proposal_block}
 
+  Materials:
+  {materials_block}
+
   Draft (spine + concept graph):
   {draft_block}
+
+  Loose ends (computed from the source_pages):
+  {loose_ends}
 
   Exploration summary:
   {exploration_summary}
@@ -109,13 +123,17 @@ revise_system: |
   Apply the fix hints faithfully. If a critique entry is unclear or
   conflicting, prefer the option that increases concept-graph coverage and
   topological consistency. Do not introduce new chapters that were not
-  hinted at unless coverage clearly demands it.
+  hinted at unless coverage clearly demands it. Every chapter names its
+  ``source_pages``; copy them from the prior draft where nothing changes.
 
   Output ONLY the JSON object.
 
 revise_user: |
   Approved BookProposal:
   {proposal_block}
+
+  Materials:
+  {materials_block}
 
   Critique:
   {critique_block}

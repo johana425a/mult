@@ -10,7 +10,7 @@ user_template: |
   学习目标：
   {objectives_block}
   本段定位：{role}
-  {previous_section}{rag_section}
+  {previous_section}
   请生成 200-400 字的讲解 Markdown。
 
 bridge_system: |
