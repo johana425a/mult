@@ -16,7 +16,9 @@ import subprocess
 import sys
 import tempfile
 
-from harness_chat_smoke import ROOT, port, serve
+# The bundled Python knows neither the folder of a script nor PYTHONPATH.
+sys.path[:0] = [str(Path(__file__).resolve().parent)]
+from harness_chat_smoke import ROOT, port, serve  # noqa: E402
 
 KEY = 'sk-fixture-direct-models-731'
 

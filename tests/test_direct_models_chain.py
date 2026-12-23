@@ -23,8 +23,8 @@ def backend_port_taken():
 def test_the_provider_gets_the_same_requests_over_both_ways():
     if backend_port_taken():
         pytest.skip('a DeepSteam is running on this computer')
-    paths = [str(ROOT / 'upstream/DeepTutor'), str(ROOT), os.environ.get('PYTHONPATH', '')]
-    result = subprocess.run([sys.executable, '-B', str(ROOT / 'tests/harness_direct_models_smoke.py')], cwd=ROOT,
-                            env={**os.environ, 'PYTHONPATH': os.pathsep.join(filter(None, paths)), 'PYTHONUTF8': '1'},
+    # Isolated, as the Python of the installed app always is.
+    result = subprocess.run([sys.executable, '-I', '-B', str(ROOT / 'tests/harness_direct_models_smoke.py')], cwd=ROOT,
+                            env={**os.environ, 'PYTHONUTF8': '1'},
                             capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=600)
     assert result.returncode == 0 and 'PASS - ' in result.stdout, (result.stdout + result.stderr)[-6000:]
