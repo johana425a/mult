@@ -13,7 +13,7 @@ from deeptutor.runtime.agentic.client import LLMClientConfig, _build_openai_clie
 from deeptutor.services.llm import request_limits
 from deeptutor.services.llm.context_window import known_context_window
 from deeptutor.services.llm.openai_models import (
-    accepted_openai_effort, is_openai_reasoning_model, openai_output_limit, openai_reasoning_body,
+    accepted_openai_effort, effort_with_tools, is_openai_reasoning_model, openai_output_limit, openai_reasoning_body,
     openai_reasoning_efforts)
 from deeptutor.services.llm.provider_core import OpenAICompatProvider
 from deeptutor.services.llm.provider_core.azure_openai_provider import AzureOpenAIProvider
@@ -94,6 +94,38 @@ def test_azure_deployments_follow_the_same_rule():
     body = AzureOpenAIProvider(api_key='k', api_base='https://x.openai.azure.com', default_model='gpt-6-luna')._build_body(
         [{'role': 'user', 'content': 'x'}], None, None, 400, 0.7, 'none', None)
     assert 'temperature' not in body and body['reasoning'] == {'effort': 'none'}
+
+
+CLOCK = [{'type': 'function', 'function': {'name': 'now', 'parameters': {'type': 'object', 'properties': {}}}}]
+ASKED = [{'role': 'system', 'content': 'Rules.'}, {'role': 'user', 'content': 'Which inhibitor lowers Km?'}]
+LOOKED = [*ASKED, {'role': 'assistant', 'content': None, 'tool_calls': [
+    {'id': 'c1', 'type': 'function', 'function': {'name': 'now', 'arguments': '{}'}}]},
+    {'role': 'tool', 'tool_call_id': 'c1', 'content': 'noon'}]
+CHANGED = [*LOOKED, {'role': 'user', 'content': 'Current runtime context.'}]
+
+
+@pytest.mark.parametrize('model,effort,messages,tools,choice,sent', [
+    # GPT-6 does not think at "low" once it has tools, so the question itself is read at "medium" (ADR 0093).
+    ('gpt-6-luna', 'low', ASKED, CLOCK, None, 'medium'), ('gpt-6.2-sol', 'low', ASKED, CLOCK, 'auto', 'medium'),
+    ('gpt-6-luna', 'low', [*LOOKED, {'role': 'assistant', 'content': 'At noon.'}, ASKED[1]], CLOCK, None, 'medium'),
+    # Behind a tool the learner's level stays, also when the Host reports a changed context there.
+    ('gpt-6-luna', 'low', LOOKED, CLOCK, None, 'low'), ('gpt-6-luna', 'low', CHANGED, CLOCK, None, 'low'),
+    # Nothing else is touched: no tools, another level, one named tool, another model.
+    ('gpt-6-luna', 'low', ASKED, None, None, 'low'), ('gpt-6-luna', 'none', ASKED, CLOCK, None, 'none'),
+    ('gpt-6-luna', 'high', ASKED, CLOCK, None, 'high'), ('gpt-6-luna', None, ASKED, CLOCK, None, None),
+    ('gpt-6-luna', 'low', ASKED, CLOCK, {'type': 'function', 'function': {'name': 'now'}}, 'low'),
+    ('gpt-5.4', 'low', ASKED, CLOCK, None, 'low'), ('deepseek-flash', 'low', ASKED, CLOCK, None, 'low')])
+def test_a_question_is_not_answered_without_a_thought(model, effort, messages, tools, choice, sent):
+    assert effort_with_tools(model, effort, messages, tools, choice) == sent
+
+
+def test_both_openai_routes_send_the_raised_level_and_leave_room_for_it():
+    azure = AzureOpenAIProvider(api_key='k', api_base='https://x.openai.azure.com', default_model='gpt-6-luna')
+    for build in (provider()._build_responses_body, azure._build_body):
+        first = build(ASKED, CLOCK, None, 4000, 0.7, 'low', None)
+        later = build(LOOKED, CLOCK, None, 4000, 0.7, 'low', None)
+        assert (first['reasoning'], later['reasoning']) == ({'effort': 'medium'}, {'effort': 'low'})
+        assert first['max_output_tokens'] == openai_output_limit('gpt-6-luna', 'medium', 4000) > later['max_output_tokens']
 
 
 def test_a_level_is_left_out_when_the_model_is_unknown():

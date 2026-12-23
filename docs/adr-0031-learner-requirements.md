@@ -18,7 +18,7 @@
 
 ### 1. 指示を原文のまま、順番どおりに引用する
 
-現在の分岐にある学習者の全発言から指示を取り出し、番号付きの一覧として、システムプロンプトの `learner_requirements` に毎回入れます。Harness Host では、この一覧だけを `learner_requirements` として渡し、質問の後ろに置きます。要約や履歴の上限より前の、保存済みの発言から取り出します。書き直した分岐の発言は入りません。
+現在の分岐にある学習者の全発言から指示を取り出し、番号付きの一覧として、システムプロンプトの `learner_requirements` に毎回入れます。Harness Host では、この一覧だけを `learner_requirements` として渡し、質問のすぐ前に置きます（2026-12-23 までは質問の後ろでした。理由は [ADR 0093](adr-0093-a-question-is-read-before-it-is-answered.md)）。要約や履歴の上限より前の、保存済みの発言から取り出します。書き直した分岐の発言は入りません。
 
 ```text
 numbered line   a sentence that says how to answer; still applies, the later one wins
@@ -48,7 +48,7 @@ Host の context は、一文字でも変わると全文が会話に追加され
 
 ```text
 before   question + about 8,600 characters of rules, repeated every turn
-after    question + about 1,300 characters, ending with the learner's instructions
+after    about 1,300 characters, ending with the learner's instructions + question
 ```
 
 ### 5. 機械的に確かめられる指示だけを照合する

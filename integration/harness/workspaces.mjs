@@ -1106,10 +1106,10 @@ export async function createWorkspaceAdapter(ctx, options) {
         ...(harnessReasoning(route) != null ? { reasoningEffort: harnessReasoning(route) } : {}),
         maxTokens: outputTokens(route) };
     });
-    // Everything in a context is appended to the conversation again whenever
-    // one word of it changes, behind the user's message. Rules that stay the
-    // same are sections (one copy, in the system prompt), so that the text
-    // after a question stays short (ADR 0031).
+    // Everything in a context is added to the conversation again whenever one
+    // word of it changes, in front of the user's message (question_last.mjs).
+    // Rules that stay the same are sections (one copy, in the system prompt),
+    // so that the text beside a question stays short (ADR 0031).
     scope.systemPrompt.section({ name: 'deepsteam:workspace-policy', order: 900, interpolate: false, text: WORKSPACE_POLICY });
     scope.systemPrompt.section({ name: 'deepsteam:interaction-rules', order: 910, interpolate: false, text: () => {
       const interaction = modelStates[ledgerId(agent.id)]?.task_context?.interaction;

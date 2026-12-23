@@ -150,7 +150,7 @@ test('review: provider-call budgets stop before the second actual transport', {s
   }finally{await f.close();}
 });
 
-test('fixed rules are sent once, and the learner instructions close every request (ADR 0031)', {skip:!python,timeout:60000},async()=>{
+test('fixed rules are sent once, and the question comes last, behind the learner instructions (ADR 0031, ADR 0093)', {skip:!python,timeout:60000},async()=>{
   const f=await fixture('authorized-task');
   try {
     let previous;
@@ -166,8 +166,14 @@ test('fixed rules are sent once, and the learner instructions close every reques
     const messages=JSON.parse(f.prompts.at(-1)),all=JSON.stringify(messages);
     assert.equal(all.split('FIXED-TEACHING-RULES').length-1,1);
     assert.equal(messages[0].role,'system');assert.match(JSON.stringify(messages[0]),/FIXED-TEACHING-RULES/);
-    const lastUser=JSON.stringify(messages.findLast(message=>message.role==='user'));
-    assert.match(lastUser,/LEARNER-LIST-3"/);
+    // The tool of each turn answers behind the question, so read the turn up to there.
+    const asked=JSON.parse(f.prompts.at(-2)),text=message=>JSON.stringify(message.content);
+    assert.equal(asked.at(-1).role,'user');assert.match(text(asked.at(-1)),/FIXTURE_TOOL/);
+    assert.match(text(asked.at(-2)),/Current runtime context\..*LEARNER-LIST-3"/s);
+    for(let turn=1;turn<=3;turn++){
+      const context=messages.findIndex(message=>message.role==='user'&&text(message).includes('LEARNER-LIST-'+turn));
+      assert.ok(context>0);assert.match(text(messages[context+1]),/FIXTURE_TOOL/);
+    }
   }finally{await f.close();}
 });
 

@@ -15,6 +15,7 @@ from deeptutor.services.codex_auth.constants import CODEX_DEFAULT_MODEL_ID, CODE
 from deeptutor.services.codex_auth.contracts import CodexToken
 from deeptutor.services.llm.exceptions import LLMProviderTransportError
 from deeptutor.services.llm.openai_http_client import disable_ssl_verify_enabled
+from deeptutor.services.llm.openai_models import effort_with_tools
 from deeptutor.services.llm.provider_core.base import LLMProvider, LLMResponse, ToolCallRequest
 from deeptutor.services.llm.provider_core.openai_responses import (
     consume_sse,
@@ -103,6 +104,9 @@ class OpenAICodexProvider(LLMProvider):
         model_name = model or self.default_model
         model_slug = _strip_model_prefix(model_name)
         reasoning_effort = _codex_reasoning_effort(model_slug, reasoning_effort)
+        reasoning_effort = _codex_reasoning_effort(
+            model_slug, effort_with_tools(model_slug, reasoning_effort, messages, tools, tool_choice)
+        )
         system_prompt, input_items = convert_messages(messages)
 
         body: dict[str, Any] = {
