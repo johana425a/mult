@@ -11,6 +11,7 @@ import requests
 
 from deeptutor.services.config.provider_runtime import address_as_pasted
 from deeptutor.services.llm.cloud_provider import _auth_binding, _get_aiohttp_connector
+from deeptutor.services.llm.turn_recovery import is_access_blocked
 from deeptutor.services.llm.utils import build_auth_headers, collect_model_names
 
 
@@ -253,6 +254,10 @@ async def probe_provider(
                 async with session.get(
                     url, headers=headers, params=dict(params) or None, allow_redirects=False
                 ) as response:
+                    if response.status != 200 and is_access_blocked(
+                        response.status, await response.text(errors="replace")
+                    ):
+                        return {"status": "blocked", "models": [], "http_status": response.status}
                     if response.status in {401, 403}:
                         return {
                             "status": "auth_error",

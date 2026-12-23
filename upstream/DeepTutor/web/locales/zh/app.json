@@ -6244,5 +6244,7 @@
   "The file with your tasks was damaged. What could be read is back; some may be missing.": "存放任务的文件损坏了，能读出来的已经恢复，可能缺少一部分。",
   "The file with your tasks was damaged and could not be read, so the list starts empty.": "存放任务的文件损坏了，读不出内容，所以任务列表是空的。",
   "The file with your models and keys was damaged. What could be read is back.": "存放模型和密钥的文件损坏了，能读出来的已经恢复。",
-  "The file with your models and keys was damaged and could not be read. Connect your model again in the settings.": "存放模型和密钥的文件损坏了，读不出内容。请在设置里重新连接模型。"
+  "The file with your models and keys was damaged and could not be read. Connect your model again in the settings.": "存放模型和密钥的文件损坏了，读不出内容。请在设置里重新连接模型。",
+  "The provider takes no requests from this network location, or the protection of its website stopped the test; the API key is not the reason. Check where your proxy or VPN leads, then test again.": "服务商不接受从当前网络位置发来的请求，或者它的网站防护拦下了这次测试，和 API 密钥无关。看看代理或 VPN 连到了哪里，再测试一次。",
+  "The embedding service takes no requests from this network location, or the protection of its website stopped them; the API key is not the reason. Check where your proxy or VPN leads, then try again.": "向量服务不接受从当前网络位置发来的请求，或者它的网站防护拦下了请求，和 API 密钥无关。看看代理或 VPN 连到了哪里，再试一次。"
 }

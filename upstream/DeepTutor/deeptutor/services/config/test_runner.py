@@ -83,6 +83,7 @@ async def _vectors_soon(client: Any, texts: list[str]) -> list[list[float]]:
 def connection_failure_code(exc: Exception) -> str:
     """The code of a failed test, the same one a failed answer would carry."""
     from deeptutor.services.llm.turn_recovery import (
+        ACCESS_BLOCKED,
         MODEL_ADDRESS_WRONG,
         TOOLS_UNSUPPORTED,
         WINDOW_TOO_SMALL,
@@ -91,6 +92,7 @@ def connection_failure_code(exc: Exception) -> str:
         exception_chain,
         failure_code_for,
         failure_text,
+        is_access_blocked,
         is_missing_model,
         no_service_there,
         status_code_of,
@@ -101,12 +103,14 @@ def connection_failure_code(exc: Exception) -> str:
         return code
     # The adapters pass on the words of the provider, but often not its status.
     text = failure_text(exc).lower()
+    named = re.search(r"\bhttp (\d{3})\b", text)
+    status = int(named[1]) if named else status_code_of(exc)
+    if is_access_blocked(status, text):
+        return ACCESS_BLOCKED
     if calls_no_tools(text):
         return TOOLS_UNSUPPORTED
     if WINDOW_TOO_SMALL in text:
         return WINDOW_TOO_SMALL
-    named = re.search(r"\bhttp (\d{3})\b", text)
-    status = int(named[1]) if named else status_code_of(exc)
     if no_service_there(status, text):
         return MODEL_ADDRESS_WRONG
     if status == 429:

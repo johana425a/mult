@@ -102,6 +102,9 @@ PER_MINUTE = (
     "error, code",
     [
         (refused(401), "embedding_key_rejected"),
+        (refused(403), "embedding_key_rejected"),
+        (refused(403, "Your request was blocked."), "embedding_access_blocked"),
+        (refused(400, "User location is not supported for the API use."), "embedding_access_blocked"),
         (refused(429), "embedding_rate_limited"),
         (refused(429, "You exceeded your current quota"), "embedding_quota"),
         (refused(402), "embedding_quota"),

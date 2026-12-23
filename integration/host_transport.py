@@ -22,6 +22,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import re
 import ssl
 from types import ModuleType
 from typing import Any
@@ -277,10 +278,20 @@ async def give_a_refusal_its_status(response: Any) -> None:
             response.status_code = status
 
 
+async def in_our_own_name(request: Any) -> None:
+    """Some relays let their website protection refuse everything that calls itself the SDK of OpenAI.
+
+    Questions, which the Host sends as DeepSteam, were answered there, while books, quizzes and the
+    connection test were refused with 403 and blamed on the key. A name that a provider asks for stays.
+    """
+    if re.match(r'(Async)?(Azure)?(OpenAI|Anthropic)/', request.headers.get('user-agent', '')):
+        request.headers['user-agent'] = 'DeepSteam'
+
+
 def sdk_http_client(sdk: ModuleType, *, verify: bool = True, **kwargs: Any) -> Any:
     """The HTTP client for the SDK of OpenAI or Anthropic."""
     client = sdk.DefaultAsyncHttpxClient
-    kwargs = {'event_hooks': {'response': [refuse_a_web_page, give_a_refusal_its_status]}, **kwargs}
+    kwargs = {'event_hooks': {'request': [in_our_own_name], 'response': [refuse_a_web_page, give_a_refusal_its_status]}, **kwargs}
     library = next(name for cls in client.__mro__ if (name := cls.__module__.partition('.')[0]) in ('httpx', 'httpx2'))
     transport = model_transport(verify=verify, http=importlib.import_module(library))
     if transport:

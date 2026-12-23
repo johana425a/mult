@@ -9,6 +9,8 @@ import re
 
 import httpx
 
+from deeptutor.services.llm.turn_recovery import is_access_blocked
+
 from .adapters.base import EmbeddingProviderError
 from .limits import out_of_quota
 
@@ -31,6 +33,11 @@ _KEY = EmbeddingFailure(
     "embedding_key_rejected",
     "The embedding service refused the API key. Check the embedding model in Settings, then try again.",
     False,
+)
+_BLOCKED = EmbeddingFailure(
+    "embedding_access_blocked",
+    "The embedding service takes no requests from this network location, or the protection of its website stopped them; the API key is not the reason. Check where your proxy or VPN leads, then try again.",
+    True,
 )
 _QUOTA = EmbeddingFailure(
     "embedding_quota",
@@ -67,7 +74,7 @@ _NOT_SET = EmbeddingFailure(
     "The embedding model of this knowledge base is missing or not set up. Choose one in Settings, then re-index this knowledge base.",
     False,
 )
-FAILURES = (_NOT_SET, _KEY, _QUOTA, _MODEL, _LIMITED, _SILENT, _UNUSABLE, _TOO_LONG)
+FAILURES = (_NOT_SET, _KEY, _BLOCKED, _QUOTA, _MODEL, _LIMITED, _SILENT, _UNUSABLE, _TOO_LONG)
 
 _STATUS = re.compile(r"(?:status=|HTTP )(\d{3})\b")
 _LENGTH = re.compile(
@@ -123,6 +130,8 @@ def explain_embedding_failure(exc: BaseException) -> EmbeddingFailure | None:
         text = str(error)
         if status is not None and out_of_quota(status, text):
             return _QUOTA
+        if status is not None and is_access_blocked(status, text):
+            return _BLOCKED
         if status in {401, 403}:
             return _KEY
         if status == 429:

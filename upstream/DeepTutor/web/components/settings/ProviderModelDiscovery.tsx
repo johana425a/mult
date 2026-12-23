@@ -24,6 +24,8 @@ const messages: Record<string, string> = {
   connected: "Connected. Available models are ready to choose below.",
   auth_error:
     "The provider rejected these credentials. Check the API key and its permissions.",
+  blocked:
+    "The provider takes no requests from this network location, or the protection of its website stopped the test; the API key is not the reason. Check where your proxy or VPN leads, then test again.",
   unavailable:
     "This endpoint cannot list models. Enter a model ID manually, then test the model to verify access.",
   rate_limited: "The provider is rate limiting requests. Try again later.",

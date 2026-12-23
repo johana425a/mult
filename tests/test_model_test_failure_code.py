@@ -40,6 +40,9 @@ class ModelTestFailureCodeTests(unittest.TestCase):
             (LLMAPIError("[custom] Error: {'detail': 'Not Found'}"), "model_not_found"),
             (refused(404, "Invalid URL (POST /chat/completions)"), "model_address_wrong"),
             (refused(405, "<html>405 Not Allowed</html>"), "model_address_wrong"),
+            (refused(403, "Country, region, or territory not supported"), "model_access_blocked"),
+            (refused(405, "<html>您的访问被阻断</html>"), "model_access_blocked"),
+            (LLMAPIError("[custom] Error: HTTP 403: Your request was blocked."), "model_access_blocked"),
             (LLMAPIError("[custom] Error: {'message': 'Model Not Exist'}"), "model_not_found"),
             (LLMAPIError("[custom] Error: {'message': 'Service is too busy'}"), "provider_unavailable"),
             (
@@ -180,6 +183,34 @@ class ModelTestFailureCodeTests(unittest.TestCase):
             with self.subTest(code=code):
                 end, _ = self._tested(instead=instead)
                 self.assertEqual(("failed", code), (end["type"], end.get("code")), end)
+
+    def test_the_list_of_models_says_why_it_was_refused(self):
+        """The key was blamed although nobody had looked at it."""
+        from deeptutor.services.settings.provider_probe import probe_provider
+
+        refusals = [(403, "Your request was blocked.", "blocked"), (401, "Invalid token", "auth_error"),
+                    (403, "The API key has no access", "auth_error"), (404, "not found", "unavailable")]
+
+        class Service(BaseHTTPRequestHandler):
+            def do_GET(self):
+                status, text, _ = refusals[0]
+                self.send_response(status)
+                self.end_headers()
+                self.wfile.write(text.encode())
+
+            def log_message(self, *_args):
+                pass
+
+        service = ThreadingHTTPServer(("127.0.0.1", 0), Service)
+        self.addCleanup(service.server_close)
+        self.addCleanup(service.shutdown)
+        threading.Thread(target=service.serve_forever, daemon=True).start()
+        with patch.dict("os.environ", {"NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}):
+            while refusals:
+                status, _, expected = refusals[0]
+                got = asyncio.run(probe_provider("custom", f"http://127.0.0.1:{service.server_port}/v1", "k"))
+                self.assertEqual((expected, status), (got["status"], got["http_status"]))
+                refusals.pop(0)
 
     def test_an_address_and_a_key_work_as_they_were_pasted(self):
         for case in ({"address": "/v1/chat/completions"}, {"address": "/v1/\u200b "}, {"key": "Bearer k"}, {"key": "“k”"}):

@@ -399,6 +399,8 @@ def classify_failure(
 
     if is_empty_account(status, words):
         return QUOTA
+    if is_access_blocked(status, words):
+        return REJECTED
     if status in _AUTH_STATUSES or any(marker in words for marker in _AUTH_MARKERS):
         return AUTH
     by_code = _code_kind(code)
@@ -614,6 +616,7 @@ CONTENT_TOO_LONG = "content_too_long"
 WINDOW_TOO_SMALL = "model_window_too_small"
 MODEL_NOT_FOUND = "model_not_found"
 MODEL_ADDRESS_WRONG = "model_address_wrong"
+ACCESS_BLOCKED = "model_access_blocked"
 MODEL_REQUIRED = "model_selection_required"
 CERTIFICATE_REFUSED = "model_tls_failed"
 SPENDING_LIMIT = "spending_limit_reached"
@@ -642,6 +645,8 @@ CAUSE_RETRYABLE: dict[str, bool] = {
     # The learner corrects the model settings, then retries the same question.
     MODEL_NOT_FOUND: True,
     MODEL_ADDRESS_WRONG: True,
+    # The learner changes the way through the network, or the service, then retries.
+    ACCESS_BLOCKED: True,
     # The learner chooses a model, then sends the same message.
     MODEL_REQUIRED: True,
     # The learner corrects the clock or the proxy, or raises the limit, then retries.
@@ -683,6 +688,7 @@ _CAUSE_ALIASES: dict[str, str] = {
     WINDOW_TOO_SMALL: WINDOW_TOO_SMALL,
     MODEL_NOT_FOUND: MODEL_NOT_FOUND,
     MODEL_ADDRESS_WRONG: MODEL_ADDRESS_WRONG,
+    ACCESS_BLOCKED: ACCESS_BLOCKED,
     MODEL_REQUIRED: MODEL_REQUIRED,
     # The chosen model disappeared, or cannot run a turn, after it was admitted.
     "model_selection_unavailable": MODEL_REQUIRED,
@@ -756,6 +762,11 @@ _CAUSE_MESSAGES: dict[str, dict[str, str]] = {
         "en": "There is no model service at the address of this connection; it may lead to the website of the provider. Enter the base URL from the provider's documentation in model settings, which usually ends in /v1, then press Retry; your question is saved.",
         "zh": "这个连接的接口地址上没有模型服务，它打开的可能是服务商的网页。请在模型设置中填服务商文档写的 base URL（通常以 /v1 结尾），然后点「重试」；你的问题已经保存。",
         "ja": "この接続の接続先にモデルのサービスがありません。提供元のウェブページのアドレスかもしれません。提供元の説明書にある base URL（ふつう /v1 で終わります）をモデル設定に入れてから「再試行」を押してください。質問は保存されています。",
+    },
+    ACCESS_BLOCKED: {
+        "en": "The model service takes no requests from this network location, or the protection of its website stopped this one; the API key is not the reason. Check whether your proxy or VPN leads to a place that the service does not serve, or choose a model of another provider, then press Retry; your question is saved.",
+        "zh": "模型服务不接受从当前网络位置发来的请求，或者它的网站防护拦下了这一次，和 API 密钥无关。请看看代理或 VPN 是不是连到了服务商不提供服务的地区，或者换一个服务商的模型，然后点「重试」；你的问题已经保存。",
+        "ja": "モデルのサービスが、今のネットワークの場所からの要求を受け付けていないか、サイトの防護機能がこの要求を止めました。API キーが原因ではありません。プロキシや VPN が、サービスの対象外の地域につながっていないか確認するか、別の提供元のモデルを選んでから「再試行」を押してください。質問は保存されています。",
     },
     MODEL_REQUIRED: {
         "en": "No model is ready for this conversation. Choose a model, or connect one in Settings, then send your message again; its text is kept.",
@@ -1187,6 +1198,32 @@ def no_service_there(status: int | None, text: str) -> bool:
     """Whether the address of a connection leads to something other than a model service."""
     text = (text or "").lower()
     return MODEL_ADDRESS_WRONG in text or status == 405 or status == 404 and bool(_NO_SERVICE.search(text))
+
+
+#: Refusals because of the place that a request comes from, with a key that is in order: OpenAI, Claude, Gemini, Groq,
+#: OpenRouter, Cloudflare, relays that tie a key to addresses; and the protection of a website, in the words of
+#: Cloudflare, Alibaba Cloud and BaoTa. The same as in integration/harness/model_failures.mjs.
+_ACCESS_BLOCKED = re.compile(
+    r"model_access_blocked|unsupported_country|country, region, or territory not supported|user location is not supported|unsupported_location"
+    r"|not (?:currently )?(?:available|supported) in your (?:country|region|location)|unavailable in this region"
+    r"|check your network settings|denied by security policy|request not allowed(?! (?:for|by|with|in|on)\b)|不在令牌允许访问"
+    r"|your request was blocked(?! (?:by|due|because|for)\b)|you have been blocked|just a moment\.\.\.|error code: 10(?:0[6-9]|1[0-2]|20)\b"
+    r"|访问被阻断|网站管理员设置拦截"
+)
+#: Whoever checks a key answers in JSON. A web page comes from what stands before the service; the bare page of nginx
+#: does not say what for.
+_WEB_PAGE = re.compile(r"<!doctype html|<html")
+_BARE_PAGE = re.compile(r"<center>(?:nginx|openresty)")
+
+
+def is_access_blocked(status: int | None, text: str) -> bool:
+    """Whether the way to the service was closed, not the account."""
+    text = (text or "").lower()
+    return (
+        status == 451
+        or bool(_ACCESS_BLOCKED.search(text))
+        or status == 403 and bool(_WEB_PAGE.search(text)) and not _BARE_PAGE.search(text)
+    )
 
 
 def calls_no_tools(text: str) -> bool:
