@@ -84,6 +84,16 @@ async function testConnection() {
   return screen.findByRole("region", { name: "Start using a model" });
 }
 
+it("puts the test and the choice of a model right after the key", async () => {
+  await open();
+  const services = screen.getByText("settings.providerServices.title");
+  const after = Node.DOCUMENT_POSITION_FOLLOWING;
+  const test = screen.getByRole("button", { name: "Test provider" });
+  expect(screen.getByLabelText("API key").compareDocumentPosition(test) & after).toBeTruthy();
+  expect(test.compareDocumentPosition(services) & after).toBeTruthy();
+  const choose = await testConnection();
+  expect(choose.compareDocumentPosition(services) & after).toBeTruthy();
+});
 it("does not call a connection test an unsaved change", async () => {
   await open();
   await testConnection();

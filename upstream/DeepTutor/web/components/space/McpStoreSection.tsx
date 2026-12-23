@@ -10,6 +10,7 @@ import McpDeploymentList from "@/components/mcp/McpDeploymentList";
 import McpServerForm from "@/components/mcp/McpServerForm";
 import McpServerList from "@/components/mcp/McpServerList";
 import { SPACE_MCP_SURFACE } from "@/components/mcp/surface";
+import { ResourceLibraryNote } from "@/components/space/ResourceLibraryNote";
 import SpaceSectionHeader from "@/components/space/SpaceSectionHeader";
 import { useAuthStatus } from "@/hooks/useAuthStatus";
 import { useMcpServers } from "@/hooks/useMcpServers";
@@ -53,6 +54,8 @@ export default function McpStoreSection() {
           </span>
         }
       />
+
+      <ResourceLibraryNote />
 
       <div className="border-b border-[var(--border)]">
         <div data-slide="line" className="flex gap-1 [--slide-bg:var(--foreground)]">

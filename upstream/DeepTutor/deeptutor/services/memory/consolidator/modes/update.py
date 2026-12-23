@@ -8,7 +8,8 @@ Algorithm
    truncating mid-paragraph (or mid-sentence, per settings).
 4. For each chunk: LLM call → parse facts → filter by ref pool → append
    to in-memory ``Document``.
-5. Atomic flush to disk + update ``*.meta.json``.
+5. Atomic flush to disk + update ``*.meta.json`` after every chunk, with only
+   the records that were read.
 6. If ``dedup.auto_after_update`` is set, kick off the dedup pass.
 
 The append step uses the existing :class:`ops.AddOp` apply path so the
@@ -19,7 +20,6 @@ serialize) stay centralized.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-import json
 import logging
 
 from deeptutor.services.memory import paths
@@ -35,7 +35,7 @@ from deeptutor.services.memory.consolidator.meta import (
 )
 from deeptutor.services.memory.consolidator.modes._runtime import (
     OnEvent,
-    call_llm,
+    ask_for_items,
     emit,
     load_doc,
     load_prompt,
@@ -44,6 +44,7 @@ from deeptutor.services.memory.consolidator.modes._runtime import (
     today_iso,
     write_doc_checkpoint,
 )
+from deeptutor.services.memory.consolidator.parse import items_of
 from deeptutor.services.memory.consolidator.references import (
     ExtractedFact,
     refs_in_span_l2,
@@ -57,7 +58,6 @@ from deeptutor.services.memory.ops import AddOp
 from deeptutor.services.memory.ops import apply as apply_ops
 from deeptutor.services.memory.paths import L3Slot, Surface
 from deeptutor.services.memory.settings import load_memory_settings
-from deeptutor.utils.latex_text import loads_with_latex
 
 logger = logging.getLogger(__name__)
 
@@ -215,6 +215,8 @@ async def _run_update_l2(
 
     facts_added = 0
     refs_dropped = 0
+    parts_unread = 0
+    unanswered: set[str] = set()
     new_entry_ids: list[str] = []
 
     for chunk in chunks:
@@ -252,7 +254,8 @@ async def _run_update_l2(
             chunk_start=chunk.start,
             chunk_end=chunk.end,
         )
-        raw = await call_llm(
+        raw = await ask_for_items(
+            "facts",
             system_prompt=system,
             user_prompt=user,
             on_event=on_event,
@@ -260,6 +263,10 @@ async def _run_update_l2(
             chunk_index=chunk.index,
             label="update",
         )
+        if raw is None:
+            parts_unread += 1
+            unanswered |= allowed
+            continue
         facts = _parse_facts(raw)
 
         kept_in_chunk: list[ExtractedFact] = []
@@ -309,8 +316,12 @@ async def _run_update_l2(
                 "added": len(added_now),
             },
         )
-
-    save_l2_meta(surface, seen_entity_refs=seen_now)
+        # Saved part by part: a run that stops here has not read the rest, and
+        # the next one must neither skip the rest nor read this part again.
+        unread = unanswered | refs_in_span_l2(
+            new_entities, surface=surface, full_text=text, start=chunk.end, end=len(text)
+        )
+        save_l2_meta(surface, seen_entity_refs=seen_now - unread)
 
     await emit(
         on_event,
@@ -319,6 +330,7 @@ async def _run_update_l2(
             "facts_added": facts_added,
             "refs_dropped": refs_dropped,
             "chunks_processed": len(chunks),
+            "parts_unread": parts_unread,
             "auto_dedup": settings.dedup.auto_after_update,
         },
     )
@@ -443,6 +455,8 @@ async def _run_update_l3(
 
     facts_added = 0
     refs_dropped = 0
+    parts_unread = 0
+    unanswered: set[str] = set()
     new_entry_ids: list[str] = []
 
     for chunk in chunks:
@@ -483,7 +497,8 @@ async def _run_update_l3(
             chunk_index=chunk.index + 1,
             chunk_total=len(chunks),
         )
-        raw = await call_llm(
+        raw = await ask_for_items(
+            "facts",
             system_prompt=system,
             user_prompt=user,
             on_event=on_event,
@@ -491,6 +506,10 @@ async def _run_update_l3(
             chunk_index=chunk.index,
             label="update",
         )
+        if raw is None:
+            parts_unread += 1
+            unanswered |= allowed
+            continue
         facts = _parse_facts(raw)
 
         kept_in_chunk: list[ExtractedFact] = []
@@ -540,8 +559,20 @@ async def _run_update_l3(
                 "added": len(added_now),
             },
         )
+        unread = unanswered | refs_in_span_l3(
+            entries_by_surface=entries_by_surface,
+            full_text=text,
+            start=chunk.end,
+            end=len(text),
+        )
+        save_l3_meta(
+            slot,
+            seen_l2_entry_ids={
+                surface: ids & meta.seen_l2_entry_ids.get(surface, set()) if surface in unread else ids
+                for surface, ids in seen_now.items()
+            },
+        )
 
-    save_l3_meta(slot, seen_l2_entry_ids=seen_now)
     await emit(
         on_event,
         {
@@ -549,6 +580,7 @@ async def _run_update_l3(
             "facts_added": facts_added,
             "refs_dropped": refs_dropped,
             "chunks_processed": len(chunks),
+            "parts_unread": parts_unread,
             "auto_dedup": settings.dedup.auto_after_update,
         },
     )
@@ -592,20 +624,8 @@ async def _run_update_l3(
 
 def _parse_facts(raw: str) -> list[ExtractedFact]:
     """Tolerant JSON parse → list[ExtractedFact]. Empty on any failure."""
-    if not raw:
-        return []
-    snippet = _extract_json_object(raw)
-    if snippet is None:
-        return []
-    try:
-        data = loads_with_latex(snippet)
-    except json.JSONDecodeError:
-        return []
-    items = data.get("facts") if isinstance(data, dict) else None
-    if not isinstance(items, list):
-        return []
     out: list[ExtractedFact] = []
-    for item in items:
+    for item in items_of(raw, "facts") or []:
         if not isinstance(item, dict):
             continue
         text = str(item.get("text", "")).strip()
@@ -616,22 +636,6 @@ def _parse_facts(raw: str) -> list[ExtractedFact]:
             continue
         out.append(ExtractedFact(text=text, refs=refs, section=section))
     return out
-
-
-def _extract_json_object(raw: str) -> str | None:
-    text = raw.strip()
-    if text.startswith("```"):
-        text = text.split("\n", 1)[1] if "\n" in text else text
-        if text.rstrip().endswith("```"):
-            text = text.rstrip()[:-3]
-    start = text.find("{")
-    if start == -1:
-        return None
-    try:
-        _parsed, end = json.JSONDecoder().raw_decode(text[start:])
-    except json.JSONDecodeError:
-        return None
-    return text[start : start + end]
 
 
 def _append_facts_to_doc(

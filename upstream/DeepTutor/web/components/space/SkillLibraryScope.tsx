@@ -26,7 +26,7 @@ export function SkillLibraryScope() {
     }
   }, [])
   return (
-    <div className="mb-5 space-y-2">
+    <div className="space-y-2">
       <label className="flex flex-wrap items-center gap-3 text-sm">
         {t('Skill library')}
         <select

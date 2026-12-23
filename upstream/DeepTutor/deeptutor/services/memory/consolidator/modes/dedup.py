@@ -28,7 +28,7 @@ from deeptutor.services.memory.consolidator.line_doc import (
 )
 from deeptutor.services.memory.consolidator.modes._runtime import (
     OnEvent,
-    call_llm,
+    ask_for_items,
     emit,
     load_doc,
     load_prompt,
@@ -129,14 +129,15 @@ async def _run_dedup_inner(
             iteration=i + 1,
             iterations_total=iters,
         )
-        raw = await call_llm(
+        raw = await ask_for_items(
+            "edits",
             system_prompt=system,
             user_prompt=user,
             on_event=on_event,
             turn=i + 1,
             label="dedup",
         )
-        edits = parse_edits_payload(raw, layer=layer)
+        edits = parse_edits_payload(raw or "", layer=layer)
         if not edits:
             converged = True
             await emit(on_event, {"stage": "facts_extracted", "turn": i + 1, "edits": 0})

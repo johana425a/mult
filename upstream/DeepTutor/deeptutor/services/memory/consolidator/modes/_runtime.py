@@ -5,7 +5,7 @@ These keep the per-mode files focused on algorithm, not plumbing:
 * Prompt loading (en/zh, cached).
 * SSE event emission (``_emit``).
 * Document load + atomic write.
-* LLM call wrapper with retries + a one-line warning on failure.
+* LLM call wrapper: what the model answered, or why it did not.
 """
 
 from __future__ import annotations
@@ -22,6 +22,9 @@ from deeptutor.services.file_io import atomic_write_text as _atomic_write
 from deeptutor.services.llm import clean_thinking_tags
 from deeptutor.services.llm import complete as llm_complete
 from deeptutor.services.llm import stream as llm_stream
+from deeptutor.services.llm.reasoning_params import RETRY_REASONING_EFFORT, WAITED_FOR_RETRIES
+from deeptutor.services.llm.types import StreamOutcome
+from deeptutor.services.memory.consolidator.parse import items_of
 from deeptutor.services.memory.document import Document, parse, serialize
 
 logger = logging.getLogger(__name__)
@@ -85,6 +88,28 @@ async def emit(on_event: OnEvent | None, event: dict[str, Any]) -> None:
         logger.debug("consolidator: on_event consumer raised", exc_info=True)
 
 
+class ModelDidNotAnswer(RuntimeError):
+    """The model could not be reached. Its text is a sentence the page translates."""
+
+
+async def ask_for_items(
+    key: str, *, on_event: OnEvent | None = None, turn: int | None = None, **call: Any
+) -> str | None:
+    """Ask for ``{key: [...]}`` and return the reply that holds it.
+
+    A reasoning model can spend the whole budget thinking and answer nothing,
+    or half a list. It is asked once more with less thinking (the rule of
+    ``services/llm/structured_retry.py``). ``None`` means neither reply can be
+    read, which is not the same as an empty list: "nothing to remember".
+    """
+    for effort in (None, RETRY_REASONING_EFFORT):
+        raw = await call_llm(on_event=on_event, turn=turn, reasoning_effort=effort, **call)
+        if items_of(raw, key) is not None:
+            return raw
+    await emit(on_event, {"stage": "no_answer", "turn": turn})
+    return None
+
+
 async def call_llm(
     *,
     system_prompt: str,
@@ -95,8 +120,13 @@ async def call_llm(
     turn: int | None = None,
     chunk_index: int | None = None,
     label: str | None = None,
+    reasoning_effort: str | None = None,
 ) -> str:
-    """Single LLM call. Returns the raw text body; "" on failure.
+    """Single LLM call. Returns the raw text body; "" when it was cut off.
+
+    Raises :class:`ModelDidNotAnswer` when the model cannot be reached. An
+    empty reply would read as "nothing to remember here", and the records of
+    that part would count as read although nobody read them.
 
     The model/provider is resolved from the *active* LLM config — the
     mode is expected to have installed a scoped config via
@@ -121,6 +151,10 @@ async def call_llm(
         )
     response_parts: list[str] = []
     in_think_block = False
+    options: dict[str, Any] = {"max_retries": WAITED_FOR_RETRIES}
+    if reasoning_effort is not None:
+        options["reasoning_effort"] = reasoning_effort
+    outcome = StreamOutcome()
     try:
         async for delta in llm_stream(
             prompt=user_prompt,
@@ -129,6 +163,8 @@ async def call_llm(
             max_tokens=max_tokens,
             stream_coalesce_chars=64,
             stream_coalesce_seconds=0.05,
+            outcome=outcome,
+            **options,
         ):
             if not delta:
                 continue
@@ -146,6 +182,8 @@ async def call_llm(
                             "model": model_label,
                         }
                     )
+        if outcome.error is not None:
+            raise outcome.error
         response = clean_thinking_tags("".join(response_parts))
         if on_event is not None:
             await on_event(
@@ -159,7 +197,7 @@ async def call_llm(
                     "model": model_label,
                 }
             )
-        return response
+        return "" if outcome.truncated else response
     except Exception as exc:  # noqa: BLE001
         # Some providers still do not implement streaming. Fall back to the
         # non-streaming path so memory jobs remain usable.
@@ -170,6 +208,7 @@ async def call_llm(
                 system_prompt=system_prompt,
                 temperature=temperature,
                 max_tokens=max_tokens,
+                **options,
             )
             response = clean_thinking_tags(response)
             if on_event is not None:
@@ -209,7 +248,9 @@ async def call_llm(
                         "model": model_label,
                     }
                 )
-            return ""
+            from integration.model_failures import failure_details
+
+            raise ModelDidNotAnswer(failure_details(fallback_exc)["message"]) from fallback_exc
 
 
 def load_doc(path: Path, *, default_title: str) -> Document:
@@ -306,6 +347,8 @@ def today_iso() -> str:
 
 __all__ = [
     "OnEvent",
+    "ModelDidNotAnswer",
+    "ask_for_items",
     "call_llm",
     "emit",
     "load_doc",
