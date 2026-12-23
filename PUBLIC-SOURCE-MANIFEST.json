@@ -1300,9 +1300,9 @@
     },
     {
       "path": "docs/release-r11.9super.md",
-      "bytes": 11485,
-      "sha256": "aa91f636f565c54c7f76ad8bb67a3ce675ada2db4e49b78c0f0800d8a4b88039",
-      "git_blob_sha": "7b37a7149346625a163f82e3a197df4ca147a289"
+      "bytes": 11970,
+      "sha256": "c0c1024c685894fe056e7223afb11a372004e6cf3f4ba6a6ac4ebf53f5d0bd6c",
+      "git_blob_sha": "49bfe853fe87980c485f2bbf9d0e2e8ff3497347"
     },
     {
       "path": "docs/release-workflow.md",
