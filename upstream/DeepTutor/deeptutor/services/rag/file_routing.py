@@ -182,6 +182,13 @@ class FileTypeRouter:
 
     IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tiff", ".tif"}
 
+    # Documents that a person expects to be read. Without an engine for them they
+    # still come along from a linked folder, to be named with the reason.
+    EXPECTED_EXTENSIONS = frozenset(
+        ".doc .docm .dot .dotx .rtf .odt .wpd .pages .ppt .pptm .pps .ppsx .pot .potx .odp .key "
+        ".xls .xlsm .xlsb .ods .numbers .mobi .chm .xps .oxps .hwp .hwpx .ipynb".split()
+    )
+
     @classmethod
     def get_document_type(cls, file_path: str) -> DocumentType:
         """Classify a single file by its type."""
@@ -375,6 +382,22 @@ class FileTypeRouter:
             ),
             key=lambda path: str(path).lower(),
         )
+
+    @classmethod
+    def collect_linked_files(cls, directory: str | Path) -> list[Path]:
+        """What a linked folder brings along: every file of it is copied.
+
+        A course folder also holds recordings, archives and programs, often many
+        gigabytes. Nothing here reads them, so they stay where they are.
+        """
+        if cls.active_parser_accepts_any_format():
+            return cls.collect_supported_files(directory, recursive=True)
+        wanted = cls.get_supported_extensions() | cls.EXPECTED_EXTENSIONS
+        return [
+            path
+            for path in cls.collect_supported_files(directory, recursive=True)
+            if cls.get_extension(path, wanted) in wanted
+        ]
 
     @classmethod
     def get_glob_patterns(cls) -> list[str]:

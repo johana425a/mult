@@ -778,9 +778,9 @@
     },
     {
       "path": "docs/adr-0046-knowledge-base-reliability.md",
-      "bytes": 16821,
-      "sha256": "8350d65dd5ac691bb505ea9db026e5aa8ccedc83aaf7e8b16e7c54998b6ff128",
-      "git_blob_sha": "1deab6f259e7207e90c3eeca791d16f40c82021e"
+      "bytes": 17534,
+      "sha256": "9ec5274cab7d3237d2c808a789b31222a9fb0dc8172dd0917d9ea7c76b2c4060",
+      "git_blob_sha": "2606462ef303056ee8933172834ab17945a05d10"
     },
     {
       "path": "docs/adr-0047-notes-kept-and-read-in-full.md",
@@ -8794,9 +8794,9 @@
     },
     {
       "path": "tests/test_knowledge_uploads.py",
-      "bytes": 19055,
-      "sha256": "ed78cbf417982b2e0b807bf7c5889310bc7b5322ece8741f4481f9e25eef0a78",
-      "git_blob_sha": "34b9dd488b6d89def06b6fd2b400b7c5c33b6baf"
+      "bytes": 20673,
+      "sha256": "e9bad3a985c2043c911297a994c3cc00d035019da7cb0d339850c229be7f7491",
+      "git_blob_sha": "662c4e20825613f1ad81893168b5a387fda0333a"
     },
     {
       "path": "tests/test_learner_record_tools.py",
@@ -47653,9 +47653,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/api/routers/knowledge.py",
-      "bytes": 213220,
-      "sha256": "f57539d18a44e23fad6caa3db9553827f4c204a1f1f78865adb6698e06a44f23",
-      "git_blob_sha": "5aa5dda3d08d7aa894b903c2ee050445375a9563"
+      "bytes": 213381,
+      "sha256": "86db1773eaa35c1c4e59980ce996bc00a93bad77d9cb1d0f81e03ff3f185519c",
+      "git_blob_sha": "72b3e86eaae7d88c53febe9e070fdda20cae7447"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/api/routers/learning_journal.py",
@@ -49357,9 +49357,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/knowledge/manager.py",
-      "bytes": 107952,
-      "sha256": "dc6a661f2219f1f46df2213078d11cdd3f2fe7c79b9495d75c14f9f814a4c89e",
-      "git_blob_sha": "eb9b754251a75c3177d47985d046622223a6e897"
+      "bytes": 107895,
+      "sha256": "28df8850ef8b7d120611d0d6a8913c55bc48f2431fb9d1c9a1ac5ae20f0bcfbf",
+      "git_blob_sha": "742e71a2bb58162aa1fdb17f960e3875ddd89512"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/knowledge/manifest.py",
@@ -52669,9 +52669,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/rag/file_routing.py",
-      "bytes": 11340,
-      "sha256": "4219976270d79a1991f6175e97c6e3c4b398cdf7a250e1a7549a7252b22094ff",
-      "git_blob_sha": "7f52286aeb6afc225b9a65c38390567ceb901cfc"
+      "bytes": 12437,
+      "sha256": "9a417553f851e10e04027c60f95d530d3a57483008677ecfb2f99547714266c7",
+      "git_blob_sha": "c3c4f9f9ae17b1d797fb98c7f77f80f3cdbafe62"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/rag/index_probe.py",
