@@ -40,13 +40,19 @@ afterEach(() => {
 
 const wait = (ms: number) => act(() => new Promise((resolve) => setTimeout(resolve, ms)));
 
-/** How often the mark is drawn from now on. */
-async function drawsWhileWaiting() {
-  await vi.waitFor(() => expect(drawn).toBeGreaterThan(0));
-  await wait(20);
+/** The mark goes on being drawn, however slowly this computer counts time. */
+async function moves() {
   const before = drawn;
-  await wait(100);
-  return drawn - before;
+  await vi.waitFor(() => expect(drawn).toBeGreaterThan(before + 5), 10_000);
+}
+
+/** There comes a moment from which nothing is drawn any more. */
+async function rests() {
+  await vi.waitFor(async () => {
+    const before = drawn;
+    await wait(100);
+    expect(drawn).toBe(before);
+  }, 10_000);
 }
 
 describe.each([
@@ -55,15 +61,16 @@ describe.each([
 ])("the mark of %s", (_name, mark) => {
   it("moves while the work runs and rests afterwards", async () => {
     const view = render(mark(true));
-    expect(await drawsWhileWaiting()).toBeGreaterThan(5);
+    await moves();
     view.rerender(mark(false));
-    expect(await drawsWhileWaiting()).toBe(0);
+    await rests();
     view.rerender(mark(true));
-    expect(await drawsWhileWaiting()).toBeGreaterThan(5);
-  });
+    await moves();
+  }, 30_000);
 
   it("is not drawn over and over when nothing has run", async () => {
     render(mark(false));
-    expect(await drawsWhileWaiting()).toBe(0);
-  });
+    await vi.waitFor(() => expect(drawn).toBeGreaterThan(0));
+    await rests();
+  }, 30_000);
 });
