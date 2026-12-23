@@ -148,9 +148,9 @@
     },
     {
       "path": "GUIDE.md",
-      "bytes": 27139,
-      "sha256": "9ef577c1ddf723369ac11092df2b08215460e549b7832f4fa833df2ccd80c4ed",
-      "git_blob_sha": "3655390550808767c82b016ef64576b1ac7d2af0"
+      "bytes": 29943,
+      "sha256": "a948e2229577f3299d273d7688961194e3b961bc34dde91b25e40283b067f439",
+      "git_blob_sha": "ad85da4f965f505eb6e4c39186fd1b6ae70c78c5"
     },
     {
       "path": "HANDOFF.md",
@@ -166,15 +166,15 @@
     },
     {
       "path": "PROJECT-LOG.md",
-      "bytes": 53784,
-      "sha256": "14fb2ab518396f4aad152d694e24069b5eed6537a005a6f2f2cd7d1dc75c12a8",
-      "git_blob_sha": "4ae3767faf3f3aa1863427b4e6ce42ef6de57b78"
+      "bytes": 55587,
+      "sha256": "15fa5f1e6efd0e6f260028c554951a861d4ef3b8b6a8eeca6b038d4c71026dc3",
+      "git_blob_sha": "4f065db99d9c32426d134262657bb8f64209abbf"
     },
     {
       "path": "README.md",
-      "bytes": 8744,
-      "sha256": "7f96713ae8b6ed31440107f229b693d60f9e13f79d13284dc28020acfb768f21",
-      "git_blob_sha": "0b2d3fc002439db6aff1a084ec528744ba483bef"
+      "bytes": 9100,
+      "sha256": "af1387b43462b8cb0ea1032dcd8faaefe79e73fdcd9541eb08d934467c78d801",
+      "git_blob_sha": "3a7bd66ed39763cb6ea57876b292f147ae0b0d31"
     },
     {
       "path": "RELEASE-IDENTITY.json",
@@ -184,9 +184,9 @@
     },
     {
       "path": "RELEASE.md",
-      "bytes": 47337,
-      "sha256": "2e7e43c2ccb291648708a27806d88b28d071ed1d74a871b6cc3ee364d182176e",
-      "git_blob_sha": "8daeb8ede59e693384ef4b63828b1fe3102b37b5"
+      "bytes": 48257,
+      "sha256": "7a336d4b73a9176d1bb382a0b251197eaa1cc32ef700e4e8557fd5b8737ec6e4",
+      "git_blob_sha": "0b4c7e99754970ca0609e016f43bad073a85a843"
     },
     {
       "path": "Setup-DeepSteam-Portable.ps1",
@@ -1090,9 +1090,9 @@
     },
     {
       "path": "docs/architecture.md",
-      "bytes": 24592,
-      "sha256": "b1a478353e0473df1cd2d972b7abd1ea1d311897f68ac20702d9373f4a9f0cc6",
-      "git_blob_sha": "ec2acf075d1fd743bd0222c71b216d2d8949154d"
+      "bytes": 25710,
+      "sha256": "f4643a1cd0c8c6e083ee8505da3db84dfa34cd00ff4367dff749e9ca691712eb",
+      "git_blob_sha": "103e5155e48c6f36c5b5e73e2cb81a64a9a15413"
     },
     {
       "path": "docs/change-guard.md",
@@ -1192,9 +1192,9 @@
     },
     {
       "path": "docs/project-status.md",
-      "bytes": 18702,
-      "sha256": "26f9b2aace6f1d28b034bffa144933eee8513f8d5d413d25962a1ba5f7023d4b",
-      "git_blob_sha": "d0e91a6924b050fa7532ee3070eb2bb4edcb9f12"
+      "bytes": 20159,
+      "sha256": "8cb2999124996eae35e39f6ff597d760330b1ed90a75eacbb104886e745daf97",
+      "git_blob_sha": "9b646ab75cfa9ca54c446a7349f528caa93cd824"
     },
     {
       "path": "docs/release-gate.md",
@@ -1264,9 +1264,9 @@
     },
     {
       "path": "docs/validation.md",
-      "bytes": 22959,
-      "sha256": "7081b21429775776e4cae6b48c3f8ccf2f0db84c64d4cfa5ee47c19b5dceff14",
-      "git_blob_sha": "6f51ae833f20fb2335ff4d82ff896992b3fd2155"
+      "bytes": 25957,
+      "sha256": "d218f17ab6a448ca6c21e248d610e4b155be5bfb639f664ce8ee93177d775517",
+      "git_blob_sha": "95f83c8c0fc252d8e9d1bbe811b8c913f8b100dd"
     },
     {
       "path": "installer/DOCUMENT-RELEASE.md",

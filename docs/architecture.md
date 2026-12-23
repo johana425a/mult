@@ -47,10 +47,17 @@ flowchart TD
 | Claude と DeepSeek のモデルが受け付ける思考の強さの判断 | [`effort_levels.py`](../upstream/DeepTutor/deeptutor/services/llm/effort_levels.py)、[`reasoning.py`](../upstream/DeepTutor/deeptutor/services/model_selection/reasoning.py) |
 | アプリの決まりを各モデルの要求に入れる処理 | [`unified_model_runtime.py`](../integration/unified_model_runtime.py) |
 | 会話で頼んだ予約の保存と実行 | [`service.py`](../upstream/DeepTutor/deeptutor/services/cron/service.py)、[`executor.py`](../upstream/DeepTutor/deeptutor/services/cron/executor.py) |
-| 学習者の資料を調査レポートの出典にする処理 | [`file_sources.py`](../upstream/DeepTutor/deeptutor/agents/research/utils/file_sources.py) |
+| 学習者の資料を調査レポートの出典にする処理 | [`readings.py`](../upstream/DeepTutor/deeptutor/agents/research/utils/readings.py)、[`citation_markers.py`](../upstream/DeepTutor/deeptutor/agents/research/utils/citation_markers.py) |
+| 出題とレポートの各手順に渡す資料の選択 | [`turn_sources.py`](../upstream/DeepTutor/deeptutor/agents/_shared/turn_sources.py) |
+| 会話に付けた資料の裏での読み取り | [`attachment_reading.py`](../upstream/DeepTutor/deeptutor/services/session/attachment_reading.py) |
+| 書き終えた回答と、小テストの問題の読み直し | [`answer_check.py`](../integration/answer_check.py)、[`second_look.py`](../upstream/DeepTutor/deeptutor/utils/second_look.py) |
 | この環境で使える機能の判断 | [`capability_availability.py`](../upstream/DeepTutor/deeptutor/runtime/capability_availability.py) |
 | 再生成が終わるまでの元の回答の保管 | [`replaced_answer.py`](../upstream/DeepTutor/deeptutor/services/session/replaced_answer.py) |
 | サービスが返す文の翻訳 | [`service-message.ts`](../upstream/DeepTutor/web/lib/service-message.ts) |
+| 保存するキーの保護 | [`secret_files.py`](../upstream/DeepTutor/deeptutor/utils/secret_files.py) |
+| 旧版からの引き継ぎ | [`previous_install_migration.py`](../scripts/previous_install_migration.py)、[`previous-install.cjs`](../desktop/previous-install.cjs) |
+| 会話から開いた画像と PDF の別ウィンドウ | [`file-window.cjs`](../desktop/file-window.cjs) |
+| 途中経過をためずに画面へ届ける処理 | [`live_streams.py`](../upstream/DeepTutor/deeptutor/api/utils/live_streams.py) |
 | テーマの色と風景 | [`globals.css`](../upstream/DeepTutor/web/app/globals.css)、[`scenic-themes.css`](../upstream/DeepTutor/web/app/scenic-themes.css) |
 | 操作に伴う動き | [`interaction-motion.ts`](../upstream/DeepTutor/web/shared/ui/interaction-motion.ts) |
 | 拡張機能と修復処理の管理 | [`extensions.mjs`](../integration/harness/extensions.mjs)、[`repairs.mjs`](../integration/harness/repairs.mjs)、[`repair_bundle.py`](../scripts/repair_bundle.py) |
