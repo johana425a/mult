@@ -724,6 +724,7 @@
     "keepGoing": "¡Sigue así!",
     "needsReview": "Necesita repaso",
     "correct": "correcta",
+    "partial": "parcialmente correcta",
     "incorrect": "incorrecta",
     "answering": "En curso",
     "submitAnswers": "Enviar respuestas",

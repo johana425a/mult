@@ -724,6 +724,7 @@
     "keepGoing": "계속 해보세요!",
     "needsReview": "복습이 필요해요",
     "correct": "정답",
+    "partial": "부분 정답",
     "incorrect": "오답",
     "answering": "진행 중",
     "submitAnswers": "답변 제출",

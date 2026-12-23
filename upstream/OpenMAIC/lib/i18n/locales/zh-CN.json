@@ -724,6 +724,7 @@
     "keepGoing": "继续加油！",
     "needsReview": "需要复习",
     "correct": "正确",
+    "partial": "部分正确",
     "incorrect": "错误",
     "answering": "答题中",
     "submitAnswers": "提交答案",
