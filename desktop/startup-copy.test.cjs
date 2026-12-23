@@ -87,6 +87,15 @@ test('each failure kind gives a title, a cause and one concrete fix in every lan
   assert.equal(copy.describeFailure(reports[3], 'en').title, 'The learning engine stopped while starting');
 });
 
+test('the sentence about a held port keeps its words apart', () => {
+  for (const [language, services] of [['zh', '服务门户'], ['zh-TW', null], ['ja', null]]) {
+    const { cause } = copy.describeFailure({ reason: 'port_in_use', services: [{ service: 'portal', port: 3791, holder_kind: 'deepsteam' }] }, language);
+    assert.match(cause, /DeepSteam /, language);
+    assert.doesNotMatch(cause, / {2}/, language);
+    if (services) assert.ok(cause.startsWith(services + '需要的端口 3791 '), cause);
+  }
+});
+
 test('report validation keeps only codes, known services, ports, a file name and a program name', () => {
   const raw = {
     version: 1, claim: '1-2', attempt: 'abc', reason: 'port_in_use', ok: false,
