@@ -23,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import copy
 from dataclasses import dataclass
+import errno
 import json
 import os
 import random
@@ -616,6 +617,7 @@ CERTIFICATE_REFUSED = "model_tls_failed"
 SPENDING_LIMIT = "spending_limit_reached"
 MODEL_DECLINED = "model_declined"
 MODEL_UNREACHABLE = "model_unreachable"
+DISK_FULL = "disk_full"
 
 CAUSE_RETRYABLE: dict[str, bool] = {
     # The material changed under the request: retrying the same request
@@ -641,6 +643,8 @@ CAUSE_RETRYABLE: dict[str, bool] = {
     MODEL_DECLINED: True,
     # The learner starts the proxy or finds a network, then retries.
     MODEL_UNREACHABLE: True,
+    # The learner makes room, then sends the question again.
+    DISK_FULL: True,
 }
 CAUSE_CODES = frozenset(CAUSE_RETRYABLE)
 
@@ -672,6 +676,8 @@ _CAUSE_ALIASES: dict[str, str] = {
     SPENDING_LIMIT: SPENDING_LIMIT,
     MODEL_DECLINED: MODEL_DECLINED,
     MODEL_UNREACHABLE: MODEL_UNREACHABLE,
+    DISK_FULL: DISK_FULL,
+    "enospc": DISK_FULL,
 }
 #: Codes whose cause may still be retried inside the turn (a Host that is
 #: briefly restarting). Every other named cause ends the attempt at once:
@@ -741,6 +747,11 @@ _CAUSE_MESSAGES: dict[str, dict[str, str]] = {
         "en": "The model's safety check stopped this answer, and the same words will probably be stopped again. Word the question differently, or choose another model and press Retry; your question is saved.",
         "zh": "模型的安全检查拦下了这次回答，用同样的说法再问，多半还会被拦下。换个说法再问，或者换一个模型后点「重试」；你的问题已经保存。",
         "ja": "モデルの安全確認が、この回答を止めました。同じ言い方では、また止められる可能性が高いです。言い方を変えて質問するか、別のモデルを選んでから「再試行」を押してください。質問は保存されています。",
+    },
+    DISK_FULL: {
+        "en": "The disk of this computer is full, so nothing new can be saved. Your earlier chats are safe. Make some room on it, then send the question again.",
+        "zh": "这台电脑的硬盘满了，新的内容存不下来；以前的对话都还在。请先腾出一些空间，再重新提问。",
+        "ja": "このパソコンのディスクがいっぱいで、新しい内容を保存できません。これまでの会話は残っています。空きを作ってから、もう一度質問してください。",
     },
     MODEL_UNREACHABLE: {
         "en": "The model service could not be reached, also after several attempts. Check the network, and that your proxy or VPN, or a model on your own computer, is running. If you no longer use a proxy, switch it off in the system settings. Then press Retry; your question is saved.",
@@ -832,6 +843,17 @@ def _codes_of(exc: BaseException | None) -> list[str]:
     return codes
 
 
+def is_disk_full(exc: BaseException | None) -> bool:
+    """Whether a file or a database could not grow. Windows has two numbers for it, and SQLite
+    calls it an I/O error when already its shared memory finds no room."""
+    return any(
+        getattr(item, "errno", None) == errno.ENOSPC
+        or getattr(item, "winerror", None) in (39, 112)
+        or getattr(item, "sqlite_errorname", None) in ("SQLITE_FULL", "SQLITE_IOERR_SHMSIZE")
+        for item in exception_chain(exc)
+    )
+
+
 def cause_of(exc: BaseException | None = None, *, code: Any = "", text: Any = "") -> str:
     """Name the cause of a failure when it is one of :data:`CAUSE_CODES`.
 
@@ -844,6 +866,8 @@ def cause_of(exc: BaseException | None = None, *, code: Any = "", text: Any = ""
         cause = normalize_cause(candidate)
         if cause:
             return cause
+    if is_disk_full(exc):
+        return DISK_FULL
     words = " ".join(part for part in (str(text or ""), failure_text(exc)) if part).lower()
     for token in _CAUSE_TOKEN.findall(words):
         cause = normalize_cause(token)

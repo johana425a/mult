@@ -240,6 +240,19 @@ def fail(exc, *, after=()):
     return step
 
 
+def disk_full_error():
+    """What SQLite itself raises when a database can grow no further."""
+    small = sqlite3.connect(":memory:")
+    small.execute("PRAGMA max_page_count = 2")
+    small.execute("CREATE TABLE t (a)")
+    try:
+        small.execute("INSERT INTO t VALUES (?)", ("x" * 100_000,))
+    except sqlite3.OperationalError as exc:
+        return exc
+    finally:
+        small.close()
+
+
 def hang(*chunks, gate=None):
     """Stream ``chunks`` then block until cancelled (or ``gate`` is set)."""
 
@@ -632,6 +645,52 @@ class SendingTests(JourneyCase):
         users = [m["content"] for m in await self.app.store.get_messages("s") if m["role"] == "user"]
         self.assertEqual(["第一条问题"], users)
         await self.assertNextSendWorks()
+
+    def no_room(self):
+        """The disk is full until the returned function is called."""
+        store = self.app.store
+        connect = store._connect
+
+        def full(*_args):
+            raise disk_full_error()
+
+        store._connect = full
+        return lambda: setattr(store, "_connect", connect)
+
+    async def test_a_full_disk_is_named_when_a_question_cannot_be_saved(self):
+        from deeptutor.services.llm import turn_recovery as recovery
+        from deeptutor.services.session.turn_rejection import describe_rejection
+
+        self.cap.script(say("第一条"))
+        await self.assertJourneyHealthy((await self.app.send("第一条问题"))["id"], status="completed", answer="第一条")
+        make_room = self.no_room()
+        with self.assertRaises(Exception) as caught:
+            await self.app.send("第二条问题")
+        described = describe_rejection(caught.exception, language="zh")
+        self.assertEqual(recovery.cause_message("disk_full", "zh"), described["content"])
+        self.assertEqual(("disk_full", True), (described["metadata"]["cause_code"], described["metadata"]["retryable"]))
+        make_room()
+        await self.assertNextSendWorks()
+
+    async def test_a_disk_that_fills_up_during_an_answer_does_not_leave_the_page_waiting(self):
+        gate = asyncio.Event()
+        self.cap.script(hang("半句", gate=gate))
+        turn = await self.app.send("问题")
+
+        async def until_an_error():
+            async for event in self.app.runtime.subscribe_turn(turn["id"]):
+                if event["type"] == "error":
+                    return event
+
+        page = asyncio.create_task(until_an_error())
+        await self.streamed(turn["id"], "半句")
+        make_room = self.no_room()
+        gate.set()
+        told = await asyncio.wait_for(page, PATIENCE)
+        make_room()
+        self.assertEqual(("disk_full", "disk_full", "failed", True), tuple(
+            told["metadata"][name] for name in ("error_code", "cause_code", "status", "turn_terminal")))
+        self.assertLearnerSafe(told["content"], "full disk")
 
     async def test_admission_failure_after_the_turn_row_exists(self):
         store = self.app.store

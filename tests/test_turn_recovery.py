@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import ExitStack
+import errno
 import importlib.util
 import json
 from pathlib import Path
+import sqlite3
 import sys
 import types
 import unittest
@@ -190,6 +192,24 @@ class ClassificationTests(unittest.TestCase):
         self.assertFalse(recovery.is_missing_model("tool_use ids were found without tool_result blocks"))
         self.assertTrue(recovery.is_oversized_request("maximum context length is 8192 tokens"))
         self.assertFalse(recovery.is_oversized_request("image too large"))
+
+    def test_a_full_disk_is_known_by_every_name_it_has(self):
+        def failure(kind, **marks):
+            exc = kind("unable to write")
+            for name, value in marks.items():
+                setattr(exc, name, value)
+            return exc
+
+        for exc in (failure(OSError, errno=errno.ENOSPC), failure(OSError, winerror=112), failure(OSError, winerror=39),
+                    failure(sqlite3.OperationalError, sqlite_errorname="SQLITE_FULL"),
+                    # In WAL mode already a read fails like this.
+                    failure(sqlite3.OperationalError, sqlite_errorname="SQLITE_IOERR_SHMSIZE")):
+            self.assertEqual(recovery.cause_of(exc), "disk_full")
+        # The Host names it like Node does.
+        self.assertEqual(recovery.cause_of(text="ENOSPC: no space left on device, write"), "disk_full")
+        for exc in (failure(OSError, errno=errno.EACCES), failure(sqlite3.OperationalError, sqlite_errorname="SQLITE_IOERR_READ"),
+                    failure(sqlite3.OperationalError, sqlite_errorname="SQLITE_BUSY")):
+            self.assertEqual(recovery.cause_of(exc), "")
 
     def test_a_refused_request_rate_waits_longer(self):
         for text in ("HTTP 429", "Too Many Requests", "The model service is busy. Wait a moment and try again."):
