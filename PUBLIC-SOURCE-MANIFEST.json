@@ -394,15 +394,15 @@
     },
     {
       "path": "desktop/startup-copy.test.cjs",
-      "bytes": 21910,
-      "sha256": "9c83ae9199ac018346fb50e0d93b3757702dcd938dca5fef0ebaa0b4a21c7124",
-      "git_blob_sha": "c91e11fc3ca39ec57885344b4a4c00f81a0d4f4a"
+      "bytes": 22427,
+      "sha256": "a1886964594d49686c2f8472abcf10378903c2df7d579c74e75d6126395bf17e",
+      "git_blob_sha": "ed9a37fcfe2272c3bf067f196042cf4453312682"
     },
     {
       "path": "desktop/startup-locales.json",
-      "bytes": 127669,
-      "sha256": "322bdbe62abfc9d24140e88fd9590bb50b4f55e6c2631c650ae82b84572e6942",
-      "git_blob_sha": "e2f290fc5fe46241daa9931022954b77bda9092c"
+      "bytes": 127671,
+      "sha256": "504c6edf595565cf747a7b2558b25859721852e710b513f6447e58ddcdba38ef",
+      "git_blob_sha": "b2bca266ec3568be9ce2ef5003b2b0022b8fce51"
     },
     {
       "path": "desktop/startup-report.cjs",
