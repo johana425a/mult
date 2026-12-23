@@ -39,6 +39,10 @@ flowchart TD
 | 記述の答えの意味による判定 | [`written_answer.py`](../upstream/DeepTutor/deeptutor/learning/written_answer.py) |
 | 授業に使う教材の段落の選択 | [`lesson_brief.py`](../upstream/DeepTutor/deeptutor/learning/lesson_brief.py)、[`corpus_index.py`](../upstream/DeepTutor/deeptutor/learning/corpus_index.py) |
 | OpenAI のモデルが受け付ける設定の判断 | [`openai_models.py`](../upstream/DeepTutor/deeptutor/services/llm/openai_models.py)、[`request_limits.py`](../upstream/DeepTutor/deeptutor/services/llm/request_limits.py) |
+| Claude と DeepSeek のモデルが受け付ける思考の強さの判断 | [`effort_levels.py`](../upstream/DeepTutor/deeptutor/services/llm/effort_levels.py)、[`reasoning.py`](../upstream/DeepTutor/deeptutor/services/model_selection/reasoning.py) |
+| アプリの決まりを各モデルの要求に入れる処理 | [`unified_model_runtime.py`](../integration/unified_model_runtime.py) |
+| 会話で頼んだ予約の保存と実行 | [`service.py`](../upstream/DeepTutor/deeptutor/services/cron/service.py)、[`executor.py`](../upstream/DeepTutor/deeptutor/services/cron/executor.py) |
+| 学習者の資料を調査レポートの出典にする処理 | [`file_sources.py`](../upstream/DeepTutor/deeptutor/agents/research/utils/file_sources.py) |
 | この環境で使える機能の判断 | [`capability_availability.py`](../upstream/DeepTutor/deeptutor/runtime/capability_availability.py) |
 | 再生成が終わるまでの元の回答の保管 | [`replaced_answer.py`](../upstream/DeepTutor/deeptutor/services/session/replaced_answer.py) |
 | サービスが返す文の翻訳 | [`service-message.ts`](../upstream/DeepTutor/web/lib/service-message.ts) |
