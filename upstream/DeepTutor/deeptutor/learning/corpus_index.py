@@ -24,6 +24,8 @@ import re
 import time
 from typing import Any
 
+from deeptutor.utils.text_encoding import decode_text
+
 TEXT_SUFFIXES = {".md", ".markdown", ".txt"}
 #: What ``workspace_document_read`` opens and this index does not.
 DOCUMENT_SUFFIXES = {".pdf", ".docx", ".pptx", ".xlsx"}
@@ -186,14 +188,8 @@ def _list_files(root: Path) -> _Listing:
 def _read_text(path: Path) -> str:
     """The text of a note, also when Windows saved it in its own encoding."""
     data = path.read_bytes()
-    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
-        return data.decode("utf-16", errors="replace")
-    for encoding in ("utf-8-sig", "gb18030"):
-        try:
-            return data.decode(encoding)
-        except UnicodeDecodeError:
-            continue
-    return data.decode("utf-8", errors="replace")
+    text = decode_text(data)
+    return data.decode("utf-8", errors="replace") if text is None else text
 
 
 def _without_images(line: str) -> str:

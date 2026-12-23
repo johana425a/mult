@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import List
 
 from deeptutor.utils.document_validator import DocumentValidator
+from deeptutor.utils.text_encoding import decode_text
 
 logger = logging.getLogger(__name__)
 
@@ -218,12 +219,8 @@ class FileTypeRouter:
             with open(file_path, "rb") as f:
                 chunk = f.read(sample_size)
 
-            if b"\x00" in chunk:
-                return False
-
-            chunk.decode("utf-8")
-            return True
-        except (UnicodeDecodeError, IOError, OSError):
+            return b"\x00" not in chunk and decode_text(chunk) is not None
+        except OSError:
             return False
 
     @classmethod
@@ -266,44 +263,20 @@ class FileTypeRouter:
             unsupported=unsupported,
         )
 
-    TEXT_DECODING_CANDIDATES = (
-        "utf-8",
-        "utf-8-sig",
-        "gbk",
-        "gb2312",
-        "gb18030",
-        "latin-1",
-        "cp1252",
-    )
-
     @classmethod
     def decode_bytes(cls, data: bytes) -> str:
-        """Decode raw bytes using the same fallback chain as read_text_file.
+        """The text of a file in whatever encoding it was saved.
 
-        Used by the chat-attachment extractor so path-based and bytes-based
-        callers share one source of truth for supported encodings.
+        Chat attachments, materials to read and knowledge bases all come here.
         """
-        for encoding in cls.TEXT_DECODING_CANDIDATES:
-            try:
-                return data.decode(encoding)
-            except UnicodeDecodeError:
-                continue
-        return data.decode("utf-8", errors="replace")
+        text = decode_text(data)
+        return data.decode("latin-1") if text is None else text
 
     @classmethod
     async def read_text_file(cls, file_path: str) -> str:
         """Read a text file with automatic encoding detection."""
-        for encoding in cls.TEXT_DECODING_CANDIDATES:
-            try:
-                with open(file_path, "r", encoding=encoding) as f:
-                    text = f.read()
-                break
-            except UnicodeDecodeError:
-                continue
-
-        else:
-            with open(file_path, "rb") as f:
-                text = f.read().decode("utf-8", errors="replace")
+        text = cls.decode_bytes(Path(file_path).read_bytes())
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
 
         if Path(file_path).suffix.lower() == ".bib":
             from deeptutor.utils.bibtex_converter import bibtex_to_markdown

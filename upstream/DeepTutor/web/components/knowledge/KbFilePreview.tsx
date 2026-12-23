@@ -340,7 +340,7 @@ export default function KbFilePreview({
           <SvgPreview url={previewUrl} filename={source.filename} />
         ) : kind === "markdown" ? (
           <div className="h-full overflow-y-auto">
-            <MarkdownPreview url={previewUrl} />
+            <MarkdownPreview url={previewUrl} filename={source.filename} />
           </div>
         ) : kind === "code" || kind === "text" ? (
           <div className="h-full overflow-y-auto">
