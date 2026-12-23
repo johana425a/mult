@@ -172,9 +172,9 @@
     },
     {
       "path": "PROJECT-LOG.md",
-      "bytes": 61006,
-      "sha256": "187a8b98a0c3d4c7ad87614cf50ac73e73b175399496de90f5e2facb2ad6642a",
-      "git_blob_sha": "f9feeba303ef56b8938c9c3933d1fff0b2db8223"
+      "bytes": 61165,
+      "sha256": "4017b29adfff3151c1d151d91ce85056377c15e364eb87507985f79bb65b1dbc",
+      "git_blob_sha": "f6752196d9ba4212d8a2348de90311ac772c5e30"
     },
     {
       "path": "README.md",
@@ -190,9 +190,9 @@
     },
     {
       "path": "RELEASE.md",
-      "bytes": 72997,
-      "sha256": "15e0ba199dd95c8de1090bb3396fb9e358384434c6f3c881ce9f221347cb6c26",
-      "git_blob_sha": "21a690aea86988cee59102fb860df1a20bb2d44b"
+      "bytes": 73429,
+      "sha256": "af1bc0b6fb7db5c397ea858791c8b031348c9700a1177803aab2a46fb576b59a",
+      "git_blob_sha": "fd3aee4761eb75b30ac04037b4adf8b30432ee5e"
     },
     {
       "path": "Setup-DeepSteam-Portable.ps1",
@@ -868,9 +868,9 @@
     },
     {
       "path": "docs/adr-0059-lessons-made-to-be-learned-from.md",
-      "bytes": 5538,
-      "sha256": "e0e016df1f30158544217eaf8c4998c6fad3c59e8b1308c0efb2501b4d0ede2e",
-      "git_blob_sha": "17a176849071e3d67b09213b44a409fa5d37779c"
+      "bytes": 6759,
+      "sha256": "e43eca5531c4421e2e7a5c3321ecc2243b6cfb0583f295eb89a3540eca114c8f",
+      "git_blob_sha": "75d0ba7f6f36371f365d28f408a0f45bdbc1c07d"
     },
     {
       "path": "docs/adr-0060-lesson-sources.md",
@@ -1312,9 +1312,9 @@
     },
     {
       "path": "docs/release-r11.9super.md",
-      "bytes": 16096,
-      "sha256": "e142ae303e62d3c3438d2c4563bdc2a8b8cd22455808c62ab41331c7e7b76abf",
-      "git_blob_sha": "64cec4dca68d09d6fc8256d8475dc75d3dbbe1fc"
+      "bytes": 16273,
+      "sha256": "6cd01fa3f783077e16ec917194ec3d3be8f67f220f2d5a470d94a5fe027d138d",
+      "git_blob_sha": "db0d71ec6afc56a7955e15e21bf9717f9d84fc61"
     },
     {
       "path": "docs/release-workflow.md",
@@ -72571,15 +72571,15 @@
     },
     {
       "path": "upstream/OpenMAIC/lib/server/lesson-arithmetic.ts",
-      "bytes": 5439,
-      "sha256": "7605e5528fd08736f5b776190c37de21ecec4896c66e20c5f5b5721f6bf3f206",
-      "git_blob_sha": "e8e4cf732ee663d1c055892e097fbeb7bd1b2f52"
+      "bytes": 7053,
+      "sha256": "267c65b2378564f3b901565b0952b4165891decd5b7471b73f37a2cdc3592374",
+      "git_blob_sha": "8db893883960ea78d3f37143cfdbfe597dff82c8"
     },
     {
       "path": "upstream/OpenMAIC/lib/server/lesson-review.ts",
       "bytes": 31907,
-      "sha256": "bd0a07e28b5b1d0c259914c010a80607a9900d2937360a97e0e1f6ebed988c49",
-      "git_blob_sha": "37ca0f122a47ad39ebf6a659999c7fcc2a6416ef"
+      "sha256": "54c896ddafd9f071ede27c03bb2d240a321610f81fd52a0e9e1e908a210d432f",
+      "git_blob_sha": "ea7548d9e7197e6fa71c5108eb748d5dbd0fbc26"
     },
     {
       "path": "upstream/OpenMAIC/lib/server/llm-error-response.ts",
@@ -74983,9 +74983,9 @@
     },
     {
       "path": "upstream/OpenMAIC/packages/@openmaic/generation/src/scene-generator.ts",
-      "bytes": 73945,
-      "sha256": "fb9068e14ec01ac7934be781a7b234fb50c2476e4e1bb73a87e27b9b9e968fac",
-      "git_blob_sha": "62873623515375af0ca80419b9991ef26904e87d"
+      "bytes": 74214,
+      "sha256": "1d11f12a174ae9df27b1e41cb739a682cf8682338a15e3bc50235d801efd0837",
+      "git_blob_sha": "8a3a15ed1a1c50087d6ed3201bf39a93d31b3e6e"
     },
     {
       "path": "upstream/OpenMAIC/packages/@openmaic/generation/src/scene-types.ts",
@@ -74995,9 +74995,9 @@
     },
     {
       "path": "upstream/OpenMAIC/packages/@openmaic/generation/src/slide-layout.ts",
-      "bytes": 76663,
-      "sha256": "7c75bd97edeeced13e121a15ee38a097be243aedc051ee8134ce48fe9ed0e374",
-      "git_blob_sha": "e32b197ce71c31e5d8715dd3fd20e82fa2902b0c"
+      "bytes": 77930,
+      "sha256": "77bf074594c6f80aff66ed108475ad2af1a28abbef4c8095997f8072b9e9f5db",
+      "git_blob_sha": "20c8ad352f785d1b3e4279ae5645040ac76ba46a"
     },
     {
       "path": "upstream/OpenMAIC/packages/@openmaic/generation/templates/code-content/system.md",
@@ -78211,15 +78211,15 @@
     },
     {
       "path": "upstream/OpenMAIC/tests/lesson-arithmetic.test.ts",
-      "bytes": 2622,
-      "sha256": "74a633d98dc1657960474c36160ae9037dacbc4abf2f94abf2e2504e80315e17",
-      "git_blob_sha": "d52260912d0bb9c6e2f1271e645cba6b40c72631"
+      "bytes": 4559,
+      "sha256": "d52633bdfbf5d0abd6b1da9e57ca0ce655c709a3009b6ff1ae113e831c93fe24",
+      "git_blob_sha": "5f6140eb89627ad7b12b95a0b5dcca0f53f376d1"
     },
     {
       "path": "upstream/OpenMAIC/tests/lesson-pictures.test.ts",
-      "bytes": 6883,
-      "sha256": "3dee60e5dbdf3806a294967759dcf3630764d80c5421c3713306fdb5d52060ff",
-      "git_blob_sha": "0920118ef670dd38d61572b6e977730be5511fda"
+      "bytes": 9580,
+      "sha256": "2dfd838e76c7e6736708ecce00caaea59f88034b110cb32f20ed3df5cbd4b300",
+      "git_blob_sha": "0832ea41e9c7532b96cdaa39b656778025c9db48"
     },
     {
       "path": "upstream/OpenMAIC/tests/lesson-plot.test.ts",
