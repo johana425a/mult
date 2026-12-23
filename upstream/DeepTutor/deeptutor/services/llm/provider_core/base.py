@@ -126,6 +126,8 @@ def is_delta_event(event: Any) -> bool:
     return "delta" in str(getattr(event, "type", "") or "")
 
 
+#: DeepSteam: words of the services for an answer that their safety check stopped.
+_DECLINED = frozenset({"content_filter", "refusal", "sensitive"})
 #: DeepSteam: the models whose service marked the end of its last answer.
 _marks_end: set[tuple[str, str]] = set()
 
@@ -510,6 +512,13 @@ class LLMProvider(ABC):
                     finish_reason="error",
                 )
 
+            if response.finish_reason in _DECLINED:
+                # DeepSteam: what is there is no whole answer (ADR 0101).
+                response = LLMResponse(
+                    content="Error: the model's safety check declined it",
+                    finish_reason="error",
+                    usage=response.usage,
+                )
             if response.finish_reason != "error":
                 return response
             if caught_exception is None and response.failure is not None:

@@ -15,11 +15,12 @@ sys.path.insert(0, str(ROOT))
 
 from deeptutor.services.memory import paths  # noqa: E402
 from deeptutor.services.memory.consolidator import tidy_work  # noqa: E402
+from deeptutor.services.memory.consolidator.chunker import chunk_with_boundary  # noqa: E402
 from deeptutor.services.memory.consolidator.line_doc import parse_edits_payload  # noqa: E402
 from deeptutor.services.memory.consolidator.meta import load_l2_meta, load_l3_meta  # noqa: E402
-from deeptutor.services.memory.consolidator.modes import _runtime, dedup, update  # noqa: E402
+from deeptutor.services.memory.consolidator.modes import _runtime, audit, dedup, update  # noqa: E402
 from deeptutor.services.memory.consolidator.runs import get_run_manager, reset_run_manager_for_tests  # noqa: E402
-from deeptutor.services.memory.settings import MemorySettings  # noqa: E402
+from deeptutor.services.memory.settings import ChunkingSettings, MemorySettings  # noqa: E402
 from deeptutor.services.memory.snapshot.entity import Entity  # noqa: E402
 
 NOTHING = '{"facts": []}'
@@ -39,9 +40,9 @@ class UpdateMemory(unittest.TestCase):
         self.asked: list[dict] = []
         self.answers: list = []
         self.events: list[dict] = []
-        settings = MemorySettings()
-        records = [Entity(id=f'n{i}', label=f'笔记 {i}', ts=f'2026-12-2{i}T08:00:00+00:00', content='渗透压。' * 260)
-                   for i in (1, 2, 3)]
+        self.settings = MemorySettings()
+        self.records = [Entity(id=f'n{i}', label=f'笔记 {i}', ts=f'2026-12-2{i}T08:00:00+00:00', content='渗透压。' * 260)
+                        for i in (1, 2, 3)]
 
         async def stream(*, outcome=None, **request):
             self.asked.append(request)
@@ -61,8 +62,9 @@ class UpdateMemory(unittest.TestCase):
         self.offline = ConnectionError('connection reset by peer')
         for target, name, value in (
             (paths, 'memory_root', lambda: Path(folder.name)),
-            (update, 'load_memory_settings', lambda: settings),
-            (update.snap, 'read_snapshot', lambda _surface: records),
+            (update, 'load_memory_settings', lambda: self.settings),
+            (audit, 'load_memory_settings', lambda: self.settings),
+            (update.snap, 'read_snapshot', lambda _surface: self.records),
             (_runtime, 'llm_stream', stream),
             (_runtime, 'llm_complete', complete),
         ):
@@ -73,13 +75,13 @@ class UpdateMemory(unittest.TestCase):
         patch.start()
         self.addCleanup(patch.stop)
 
-    def update(self, *answers, layer: str = 'L2', key: str = 'notebook'):
+    def update(self, *answers, layer: str = 'L2', key: str = 'notebook', budget: int = 3):
         self.answers = list(answers)
 
         async def note(event: dict) -> None:
             self.events.append(event)
 
-        return asyncio.run(update.update_records(layer, key, language='zh', budget=3, on_event=note))
+        return asyncio.run(update.update_records(layer, key, language='zh', budget=budget, on_event=note))
 
     def seen(self) -> set[str]:
         return load_l2_meta('notebook').seen_entity_refs
@@ -141,6 +143,67 @@ class UpdateMemory(unittest.TestCase):
         self.assertEqual(load_l3_meta('recent').seen_l2_entry_ids, {})
         self.update('{"facts": [{"text": "在学渗透压", "section": "", "refs": ["notebook"]}]}', layer='L3', key='recent')
         self.assertEqual(len(load_l3_meta('recent').seen_l2_entry_ids['notebook']), 3)
+
+    def small_parts(self) -> None:
+        """As with a thousand records: more parts of the largest size than allowed."""
+        self.settings = MemorySettings(chunking=ChunkingSettings(max_chunk_chars=1300))
+
+    def left(self) -> int:
+        return [event['left'] for event in self.events if event['stage'] == 'chunked'][-1]
+
+    def test_no_more_parts_are_read_than_the_learner_allows(self) -> None:
+        self.small_parts()
+        self.update(fact(1), budget=1)
+        self.assertEqual(len(self.asked), 1)
+        self.assertEqual(self.seen(), {'notebook:n1'})
+        self.assertEqual(self.left(), 2)
+        # The next run goes on with the rest and does not read the first again.
+        self.update(fact(2), fact(3), budget=2)
+        self.assertNotIn('笔记 1', self.asked[1]['prompt'])
+        self.assertEqual(self.seen(), {'notebook:n1', 'notebook:n2', 'notebook:n3'})
+        self.assertEqual(self.left(), 0)
+        self.assertEqual(self.update().no_new_input, True)
+
+    def test_a_record_longer_than_the_limit_is_read_to_its_end(self) -> None:
+        self.small_parts()
+        self.records[0].content = '渗透压。' * 1000
+        self.update(*[NOTHING] * 5, budget=1)
+        self.assertGreater(len(self.asked), 2)
+        self.assertEqual(self.seen(), {'notebook:n1'})
+        asked = len(self.asked)
+        self.update(NOTHING, budget=1)
+        self.assertEqual(len(self.asked), asked + 1)
+        self.assertEqual(self.seen(), {'notebook:n1', 'notebook:n2'})
+
+    def test_points_about_the_learner_are_not_read_twice_either(self) -> None:
+        self.small_parts()
+        points = [f'要点 {i} ' + '渗透压' * 75 for i in range(15)]
+        self.update(json.dumps({'facts': [{'text': text, 'section': '', 'refs': ['notebook:n1']} for text in points]}), budget=1)
+        before = len(self.asked)
+        for _ in range(9):
+            if self.update(NOTHING, layer='L3', key='recent', budget=1).no_new_input:
+                break
+        prompts = [request['prompt'] for request in self.asked[before:]]
+        self.assertIn(len(prompts), (3, 4), 'each run read one part, and the next one went on')
+        for text in points:
+            self.assertEqual(sum(text in prompt for prompt in prompts), 1, text[:6])
+
+    def test_checking_the_points_keeps_the_limit_too(self) -> None:
+        self.small_parts()
+        self.update(fact(1), fact(2), fact(3))
+        begun = audit.begin_audit('L2', 'notebook', 2)
+        self.assertEqual(begun['parts'], 2)
+        self.assertGreater(begun['left'], 0)
+
+    def test_the_parts_cover_the_text_and_are_not_more_than_wished(self) -> None:
+        for length in (999, 1001, 5000, 77777, 250001):
+            for wished in (1, 2, 3, 8, 20):
+                for overlap in (0.0, 0.1, 0.5):
+                    text = '甲乙丙丁' * (length // 4 + 1)
+                    parts = chunk_with_boundary(text, budget=wished, overlap_ratio=overlap, min_chunk_chars=200, max_chunk_chars=10**6)
+                    self.assertLessEqual(len(parts), wished, (length, wished, overlap))
+                    self.assertEqual((parts[0].start, parts[-1].end), (0, len(text)))
+                    self.assertTrue(all(one.end >= two.start for one, two in zip(parts, parts[1:])))
 
     def test_a_learner_is_not_kept_waiting_by_many_repeats(self) -> None:
         with self.assertRaises(_runtime.ModelDidNotAnswer):

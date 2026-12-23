@@ -638,8 +638,9 @@ class ATextbookTooLongForOneTurn(Files):
 
         async def counted(workspace_id, **request):
             running.append(request)
-            if request.get('cursor'):
-                most.append(sum('cursor' in row for row in running))
+            # Not by the cursor: a reading that the ledger takes over goes on without one.
+            if request['max_recognized']:
+                most.append(sum(row['max_recognized'] > 0 for row in running))
             await asyncio.sleep(0.02)
             answer = await read(workspace_id, **request)
             running.remove(request)

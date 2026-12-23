@@ -47,6 +47,12 @@ const missingModel = text => /\bmodel\b[^\n]{0,160}?\b(?:not exist|not found|not
 const tooLong = text => any(text, ['context length', 'context_length', 'context window', 'maximum context', 'too many tokens',
   'prompt is too long', 'too large', 'too long', '413'])
   && !any(text, ['image', 'vision', 'multimodal', 'multi-modal', 'picture']);
+/** What the learner's agent gets; it contains 'safety check declined', which names this failure in every text. */
+export const DECLINED = "MODEL_DECLINED: The model's safety check declined this content. Word the question differently or choose another model.";
+/** A provider's safety check, not a fault of the request, stopped the answer: DeepSeek, Alibaba Cloud, OpenAI, Azure OpenAI, and our own sentence. */
+export const isDeclined = text => any(String(text ?? '').toLowerCase(), ['content exists risk', 'data_inspection_failed', 'datainspectionfailed',
+  'may contain inappropriate content', 'potentially violating our usage policy', 'content management policy', 'content_policy_violation',
+  'content_filter', 'safety check declined']);
 const STATUS_IN_TEXT = [
   /\bhttp(?:\/\d+(?:\.\d+)?)?\s+([1-5]\d{2})\b/i,
   /\b(?:error\s+code|http_status|status(?:\s+code)?|status_code)\s*[:=]\s*['"]?([1-5]\d{2})\b|['"](?:code|status|status_code|http_status)['"]\s*:\s*['"]?([1-5]\d{2})\b/i,
@@ -99,6 +105,7 @@ export function failureDetails(error) {
     return details('model_rate_or_quota_limit', 'provider', 429, passing ? 'The model service is busy. Wait a moment and try again.'
       : 'The selected provider reports a usage limit for this account. Check that account quota.', passing);
   }
+  if (isDeclined(words)) return details('model_declined', 'request', 400, DECLINED);
   if (status === 404 || [400, 422].includes(status) && missingModel(words))
     return details('model_not_found', 'configuration', status,
       'MODEL_NOT_FOUND: The provider does not offer the selected model. Check its name and address in model settings.');

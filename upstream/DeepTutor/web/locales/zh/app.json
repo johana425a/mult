@@ -1809,6 +1809,8 @@
   "Compares each point with the record it comes from and corrects mistakes.": "把每条要点和它出自的记录对照一遍，改正写错的。",
   "Compares each point with the key points it comes from and corrects mistakes.": "把每一条和它依据的分类要点对照一遍，改正写错的。",
   "Merges points that say the same thing.": "把意思相同的要点合成一条。",
+  "As many parts as you allow were read. Parts still to read: {{n}}. Start once more to go on.": "这次能读的段数用完了，还有 {{n}} 段没读。再整理一次会接着读。",
+  "As many parts as you allow were compared. Not compared: {{n}}. Allow more parts to compare them too.": "这次能读的段数用完了，还有 {{n}} 段没有核对。想全部核对，把“最多读几段”调大。",
   "Parts at most": "最多读几段",
   "Save or cancel your changes first.": "先保存或取消你的修改。",
   "What is read and what is noted appears here, step by step.": "读到哪里、记下了什么，会一步步写在这里。",

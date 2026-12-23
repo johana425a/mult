@@ -307,7 +307,7 @@ def test_a_provider_that_fails_does_not_lose_them_either(shelf):
 
     async def story():
         runtime = await shelf.engine._get_or_create_runtime('b1')
-        await shelf.engine._pause_compilation(runtime, 'b1', 'no money', '')
+        await shelf.engine._pause_compilation(runtime, book_id='b1', error='no money', reason='')
     run(story())
     assert shelf.storage.load_book('b1').metadata['stopped_pages'] == ['p1', 'p3']
 

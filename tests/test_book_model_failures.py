@@ -154,6 +154,27 @@ class AnEmptyAccount(AThreeChapterBook):
         self.assertEqual([PageStatus.READY] * 3, self.statuses())
         self.assertNotIn('pause_reason', self.storage.load_book('b1').metadata)
 
+    async def test_who_goes_on_while_the_pause_is_still_ending_is_not_stopped_by_it(self):
+        self.answer_with(no_balance())
+        halted = asyncio.Event()
+        halt = self.engine._halt_compilation
+
+        async def slowly(book_id: str) -> None:
+            halted.set()
+            await asyncio.sleep(0.2)
+            await halt(book_id)
+
+        with mock.patch.object(self.engine, '_halt_compilation', slowly):
+            await self.engine.resume_book(book_id='b1')
+            async with asyncio.timeout(20):
+                await halted.wait()
+        # The page shows the pause already. The reader has paid and presses Continue.
+        self.assertEqual(BookStatus.PAUSED, self.storage.load_book('b1').status)
+        self.answer_with(None)
+        await self.write_all()
+        self.assertEqual([PageStatus.READY] * 3, self.statuses())
+        self.assertEqual(BookStatus.READY, self.storage.load_book('b1').status)
+
     async def test_a_chapter_that_was_half_written_gets_the_parts_it_lacks(self):
         first, second = [self.writers[kind] for kind in list(self.writers)[:2]]
         blocks = [Block(id='k1', type=first.block_type), Block(id='k2', type=second.block_type)]

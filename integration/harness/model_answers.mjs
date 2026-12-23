@@ -157,7 +157,7 @@ const failed = error => new ProviderError(typeof error === 'string' ? error : er
 
 /** The agent takes any other word for a failure, and TGI, Gemini and relays in front of Claude have their own. */
 const REASONS = { stop: 'stop', end: 'stop', end_turn: 'stop', stop_sequence: 'stop', eos: 'stop', eos_token: 'stop', completed: 'stop',
-  max_tokens: 'length', tool_use: 'tool_calls' };
+  max_tokens: 'length', tool_use: 'tool_calls', refusal: 'content_filter', sensitive: 'content_filter' };
 const reasonOf = word => REASONS[String(word).toLowerCase()] ?? word;
 
 export async function readChat(response, out, limits) {

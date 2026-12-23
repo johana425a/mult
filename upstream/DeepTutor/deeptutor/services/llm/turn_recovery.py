@@ -564,6 +564,7 @@ MODEL_NOT_FOUND = "model_not_found"
 MODEL_REQUIRED = "model_selection_required"
 CERTIFICATE_REFUSED = "model_tls_failed"
 SPENDING_LIMIT = "spending_limit_reached"
+MODEL_DECLINED = "model_declined"
 
 CAUSE_RETRYABLE: dict[str, bool] = {
     # The material changed under the request: retrying the same request
@@ -585,6 +586,8 @@ CAUSE_RETRYABLE: dict[str, bool] = {
     # The learner corrects the clock or the proxy, or raises the limit, then retries.
     CERTIFICATE_REFUSED: True,
     SPENDING_LIMIT: True,
+    # The learner chooses another model, then retries; the same model declines again.
+    MODEL_DECLINED: True,
 }
 CAUSE_CODES = frozenset(CAUSE_RETRYABLE)
 
@@ -614,6 +617,7 @@ _CAUSE_ALIASES: dict[str, str] = {
     "model_tools_unsupported": MODEL_REQUIRED,
     CERTIFICATE_REFUSED: CERTIFICATE_REFUSED,
     SPENDING_LIMIT: SPENDING_LIMIT,
+    MODEL_DECLINED: MODEL_DECLINED,
 }
 #: Codes whose cause may still be retried inside the turn (a Host that is
 #: briefly restarting). Every other named cause ends the attempt at once:
@@ -678,6 +682,11 @@ _CAUSE_MESSAGES: dict[str, dict[str, str]] = {
         "en": "This month's model cost has reached the limit you set. Raise the limit under Usage statistics in Settings, or choose a model without a list price, then press Retry; your question is saved.",
         "zh": "这个月的模型花费已经到了你设定的上限。请在「设置」的用量统计里调高上限，或者换一个没有标价的模型，然后点「重试」；你的问题已经保存。",
         "ja": "今月のモデル利用額が、設定した上限に達しました。「設定」の使用量統計で上限を上げるか、価格表にないモデルを選んでから「再試行」を押してください。質問は保存されています。",
+    },
+    MODEL_DECLINED: {
+        "en": "The model's safety check stopped this answer, and the same words will probably be stopped again. Word the question differently, or choose another model and press Retry; your question is saved.",
+        "zh": "模型的安全检查拦下了这次回答，用同样的说法再问，多半还会被拦下。换个说法再问，或者换一个模型后点「重试」；你的问题已经保存。",
+        "ja": "モデルの安全確認が、この回答を止めました。同じ言い方では、また止められる可能性が高いです。言い方を変えて質問するか、別のモデルを選んでから「再試行」を押してください。質問は保存されています。",
     },
 }
 _CAUSE_SAFE = frozenset(text for group in _CAUSE_MESSAGES.values() for text in group.values())

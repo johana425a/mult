@@ -75,10 +75,13 @@ test('the agent gets the words it knows for the end of an answer', async t => {
   const provider = await serve(t, (_, res) => { stream(res, piece({ content: 'text' }), piece({}, word)); res.end(); });
   const connections = new ModelConnections({ retry: { delays: [] } });
   const seen = {};
-  for (word of ['stop', 'STOP', 'end_turn', 'eos_token', 'MAX_TOKENS', 'length', 'tool_use', 'content_filter', 'something_new'])
+  for (word of ['stop', 'STOP', 'end_turn', 'eos_token', 'MAX_TOKENS', 'length', 'tool_use', 'something_new'])
     seen[word] = (await connections.ask(plan(provider.url), QUESTION)).finish;
   assert.deepEqual(seen, { stop: 'stop', STOP: 'stop', end_turn: 'stop', eos_token: 'stop', MAX_TOKENS: 'length', length: 'length',
-    tool_use: 'tool_calls', content_filter: 'content_filter', something_new: 'something_new' });
+    tool_use: 'tool_calls', something_new: 'something_new' });
+  // Words of the services for an answer that their safety check stopped.
+  for (word of ['content_filter', 'refusal', 'sensitive'])
+    await assert.rejects(connections.ask(plan(provider.url), QUESTION), { code: 'model_declined' }, word);
 });
 
 test('a refusal that comes inside a stream is answered with another request, too', async t => {

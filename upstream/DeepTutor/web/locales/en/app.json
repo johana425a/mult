@@ -1814,6 +1814,8 @@
   "Compares each point with the record it comes from and corrects mistakes.": "Compares each point with the record it comes from and corrects mistakes.",
   "Compares each point with the key points it comes from and corrects mistakes.": "Compares each point with the key points it comes from and corrects mistakes.",
   "Merges points that say the same thing.": "Merges points that say the same thing.",
+  "As many parts as you allow were read. Parts still to read: {{n}}. Start once more to go on.": "As many parts as you allow were read. Parts still to read: {{n}}. Start once more to go on.",
+  "As many parts as you allow were compared. Not compared: {{n}}. Allow more parts to compare them too.": "As many parts as you allow were compared. Not compared: {{n}}. Allow more parts to compare them too.",
   "Parts at most": "Parts at most",
   "Save or cancel your changes first.": "Save or cancel your changes first.",
   "What is read and what is noted appears here, step by step.": "What is read and what is noted appears here, step by step.",
