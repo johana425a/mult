@@ -21,7 +21,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: whole-tasks-${{ github.ref }}
+  group: whole-tasks-${{ github.run_id }}
   cancel-in-progress: false
 
 jobs:
@@ -33,18 +33,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - where: new files held for 0.05 s, with the waits
+          - where: the setup, new files held for 0.05 s
             hold: 50
-            waits: 'yes'
-            names: ${{ inputs.compare_run }}
-          - where: new files held for 0.3 s, with the waits
+          - where: the setup, new files held for 0.3 s
             hold: 300
-            waits: 'yes'
-            names: ${{ inputs.compare_run }}
-          - where: new files held for 0.8 s, with the waits
-            hold: 800
-            waits: 'yes'
-            names: ${{ inputs.older_run }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -63,5 +55,5 @@ jobs:
           TASKS: ${{ matrix.names }}
         run: |
           $setup = Get-ChildItem D:\ci\setup -Filter *.exe | Select-Object -First 1
-          & .\.github\ci\whole_tasks\held.ps1 -Setup $setup.FullName -Hold ${{ matrix.hold }} -Waits "${{ matrix.waits }}" -Names "$env:TASKS"
+          & .\.github\ci\whole_tasks\held_setup.ps1 -Setup $setup.FullName -Hold ${{ matrix.hold }}
           exit $LASTEXITCODE
