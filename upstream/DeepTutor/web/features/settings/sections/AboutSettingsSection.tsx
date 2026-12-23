@@ -37,7 +37,7 @@ import {
   type UpdateJob,
   type UpdateJobStatus,
 } from "@/lib/app-update";
-import { normalizeVersionTag } from "@/lib/version";
+import { normalizeVersionTag, releaseName } from "@/lib/version";
 import { settingsErrorText } from "@/lib/learner-copy";
 
 const POLL_INTERVAL_MS = 800;
@@ -208,7 +208,7 @@ export default function AboutSettingsPage() {
               {i18n.language === "zh" ? "DeepSteam 版本" : "DeepSteam version"}
             </div>
             <div className="font-serif text-[38px] font-semibold leading-none tracking-[-0.035em] text-[var(--foreground)]">
-              {deepsteamVersion}
+              {releaseName(deepsteam?.deepsteam_version) ?? deepsteamVersion}
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">

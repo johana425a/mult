@@ -487,6 +487,7 @@ jobs:
       - name: Create the draft pre-release
         run: |
           set -euo pipefail
+          name=$(printf '%s' "$TAG" | sed 's/super$/ Super/')  # r11.9super is called r11.9 Super
           gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --draft --prerelease \
-            --target "$GITHUB_SHA" --title "DeepSteam $TAG" --notes-file notes.md
+            --target "$GITHUB_SHA" --title "DeepSteam $name" --notes-file notes.md
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets --jq '{isDraft, assets: [.assets[] | {name, size}]}'

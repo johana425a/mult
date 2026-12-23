@@ -14,3 +14,9 @@ export function normalizeVersionTag(
   );
   return match ? `v${match[1]}` : null;
 }
+
+/** What people call a DeepSteam version: "r11.9 Super" for "2026.12.23-r11.9super". */
+export function releaseName(raw: string | null | undefined): string | null {
+  const name = raw?.trim().match(/-(r\d[\w.]*)$/)?.[1];
+  return name ? name.replace(/super$/, " Super") : null;
+}
