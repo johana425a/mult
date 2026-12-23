@@ -16,10 +16,11 @@
 - vLLM のように、文章と回答の合計をモデルの上限と比べるサービスには、残りの長さを頼みます。残りが 4096 トークンより短いときは送り直さず、これまでどおり Host が会話を短くします。この値は会話ごとに違うため、覚えません。
 - 回答の長さの上限が分からないモデルには、ウィンドウの 4 分の 1、多くても 32,768 トークンを頼みます（`integration/harness/workspaces.mjs` の `longestAnswer`）。前は 8,192 トークンでした。思考もこの長さに含まれるため、長く考えるモデルは、回答を書く前に終わることがありました。会話が回答のために空けておく長さは 8,192 トークンのままです。
 - 頼んだ長さの全体を、先に差し引くサービスがあります。1 分あたりの上限から引くもの（OpenAI、Groq、Amazon Bedrock）と、残高から引くもの（OpenRouter、new-api）です。長さだけが理由で断られたら、示された長さか 8,192 トークンで送り直します。前に通っていた質問が、長く頼んだために通らなくなることはありません。1 分あたりの上限が小さい接続では、以後も短く頼みます。残高による拒否は覚えません。文面の例は `tests/fixtures/answer_lengths.json` にあり、Python と Host の両方の規則を同じ例で確かめます。
+- 小テスト、翻訳、単語、題名、本の各部分のような短い仕事は、回答に必要な長さだけを頼みます。長く考えるモデルは、その長さを思考だけで使い切り、空の回答を返していました。どのモデルがそうなのかは前もって分からないため、結果で判断します。長さの上限で終わり、思考しか書かれていないときは、思考の分として 16,000 トークンを足してもう 1 回頼みます。同じ接続とモデルでは、DeepSteam を閉じるまで初めから足して頼みます（`services/llm/room_to_think.py`）。途中まで読者に見えた回答と、始まった道具の呼び出しは、頼み直しません。80 トークン未満の依頼は接続の確認なので、短いままです。
 - Anthropic の API にも同じ規則を使います。思考の量は回答の長さに含まれるため、上限の半分までにします。
 - OpenAI 自身のサービスと Azure は Responses 形式で呼びます。そこでは、JSON での回答を頼む設定の名前が `response_format` ではなく `text.format` です。旧名のままだと OpenAI のライブラリが送る前に断るため、本、読書中の小テスト、翻訳、単語、図の作成が必ず失敗していました。`openai_responses/converters.py` の `add_chat_settings` が 1 か所で書き換えます。
 - `json_object` は、入力の中に「JSON」という語がないと拒否されます。指示文の中だけでは足りません（2026-12-22 に確認）。そのため、入力の先頭に短い 1 行を添えます。形式を受け付けないサービスでは、形式だけを外して 1 回送り直します。Responses 形式に対応する設定がないもの（`stop`、`seed` など）は送りません。
 
 ## 確認
 
-`tests/test_openai_model_limits.py`、`web/tests/reasoning-effort.test.ts`。`tests/test_host_models.py` は、断られた設定を Host とバックエンドが同じように外すことを確かめます。`tests/test_unified_model_runtime.py` は、上の 24 のサービスのモデルで質問が始まることを確かめます。`tests/test_json_answers_over_responses.py` は、送る内容を OpenAI のライブラリの本物の引数一覧と照らします。本物の `gpt-6-luna`（強さ low）で、接続テスト、会話、道具の呼び出し、題名、個別学習を確かめました。Azure OpenAI は本物では確かめていません。長さと `temperature` の拒否は、Alibaba Cloud の公式文書の文面と、OpenAI や Kimi などの利用者が報告した文面を使ったテストで確かめました。それらの本物のモデルでは確かめていません（NOT RUN）。
+`tests/test_openai_model_limits.py`、`tests/test_room_to_think.py`、`web/tests/reasoning-effort.test.ts`。`tests/test_host_models.py` は、断られた設定を Host とバックエンドが同じように外すことを確かめます。`tests/test_unified_model_runtime.py` は、上の 24 のサービスのモデルで質問が始まることを確かめます。`tests/test_json_answers_over_responses.py` は、送る内容を OpenAI のライブラリの本物の引数一覧と照らします。本物の `gpt-6-luna`（強さ low）で、接続テスト、会話、道具の呼び出し、題名、個別学習を確かめました。Azure OpenAI は本物では確かめていません。長さと `temperature` の拒否は、Alibaba Cloud の公式文書の文面と、OpenAI や Kimi などの利用者が報告した文面を使ったテストで確かめました。それらの本物のモデルでは確かめていません（NOT RUN）。

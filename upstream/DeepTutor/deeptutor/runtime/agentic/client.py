@@ -39,6 +39,7 @@ from deeptutor.services.llm.reasoning_params import (
 )
 from deeptutor.services.llm.types import finish_was_truncated
 from deeptutor.services.llm.request_limits import create_within_limits
+from deeptutor.services.llm.room_to_think import completion_with_room, with_room_to_think
 from deeptutor.services.provider_registry import (
     api_format_for_provider,
     api_format_from_legacy,
@@ -208,7 +209,10 @@ def _sanitize_chat_client(client: Any, provider_name: str | None = None) -> Any:
             request["messages"] = OpenAICompatProvider.project_messages(
                 without_nul(request["messages"]), provider_name=provider_name
             )
-        response = await create_within_limits(create, request, route=str(client.base_url))
+        route = str(client.base_url)
+        response = await completion_with_room(
+            lambda body: create_within_limits(create, body, route=route), request, route=route
+        )
         if not request.get("stream"):
             return response
         from integration.whole_text import WholeDeltas
@@ -514,15 +518,20 @@ class _ProviderOpenAIAdapter:
                 extra_kwargs=kwargs,
             )
 
-        response = await self._provider.chat(
-            messages=messages,
-            tools=tools,
-            model=model,
-            max_tokens=max_tokens,
-            temperature=temperature,
-            reasoning_effort=reasoning_effort,
-            tool_choice=tool_choice,
-            **kwargs,
+        async def send(longest: int) -> Any:
+            return await self._provider.chat(
+                messages=messages,
+                tools=tools,
+                model=model,
+                max_tokens=longest,
+                temperature=temperature,
+                reasoning_effort=reasoning_effort,
+                tool_choice=tool_choice,
+                **kwargs,
+            )
+
+        response = await with_room_to_think(
+            send, route=_route_of(self._provider), model=model, max_tokens=max_tokens
         )
         return SimpleNamespace(
             choices=[
@@ -542,6 +551,10 @@ class _ProviderOpenAIAdapter:
             ],
             usage=response.usage or None,
         )
+
+
+def _route_of(provider: Any) -> str:
+    return str(getattr(provider, "api_base", None) or "")
 
 
 def _finish_reason(response: Any) -> str:
@@ -690,18 +703,28 @@ class _ProviderOpenAIStream:
             extra_call_kwargs["on_tool_args_delta"] = _on_tool_args_delta
 
         try:
-            response = await self._provider.chat_stream(
-                messages=self._messages,
-                tools=self._tools,
+
+            async def send(longest: int) -> Any:
+                return await self._provider.chat_stream(
+                    messages=self._messages,
+                    tools=self._tools,
+                    model=self._model,
+                    max_tokens=longest,
+                    temperature=self._temperature,
+                    reasoning_effort=self._reasoning_effort,
+                    tool_choice=self._tool_choice,
+                    on_content_delta=_on_content_delta,
+                    on_reasoning_delta=_on_reasoning_delta,
+                    **extra_call_kwargs,
+                    **self._extra_kwargs,
+                )
+
+            response = await with_room_to_think(
+                send,
+                route=_route_of(self._provider),
                 model=self._model,
                 max_tokens=self._max_tokens,
-                temperature=self._temperature,
-                reasoning_effort=self._reasoning_effort,
-                tool_choice=self._tool_choice,
-                on_content_delta=_on_content_delta,
-                on_reasoning_delta=_on_reasoning_delta,
-                **extra_call_kwargs,
-                **self._extra_kwargs,
+                shown=True,
             )
             self._raise_for_error_response(response)
             # A provider that reports reasoning only on the finished message
