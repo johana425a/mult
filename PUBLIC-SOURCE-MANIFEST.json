@@ -1126,9 +1126,9 @@
     },
     {
       "path": "docs/adr-0104-one-scheduler-for-background-work.md",
-      "bytes": 42209,
-      "sha256": "37918be5b18827ce647ef902619b085a214f144ca07cfd6d18c83f935fb2063e",
-      "git_blob_sha": "8b53fa58b1bc7f9ecceff255c6beca71c3a0da62"
+      "bytes": 42850,
+      "sha256": "ad615b835d1e0afb83616a4db317033ee9f34c5e323cddb46775e21636e8adbb",
+      "git_blob_sha": "1f03d61f45e50b17b6cfbc1835eac540b837e378"
     },
     {
       "path": "docs/adr-0105-verdicts-and-steps-said-as-they-were.md",
@@ -1846,9 +1846,9 @@
     },
     {
       "path": "integration/background_work.py",
-      "bytes": 19051,
-      "sha256": "e5d5660d22e9a3b8fda865fd0ec646b5850a6863c1360702cd7fa134dda53049",
-      "git_blob_sha": "21f1dd672ecf125b9bfd7d5ecf13a01951e37330"
+      "bytes": 19332,
+      "sha256": "27907b7907de6c8768f8d75a52d03a0502b387c31b8bdece38a2c35d17c3d4a8",
+      "git_blob_sha": "ec3594d41de12c978a2cbdedd8cad01ef6f045ad"
     },
     {
       "path": "integration/bilibili_bridge.py",
@@ -7408,9 +7408,9 @@
     },
     {
       "path": "tests/harness_closed_app_smoke.py",
-      "bytes": 10466,
-      "sha256": "f8589594d650d99436b68da263e22625307ed3f0e91e2f3836a02cc74ab38cee",
-      "git_blob_sha": "facfbc865f08ac65bed36f95a118733b099a7e71"
+      "bytes": 10911,
+      "sha256": "beec9d0d6459a7ab34248682e1ee620225a7dcf777c2aea759907941d6c46e8d",
+      "git_blob_sha": "de0fb326c29f02c7cf6198f1c9d01027033aa732"
     },
     {
       "path": "tests/harness_direct_models_smoke.py",
@@ -8320,9 +8320,9 @@
     },
     {
       "path": "tests/test_background_work_runner.py",
-      "bytes": 11602,
-      "sha256": "ad07835c1b2d2cc7ba71ddda04d2ce463033d610106915a2372b51c62aebec42",
-      "git_blob_sha": "2ef23f99e89a709dac97005294fa7f17d1097b44"
+      "bytes": 13773,
+      "sha256": "4c93ac5fc6c89a096f2ab9ed6d0a60ee62697df3953dc26c0997834d48cf0b63",
+      "git_blob_sha": "5f5d803b26836f6afc163339528ced96435541b1"
     },
     {
       "path": "tests/test_book_as_asked_for.py",
