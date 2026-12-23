@@ -64,7 +64,7 @@ vi.mock("@/hooks/useChatWorkspaces", () => ({
   useChatWorkspaces: () => ({ workspaces: [], error: "" }),
 }));
 vi.mock("@/lib/app-update", () => ({
-  fetchAppUpdateStatus: vi.fn(() => Promise.resolve({ current_version: "1.0" })),
+  fetchDeepSteamVersion: vi.fn(() => Promise.resolve({ deepsteam_version: "1.0", engine_version: "1.0" })),
   subscribeAppUpdateStatus: vi.fn(() => () => undefined),
 }));
 

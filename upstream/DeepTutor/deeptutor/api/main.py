@@ -869,7 +869,7 @@ app.include_router(quiz_judge.router, prefix="/ws", tags=["quiz-judge"])
 
 @app.get("/api/app/version")
 async def app_version():
-    """Return the DeepSteam package version and the upstream engine version."""
+    """Return the DeepSteam package version, its home and the upstream engine version."""
     candidates = []
     if os.environ.get("DEEPSTEAM_ROOT"):
         candidates.append(Path(os.environ["DEEPSTEAM_ROOT"]) / "RELEASE-IDENTITY.json")
@@ -890,6 +890,7 @@ async def app_version():
     return {
         "deepsteam_version": str(identity.get("version") or ""),
         "engine_version": str(engine.get("version") or "").lstrip("v"),
+        "repository": str(identity.get("source_repository") or ""),
     }
 
 
