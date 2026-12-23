@@ -610,6 +610,7 @@
   "The original document image could not be read. Its content has not been recognized.": "原文图片无法读取，其中的内容没有识别。",
   "Source images exceed the lesson input limit. Select fewer complete pages or slides; no image was omitted.": "原图超过了课堂的上限，请少选几页；没有遗漏任何图片。",
   "Connect or choose a model first.": "请先连接或选择模型。",
+  "The model this book is written with was removed or replaced in the settings. Choose its model again at the top of the book, then go on.": "这本书用的模型已经从设置里删掉或换掉了。请在书的上方“书籍生成模型”里重新选一个，再继续。",
   "Request failed ({{status}}). Try again later.": "请求没有成功（{{status}}），请稍后重试。",
   "Initializing classroom generation": "正在准备生成课堂",
   "Researching topic": "正在查找相关资料",
