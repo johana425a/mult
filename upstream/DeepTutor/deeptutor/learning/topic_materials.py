@@ -99,6 +99,8 @@ class TopicMaterial:
 class TopicMaterials:
     materials: list[TopicMaterial] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    #: What the learner wants to be able to do, in their own words.
+    goal: str = ""
 
     def is_empty(self) -> bool:
         return not self.materials
@@ -643,7 +645,8 @@ def materials_of(path_id: str, *, wait: float = TURN_SECONDS) -> TopicMaterials:
     topic = store.get_topic(path_id, progress=progress) if progress is not None else None
     if topic is None or not topic.sources:
         return TopicMaterials()
-    return build_topic_materials(topic.sources, wait=wait)
+    found = build_topic_materials(topic.sources, wait=wait)
+    return replace(found, goal=f"{progress.name} {topic.metadata.goal}".strip())
 
 
 def render_topic_manifest(materials: TopicMaterials) -> tuple[str, dict[str, str]]:

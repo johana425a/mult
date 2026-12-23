@@ -53,6 +53,7 @@ import {
   hasRenderableCallTrace as selectHasRenderableCallTrace,
   hasSettledFinalRound,
   isChatLoopAnswerContent,
+  isProgressLine,
   isRetractedRound,
   isTracePending,
   selectTraceDisplayItems,
@@ -811,12 +812,7 @@ function TraceRowBody({
   kind: string;
   t: (key: string) => string;
 }) {
-  const progressEvents = callEvents.filter((event) => {
-    if (event.type !== "progress") return false;
-    const traceKind = String(getTraceMeta(event).trace_kind || "");
-    if (traceKind === "call_status") return false;
-    return event.content.trim().length > 0;
-  });
+  const progressEvents = callEvents.filter(isProgressLine);
   const toolEvents = callEvents.filter(
     (event) => event.type === "tool_call" || event.type === "tool_result",
   );
@@ -981,12 +977,7 @@ function hasExpandableContent(
   group: string,
   role: string,
 ) {
-  const progressEvents = callEvents.filter((event) => {
-    if (event.type !== "progress") return false;
-    const traceKind = String(getTraceMeta(event).trace_kind || "");
-    if (traceKind === "call_status") return false;
-    return event.content.trim().length > 0;
-  });
+  const progressEvents = callEvents.filter(isProgressLine);
   const toolEvents = callEvents.filter(
     (event) => event.type === "tool_call" || event.type === "tool_result",
   );
@@ -1574,9 +1565,12 @@ function getQuietPhaseStatusLabel(
     }
     if (meta.trace_kind === "materials_reading") {
       if (meta.call_state !== "running") return null;
-      const { units_read: read, unit_count: count } = meta;
+      const { units_read: read, unit_count: count, recognizing } = meta;
       const pages = read && count ? t("{{read}} of {{count}} pages", { read, count }) : "";
-      return [t("Reading your materials…"), pages].filter(Boolean).join(" ");
+      const doing = recognizing
+        ? t("Recognizing the text of your materials…")
+        : t("Reading your materials…");
+      return [doing, pages].filter(Boolean).join(" ");
     }
     if (
       meta.trace_kind === "call_status" &&

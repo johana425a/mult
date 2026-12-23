@@ -66,6 +66,7 @@ _ATTEMPTS = 3
 #: Lines that stand in for the notes on one part.
 _MOST_HEADINGS = 40
 _PAGES = {("page",), ("slide",)}
+_MANY_PAGES = 12
 _FORMAT = 1
 _KEPT_BYTES = 60_000_000
 
@@ -145,6 +146,10 @@ _ROW = re.compile(rf"^\s*(?:[-*•·]\s+)?\**\s*{_BRACKET}\**\s*[:：]?\s*(\S.*)
 _NAMED = re.compile(
     r"(?<![A-Za-z0-9])([A-Z]{1,2})(?:\s?(\d+)(?:\s?[-–—~～至到]\s?(?:\1\s?)?(\d+))?)?(?![A-Za-z0-9])",
     re.IGNORECASE,
+)
+#: The same without a letter, where there is only one material: ``12-14``, ``p. 12``.
+_NUMBERS = re.compile(
+    r"(?<![A-Za-z0-9])(?:pp?\.?\s?)?(\d+)(?:\s?[-–—~～至到]\s?(\d+))?", re.IGNORECASE
 )
 _BAR = re.compile(r"\s*[｜|]\s*")
 #: Without a bar the title ends at the first colon, when that comes early.
@@ -482,9 +487,18 @@ class Pages:
     def material(self) -> str:
         return self.stretches[0].material
 
+    @property
+    def ends(self) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        """The first and the last place, for :meth:`PageIndex.between`."""
+        return _end(self.stretches[0]), _end(self.stretches[-1])
+
     def label(self, *, chinese: bool) -> str:
-        """For the learner: ``第 12–14 页``. Empty for a text without places."""
+        """For the learner: ``第 12–14 页``. A text without places has its heading."""
         return _span(self.stretches, chinese=chinese)
+
+
+def _end(stretch: Stretch) -> tuple[str, ...]:
+    return stretch.place or ("passage", str(stretch.number))
 
 
 def letter_of(at: int) -> str:
@@ -502,20 +516,55 @@ class PageIndex:
 
     def __init__(self, texts: Mapping[str, str]) -> None:
         self._letters = {letter_of(at): material for at, material in enumerate(texts)}
-        self._materials = _by_material(_stretches(texts, {}))
+        self._materials = {
+            group[0].material: group for group in _by_material(_stretches(texts, {}))
+        }
 
     def find(self, said: Iterable[str]) -> list[Pages]:
         """What is named in *said*. Pages that touch come as one run."""
+        words = " ".join(map(str, said))
+        rows = _NAMED.findall(words)
+        if len(self._letters) == 1 and not any(row[0].upper() in self._letters for row in rows):
+            rows = [("A", *ends) for ends in _NUMBERS.findall(words)]
         named: dict[str, list[tuple[int, int]]] = {}
-        for letter, first, last in _NAMED.findall(" ".join(map(str, said))):
+        for letter, first, last in rows:
             ends = sorted((int(first), int(last or first))) if first else (0, sys.maxsize)
-            named.setdefault(self._letters.get(letter.upper(), ""), []).append((ends[0], ends[1]))
+            if material := self._letters.get(letter.upper()):
+                named.setdefault(material, []).append((ends[0], ends[1]))
         return [
             Pages(run)
-            for group in self._materials
-            if group[0].material in named
-            for run in _runs(group, partial(_within, named[group[0].material]))
+            for material, group in self._materials.items()
+            if material in named
+            for run in _runs(group, partial(_within, named[material]))
         ]
+
+    def between(self, material: str, first: Sequence[str], last: Sequence[str]) -> list[Stretch]:
+        """What stands from the *first* to the *last* place; nothing once the text has changed."""
+        group = self._materials.get(material, ())
+        ends = [_end(stretch) for stretch in group]
+        try:
+            return list(group[ends.index(tuple(first)) : ends.index(tuple(last)) + 1])
+        except ValueError:
+            return []
+
+    def without(self, taken: Collection[Stretch]) -> list[str]:
+        """The names of the pages that are not among the *taken* ones: ``A88-120``.
+
+        A page or two between two topics is no gap, and a material of a few
+        pages is only named when nothing of it has been taken.
+        """
+        found = []
+        for letter, material in self._letters.items():
+            group = self._materials.get(material, ())
+            left = [stretch for stretch in group if stretch not in taken]
+            if group and len(left) == len(group):
+                found.append(letter)
+            elif len(group) >= _MANY_PAGES:
+                runs = _runs(group, set(left).__contains__)
+                found += [
+                    f"{letter}{run[0].number}-{run[-1].number}" for run in runs if len(run) > 2
+                ]
+        return found
 
 
 def _within(ends: Sequence[tuple[int, int]], stretch: Stretch) -> bool:

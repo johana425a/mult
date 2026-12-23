@@ -265,6 +265,32 @@ class WhatAPlanGets(NotesCase):
         for said in ('', 'B', 'A99', 'D1', 'ATP 12', '12-14', 'vitamin'):
             self.assertEqual(named(said), [], said)
 
+    def test_with_one_material_a_number_is_enough(self):
+        index = PageIndex({'b': pdf(30)})
+
+        def named(*said):
+            return [pages.label(chinese=True) for pages in index.find(said)]
+
+        self.assertEqual(named('12-14'), ['第 12–14 页'])
+        self.assertEqual(named('第 5 页', 'p. 7', 'pp9–10'), ['第 5 页', '第 7 页', '第 9–10 页'])
+        self.assertEqual(named('B12', '维生素 B6'), [])
+        self.assertEqual(PageIndex({'b': pdf(30), 'c': pdf(30)}).find(['12-14']), [])
+
+    def test_a_place_is_found_again_until_the_text_changes(self):
+        index = PageIndex({'b': pdf(30), 'n': '# 笔记\n\n一段没有页码的话。'})
+        for name in ('A12-14', 'B1'):
+            (pages,) = index.find([name])
+            found = index.between(pages.material, *pages.ends)
+            self.assertEqual(found, list(pages.stretches), name)
+        self.assertEqual(index.between('b', ('page', '12'), ('page', '99')), [])
+        self.assertEqual(index.between('c', ('page', '12'), ('page', '14')), [])
+
+    def test_what_a_plan_has_left_out(self):
+        index = PageIndex({'b': pdf(40), 'c': pdf(3), 'd': pdf(5)})
+        taken = {stretch for pages in index.find(['A3-10', 'A12-30', 'B2']) for stretch in pages.stretches}
+        # Two pages before the first chapter and one between two topics are no gap.
+        self.assertEqual(index.without(taken), ['A31-40', 'C'])
+
     def test_a_page_without_text_does_not_shift_the_others(self):
         text = '\n'.join(row for row in pdf(60).split('[locator=') if '"page": 13}' not in row
                          ).replace('{"page"', '[locator={"page"')

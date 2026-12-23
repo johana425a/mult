@@ -31,6 +31,7 @@ from deeptutor.capabilities.mastery.lesson_sources import (
     source_note,
 )
 from deeptutor.capabilities.mastery.mode import OUTLINE
+from deeptutor.capabilities.mastery.outline_notes import OUTLINE_OWED, outline_owed, read_ahead
 from deeptutor.capabilities.mastery.tools import MASTERY_TOOL_NAMES, lesson_in
 from deeptutor.capabilities.mastery.turn_policy import set_turn_policy
 from deeptutor.capabilities.protocol import PromptBlock
@@ -574,6 +575,7 @@ class MasteryLoopCapability:
                 updated["_workspace_root"] = str(getattr(getattr(context.runtime, "workspace", None), "root", "") or "")
                 updated["_end_turn_on_card"] = _card_end_marker(context)
             updated["_mastery_path_id"] = path_id
+            updated["_language"] = getattr(context, "language", "")
             updated["_mastery_micro_result_intent"] = answers_micro_drill(context.user_message)
             # Only ``post_fallback_quiz`` may set this one.
             updated.pop("_mastery_fallback", None)
@@ -682,6 +684,11 @@ class MasteryLoopCapability:
         # rewrite that only says "please answer" does not replace it.
         _keep_refused_cards(context)
         state["lesson_text"] = lesson_in(final_text) or state.get("lesson_text", "")
+        if outline_owed(state):
+            # Asked for once. A tutor that still has a question for the learner
+            # asks it again, and ``settle_finish`` lets that reply through.
+            state["unmet_requirement"] = "outline_owed"
+            return OUTLINE_OWED
         if state.get("quiz_blocked"):
             # The quality contract refused the card twice. There is nothing
             # left to deliver; end with the model's explanation instead of
@@ -1157,6 +1164,8 @@ class MasteryLoopCapability:
                 "it, call mastery_grade. Only when they ask for a different question, "
                 "pose one with mastery_quiz; it replaces the open one ungraded."
             )
+        if payload.get("status") == "empty":
+            notes.append(await read_ahead(payload["path_id"], language=context.language))
         notes.append(await self._lesson_brief(context, payload, control))
         notes.append(wrong_answers)
         return PromptBlock(

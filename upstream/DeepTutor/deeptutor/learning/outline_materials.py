@@ -14,7 +14,7 @@ lesson opens there.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass
 import time
 
@@ -26,8 +26,8 @@ from deeptutor.learning.material_notes import (
     letter_of,
     read_materials,
 )
-from deeptutor.learning.models import SourcePlace
-from deeptutor.learning.topic_materials import TopicMaterial, materials_of
+from deeptutor.learning.models import LearningModule, SourcePlace
+from deeptutor.learning.topic_materials import TopicMaterial, TopicMaterials, materials_of
 
 #: How long the tutor waits for the notes. What is not there by then is left out,
 #: and the learner hears of it.
@@ -35,7 +35,7 @@ WAIT_SECONDS = 240.0
 #: The part of that time in which a scan may still be recognized. The rest is for
 #: the notes on the pages that are there by then.
 _RECOGNIZING_SHARE = 0.6
-_LOOK_AGAIN_SECONDS = 3.0
+_LOOK_AGAIN_SECONDS = 5.0
 #: For the first questions to the learner: what the materials are about, by their headings.
 _CONTENTS_CHARS = 3_000
 
@@ -77,21 +77,16 @@ async def begin(path_id: str, *, language: str) -> str:
 
 
 async def hand_out(
-    path_id: str,
-    *,
-    language: str,
-    goal: str = "",
-    tell: Tell | None = None,
-    seconds: float = WAIT_SECONDS,
+    path_id: str, *, language: str, tell: Tell | None = None, seconds: float = WAIT_SECONDS
 ) -> Handout | None:
     """The notes on every page, or None for a goal without a material that has a text."""
     ends = time.monotonic() + seconds
     while True:
-        rows = (await asyncio.to_thread(materials_of, path_id, wait=0.0)).materials
-        materials = [row for row in rows if row.readable]
+        found = await asyncio.to_thread(materials_of, path_id, wait=0.0)
+        materials = _readable(found)
         # Full parts of a scan are read while its next pages are recognized.
         reading = await _read(materials, language)
-        growing = [row for row in rows if row.growing]
+        growing = [row for row in found.materials if row.growing]
         left = ends - time.monotonic()
         if not growing or left < seconds * (1 - _RECOGNIZING_SHARE):
             break
@@ -109,56 +104,60 @@ async def hand_out(
         await tell(None, None, True)
     if not materials:
         return None
-    text = await asyncio.to_thread(_rendered, rows, reading.notes(), goal)
+    text = await asyncio.to_thread(_rendered, found, reading.notes())
     return Handout(text, {row.sid: row.name for row in materials})
 
 
-async def not_seen(path_id: str, given: Mapping[str, str]) -> bool:
-    """Whether the goal has a material with a text that is not among the *given* ones."""
-    rows = await asyncio.to_thread(materials_of, path_id, wait=0.0)
-    return any(row.sid not in given for row in _readable(rows))
+class GoalPages:
+    """The materials of a goal, as an outline names their pages.
 
+    *given* are the materials that the tutor has had the notes on, in the order
+    of their letters. Storage and texts: make it off the event loop.
+    """
 
-class NamedPages:
-    """Turns the pages that an outline names into places the learner can open."""
-
-    def __init__(
-        self, materials: Iterable[TopicMaterial], given: Sequence[str], *, language: str
-    ) -> None:
-        self._rows = {row.sid: row for row in materials if row.readable}
+    def __init__(self, path_id: str, given: Collection[str], *, language: str) -> None:
+        self._rows = {row.sid: row for row in _readable(materials_of(path_id, wait=0.0))}
         self._chinese = _is_chinese(language)
+        #: The goal has a text that the tutor has not had the notes on.
+        self.unseen = any(sid not in given for sid in self._rows)
         # A file that is gone since then keeps its letter: the others keep theirs.
         self._index = PageIndex(
             {sid: self._rows[sid].full_text if sid in self._rows else "" for sid in given}
         )
 
-    @classmethod
-    async def of(cls, path_id: str, given: Sequence[str], *, language: str) -> NamedPages:
-        rows = (await asyncio.to_thread(materials_of, path_id, wait=0.0)).materials
-        return await asyncio.to_thread(cls, rows, given, language=language)
-
     def places(self, said: object) -> list[SourcePlace]:
-        """The places of ``["A12-14", "B3"]``; what names no page is left out."""
-        rows = said if isinstance(said, list | tuple) else [said or ""]
+        """The places of ``["A12-14", "B3"]``. What names no page is left out."""
+        found = self._index.find(said if isinstance(said, list | tuple) else [said or ""])
         return [
             SourcePlace(
                 source_id=self._rows[pages.material].source,
                 material=pages.material,
                 name=self._rows[pages.material].name,
                 label=pages.label(chinese=self._chinese),
-                first=list(pages.stretches[0].place),
-                last=list(pages.stretches[-1].place),
+                first=list(pages.ends[0]),
+                last=list(pages.ends[1]),
             )
-            for pages in self._index.find(map(str, rows))
+            for pages in found
         ]
+
+    def left_out(self, modules: Iterable[LearningModule]) -> list[str]:
+        """The names of the pages that no knowledge point is taught from."""
+        taken = {
+            stretch
+            for module in modules
+            for point in module.knowledge_points
+            for place in point.places
+            for stretch in self._index.between(place.material, place.first, place.last)
+        }
+        return self._index.without(taken)
 
 
 def _is_chinese(language: str) -> bool:
     return str(language or "").lower().startswith("zh")
 
 
-def _readable(materials) -> list[TopicMaterial]:
-    return [row for row in materials.materials if row.readable]
+def _readable(found: TopicMaterials) -> list[TopicMaterial]:
+    return [row for row in found.materials if row.readable]
 
 
 async def _read(materials: Sequence[TopicMaterial], language: str) -> Reading:
@@ -186,11 +185,10 @@ def _length(row: TopicMaterial) -> str:
     return f" ({row.pages[1]} pages)" if row.pages[1] else ""
 
 
-def _rendered(rows: Sequence[TopicMaterial], notes: Notes, goal: str) -> str:
-    lines = notes.lines(about=goal)
-    readable = [row for row in rows if row.readable]
+def _rendered(found: TopicMaterials, notes: Notes) -> str:
+    lines = notes.lines(about=found.goal)
     parts = [_RULES]
-    for at, row in enumerate(readable):
+    for at, row in enumerate(_readable(found)):
         letter = letter_of(at)
         said = [f"## {letter} = {row.name}{_length(row)}"]
         said.append(
@@ -204,6 +202,7 @@ def _rendered(rows: Sequence[TopicMaterial], notes: Notes, goal: str) -> str:
                 "read_source before you design from it.)"
             )
         parts.append("\n".join(said))
+    rows = found.materials
     others = [f"- {row.name}: {row.note or 'cannot be read'}" for row in rows if not row.readable]
     if others:
         parts.append("## Not in these notes\n" + "\n".join(others))
@@ -218,4 +217,4 @@ def _rendered(rows: Sequence[TopicMaterial], notes: Notes, goal: str) -> str:
     return "\n\n".join(parts)
 
 
-__all__ = ["Handout", "NamedPages", "Tell", "WAIT_SECONDS", "begin", "hand_out", "not_seen"]
+__all__ = ["GoalPages", "Handout", "Tell", "WAIT_SECONDS", "begin", "hand_out"]
