@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import contextmanager
+import threading
 
 import pytest
 
@@ -99,7 +100,25 @@ def test_a_failure_is_tried_again(tasks):
     run(story)
 
 
-def test_what_was_being_sent_when_the_app_closed_is_not_sent_again(tasks, monkeypatch):
+@pytest.fixture
+def runner_away(monkeypatch):
+    """The runner of this process, left by an earlier test, takes no work until this is set.
+
+    To the ledger it is a new run of the app: it would take the work from the run that a test plays.
+    """
+    back, call = threading.Event(), bg._call
+
+    async def held(method, path, body=None, **options):
+        while path == '/claim' and body['boot'] == bg._boot and not back.is_set():
+            await asyncio.sleep(0.05)
+        return await call(method, path, body, **options)
+    monkeypatch.setattr(bg, '_call', held)
+    yield back
+    back.set()
+
+
+# ``runner_away`` comes first: it has to hold before there is a Host to ask.
+def test_what_was_being_sent_when_the_app_closed_is_not_sent_again(runner_away, tasks, monkeypatch):
     async def story():
         tasks.due('one')
         [job] = tasks.cron.list_jobs()
@@ -113,6 +132,7 @@ def test_what_was_being_sent_when_the_app_closed_is_not_sent_again(tasks, monkey
         await tell._tell('next')
         await tell._tell('plan', steps=[{'key': 'deliver', 'title': '', 'effect': True}])
         assert (await tell._tell('next'))['do'] == 'step'
+        runner_away.set()
         bg.start_runner()  # The next run of the app takes over.
         kept = []
         real = service.CronService._run_job
