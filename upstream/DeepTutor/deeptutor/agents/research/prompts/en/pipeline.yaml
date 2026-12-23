@@ -81,7 +81,9 @@ protocol:
   finish_with_tools: |
     ``FINISH`` is terminal — no tool calls. Finish without tools, or emit ``TOOL`` and FINISH on the next turn.
   finish_without_tool: |
-    You tried to ``FINISH`` before collecting evidence. The block has research tools available, so your next turn MUST be ``TOOL`` with at least one evidence-gathering call. Do not answer from memory.
+    You tried to ``FINISH`` before collecting evidence.
+    - If the user said not to go online, not to look things up, or to write from what you know: reply with ``FINISH`` alone and nothing below it. What you just wrote is kept as it is.
+    - Otherwise: the block has research tools available, so your next turn MUST be ``TOOL`` with at least one evidence-gathering call. Do not answer from memory.
   label_with_tools: |
     Tool calls are only allowed on a ``TOOL`` turn. Switch the label or drop the tool calls.
   unknown_action: |

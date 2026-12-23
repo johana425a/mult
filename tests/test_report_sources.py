@@ -383,6 +383,25 @@ class TheWholeReport(Reports):
             self.assertIn(wish, step['system'])
             self.assertGreater(step['system'].index(wish), step['system'].index(rule))
 
+    def test_what_was_written_from_knowledge_is_kept(self):
+        """The program sent it back and asked for a source, whatever the learner had said."""
+        first, longer = '已有知识：竞争性抑制可以用底物解除。', '改写得更完整。' * 9
+        for second, stays in (('', first), ('见上文。', first), (longer, longer)):
+            self.model = Model()
+            replies = iter((first, second))
+
+            def reply(system, user, *, usual=self.model.reply, left=replies):
+                return ('block', f'``FINISH``\n{next(left)}') if '``APPEND``' in system else usual(system, user)
+
+            self.model.reply = reply
+            with mock.patch.object(research.ResearchPipeline, '_use_native_block_tools', lambda *_: True):
+                self.report(TurnSources(), outline=['竞争性抑制剂'], wishes='不要联网，用你自己的知识。')
+            self.assertEqual(len(self.model.steps['block']), 2)
+            self.assertIn(stays, self.model.steps['section'][0]['text'])
+        for language, words in (('zh', '用户说过不要联网'), ('en', 'If the user said not to go online')):
+            asks = research.ResearchPipeline(language=language, runtime_config={})._t('protocol.finish_without_tool')
+            self.assertIn(words, asks)
+
     def test_what_could_not_be_read_is_said_below_the_outline(self):
         photo = TurnSource('at-2', '照片.pdf', note='PDF has no text layer')
         self.report(sources('写一份报告', photo))
