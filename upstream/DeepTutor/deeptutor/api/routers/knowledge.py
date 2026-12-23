@@ -116,6 +116,7 @@ from deeptutor.utils.document_extractor import (
 )
 from deeptutor.utils.document_validator import DocumentValidator
 from deeptutor.utils.error_utils import format_exception_message
+from deeptutor.utils.natural_order import by_number
 
 # Initialize logger with config
 config = load_config_with_main("main.yaml", PROJECT_ROOT)
@@ -3097,7 +3098,9 @@ async def list_kb_raw_files(kb_name: str):
 
     unread = unread_files(raw_dir.parent) if raw_dir.name == "raw" else {}
     files = []
-    for entry in sorted(raw_dir.rglob("*"), key=lambda p: str(p).lower()):
+    for entry in sorted(
+        raw_dir.rglob("*"), key=lambda p: [by_number(part) for part in p.relative_to(raw_dir).parts]
+    ):
         rel = entry.relative_to(raw_dir).as_posix()
         if entry.is_dir():
             files.append({"name": rel, "type": "folder"})

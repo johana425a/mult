@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { settingsErrorText } from "@/lib/learner-copy";
 import {
   SettingRow,
   SettingSection,
@@ -132,7 +133,7 @@ export default function NetworkSettingsPage() {
         setCorsText((resolved.cors_origins || []).join("\n"));
       } catch (err) {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : String(err));
+          setError(settingsErrorText(err));
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -189,7 +190,7 @@ export default function NetworkSettingsPage() {
       setDraft(normalizeDraft(next));
       setCorsText((next.settings.cors_origins || []).join("\n"));
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(settingsErrorText(err));
       throw err;
     }
   }, [t]);

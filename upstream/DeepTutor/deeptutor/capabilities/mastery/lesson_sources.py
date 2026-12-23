@@ -32,7 +32,6 @@ from deeptutor.learning.lesson_brief import (
     LessonExcerpt,
     brief_of_everything,
     build_lesson_brief,
-    comparable,
     expand_lesson_brief,
     place_label,
     places_label,
@@ -41,6 +40,7 @@ from deeptutor.learning.lesson_brief import (
     tokens_of,
 )
 from deeptutor.learning.models import SourcePlace
+from deeptutor.learning.text_languages import comparable
 from deeptutor.learning.topic_materials import material_names
 
 _STATE_KEY = "lesson_passages"
@@ -240,6 +240,8 @@ def _read_by(
         name = (
             material_path(str(index.get(source_id) or ""))
             or material_names(context.source_manifest).get(source_id)
+            # One that the turn began without and that was opened by this call.
+            or str(details.get("source_path") or "")
             or source_id
         )
         return [Passage(name, place, "\n".join(lines)) for place, lines in units_of(text)]

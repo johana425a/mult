@@ -437,7 +437,7 @@ const PreviewBody = memo(function PreviewBody({
     case "markdown":
       return (
         <div className="h-full overflow-y-auto">
-          <MarkdownPreview url={previewUrl} />
+          <MarkdownPreview url={previewUrl} filename={filename} />
         </div>
       );
     case "code":

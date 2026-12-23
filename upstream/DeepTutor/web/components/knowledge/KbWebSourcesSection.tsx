@@ -1,6 +1,6 @@
 "use client";
 
-import { calmActionError } from "@/lib/learner-copy";
+import { calmActionError, calmActionNotice } from "@/lib/learner-copy";
 import Tooltip from "@/shared/ui/Tooltip";
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -66,7 +66,7 @@ export default function KbWebSourcesSection({
       setError(null);
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") {
-        setError("Timed out loading web sources. Click retry.");
+        setError(calmActionNotice("load"));
       } else {
         setError(calmActionError(err, "action"));
       }

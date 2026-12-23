@@ -21,6 +21,7 @@ from functools import partial
 import hashlib
 import itertools
 import json
+import logging
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
 import threading
@@ -31,6 +32,8 @@ from typing import Any
 from deeptutor.learning import knowledge_documents, reading_documents, whole_documents
 from deeptutor.learning.models import TopicSource, TopicSourceKind
 from deeptutor.services.workspace.context import current_workspace_id
+
+logger = logging.getLogger(__name__)
 
 MAX_DOCUMENT_CHARS = 24_000
 MAX_DOCUMENT_UNITS = 8
@@ -333,9 +336,17 @@ async def ground_workspace_source(
             **metadata,
             "partial": True,
             "unavailable_during_generation": True,
-            "read_error": failure_code(str(error)),
+            "read_error": _told(error),
         }
     return grounded
+
+
+def _told(error: Exception) -> str:
+    """The code for the learner. The words of the system itself go to the log instead."""
+    code = failure_code(str(error))
+    if code != str(error):
+        logger.warning("A document was not opened. %s: %s", type(error).__name__, error)
+    return code
 
 
 def failure_code(message: str) -> str:
@@ -987,6 +998,8 @@ def _refusal(metadata: dict[str, Any], answer: dict[str, Any]) -> str:
         except Exception:
             gone = True
         reason = "gone" if gone else "unavailable"
+        # What the learner is told does not say why, so the log has to.
+        logger.warning("A document was not opened. The reader says: %s", error)
     return f"workspace_document_{reason}"
 
 

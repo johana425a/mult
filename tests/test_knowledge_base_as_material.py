@@ -26,7 +26,7 @@ from deeptutor.learning.lesson_brief import place_label  # noqa: E402
 from deeptutor.learning.material_notes import PageIndex  # noqa: E402
 from deeptutor.learning.models import TopicSource, TopicSourceKind  # noqa: E402
 from deeptutor.learning.topic_materials import (  # noqa: E402
-    build_topic_materials, materials_of, render_topic_manifest)
+    build_topic_materials, materials_of, open_document, render_topic_manifest)
 from deeptutor.multi_user import knowledge_access  # noqa: E402
 from integration.native_formula_review import present_mastery_source  # noqa: E402
 from scripts import workspace_document_reader as reader  # noqa: E402
@@ -410,7 +410,7 @@ class AGoal(Bases):
         self.assertTrue((vault / '酶.md').exists())
 
     def test_the_tutor_opens_a_document_by_either_of_its_ids(self):
-        from integration.native_formula_review import mastery_source_evidence, resolve_mastery_source_id
+        from integration.native_formula_review import mastery_source_evidence
 
         picked = self.picked('第1章.md').model_copy(update={'id': 'source_file'})
         base = self.base(files={'第1章.md': '# 一\n正文一', '第2章.md': '# 二\n正文二'}).model_copy(update={'id': 'source_base'})
@@ -423,7 +423,8 @@ class AGoal(Bases):
         index = materials.source_index()
         [first] = [row.sid for row in materials.materials if row.source == 'source_file']
         for source_id, sid in (('source_file', first), ('source_base', None), ('source_none', None)):
-            self.assertEqual(asyncio.run(resolve_mastery_source_id(path_id, source_id, index)), sid)
+            opened = asyncio.run(open_document(path_id, source_id, index))
+            self.assertEqual(opened and opened.sid, sid)
 
 
 class InTurn(unittest.TestCase):

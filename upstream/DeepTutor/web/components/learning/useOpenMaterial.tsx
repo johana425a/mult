@@ -5,9 +5,8 @@ import { useRouter } from 'next/navigation'
 import { useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 
-import { calmActionError } from '@/lib/learner-copy'
+import { tellFailure } from '@/lib/done-or-told'
 import type { MaterialPlace } from '@/lib/material-places'
-import { notify } from '@/lib/notifications'
 import { navigateTask } from '@/lib/workspace-scope'
 
 // Only who opens a file needs its viewer.
@@ -37,7 +36,7 @@ export function useOpenMaterial<What>(): {
       if ('route' in place) navigateTask(place.route, router.push)
       else setFile(place.file)
     } catch (error) {
-      notify(calmActionError(error, 'open'), { tone: 'error' })
+      tellFailure(error, 'open')
     } finally {
       setOpening(null)
     }

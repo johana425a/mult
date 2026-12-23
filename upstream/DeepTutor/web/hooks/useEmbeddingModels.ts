@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { settingsErrorText } from "@/lib/learner-copy";
 import { getEngineModelOptions } from "@/features/knowledge/api/engines";
 import type {
   EmbeddingModelSelection,
@@ -51,7 +52,7 @@ export function useEmbeddingModels(
       })
       .catch((err) => {
         if (!cancelled)
-          setError(err instanceof Error ? err.message : String(err));
+          setError(settingsErrorText(err));
       })
       .finally(() => {
         if (!cancelled) setLoading(false);

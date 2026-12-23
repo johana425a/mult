@@ -11,6 +11,7 @@ import SubagentRunTranscript from './SubagentRunTranscript'
 import PartnerChat from '@/components/partners/PartnerChat'
 import { getPartner, getPartnerConsultationSession, type PartnerInfo } from '@/lib/partners-api'
 import { releaseFeatureAvailable } from '@/lib/competition-profile'
+import { calmActionError } from '@/lib/learner-copy'
 
 export default function ConsultationTabBody({
   tabEvents,
@@ -68,7 +69,7 @@ function GroupDiscussionBody({ groupId, sessionKey, consultationActive }: { grou
         if (active) setGroup(value)
       })
       .catch(error => {
-        if (active) setError(String(error))
+        if (active) setError(calmActionError(error, 'load'))
       })
     return () => {
       active = false
@@ -121,7 +122,7 @@ function PartnerConsultationBody({ partnerId, sessionKey }: { partnerId: string;
     void getPartner(partnerId).then(value => {
       if (active) setPartner(value)
     }).catch(error => {
-      if (active) setError(String(error))
+      if (active) setError(calmActionError(error, 'load'))
     })
     return () => { active = false }
   }, [partnerId])

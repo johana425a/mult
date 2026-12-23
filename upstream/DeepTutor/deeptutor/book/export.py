@@ -23,6 +23,7 @@ from typing import Any
 from deeptutor.agents._shared.turn_knowledge import library_name
 
 from .figure_picture import picture_to_read_anywhere
+from .fixed_words import fixed_words
 from .models import (
     Block,
     BlockStatus,
@@ -41,61 +42,14 @@ _HEADING = re.compile(r"(#{1,6})(?=\s)")
 # The outline of the document: the book is 1 and a chapter 2.
 _BLOCK, _PASSAGE = 3, 4
 
-# Structural labels the export adds around generated content. The book's own
-# prose is already in its language; these must follow, or a Chinese book exports
-# with English scaffolding. Keyed by the same language codes the prompt layer
-# uses (deeptutor/services/prompt/language.py), falling back to English.
-_LABELS: dict[str, dict[str, str]] = {
-    "en": {
-        "takeaway": "Key takeaway",
-        "answer": "Answer",
-        "front": "Front",
-        "back": "Back",
-        "sources": "Sources",
-        "general": "Your materials say nothing about this chapter. It is general knowledge of the model.",
-        "comma": ", ",
-        "chapters": "Chapters",
-        "note": "Note",
-        "untitled_book": "Untitled book",
-        "untitled_chapter": "Untitled chapter",
-        "not_generated": "(This chapter has not been generated yet.)",
-        "separator": ": ",
-        "figure": "figure",
-        "interactive": "interactive figure",
-        "animation": "animation",
-        "source_code": "Source of the {kind}",
-        "omitted": "({kind} omitted — it only works inside the app.)",
-        "true": "True",
-        "false": "False",
-    },
-    "zh": {
-        "takeaway": "要点",
-        "answer": "答案",
-        "front": "正面",
-        "back": "背面",
-        "sources": "来源",
-        "general": "你的资料里没有讲到这一章，内容来自模型的通用知识。",
-        "comma": "、",
-        "chapters": "章节",
-        "note": "提示",
-        "untitled_book": "未命名书籍",
-        "untitled_chapter": "未命名章节",
-        "not_generated": "（本章尚未生成。）",
-        "separator": "：",
-        "figure": "图",
-        "interactive": "互动图",
-        "animation": "动画",
-        "source_code": "{kind}的源代码",
-        "omitted": "（此处有{kind}，只能在应用里打开。）",
-        "true": "对",
-        "false": "错",
-    },
-}
-
 
 def _labels(language: str | None) -> dict[str, str]:
-    code = (language or "en").strip().lower()
-    return _LABELS.get(code) or _LABELS.get(code.split("-", 1)[0]) or _LABELS["en"]
+    """Structural labels the export adds around generated content.
+
+    The book's own prose is already in its language; these must follow, or a
+    Chinese book exports with English scaffolding.
+    """
+    return fixed_words(language)["export"]
 
 
 def export_filename(book: Book) -> str:

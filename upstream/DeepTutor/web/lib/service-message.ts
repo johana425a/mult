@@ -41,7 +41,46 @@ export const SERVICE_MESSAGE_TEMPLATES = [
   '"{{title}}" is protected by a password. Unpack it and upload its files.',
   '"{{title}}" holds no file that a knowledge base can read.',
   "Knowledge base '{{title}}' already exists",
+  // Files and folders of a knowledge base (deeptutor/api/routers/knowledge.py)
+  "'{{title}}' already exists in the target folder",
+  "Knowledge base '{{title}}' not found",
+  "Knowledge base '{{title}}' uses legacy index format and needs reindex before accepting incremental uploads.",
+  "Knowledge base '{{title}}' is connected to an external resource and is read-only. Local file operations and re-indexing are not available for it.",
+  "Knowledge base '{{title}}' is connected to an external resource and has no local files.",
+  "Knowledge base '{{title}}' is not in an error state. Use re-index when you want to rebuild a healthy knowledge base.",
+  'Folder does not exist: {{title}}',
+  'Not a directory: {{title}}',
+  "Knowledge base '{{title}}' already has a ready {{detail}} index. Provider changes require an explicit re-index/migration instead of a silent config edit.",
+  'PageIndex OSS preflight failed: {{detail}}',
+  'GraphRAG preflight failed: {{detail}}',
+  'PageIndex knowledge bases accept: {{detail}}. Unsupported: {{title}}.',
+  "Engine '{{title}}' does not support linking an existing folder.",
+  // Learning goals (deeptutor/api/routers/mastery_path.py)
+  'Mastery path changed activity while the operation was starting; active session: {{title}}',
+  // Courses (deeptutor/services/courses.py)
+  'A course named "{{title}}" already exists.',
+  // Files that are too large or empty (co_writer.py, partners.py)
+  '"{{title}}" is empty.',
+  '"{{title}}" exceeds the {{size}} MB limit.',
+  'Attachment too large: {{title}}',
+  // Workspaces and moving their data (deeptutor/services/workspace)
+  'Unknown or inaccessible {{title}} resource.',
+  'Choose the same folder as the current workspace: {{title}}',
+  'The learning workspace is registered at {{title}}. Agent registration is incomplete. Retry with the same folder; its files remain in place. {{detail}}',
+  'Destination already contains {{detail}} data. Choose an empty workspace.',
+  'Destination already contains {{detail}} files with the same IDs.',
+  'Knowledge bases are assigned to workspaces: {{title}}. Remove these assignments before moving the catalog, or export a copy.',
+  'Database verification failed: {{title}}',
+  'Symbolic links cannot be migrated: {{title}}',
+  'Cannot migrate special file: {{title}}',
+  'Migration journal is unreadable: {{title}}. Automatic recovery is unavailable; the journal and snapshots have been preserved for manual repair.',
+  'A migration journal is unreadable, so a pending recovery cannot be ruled out: {{title}}. Automatic recovery is unavailable; preserve the journal and snapshots for manual repair before migrating data.',
+  // Settings of models and services (deeptutor/services/settings, deeptutor/services/voice)
+  'Search provider requires {{title}}.',
+  'This speech model accepts at most {{count}} characters.',
   // Moving a knowledge base (deeptutor/services/workspace/kb_move.py)
+  'Indexed source is missing: {{title}}',
+  'Cannot rebase LlamaIndex paths in {{title}}.',
   "Destination already contains a knowledge base named '{{title}}'.",
   // Document reading
   'Local scan OCR stopped after {{pages}} page(s) in this request so one read stays bounded and responsive. Continue with the cursor for the next pages; every original page image stays viewable.',
@@ -100,9 +139,11 @@ function translated(sentence: string): string | null {
   return coded ? standaloneCopy(coded) : null
 }
 
-/** Whether a whole sentence has a translation of its own. */
+/** Whether a sentence, or each of several joined by "; ", has a translation of its own. */
 export function isKnownServiceMessage(message: string): boolean {
-  return translated(safeServiceError(message)) !== null
+  const text = safeServiceError(message)
+  return translated(text) !== null || [...text.matchAll(/; /g)].some(({ index }) =>
+    translated(text.slice(0, index)) !== null && isKnownServiceMessage(text.slice(index + 2)))
 }
 
 /**

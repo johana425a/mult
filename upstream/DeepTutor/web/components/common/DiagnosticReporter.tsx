@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { readStoredActiveSessionId } from "@/context/app-shell-storage";
 import { apiFetch } from "@/lib/api";
 import { subscribeFaults } from "@/lib/page-fault";
+import { settingsErrorText } from "@/lib/learner-copy";
 
 export interface ToolRun {
   name: string;
@@ -233,7 +234,7 @@ export default function DiagnosticReporter() {
         setUploadStatus(t("Screenshot attached (window sharing)"));
       } catch {
         setUploadStatus(
-          t("Screenshot failed: {{message}}. You can upload the text report only.", { message: error instanceof Error ? error.message : "unknown" }),
+          t("Screenshot failed: {{message}}. You can upload the text report only.", { message: settingsErrorText(error) }),
         );
       }
     }

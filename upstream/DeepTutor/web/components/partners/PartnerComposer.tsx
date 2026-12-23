@@ -21,29 +21,19 @@ import {
   formatBytes,
   isSvgFilename,
 } from "@/lib/doc-attachments";
+import ReadingFilesLine from "@/components/chat/home/ReadingFilesLine";
 import {
-  attachmentRejectionText,
   COMPOSER_MAX_CHARS,
   overlongPasteAsFile,
-  selectAttachmentFiles,
+  type FileAttachment,
 } from "@/features/chat/controllers/pending-attachments";
+import { useAttachmentFiles } from "@/features/chat/controllers/useAttachmentFiles";
 import { useAttachmentLimits } from "@/lib/attachment-limits";
 import { notify } from "@/lib/notifications";
-import {
-  extractBase64FromDataUrl,
-  readFileAsDataUrl,
-} from "@/lib/file-attachments";
 import { useAutoSizedTextarea } from "@/lib/use-auto-sized-textarea";
 import { useImeComposing } from "@/lib/use-ime-composing";
 
-export interface PartnerPendingAttachment {
-  type: "image" | "file";
-  filename: string;
-  base64: string;
-  previewUrl?: string;
-  size: number;
-  mimeType?: string;
-}
+export type PartnerPendingAttachment = FileAttachment;
 
 export const PartnerComposer = memo(function PartnerComposer({
   onSend,
@@ -81,9 +71,24 @@ export const PartnerComposer = memo(function PartnerComposer({
     });
     return () => { cancelled = true; };
   }, [restoreDraft]);
-  const attachmentLimits = useAttachmentLimits();
+  const {
+    addFiles: takeFiles,
+    attachmentError,
+    readingFiles,
+  } = useAttachmentFiles({
+    attachedBytes: attachments.reduce((sum, item) => sum + item.size, 0),
+    limits: useAttachmentLimits(),
+    onRead: useCallback(
+      (read: PartnerPendingAttachment[]) =>
+        setAttachments((prev) => [...prev, ...read]),
+      [],
+    ),
+  });
+  const addFiles = useCallback(
+    (files: File[]) => (disabled ? 0 : takeFiles(files)),
+    [disabled, takeFiles],
+  );
   const [dragging, setDragging] = useState(false);
-  const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [commands, setCommands] = useState<PartnerCommandInfo[]>([]);
   const [slashClosed, setSlashClosed] = useState(false);
   const [slashIndex, setSlashIndex] = useState(0);
@@ -93,7 +98,6 @@ export const PartnerComposer = memo(function PartnerComposer({
   const restoreFocusOnReturnRef = useRef(false);
   const restoreFocusAfterSendRef = useRef(false);
   const dragCounterRef = useRef(0);
-  const errorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const { isComposingRef, onCompositionStart, onCompositionEnd } =
     useImeComposing();
 
@@ -179,62 +183,11 @@ export const PartnerComposer = memo(function PartnerComposer({
     [focusTextarea],
   );
 
-  const showAttachmentError = useCallback((message: string) => {
-    setAttachmentError(message);
-    if (errorTimerRef.current) clearTimeout(errorTimerRef.current);
-    errorTimerRef.current = setTimeout(() => {
-      setAttachmentError(null);
-      errorTimerRef.current = null;
-    }, 8000);
-  }, []);
-
-  const filterFiles = useCallback(
-    (files: File[]) => {
-      const { accepted, rejected } = selectAttachmentFiles(
-        files,
-        attachments.reduce((sum, item) => sum + item.size, 0),
-        attachmentLimits,
-      );
-      if (rejected.length) {
-        showAttachmentError(attachmentRejectionText(rejected[0], t));
-      }
-      return accepted;
-    },
-    [attachments, attachmentLimits, showAttachmentError, t],
-  );
-
-  const fileToAttachment = useCallback(
-    async (file: File): Promise<PartnerPendingAttachment> => {
-      const raw = await readFileAsDataUrl(file);
-      const svg = isSvgFilename(file.name) || file.type === "image/svg+xml";
-      const isImage = !svg && file.type.startsWith("image/");
-      return {
-        type: isImage ? "image" : "file",
-        filename: file.name,
-        base64: extractBase64FromDataUrl(raw),
-        previewUrl: isImage || svg ? raw : undefined,
-        size: file.size,
-        mimeType: file.type || undefined,
-      };
-    },
-    [],
-  );
-
-  const addFiles = useCallback(
-    async (files: File[]) => {
-      if (disabled) return 0;
-      const accepted = filterFiles(files);
-      if (!accepted.length) return 0;
-      const next = await Promise.all(accepted.map(fileToAttachment));
-      setAttachments((prev) => [...prev, ...next]);
-      return accepted.length;
-    },
-    [disabled, fileToAttachment, filterFiles],
-  );
-
   const submit = useCallback(() => {
     const content = input.trim();
-    if ((!content && attachments.length === 0) || disabled) return;
+    if ((!content && attachments.length === 0) || disabled || readingFiles) {
+      return;
+    }
     const result = onSend(content, attachments);
     if (result === false) {
       focusTextarea();
@@ -247,7 +200,7 @@ export const PartnerComposer = memo(function PartnerComposer({
     } else {
       focusTextarea();
     }
-  }, [attachments, disabled, focusTextarea, input, onSend]);
+  }, [attachments, disabled, focusTextarea, input, onSend, readingFiles]);
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -299,7 +252,7 @@ export const PartnerComposer = memo(function PartnerComposer({
   );
 
   const handlePaste = useCallback(
-    async (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
       const files = Array.from(event.clipboardData.items)
         .filter((item) => item.kind === "file")
         .map((item) => item.getAsFile())
@@ -315,7 +268,7 @@ export const PartnerComposer = memo(function PartnerComposer({
       if (longText) files.push(longText);
       if (!files.length) return;
       event.preventDefault();
-      const added = await addFiles(files);
+      const added = addFiles(files);
       if (longText && added) {
         notify(
           t(
@@ -360,12 +313,12 @@ export const PartnerComposer = memo(function PartnerComposer({
   );
 
   const handleDrop = useCallback(
-    async (event: React.DragEvent<HTMLDivElement>) => {
+    (event: React.DragEvent<HTMLDivElement>) => {
       event.preventDefault();
       event.stopPropagation();
       dragCounterRef.current = 0;
       setDragging(false);
-      await addFiles(Array.from(event.dataTransfer.files));
+      addFiles(Array.from(event.dataTransfer.files));
     },
     [addFiles],
   );
@@ -373,7 +326,7 @@ export const PartnerComposer = memo(function PartnerComposer({
   const handleFileInputChange = useCallback(
     (event: React.ChangeEvent<HTMLInputElement>) => {
       const picked = Array.from(event.target.files ?? []);
-      if (picked.length) void addFiles(picked);
+      if (picked.length) addFiles(picked);
       event.target.value = "";
     },
     [addFiles],
@@ -384,7 +337,10 @@ export const PartnerComposer = memo(function PartnerComposer({
   }, []);
 
   const canSend =
-    (!!input.trim() || attachments.length > 0) && !disabled && !streaming;
+    (!!input.trim() || attachments.length > 0) &&
+    !disabled &&
+    !streaming &&
+    !readingFiles;
 
   return (
     <div
@@ -541,10 +497,11 @@ export const PartnerComposer = memo(function PartnerComposer({
       )}
 
       {attachmentError && (
-        <div className="px-3.5 pb-2 text-[11px] text-red-600">
+        <div role="alert" className="px-3.5 pb-2 text-[11px] text-red-600">
           {attachmentError}
         </div>
       )}
+      {readingFiles && <ReadingFilesLine className="px-3.5" />}
 
       <div className="flex items-center justify-between px-2 pb-2">
         <div className="flex items-center gap-0.5">

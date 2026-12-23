@@ -67,7 +67,7 @@ it('opens a material on its own page, a file beside the goal, and says why one c
   expect(await screen.findByRole('dialog', { name: 'a.pdf' })).toBeInTheDocument()
   place.mockRejectedValueOnce(new LearnerFacingError('This file cannot be found.'))
   fireEvent.click(screen.getByRole('button', { name: 'Open a.pdf' }))
-  await waitFor(() => expect(notify).toHaveBeenCalledWith('This file cannot be found.', { tone: 'error' }))
+  await waitFor(() => expect(notify).toHaveBeenCalledWith('This file cannot be found.'))
 })
 
 it('says how far a file has been read', () => {

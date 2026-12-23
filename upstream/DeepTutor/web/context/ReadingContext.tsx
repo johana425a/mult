@@ -20,6 +20,7 @@ import {
   type MaterialDetail,
   type MaterialInfo,
 } from "@/lib/reading-api";
+import { calmActionError, calmActionNotice } from "@/lib/learner-copy";
 import {
   setReadingMaterial,
   setReadingViewport,
@@ -190,11 +191,7 @@ export function ReadingProvider({ children }: { children: ReactNode }) {
         return true;
       } catch (caught) {
         if (token !== openTokenRef.current) return false;
-        setErrorState(
-          caught instanceof Error
-            ? caught.message
-            : "This document could not be opened.",
-        );
+        setErrorState(calmActionError(caught, "open"));
         return false;
       } finally {
         if (token === openTokenRef.current) setLoading(false);
@@ -234,7 +231,7 @@ export function ReadingProvider({ children }: { children: ReactNode }) {
         setAnnotations(current => previous
           ? current.map(row => row.annotation_id === optimistic.annotation_id ? previous : row)
           : current.filter(row => row.annotation_id !== optimistic.annotation_id));
-        setErrorState(caught instanceof Error ? caught.message : "That annotation could not be saved.");
+        setErrorState(calmActionError(caught, "save"));
         return false;
       } finally {
         writes.pending--;
@@ -264,7 +261,7 @@ export function ReadingProvider({ children }: { children: ReactNode }) {
         const restored = index >= 0 ? annotations[index] : null;
         if (restored) setAnnotations(current => current.some(row => row.annotation_id === annotation.annotation_id)
           ? current : [...current.slice(0, index), restored, ...current.slice(index)]);
-        setErrorState("That annotation could not be removed.");
+        setErrorState(calmActionNotice("delete"));
       } finally {
         writes.pending--;
       }

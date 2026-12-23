@@ -1,7 +1,10 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 
-const fetchTopic = vi.hoisted(() => vi.fn())
+const { fetchTopic, deleteProgress, redoProgress, notify } = vi.hoisted(() => ({
+  fetchTopic: vi.fn(), deleteProgress: vi.fn(), redoProgress: vi.fn(), notify: vi.fn(),
+}))
+vi.mock('@/lib/notifications', () => ({ notify }))
 vi.mock('next/navigation', () => ({
   useParams: () => ({ pathId: 'topic_1' }),
   usePathname: () => '/learning/mastery/topic_1',
@@ -12,6 +15,8 @@ vi.mock('@/lib/learning-api', async original => ({
   ...(await original<typeof import('@/lib/learning-api')>()),
   fetchMasteryTopic: fetchTopic,
   fetchMasteryTopicSessions: async () => [],
+  deleteProgress,
+  redoProgress,
 }))
 vi.mock('@/hooks/useMasteryPathActivity', () => ({
   useMasteryPathActivity: () => ({ revision: 0, signal: 0, refresh: vi.fn() }),
@@ -57,4 +62,31 @@ it('keeps a goal told in many lines from pressing the panels below it flat', asy
   render(<MasteryTopicPage />)
   expect(await screen.findByText(goal)).toHaveClass('lg:max-h-[4lh]', 'lg:overflow-y-auto')
   expect(screen.getByText('No outline yet').closest('.grid')).toHaveClass('lg:min-h-[20rem]')
+})
+
+it.each([
+  ['Reset progress', 'Confirm reset', redoProgress],
+  ['Delete this goal', 'Delete permanently', deleteProgress],
+])('%s: says that it was not done, and leaves the question open', async (button, answer, action) => {
+  notify.mockClear()
+  fetchTopic.mockResolvedValue({
+    path_id: 'topic_1',
+    name: 'Enzymes',
+    metadata: {},
+    path_revision: 1,
+    sources: [],
+    reviews: [],
+    next: { action: 'complete' },
+    map: { modules: [], counts: { total: 0, mastered: 0 } },
+  })
+  action.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+  render(<MasteryTopicPage />)
+  fireEvent.click(await screen.findByRole('button', { name: button }))
+  const question = screen.getByRole('alertdialog')
+  const yes = within(question).getByRole('button', { name: answer })
+  fireEvent.click(yes)
+  await waitFor(() => expect(notify).toHaveBeenCalledOnce())
+  expect(notify.mock.calls[0][0]).not.toMatch(/fetch/i)
+  await waitFor(() => expect(yes).toBeEnabled())
+  expect(question).toBeInTheDocument()
 })

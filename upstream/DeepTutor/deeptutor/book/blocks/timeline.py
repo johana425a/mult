@@ -53,7 +53,7 @@ class TimelineGenerator(BlockGenerator):
         )
         found = await optional_rag_lookup(query=ctx.about, ctx=ctx, room=SHORT_TOKENS)
         data = await llm_json(
-            user_prompt=told(found, ctx.language) + user_prompt + ctx.emphasis(),
+            user_prompt=ctx.request(user_prompt, told=told(found, ctx.language)),
             system_prompt=get_book_prompt(prompts, "system"),
             max_tokens=800,
             temperature=0.4,

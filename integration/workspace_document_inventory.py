@@ -20,12 +20,11 @@ import time
 import uuid
 
 from scripts.storage_paths import assert_plain_path, select_storage
-from scripts.workspace_document_reader import SUPPORTED_FORMATS
+from scripts.workspace_document_reader import SUPPORTED_FORMATS, leads_elsewhere
 
 ROOT = Path(__file__).resolve().parents[1]
 EXCLUDED_DIRS = frozenset({'.git', 'node_modules', '.deeptutor', '__pycache__',
                            '.dsh', '.codex', '.ssh'})
-REPARSE = getattr(stat, 'FILE_ATTRIBUTE_REPARSE_POINT', 0x400)
 SCAN_BATCH = 250
 _iterators = {}
 _lock = threading.RLock()
@@ -150,8 +149,7 @@ class InventoryStore:
                     relative = (PurePosixPath(row['path']) / item.name).as_posix()
                     try:
                         info = item.stat(follow_symlinks=False)
-                        forbidden = stat.S_ISLNK(info.st_mode) or getattr(info, 'st_file_attributes', 0) & REPARSE
-                        if forbidden or (stat.S_ISDIR(info.st_mode) and item.name.casefold() in EXCLUDED_DIRS):
+                        if leads_elsewhere(info) or (stat.S_ISDIR(info.st_mode) and item.name.casefold() in EXCLUDED_DIRS):
                             db.execute('UPDATE inventories SET skipped=skipped+1 WHERE id=?', (inventory,))
                         elif stat.S_ISDIR(info.st_mode):
                             db.execute('INSERT OR IGNORE INTO directories(inventory,path) VALUES (?,?)', (inventory, relative))

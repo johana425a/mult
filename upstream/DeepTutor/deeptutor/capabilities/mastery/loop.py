@@ -37,6 +37,7 @@ from deeptutor.capabilities.mastery.turn_policy import set_turn_policy
 from deeptutor.capabilities.protocol import PromptBlock
 from deeptutor.core.context import UnifiedContext
 from deeptutor.learning.control_plane import next_step
+from deeptutor.learning.mastery_policy import mode_tools
 from deeptutor.learning.requests import (
     answers_micro_drill,
     asks_for_another_question,
@@ -422,7 +423,7 @@ async def _wrong_answers(context: UnifiedContext) -> str:
     # The counts and the entries only: the tool's next steps cannot be taken here.
     overview = found[0].text.split("\n")[0]
     listed = found[1].text.split("\n\nThe number in [brackets]")[0]
-    listed = listed.replace("; raise `limit` or narrow with `search`", "")
+    listed = re.sub(r"; go on with offset=\d+, or narrow with `search`", "", listed)
     return (
         "[Current-turn question_bank read: the learner's wrong answers from every course]\n"
         "The runtime has already read these for this turn. Answer from them; the "
@@ -473,6 +474,11 @@ class MasteryLoopCapability:
 
     def is_active(self, context: UnifiedContext) -> bool:
         return bool(context.metadata.get("mastery_mode"))
+
+    def mode_tools(self, context: UnifiedContext) -> tuple[str, ...]:
+        """What the steps of this sitting can offer between them."""
+        policy = context.metadata.get("mastery_policy")
+        return mode_tools(policy) if policy is not None else self.owned_tools
 
     def system_block(
         self,

@@ -33,6 +33,8 @@ from urllib.parse import urljoin, urlparse, urlsplit
 
 import httpx
 
+from deeptutor.utils.text_encoding import decode_page
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_MAX_CHARS = 50_000
@@ -224,19 +226,14 @@ async def _bounded_read(response: httpx.Response, limit: int) -> str:
     """Stream-read at most ``limit`` bytes from ``response`` then stop.
 
     Avoids holding hundreds of MB if a server (or an LLM-supplied URL)
-    points at a huge resource. Encoding falls back from response.encoding
-    → utf-8 with replacement.
+    points at a huge resource.
     """
     buf = bytearray()
     async for chunk in response.aiter_bytes():
         buf.extend(chunk)
         if len(buf) >= limit:
             break
-    encoding = response.encoding or "utf-8"
-    try:
-        return buf.decode(encoding, errors="replace")
-    except (LookupError, TypeError):
-        return buf.decode("utf-8", errors="replace")
+    return decode_page(bytes(buf), response.charset_encoding)
 
 
 def _extract_readable(html_or_text: str, base_url: str = "") -> tuple[str, str]:

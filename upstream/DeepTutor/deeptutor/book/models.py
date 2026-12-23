@@ -255,6 +255,9 @@ class BookProposal(BaseModel):
     scope: str = ""
     target_level: str = ""
     estimated_chapters: int = 0
+    #: How long the text of a chapter is to be, ``[600, 800]`` in characters or words, when
+    #: the learner said so (ADR 0109). Without it the depth of the book decides.
+    chapter_length: list[int] | None = None
     rationale: str = ""
 
 
@@ -307,6 +310,8 @@ class Chapter(BaseModel):
     prerequisites: list[str] = Field(default_factory=list)  # other chapter ids
     page_ids: list[str] = Field(default_factory=list)
     summary: str = ""
+    #: What the learner's wishes ask of whoever writes it. It never stands in the book.
+    author_notes: str = ""
     order: int = 0
     #: The pages of the materials that it is written from.
     places: list[SourcePlace] = Field(default_factory=list)

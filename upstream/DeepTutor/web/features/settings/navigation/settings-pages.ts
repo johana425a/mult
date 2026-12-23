@@ -1,4 +1,4 @@
-import { Activity, Archive, BarChart3, Bot, Settings2 } from 'lucide-react'
+import { Activity, Archive, BarChart3, Bot, Info, Settings2 } from 'lucide-react'
 import {
   SETTINGS_CATEGORIES,
   isSettingsCategoryVisible,
@@ -28,7 +28,7 @@ export const SETTINGS_PAGE_GROUPS: { label: Lang; keys: string[] }[] = [
     label: { en: 'Advanced', zh: '高级' },
     keys: ['capabilities', 'network', 'status'],
   },
-  { label: { en: 'Archived', zh: '归档' }, keys: ['archive'] },
+  { label: { en: 'Other', zh: '其他' }, keys: ['archive', 'about'] },
 ]
 
 /**
@@ -115,6 +115,14 @@ const extraPages: SettingsLeaf[] = [
     },
     icon: Activity,
     href: '/settings/status',
+    tile: '',
+  },
+  {
+    key: 'about',
+    label: { en: 'About', zh: '关于' },
+    blurb: { en: 'Version, release notes, and source code', zh: '版本、更新说明与源代码' },
+    icon: Info,
+    href: '/settings/about',
     tile: '',
   },
 ]

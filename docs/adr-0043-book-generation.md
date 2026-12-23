@@ -35,6 +35,7 @@
 18. **書き出した Markdown で、問題の答えが見えてしまう。** 答えは折りたたんでいましたが、解説はそのすぐ下に出ていました。複数行の注意書きは一行目だけが引用になり、図は長いソースコードのまま、アプリの中でしか開けない動画はリンク切れのまま出ました。章の数には導入も数えていました。
 19. **章で保存した文章が、どこにも行かない。** 「確認すると MarginNote に書き出します」と表示していましたが、書き出す処理はありませんでした。保存のボタンは章の末尾にだけあり、式を選ぶと文字がばらばらになりました。
 20. **モデルが答えないとき、理由が分からない。** 残高がなくなる、鍵が断られる、モデルの名前が違う、のどれでも、作成の画面は「もう一度お試しください」とだけ言いました。何度試しても結果は同じです。書いている途中なら、プロバイダーの英語の文をそのまま出し、二つ目の章も失敗するまで止まりませんでした。章の途中で残高がなくなると、その章は「一部完成」として飛ばされ、支払った後に続けても、欠けた部分は欠けたままでした。「このページを再生成」は、読める部分まで書き直しました。
+21. **案か目次を確定したとき、モデルが答えないと、何も起きないように見える。** 理由は出ません。二度目に押すと「前の操作の後に本が変わった」と断られ、残高を足した後も先へ進めませんでした。断られた頼みが、本の版の番号を一つ進めていたからです。案の中で直した文も、開き直すと元に戻りました。
 
 ## 決定
 
@@ -51,6 +52,7 @@
 | 一行に一つずつ書く欄 | `web/shared/ui/LinesTextarea.tsx` |
 | 版だけが古いときのやり直し | `web/app/(workspace)/learning/books/BooksRoute.tsx` |
 | モデルが答えない理由 | `deeptutor/book/failures.py`、`web/lib/service-message.ts`（`modelFailureReason`） |
+| 失敗した手順の版の番号を戻す | `deeptutor/api/routers/book.py`（`_claim_returned_on_failure`） |
 | 本を止めるか、どこから続けるか | `deeptutor/book/compiler.py`（`systemic_failure`、`waits_for_the_model`） |
 
 - 選んだファイルは最後まで読みます（ADR 0044）。一冊で合わせて 600,000 字までです。
@@ -74,6 +76,8 @@
 - 残高、鍵、モデルの名前のように、読む人にしか直せない失敗では、一つ目で本を止めます。混雑のように時間がたてば直る失敗では、次の章も試してから止めます。どちらも、理由と次にすることを一度だけ出します。プロバイダーの文はログにだけ残します。
 - 章の構成を考えるときに残高がなければ、決まった型で代用しません。章を書かずに残し、支払った後に構成から考えます。
 - 止まった本を続けると、書きかけの章の欠けた部分を先に書き、それから次の章へ進みます。読める部分は書き直しません。章の「足りない部分を書く」も同じです。全部を書き直すのは「強制的に再生成」だけです。
+- 頼まれた手順が失敗すると、進めた版の番号を元に戻し、理由を画面に出します。同じボタンをもう一度押せば、そこから続きます。
+- 確定した案は、目次をモデルに頼む前に保存します。頼みが失敗しても、直した文は残ります。
 
 ## 制限
 
@@ -83,7 +87,7 @@
 
 ## 確認
 
-`tests/test_book_generation.py`、`tests/test_book_model_failures.py`、`tests/test_local_documents_in_full.py`、`tests/test_visualization_payloads.py`、`web/tests/book-workspace-sources.spec.tsx`、`web/tests/lines-textarea.spec.tsx`、`web/tests/book-quiz-block.spec.tsx`、`web/tests/book-highlights.spec.tsx`、`web/tests/model-failure-reasons.spec.tsx`
+`tests/test_book_generation.py`、`tests/test_book_model_failures.py`、`tests/test_local_documents_in_full.py`、`tests/test_visualization_payloads.py`、`web/tests/book-workspace-sources.spec.tsx`、`web/tests/lines-textarea.spec.tsx`、`web/tests/book-quiz-block.spec.tsx`、`web/tests/book-highlights.spec.tsx`、`web/tests/model-failure-reasons.spec.tsx`、`web/tests/book-steps-told.spec.tsx`
 
 ## 一章ずつ書く本の一時停止（2026-12-23 追記）
 
@@ -94,3 +98,15 @@
 止めた時点で計画中だった章は、まだ中身がありません。そのため、書きかけの章の番号を、止めるときに本の情報（`stopped_pages`）へ残します。
 
 `tests/test_book_generation.py`（`ABookWrittenAsItIsRead`）。
+
+## 本のモデルの設定が変わったとき（2026-12-23 追記）
+
+本は、始めたときのモデルと、その設定の記録を持ちます。アプリは、記録と今の設定が一字でも違うと、続きを書くことを断っていました。画面には「もう一度試せます」とだけ出たので、何度押しても同じでした。
+
+読む人が思考の強さを変えたときも、キーを入れ直したときも、これに当たりました。アプリの更新で GPT-6 と Claude の思考の強さの扱いが変わったので、前の版で始めたこれらの本は、すべて続きを書けなくなるところでした。
+
+- 本は、同じ提供元の同じモデルで続けます。思考の強さ、アドレス、キーなどは、今の設定を使います。
+- モデルが設定から消えたとき、または別のモデルに替わったときは、`BookModelGone` で本を止めます。画面は、本の上にある「書籍生成モデル」で選び直すように伝えます。黙って別のモデルに替えることはありません。
+- サービスがコードなしで断ったときも、訳のある文なら、その文を出します（`web/lib/book-errors.ts`）。
+
+`tests/test_a_books_model.py`、`web/tests/model-failure-reasons.spec.tsx`。

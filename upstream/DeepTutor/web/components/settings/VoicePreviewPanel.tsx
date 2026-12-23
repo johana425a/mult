@@ -9,6 +9,7 @@ import { modelTestFingerprint } from '@/lib/model-settings'
 import { speechRequestTimeout, SPEECH_TIMEOUT_MESSAGE } from '@/lib/voice-settings'
 import { inputClass, subPanelClass } from './shared'
 import { registryButton } from './RegistryControls'
+import { settingsErrorText } from '@/lib/learner-copy'
 
 export function VoicePreviewPanel({
   profileId,
@@ -93,7 +94,7 @@ function PreviewRequest({
       setUrl(URL.createObjectURL(audio))
     } catch (err) {
       if (!request.signal.aborted)
-        setError(err instanceof Error ? err.message : 'Voice preview failed.')
+        setError(settingsErrorText(err))
       else if (controller.current === request) setError(SPEECH_TIMEOUT_MESSAGE)
     } finally {
       clearTimeout(timeout)

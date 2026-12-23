@@ -24,6 +24,9 @@ import re
 import time
 from typing import Any
 
+from deeptutor.utils.natural_order import by_number
+from deeptutor.utils.text_encoding import decode_text
+
 TEXT_SUFFIXES = {".md", ".markdown", ".txt"}
 #: What ``workspace_document_read`` opens and this index does not.
 DOCUMENT_SUFFIXES = {".pdf", ".docx", ".pptx", ".xlsx"}
@@ -127,12 +130,6 @@ def _stable_id(prefix: str, value: str, length: int = 10) -> str:
     return f"{prefix}_{digest}"
 
 
-def _natural_key(path: str) -> tuple[Any, ...]:
-    # Every second part is a run of digits, so numbers only ever meet numbers.
-    parts = re.split(r"(\d+)", path)
-    return tuple(int(part) if index % 2 else part.lower() for index, part in enumerate(parts))
-
-
 def _list_files(root: Path) -> _Listing:
     """The files of a workspace, without entering folders that hold no material.
 
@@ -178,22 +175,16 @@ def _list_files(root: Path) -> _Listing:
         ):
             complete = False
             break
-    texts.sort(key=lambda row: _natural_key(row[0]))
-    unread.sort(key=_natural_key)
+    texts.sort(key=lambda row: by_number(row[0]))
+    unread.sort(key=by_number)
     return _Listing(tuple(texts), tuple(unread), complete)
 
 
 def _read_text(path: Path) -> str:
     """The text of a note, also when Windows saved it in its own encoding."""
     data = path.read_bytes()
-    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
-        return data.decode("utf-16", errors="replace")
-    for encoding in ("utf-8-sig", "gb18030"):
-        try:
-            return data.decode(encoding)
-        except UnicodeDecodeError:
-            continue
-    return data.decode("utf-8", errors="replace")
+    text = decode_text(data)
+    return data.decode("utf-8", errors="replace") if text is None else text
 
 
 def _without_images(line: str) -> str:

@@ -129,7 +129,7 @@ def _forward_closure(
         if path.name not in {"manifest.json", "inputs.json"}:
             continue
         try:
-            book = json.loads(path.read_text())
+            book = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
             _warn(warnings, f"Skipping unreadable book manifest {path}: {exc}")
             continue
@@ -241,7 +241,7 @@ def _forward_closure(
             scanned.add(feature)
             for path in (paths.get_workspace_dir() / feature).rglob("*.json"):
                 try:
-                    document = json.loads(path.read_text())
+                    document = json.loads(path.read_text(encoding="utf-8"))
                 except (OSError, ValueError) as exc:
                     _warn(warnings, f"Skipping unreadable {feature} document {path}: {exc}")
                     continue

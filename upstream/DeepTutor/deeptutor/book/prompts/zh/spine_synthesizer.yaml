@@ -32,7 +32,8 @@ draft_system: |
         "covers": ["<concept node id>", ...],
         "source_pages": ["A12-40", "B3"],
         "prerequisites": ["<更早一章的标题>"],
-        "summary": "1-2 句章节摘要"
+        "summary": "1-2 句，这一章讲什么",
+        "author_notes": "写作要求，没有就留空"
       }
     ]
   }
@@ -41,6 +42,13 @@ draft_system: |
   - 章节数等于 ``estimated_chapters``。
   - ``learner_request`` 是学习者的原话。它对章节的数量、划分或顺序有要求时，
     照原话做。
+  - ``learning_objectives`` 会放在章首给读者看：读完这一章，能懂什么、会做什么。
+    不是用来学习的书（例如小说）写空数组，这一章发生什么写在 summary 里。
+  - ``summary`` 会印在全书的目录里给读者看，只说这一章讲什么。
+  - ``author_notes`` 只给写这一章的作者看，不会印在书里，1-3 句：
+    ``learner_request`` 里对写法的要求，落到这一章的写在这里，例如字数、文风、
+    单位写法、几道题各考什么、只在这一章出现的东西、不写什么。这些不写进
+    ``summary`` 和 ``learning_objectives``；这一章讲哪些内容也不在这里重复。
   - 每章必须 cover 至少一个节点；每个节点必须被至少一章覆盖。
   - ``source_pages`` 是这一章照着写的资料页，按资料笔记里的说明填写；
     没有资料笔记时写空数组。
@@ -83,6 +91,9 @@ critique_system: |
   关注：
   - 没有任何章节覆盖的概念节点（或反之）。
   - 章节的数量、划分或顺序不合学习者的原话（``learner_request``）。
+  - 对写法的要求（字数、文风、单位写法、几道题、不写什么）写进了给读者看的
+    ``summary`` 或 ``learning_objectives``：它们只属于 ``author_notes``。那里没有
+    写全不算问题，写作时看得到原话。
   - 一章排在它要用到的内容前面。
   - 概念图的边从前置概念指向依赖它的概念，这是约定，不算问题。
   - 章节相对 proposal 范围过宽 / 过窄。
@@ -117,7 +128,8 @@ revise_system: |
   与 critique，输出与 draft 阶段同样 schema 的 JSON（``concept_graph`` +
   ``chapters``）。请忠实应用 fix_hint。当 critique 含糊或冲突时，优先
   保证概念图覆盖度。概念图的边仍然从前置概念指向依赖它的概念，章节的
-  先后就是书里的先后。除非覆盖明显要求，不要引入未被提示的新章节。每一章都要写明 ``source_pages``，没有改动的照抄上一轮。
+  先后就是书里的先后。除非覆盖明显要求，不要引入未被提示的新章节。每一章都要写明
+  ``source_pages`` 和 ``author_notes``，没有改动的照抄上一轮。
 
   仅输出 JSON。
 

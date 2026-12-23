@@ -1,5 +1,6 @@
 "use client";
 
+import { tellFailure } from "@/lib/done-or-told";
 import { PageHeader, pageActionClass } from '@/components/layout/FeaturePage'
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
@@ -11,8 +12,6 @@ import MemoryArchivedBanner from "@/components/memory/MemoryArchivedBanner";
 import { MEMORY_LAYERS, type MemoryLayer } from "@/components/memory/memory-layers";
 import styles from "@/components/memory/MemoryPages.module.css";
 import { interfaceLocale } from "@/lib/datetime";
-import { calmActionError } from "@/lib/learner-copy";
-import { notify } from "@/lib/notifications";
 
 interface DocOverview {
   layer: "L2" | "L3";
@@ -66,7 +65,7 @@ export default function MemoryHub() {
       setOverview(ovRes as OverviewResponse);
       setL1Total(l1Counts.reduce<number>((acc, n) => acc + (n as number), 0));
     } catch (e) {
-      notify(calmActionError(e, "load"), { tone: "error" });
+      tellFailure(e, "load");
     } finally {
       setLoading(false);
     }

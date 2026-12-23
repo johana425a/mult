@@ -62,6 +62,23 @@ export function readDocument(python, helper, root, action, input, signal) {
   return runReaderProcess(python, argv, { ...request, action, root }, signal, timeoutMs);
 }
 
+const NOT_SEARCHED = 'This search covers UTF-8 text only. It does not look inside PDF, Word, PowerPoint or Excel files, or text in an older '
+  + 'encoding such as GBK, which many Chinese .txt files have. Read those with read_document before you say that something is not there.';
+
+/** The library's text tools read UTF-8 only. They called a Chinese text file of an older Windows program binary, and a
+ * search in it found nothing, so the learner was told that the notes did not say what they say. */
+export function installReadingHints(ctx) {
+  ctx.on('tools/post-execute', async (exec, result, next) => {
+    const decision = await next(), text = result.content?.[0]?.text;
+    if (decision.kind !== 'accept' || decision.content || decision.value !== undefined) return decision;
+    const unread = exec.name === 'read' && result.isError && /: (?:binary file|invalid UTF-8 text)$/.test(text)
+      && readableFormats.has(extname(String(exec.arguments?.file_path ?? '')).toLowerCase());
+    const hint = unread ? 'This tool reads UTF-8 text only. Read this file with read_document.'
+      : exec.name === 'grep' && !result.isError && text === 'No matches found' ? NOT_SEARCHED : null;
+    return hint ? { ...decision, content: [{ type: 'text', text: `${text}\n${hint}` }] } : decision;
+  });
+}
+
 /** True while a read job is still queued, reading, or waiting on local MinerU. */
 export const documentPending = value => Boolean(value?.ok && ['queued', 'running'].includes(value.status) && value.job_id && !Array.isArray(value.units));
 

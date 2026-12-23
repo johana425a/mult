@@ -42,6 +42,7 @@ export default function OfficeTextPreview({
   const whole = extractedText && !(url && CUT.test(extractedText)) ? extractedText : undefined;
   const state = useTextSource(
     whole ? null : extractedTextUrl || url,
+    filename,
     whole,
     extractedTextUrl ? undefined : textOfFile,
   );

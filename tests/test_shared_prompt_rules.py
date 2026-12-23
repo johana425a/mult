@@ -23,8 +23,11 @@ def flat(text):
 @pytest.mark.parametrize('language, sentences', [
     ('en', ['Before you say that a quantity rises, falls or stays the same, work out and write down both values.',
             'Put a parameter you derived from data back into two of the original data points;',
+            'When the learner wants only the result, or has said what the answer must look like, '
+            'work it out just the same but write only what they asked for.',
             'Never put a formula in backticks or leave commands like \\frac bare']),
-    ('zh', ['先把要比较的两个数值都算出来写上。', '要代回两组原始数据验算，对不上就重算。', '也不要裸写 \\frac 这类命令']),
+    ('zh', ['先把要比较的两个数值都算出来写上。', '要代回两组原始数据验算，对不上就重算。',
+            '学习者只要结果，或规定了回答的样子时，照样算清楚，但只写他要的内容。', '也不要裸写 \\frac 这类命令']),
 ])
 def test_the_chat_still_gets_its_rules(language, sentences):
     policy = flat(PromptManager().load_prompts('chat', 'agentic_chat', language)['runtime_policy'])

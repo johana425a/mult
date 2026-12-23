@@ -12,11 +12,28 @@ from __future__ import annotations
 
 from collections import OrderedDict
 import json
+import re
 
 #: All thoughts together, in characters. One step takes a few thousand.
 LIMIT = 16_000_000
 #: A connection that turns thoughts down this often in a row does not know them.
 REFUSALS = 3
+
+
+def count_on(calls, messages):
+    """Give each of ``calls`` an id that is new in the conversation.
+
+    Some services count their calls from zero again in every answer. The Host
+    knows a call, and what became of it, by its id: after an edit that failed it
+    refused every other one as the same call with other arguments. So the
+    counting goes on where the conversation is.
+    """
+    taken = {call.get('id') for message in messages for call in message.get('tool_calls') or []}
+    for call in calls:
+        while call.id in taken:
+            stem, number = re.fullmatch(r'(.*?)(\d{0,9})', call.id, re.ASCII | re.DOTALL).groups()
+            call.id = f'{stem}{int(number) + 1}' if number else f'{call.id}_2'
+        taken.add(call.id)
 
 
 class KeptThoughts:
@@ -44,6 +61,7 @@ class KeptThoughts:
                     self._refusals[model] = self._refusals.get(model, 0) + 1
             elif response.finish_reason != 'error':
                 self._refusals.pop(model, None)
+        count_on(response.tool_calls, messages)
         self._keep(model, response)
         return response
 

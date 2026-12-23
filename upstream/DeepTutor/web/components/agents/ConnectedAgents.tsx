@@ -1,5 +1,6 @@
 "use client";
 
+import { tellFailure } from "@/lib/done-or-told";
 import { askConfirm } from "@/lib/ask-confirm";
 import { calmActionError } from "@/lib/learner-copy";
 import { pageActionClass, pageGridClass } from '@/components/layout/FeaturePage'
@@ -19,7 +20,6 @@ import {
   type SubagentBackendInfo,
   type SubagentConnection,
 } from "@/lib/subagents-api";
-import { notify } from "@/lib/notifications";
 
 /** Live local and remote agents, separate from imported histories. */
 
@@ -97,7 +97,7 @@ export default function ConnectedAgents() {
         await disconnectSubagent(name);
         await load();
       } catch (error) {
-        notify(calmActionError(error, "action"), { tone: "error" });
+        tellFailure(error, "action");
       } finally {
         setBusyName(null);
       }

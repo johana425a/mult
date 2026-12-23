@@ -13,6 +13,7 @@ import {
 } from "@/components/settings/shared";
 import { useSettings } from "@/features/settings/store/SettingsStore";
 import { isDeepSteamDesktopLocation } from "@/lib/deepsteam-transport";
+import { settingsErrorText } from "@/lib/learner-copy";
 
 // ── Shape mirrors deeptutor/services/config/capabilities_settings.py ──────
 
@@ -123,11 +124,7 @@ export default function CapabilitiesSettingsPage() {
       setServerSnapshot(data);
       setLoadError(null);
     } catch (err) {
-      setLoadError(
-        err instanceof Error
-          ? err.message
-          : t("Failed to load capability settings."),
-      );
+      setLoadError(settingsErrorText(err, "load"));
     }
   }, [pendingExtensionPayload, t]);
 

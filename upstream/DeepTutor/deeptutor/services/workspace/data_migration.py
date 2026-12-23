@@ -421,7 +421,7 @@ def preview(
             "sessions": len(session_ids),
             "files": sum(row["files"] for row in rows),
             "bytes": sum(row["bytes"] for row in rows),
-            "blockers": blockers,
+            "blockers": list(dict.fromkeys(blockers)),
             "warnings": closure_warnings,
             "rows": rows,
             "artifact_files": artifacts,
@@ -490,7 +490,7 @@ def _selected_artifact_files(paths, session_ids: set[str]) -> dict[str, list[str
     root = _feature_path(paths, "presentations")
     presented = set()
     for path in root.glob("*/items/*.json"):
-        item = json.loads(path.read_text())
+        item = json.loads(path.read_text(encoding="utf-8"))
         if identifiers.intersection(Path(item.get("relative_path", "")).parts) or any(
             path.stem in url for url in referenced_urls
         ):
@@ -572,7 +572,7 @@ def migrate_data(
                     attachment_store.materialize_all_sessions()
         plan = preview(source_id, target_id, features, session_ids=session_ids)
         if plan["blockers"]:
-            raise WorkspaceError(" ".join(plan["blockers"]))
+            raise WorkspaceError("; ".join(plan["blockers"]))
         source_id, target_id = plan["source_workspace_id"], plan["target_workspace_id"]
         with workspace_context(source_id):
             source = get_path_service()
@@ -761,7 +761,7 @@ def _pocketbase_rebind(snapshot: Path, target_id: str | None) -> None:
     from deeptutor.services.session.pocketbase_store import _json_loads, _pb
     from deeptutor.services.workspace.references import rebind_local_urls
 
-    saved = json.loads(snapshot.read_text())
+    saved = json.loads(snapshot.read_text(encoding="utf-8"))
     collection = _pb().collection("sessions")
     for row in saved["sessions"]:
         prefs = _json_loads(row.get("preferences_json"), {})
@@ -904,7 +904,7 @@ def _restore_sessions(root: Path, source, target) -> None:
 
 def _read_journal(path: Path) -> dict:
     """Validate recovery control data before it can authorize filesystem changes."""
-    row = json.loads(path.read_text())
+    row = json.loads(path.read_text(encoding="utf-8"))
     terminal = {"completed", "exported", "recovered"}
     pending = {
         "preparing",
@@ -1042,7 +1042,7 @@ def recover_operation(operation_id: str) -> dict:
                 original = _feature_path(source, feature)
                 snapshot = root / "snapshot" / feature
                 if original.exists() and snapshot.exists():
-                    manifest = json.loads((root / "manifest.json").read_text())[feature]
+                    manifest = json.loads((root / "manifest.json").read_text("utf-8"))[feature]
                     # Back up databases through SQLite again: byte hashes of
                     # a source with WAL pages cannot match the backup file.
                     check = root / "cleanup-check" / feature

@@ -84,6 +84,13 @@ test('the agent gets the words it knows for the end of an answer', async t => {
     await assert.rejects(connections.ask(plan(provider.url), QUESTION), { code: 'model_declined' }, word);
 });
 
+test('a character that nobody sees does not make a service refuse the conversation', async t => {
+  let sent;
+  const provider = await serve(t, (body, res) => { sent = body; stream(res, piece({ content: 'ok' }), piece({}, 'stop')); res.end(); });
+  await new ModelConnections().ask(plan(provider.url), { ...QUESTION, messages: [{ role: 'user', content: 'mito\0chondria \\u0000' }] });
+  assert.equal(sent.messages[0].content, 'mitochondria \\u0000');
+});
+
 test('a refusal that comes inside a stream is answered with another request, too', async t => {
   const asked = [];
   const provider = await serve(t, (body, res) => {

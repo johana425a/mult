@@ -10,6 +10,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from .errors import BookModelGone
+
 #: These stay until the reader has paid, corrected a key or chosen another model.
 _LASTING_CODES = frozenset(
     {
@@ -54,7 +56,9 @@ def model_failure(exc: BaseException) -> ModelFailure | None:
 
     chain = exception_chain(exc)
     details: dict[str, Any]
-    if any(isinstance(item, LLMConfigError) for item in chain):
+    if gone := next((item for item in chain if isinstance(item, BookModelGone)), None):
+        details = {**_NO_MODEL, "message": str(gone)}
+    elif any(isinstance(item, LLMConfigError) for item in chain):
         details = _NO_MODEL
     elif any(
         isinstance(item, (LLMError, ModelExecutionFailure))

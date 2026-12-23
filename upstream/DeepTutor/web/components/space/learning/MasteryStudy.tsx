@@ -55,6 +55,7 @@ import {
 } from "@/lib/learning-api";
 import { notify } from "@/lib/notifications";
 import { copyText } from "@/lib/clipboard";
+import { doneOrTold } from "@/lib/done-or-told";
 import { knowledgeBaseKey } from "@/lib/knowledge-helpers";
 import { readSnapshotQuestion } from "@/lib/mastery-question";
 import { buildChatOutline, scrollToChatTurn } from "@/lib/chat-outline";
@@ -592,12 +593,10 @@ export function MasteryStudy({
       return;
     }
     setSkippingPending(true);
-    try {
-      await skipPendingQuestion(pathId);
+    if (await doneOrTold(() => skipPendingQuestion(pathId))) {
       window.location.reload();
-    } finally {
-      setSkippingPending(false);
     }
+    setSkippingPending(false);
   }, [openMasteryQuestion, openQuestionElement, pathId, skipMasteryQuestion, skippingPending]);
 
   const startFromPrompt = useCallback(

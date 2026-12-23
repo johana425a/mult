@@ -5,15 +5,14 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { useTranslation } from 'react-i18next'
 import { FolderPlus, Loader2 } from 'lucide-react'
 import type { TFunction } from 'i18next'
+import { tellFailure } from '@/lib/done-or-told'
 import { useChatWorkspaces } from '@/hooks/useChatWorkspaces'
 import { carryForm, useCarriedState } from '@/hooks/useCarriedState'
 import { useHydrated } from '@/hooks/useHydratedState'
 import { canPickWorkspaceDirectory, pickWorkspaceDirectory } from '@/lib/deepsteam-desktop'
-import { calmActionError } from '@/lib/learner-copy'
 import type { CreationStart } from '@/lib/learning-routes'
 import { activeWorkspaceId, scopedUrl } from '@/lib/workspace-scope'
 import type { LearningOrigin } from '@/lib/learning-library'
-import { notify } from '@/lib/notifications'
 import { openWorkspaceFolder, type ChatWorkspaceRegistration } from '@/lib/workspaces-api'
 import { browserStorage } from '@/shared/storage'
 
@@ -161,7 +160,7 @@ export function AddSourceFolder() {
       carryForm()
       router.push(creationUrl(pathname, query, row.workspace_id))
     } catch (failure) {
-      notify(calmActionError(failure, 'open'), { tone: 'info' })
+      tellFailure(failure, 'open')
     } finally {
       setBusy(false)
     }

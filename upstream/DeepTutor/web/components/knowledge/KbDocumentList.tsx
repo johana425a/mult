@@ -29,6 +29,7 @@ import {
 import { docIconFor, formatBytes } from "@/lib/doc-attachments";
 import { interfaceLocale } from "@/lib/datetime";
 import { unreadReason } from "@/lib/knowledge-helpers";
+import { byNumber } from "@/lib/natural-order";
 import { formatRelativeTime } from "@/lib/relative-time";
 
 interface KbDocumentListProps {
@@ -100,12 +101,12 @@ function buildTree(entries: KnowledgeBaseFile[]): {
   const sortNodes = (nodes: TreeNode[]) => {
     nodes.sort((a, b) => {
       if (a.type !== b.type) return a.type === "folder" ? -1 : 1;
-      return a.name.toLowerCase().localeCompare(b.name.toLowerCase());
+      return byNumber(a.name, b.name);
     });
     nodes.forEach((n) => n.children.length && sortNodes(n.children));
   };
   sortNodes(root);
-  folderPaths.sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
+  folderPaths.sort((a, b) => byNumber(a, b));
   return { root, folderPaths };
 }
 

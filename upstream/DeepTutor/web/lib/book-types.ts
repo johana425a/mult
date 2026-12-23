@@ -1,3 +1,4 @@
+import type { ChapterLength } from "@/lib/chapter-length";
 import type { LearningOrigin } from "@/lib/learning-library";
 import type { PlaceInMaterial } from "@/lib/reading-place";
 // Type definitions mirroring deeptutor.book.models on the backend.
@@ -142,6 +143,8 @@ export interface Chapter {
   prerequisites: string[];
   page_ids: string[];
   summary: string;
+  /** What the wishes ask of its writing. Not shown in the book; older books have none. */
+  author_notes?: string;
   order: number;
   /** The pages of the materials that it is written from. */
   places?: SourcePlace[];
@@ -168,6 +171,8 @@ export interface BookProposal {
   scope: string;
   target_level: string;
   estimated_chapters: number;
+  /** Set when the learner said how long a chapter is to be; the depth decides otherwise. */
+  chapter_length?: ChapterLength | null;
   rationale: string;
 }
 

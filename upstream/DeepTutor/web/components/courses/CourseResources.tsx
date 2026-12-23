@@ -104,12 +104,13 @@ export default function CourseResources({
 }: {
   courseId: string;
   resources: CourseResourceState[];
+  /** Both resolve to whether it was done; a failure has been told by then. */
   onAttach: (input: {
     kind: CourseResourceKind;
     ref_id: string;
     label: string;
-  }) => Promise<void>;
-  onDetach: (resourceId: string) => Promise<void>;
+  }) => Promise<boolean>;
+  onDetach: (resourceId: string) => Promise<boolean>;
 }) {
   const { t } = useTranslation();
   const kindNames = useKindNames();
@@ -153,11 +154,14 @@ export default function CourseResources({
     label: string,
   ) => {
     setBusy(`${kind}:${refId}`);
-    try {
-      await onAttach({ kind, ref_id: refId, label });
-    } finally {
-      setBusy("");
-    }
+    await onAttach({ kind, ref_id: refId, label });
+    setBusy("");
+  };
+
+  const detach = async (resourceId: string) => {
+    setBusy(resourceId);
+    await onDetach(resourceId);
+    setBusy("");
   };
 
   return (
@@ -233,7 +237,8 @@ export default function CourseResources({
                 </span>
                 <button
                   type="button"
-                  onClick={() => void onDetach(resource.id)}
+                  disabled={busy === resource.id}
+                  onClick={() => void detach(resource.id)}
                   aria-label={t("Remove from course")}
                   className="shrink-0 rounded-md p-1 text-[var(--muted-foreground)] opacity-0 transition-opacity hover:text-[var(--destructive)] focus-visible:opacity-100 group-hover:opacity-100"
                 >

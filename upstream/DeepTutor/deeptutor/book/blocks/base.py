@@ -19,8 +19,10 @@ import logging
 import re
 from typing import Any
 
+from ..brief import BookBrief
 from ..evidence import ChapterSources
 from ..failures import model_failure
+from ..lengths import Length
 from ..models import (
     Block,
     BlockStatus,
@@ -111,6 +113,11 @@ class BlockContext:
     extra: dict[str, Any] = field(default_factory=dict)
     #: What the book was made from, as its chapter sees it (ADR 0099).
     sources: ChapterSources | None = None
+    #: What the learner asked of the book, as this chapter needs it (ADR 0109).
+    brief: BookBrief | None = None
+
+    def __post_init__(self) -> None:
+        self.brief = self.brief or BookBrief(language=self.language)
 
     @property
     def primary_kb(self) -> str | None:
@@ -140,6 +147,36 @@ class BlockContext:
         own = [params.get("focus") or params.get("topic"), *(params.get("missed_questions") or [])]
         chapter = [self.chapter.title, *self.chapter.learning_objectives]
         return " ".join(str(row) for row in own if row) or " ".join(chapter)
+
+    @property
+    def wanted(self) -> Length | None:
+        """How long the text of this block is to be, when the learner said it for the chapter."""
+        return Length.read(self.block.params.get("length"))
+
+    @property
+    def runs_on(self) -> bool:
+        """Whether the page is one text to be read in a row, such as a chapter of a story."""
+        return bool(self.block.params.get("runs_on"))
+
+    def wishes(self, *, brief: bool = False) -> str:
+        """What the learner asked of the book, in front of a request.
+
+        *brief* is for a drawing or a question: they need the wishes and not a
+        whole manuscript.
+        """
+        return self.brief.for_block(brief=brief)
+
+    def request(self, task: str, *, told: str = "") -> str:
+        """The whole request for this block.
+
+        The learner's own words come first, then what the sources say (*told*), then
+        the *task*, and at the end what this block alone is about.
+        """
+        return self.wishes() + told + task + self.emphasis()
+
+    def page_plan(self) -> str:
+        """What the other blocks of the page are about, so that no two say the same."""
+        return self.brief.plan_of(self.page, self.block)
 
     def emphasis(self) -> str:
         """What this block alone is about, as lines for the end of a prompt.

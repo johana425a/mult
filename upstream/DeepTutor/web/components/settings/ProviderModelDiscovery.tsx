@@ -5,6 +5,7 @@ import { CheckCircle2, Loader2, PlugZap } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { apiFetch, apiUrl } from "@/lib/api";
 import { inputClass, selectClass } from "./shared";
+import { settingsErrorText } from "@/lib/learner-copy";
 
 export type ProviderProbeInput = {
   binding: string;
@@ -92,11 +93,7 @@ function DiscoveryForm({
       if (!request.signal.aborted) setResult(payload);
     } catch (cause) {
       if (!request.signal.aborted)
-        setError(
-          cause instanceof Error
-            ? cause.message
-            : t("Could not reach provider."),
-        );
+        setError(settingsErrorText(cause, "connect"));
     } finally {
       if (!request.signal.aborted) setRunning(false);
     }

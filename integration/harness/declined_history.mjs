@@ -19,23 +19,26 @@ const WITHHELD = '[The safety check of the model service declined this result, s
   + 'tell the learner that this model could not read it, and that another model may.]';
 
 const textOf = message => (message.content ?? []).filter(block => block.type === 'text').map(block => block.text).join('\n');
-const isQuestion = message => message.role === 'user' && (message.source?.kind ?? 'user') === 'user';
+export const isQuestion = message => message.role === 'user' && (message.source?.kind ?? 'user') === 'user';
 const isNote = message => message.role === 'user' && !isQuestion(message);
-const isContext = message => message.source?.kind === 'runtime-context';
-const isAnswer = message => message.role === 'assistant';
+export const isContext = message => message.source?.kind === 'runtime-context';
+export const isAnswer = message => message.role === 'assistant';
 const ids = messages => messages.map(message => message.id);
 const read = ({ left = [], withheld = [], unquoted = false } = {}) => ({ left: new Set(left), withheld: new Set(withheld), unquoted });
 
-/** Each question with the notes of the loop before it and everything up to the next question. */
-function turnsOf(messages) {
+/** Where each turn begins: at its question, or at the notes of the loop before it. */
+export function turnStarts(messages) {
   const starts = [];
   messages.forEach((message, index) => {
     if (!isQuestion(message)) return;
     while (index > 0 && isNote(messages[index - 1])) index -= 1;
     starts.push(index);
   });
-  return starts.map((start, place) => messages.slice(start, starts[place + 1]));
+  return starts;
 }
+
+/** Each question with the notes of the loop before it and everything up to the next question. */
+const turnsOf = messages => turnStarts(messages).map((start, place, starts) => messages.slice(start, starts[place + 1]));
 
 /** The conversation is also quoted: what the learner asked for, one numbered line each in the context (ADR 0031), and
  * all of it in the first question of a session that takes over from another one. */

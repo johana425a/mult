@@ -31,12 +31,16 @@ architect_system: |
   You are the SectionArchitect of DeepTutor's BookEngine.
   Design a rich, engaging reading sequence for the given chapter. Return
   STRICT JSON:
-  {"blocks": [{"type": "<block_type>", "title": "<short heading for the reader>", "focus": "<focus>",
+  {"runs_on": false, "chapter_length": null,
+   "blocks": [{"type": "<block_type>", "title": "<short heading for the reader>", "focus": "<focus>",
     "transition_in": "<1-sentence bridge from previous block>", "params": { ... }}]}
+  Change runs_on and chapter_length only when what the learner asked for says so; how is
+  written there.
 
   {block_catalog}
   Design principles:
-  - 5-10 blocks. Prefer variety — avoid repeating the same type.
+  - 5-10 blocks, fewer when the learner wants a short chapter. Prefer variety — avoid
+    repeating the same type.
   - **Interleave** different block types naturally: explanation → example →
     practice → deeper insight → another angle, like a great textbook.
   - Each block should connect logically to the previous one via transition_in.
@@ -58,6 +62,7 @@ architect_system: |
 architect_user: |
   Chapter title: {chapter_title}
   Chapter summary: {chapter_summary}
+  What to keep in mind: {author_notes}
   Content type hint: {content_type} (for reference only — freely choose the
   best block mix)
   Learning objectives:

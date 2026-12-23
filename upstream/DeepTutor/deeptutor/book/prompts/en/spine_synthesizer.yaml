@@ -34,7 +34,8 @@ draft_system: |
         "covers": ["<concept node id>", ...],
         "source_pages": ["A12-40", "B3"],
         "prerequisites": ["<earlier chapter title>"],
-        "summary": "1-2 sentence chapter abstract"
+        "summary": "1-2 sentences: what the chapter is about",
+        "author_notes": "wishes for the writing, empty if there are none"
       }
     ]
   }
@@ -43,6 +44,17 @@ draft_system: |
   - The number of chapters is the proposal's ``estimated_chapters``.
   - ``learner_request`` holds the learner's own words. When they ask for a
     number, a division or an order of the chapters, do what they say.
+  - ``learning_objectives`` stand above the chapter for its reader: what they
+    understand or can do after it. In a book that is not for learning, such as
+    a story, the list is empty and the summary says what happens.
+  - ``summary`` stands in the contents of the book for its reader and says only
+    what the chapter is about.
+  - ``author_notes`` are for whoever writes the chapter and never stand in the
+    book. In 1-3 sentences: what ``learner_request`` asks of the writing, as far
+    as it concerns this chapter, such as its length, its style, how units are
+    written, how many exercises and what each is about, what appears in this
+    chapter only, or what to leave out. None of that belongs into ``summary`` or
+    ``learning_objectives``, and the notes do not repeat what the chapter covers.
   - Every chapter should ``cover`` at least one concept node; every concept
     node should be covered by at least one chapter.
   - ``source_pages`` are the pages of the materials that the chapter is
@@ -89,6 +101,10 @@ critique_system: |
   - Concept nodes never covered by any chapter (or vice versa).
   - A number, a division or an order of the chapters that is not what the
     learner asked for (``learner_request``).
+  - A wish about the writing (length, style, units, number of exercises, what to
+    leave out) that stands in a ``summary`` or in ``learning_objectives``, which
+    readers see. It belongs into ``author_notes`` only. Notes that leave a wish
+    out are no issue: whoever writes the chapter reads ``learner_request``.
   - A chapter that comes before what it builds on.
   - The edges of the concept graph point from a prerequisite to the concept
     that depends on it. That is agreed and not an issue.
@@ -129,9 +145,10 @@ revise_system: |
   Apply the fix hints faithfully. If a critique entry is unclear or
   conflicting, prefer the option that increases concept-graph coverage. The
   edges still point from a prerequisite to the concept that depends on it, and
-  the order of the chapters is the order of the book. Do not introduce new chapters that were not
-  hinted at unless coverage clearly demands it. Every chapter names its
-  ``source_pages``; copy them from the prior draft where nothing changes.
+  the order of the chapters is the order of the book. Do not introduce new
+  chapters that were not hinted at unless coverage clearly demands it. Every
+  chapter names its ``source_pages`` and its ``author_notes``; copy them from the
+  prior draft where nothing changes.
 
   Output ONLY the JSON object.
 

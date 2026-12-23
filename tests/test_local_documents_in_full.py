@@ -7,6 +7,7 @@ recognizes the text of a scanned page.
 from __future__ import annotations
 
 import asyncio
+import functools
 import hashlib
 import itertools
 import json
@@ -957,6 +958,98 @@ class ABookFromAScannedTextbook(Files):
         with self.assertLogs('deeptutor.learning.whole_documents', 'WARNING'):
             missing, notes = self.book('没有.pdf', '笔记.md').source_refs
         self.assertEqual((missing['available'], notes['available']), (False, True))
+
+
+class WhenTheTutorNeedsADocument(Files):
+    """A turn may begin without a chosen document: read_source then opens it (issue 77)."""
+
+    def setUp(self):
+        super().setUp()
+        self.goal = SimpleNamespace(sources=[], metadata=SimpleNamespace(goal=''))
+        store = mock.Mock()
+        store.return_value.load.return_value = SimpleNamespace(name='', modules=[])
+        store.return_value.get_topic.return_value = self.goal
+        #: What the reader answers instead of reading, for as long as it is set.
+        self.refusal: dict | None = None
+        read = workspace_sources._read_document
+
+        async def as_long_as_it_can(workspace_id, **request):
+            return {'ok': False, 'error': self.refusal} if self.refusal else await read(workspace_id, **request)
+
+        for patch in (mock.patch('deeptutor.learning.storage.LearningStore', store),
+                      mock.patch.object(workspace_sources, '_trusted_workspace_id', lambda *_: 'w1'),
+                      mock.patch.object(workspace_sources, '_read_document', as_long_as_it_can)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def lesson(self, *paths: str, wait: float = 30.0) -> tuple[str, dict[str, str]]:
+        """What a turn begins with: the list for the tutor, and the texts by their ids."""
+        from deeptutor.learning.topic_materials import materials_of, render_topic_manifest
+
+        self.goal.sources[:] = [
+            TopicSource(kind=TopicSourceKind.WORKSPACE_FILE, id=f'source_{place}', source_id=path, label=path,
+                        position=place, metadata={'path': path, 'workspace_id': 'w1'})
+            for place, path in enumerate(paths)]
+        return render_topic_manifest(materials_of('goal', wait=wait))
+
+    def ask(self, index: dict[str, str], source_id: str = 'source_0', **more):
+        from deeptutor.tools.builtin import ReadSourceTool
+
+        return asyncio.run(ReadSourceTool().execute(
+            source_id=source_id, _source_index=index, _mastery_path_id='goal', **more))
+
+    def test_it_is_read_again_when_it_is_needed(self):
+        self.write('分类规则.txt', '第一条：红色的箱子放在左边。')
+        self.write('笔记.md', '# 笔记\n别的内容。')
+        for others in ((), ('笔记.md',)):
+            self.forget()
+            with self.subTest(others=others), self.assertLogs(workspace_sources.logger, 'WARNING') as log:
+                self.refusal = {'code': 'READER_FAILED', 'message': 'busy'}
+                manifest, index = self.lesson('分类规则.txt', *others)
+                self.assertEqual(index, {})
+                self.assertIn("read_source('source_0') tries again", manifest)
+                self.assertIn('READER_FAILED', ''.join(log.output))
+                self.refusal = None
+                for asked in ('source_0', '分类规则.txt'):
+                    result = self.ask(index, asked)
+                    self.assertTrue(result.success, result.content)
+                    self.assertIn('红色的箱子放在左边', result.content)
+                    self.assertTrue(result.metadata['source_id'].startswith('wf-'))
+                    self.assertEqual(result.metadata['source_path'], '分类规则.txt')
+                self.assertEqual(index, {}, 'a text that joins the list of a running turn ends it')
+
+    def test_one_that_cannot_be_read_is_named_with_its_place_and_the_reason(self):
+        self.write('分类规则.txt', '第一条')
+        self.refusal = {'code': 'ENCRYPTED_DOCUMENT', 'message': 'locked'}
+        _, index = self.lesson('分类规则.txt')
+        result = self.ask(index)
+        self.assertFalse(result.success)
+        for said in ("'分类规则.txt' could not be read", 'workspace_document_locked', 'the file', 'Never describe'):
+            self.assertIn(said, result.content)
+
+    def test_one_that_is_still_being_read_is_asked_for_later(self):
+        from deeptutor.learning import topic_materials
+
+        self.pdf('scan.pdf', 5)
+        self.scans['scan.pdf'] = bool
+        self.tickets = threading.Semaphore(1)
+        _, index = self.lesson('scan.pdf', wait=0.2)
+        impatient = functools.partial(topic_materials.open_document, wait=0.2)
+        with mock.patch.object(topic_materials, 'open_document', impatient):
+            result = self.ask(index)
+        self.assertFalse(result.success)
+        self.assertIn('still being read on this computer', result.content)
+        self.assertIn("call read_source('source_0') again later", result.content)
+        self.assertNotIn('could not be read', result.content)
+
+    def test_no_other_file_is_opened_for_an_unknown_name(self):
+        self.write('笔记.md', '# 笔记\n内容。')
+        _, index = self.lesson('笔记.md')
+        self.requests.clear()
+        result = self.ask(index, '别的.md')
+        self.assertFalse(result.success)
+        self.assertIn('unknown source_id', result.content)
+        self.assertEqual(self.requests, [])
 
 
 class TheCourseOfALongTextbook(Files):

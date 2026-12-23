@@ -70,6 +70,7 @@ class QuizGenerator(BlockGenerator):
         if extra_context:
             topic = f"{topic}\n\n[Chapter context: {extra_context}]"
         topic += ctx.emphasis()
+        request = f"{topic}\n\n{ctx.wishes(brief=True)}".strip()
         question_types = [question_type] if question_type else []
 
         # Straight to QuestionPipeline. AgentCoordinator is a documented legacy
@@ -90,12 +91,12 @@ class QuizGenerator(BlockGenerator):
             result = await pipeline.run(
                 context=UnifiedContext(
                     session_id=f"book-{ctx.book_id}",
-                    user_message=topic,
+                    user_message=request,
                     active_capability="deep_question",
                     knowledge_bases=libraries,
                     language=ctx.language,
                 ),
-                user_message=topic,
+                user_message=request,
                 num_questions=num_questions,
                 difficulty=difficulty,
                 question_types=question_types,

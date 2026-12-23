@@ -24,6 +24,7 @@ import type {
   SourcePlace,
   Spine,
 } from "@/lib/book-types";
+import type { ChapterLength } from "@/lib/chapter-length";
 import { unitOf } from "@/lib/reading-place";
 import LinesTextarea from "@/shared/ui/LinesTextarea";
 import Tooltip from "@/shared/ui/Tooltip";
@@ -183,6 +184,10 @@ export interface SpineEditorProps {
   loading?: boolean;
   /** Book depth, so the estimate matches what will actually be generated. */
   depth?: BookDepth;
+  /** Decides whether the estimate counts characters or words. */
+  language?: string;
+  /** The length that the learner asked for in the proposal, in place of the depth's. */
+  chapterLength?: ChapterLength | null;
   /** The book's current block-type choice, if it already has one. */
   initialBlockTypes?: string[];
 }
@@ -192,6 +197,8 @@ export default function SpineEditor({
   onConfirm,
   loading = false,
   depth = "standard",
+  language,
+  chapterLength,
   initialBlockTypes,
 }: SpineEditorProps) {
   const { t } = useTranslation();
@@ -274,11 +281,12 @@ export default function SpineEditor({
     };
   }, [typesOpen]);
   const [basis, setBasis] = useState<EstimateBasis | null>(null);
+  const wanted = chapterLength?.join("-");
 
   useEffect(() => {
     let cancelled = false;
     void bookApi
-      .estimateBasis(depth)
+      .estimateBasis(depth, language, wanted)
       .then((result) => {
         if (!cancelled) setBasis(result.basis);
       })
@@ -288,7 +296,7 @@ export default function SpineEditor({
     return () => {
       cancelled = true;
     };
-  }, [depth]);
+  }, [depth, language, wanted]);
 
   const estimate = useMemo(() => {
     if (!basis) return null;
@@ -482,13 +490,14 @@ export default function SpineEditor({
                 </label>
                 <label className="text-xs text-[var(--muted-foreground)]">
                   {t("Chapter summary")}
-                  <input
+                  <textarea
                     value={chapter.summary}
                     onChange={(e) =>
                       updateChapter(idx, { summary: e.target.value })
                     }
-                    placeholder={t("Optional one-line description")}
-                    className="mt-1 w-full rounded-md border border-[var(--border)] bg-[var(--background)] px-2 py-1.5 text-sm text-[var(--foreground)]"
+                    rows={3}
+                    placeholder={t("What it is about. Stands in the contents of the book")}
+                    className="mt-1 w-full resize-none rounded-md border border-[var(--border)] bg-[var(--background)] px-2 py-1.5 text-sm text-[var(--foreground)]"
                   />
                 </label>
               </div>
@@ -501,6 +510,19 @@ export default function SpineEditor({
                     updateChapter(idx, { learning_objectives })
                   }
                   rows={3}
+                  className="mt-1 w-full resize-none rounded-md border border-[var(--border)] bg-[var(--background)] px-2 py-1.5 text-sm text-[var(--foreground)]"
+                />
+              </label>
+
+              <label className="mt-3 block text-xs text-[var(--muted-foreground)]">
+                {t("Wishes for the writing")}
+                <textarea
+                  value={chapter.author_notes ?? ""}
+                  onChange={(e) =>
+                    updateChapter(idx, { author_notes: e.target.value })
+                  }
+                  rows={2}
+                  placeholder={t("Length, style, exercises. Not printed in the book")}
                   className="mt-1 w-full resize-none rounded-md border border-[var(--border)] bg-[var(--background)] px-2 py-1.5 text-sm text-[var(--foreground)]"
                 />
               </label>

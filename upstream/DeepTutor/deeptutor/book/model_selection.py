@@ -16,6 +16,8 @@ from deeptutor.services.model_selection.runtime import (
     resolve_model_selection,
 )
 
+from .errors import BookModelGone
+
 _BOOK_MODEL: ContextVar[dict[str, Any] | None] = ContextVar("book_model", default=None)
 
 
@@ -34,29 +36,35 @@ def current_book_model() -> dict[str, Any] | None:
 def book_model_scope(book=None, *, selection: Any = None):
     """Restore a saved task reference without inheriting another request.
 
-    The catalog can rotate credentials. If the model or its execution settings
-    change, stop instead of silently changing an accepted task.
+    A book lives longer than the settings it was begun with. The key, the
+    address, the limits and what the app knows about a model change, with an
+    update too: the book then goes on with today's settings. Only another model
+    in the place of its own needs the reader's word (:class:`BookModelGone`).
     """
     requested = normalize_book_selection(book.llm_selection if book else selection)
     metadata = book.metadata if book else {}
     frozen = metadata.get("generation_model_selection")
     previous = metadata.get("generation_model")
-    config, frozen, public = resolve_model_selection(
-        normalize_book_selection(frozen) if isinstance(previous, dict) else requested
-    )
+    begun = isinstance(previous, dict)
+    try:
+        config, frozen, public = resolve_model_selection(
+            normalize_book_selection(frozen) if begun else requested
+        )
+    except ValueError as exc:
+        if begun:
+            raise BookModelGone from exc
+        raise
     if config.reasoning_effort:
         frozen["reasoning_effort"] = config.reasoning_effort
     from deeptutor.services.llm.config import set_scoped_llm_config
 
     token = set_scoped_llm_config(config)
     try:
-        if isinstance(previous, dict) and any(
-            key in previous and previous.get(key) != public.get(key)
-            for key in ("provider", "model", "reasoning_effort", "configuration_revision")
+        if begun and any(
+            key in previous and previous[key] != public.get(key)
+            for key in ("provider", "model")
         ):
-            raise ValueError(
-                "The saved book model changed. Choose its model again before continuing."
-            )
+            raise BookModelGone
         public["selection_source"] = "override" if requested else "default"
         state = {"selection": frozen, "resolved_model": public}
         scope_token = _BOOK_MODEL.set(public)

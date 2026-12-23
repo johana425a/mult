@@ -1,7 +1,7 @@
 "use client";
 
+import { tellFailure } from "@/lib/done-or-told";
 import { askConfirm } from "@/lib/ask-confirm";
-import { notify } from "@/lib/notifications";
 import { calmActionError } from "@/lib/learner-copy";
 import Tooltip from "@/shared/ui/Tooltip";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -287,7 +287,7 @@ export default function MemoryRunPanel({
       clear();
       onDocUpdated?.();
     } catch (e) {
-      notify(calmActionError(e, "action"), { tone: "error" });
+      tellFailure(e, "action");
     }
   }, [isRunning, editing, t, layer, docKey, clear, onDocUpdated]);
 

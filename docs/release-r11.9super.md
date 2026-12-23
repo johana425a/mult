@@ -1,0 +1,100 @@
+# DeepSteam r11.9 Super（2026.12.23-r11.9super）
+
+[中文](#中文) · [日本語](#日本語) · [English](#english-summary)
+
+## 中文
+
+r11.9 Super 是 r11.7 之后第一个公开的版本。r11.8 和 r11.8.1 没有公开，它们的改动都在这一版里。
+
+**这是预发布版。** 安装、升级和卸载在 GitHub 的 Windows 机器上自动测试过，还没有在家用电脑上装过。稳定版仍然是 r11.6.8。
+
+### 和 r11.7 相比，最大的变化
+
+**讲得更准**
+
+- 同一个模型，直接问是对的，在 DeepSteam 里却会讲错基础知识。三个原因都找到并修好了。
+- 回答写完以后，模型会自己再读一遍。发现错误，就在回答下面补一条“更正”。“个性化学习”里的讲解不会再读。
+- 出好的题会再解一遍。参考答案有错就先改好，改不好的题会去掉，并告诉你去掉了几道。
+- 公式能完整显示，太长的公式可以左右滑动。
+
+**资料读得全**
+
+- 长 PDF、Word、电子书和扫描件，会从头到尾读一遍并记下笔记，扫描的文字只识别一次。之后提问只翻用得到的几页，你说“读全文”时就读全文。
+- 上课时选好的资料打不开，老师会当场再读一次。还是不行，就告诉你原因和文件的位置。
+
+**照你说的做**
+
+- 写书会照你的原话来：每章多少字、几道题、要不要选择题、用什么语言。每章的“写作要求”在开写之前就能看到，也能改。
+- 出题的数量、报告的长度也照你写的来。
+
+**更快、更省钱**
+
+- 对话越聊越长时，已经过期的内容不再反复发给模型。同一段 22 轮的对话，最后一问发送的内容从约 3 万 token 降到约 1.2 万。
+- 上课时不再每一步都先查一遍操作说明。用 GPT-6.2 sol 时，老师讲完一小段大约要 10 秒。
+- 打开旧对话放着不动，不再白白占用处理器。
+
+**关掉软件也不怕**
+
+- 读资料、写书、上传知识库、整理记忆做到一半，关掉软件甚至死机都没关系。重新打开后会从断掉的地方接着做，做完的部分不会再花一次钱。
+- 连接模型、读资料、做后台任务，现在整个软件都走同一套，由 Harness 统一管理模型和排队，不再每个功能各做一份。密钥填错、余额用完时，每个功能都会说清楚原因。
+
+**OpenAI 和 DeepSeek**
+
+- 用 OpenAI 的密钥时，写书、阅读中的小测验、翻译、生词和图解不再失败，GPT-6 可以正常使用。
+- 给 DeepSeek 选的思考强度真的会生效。
+- 上课用你选的那个模型，不再总是用默认的模型。
+
+**新面貌**
+
+- 两个有风景的主题：“春江花月夜”和“江花红胜火”。
+- 打开软件先看到“今天”：该复习的、接着要学的、最近做错的。
+
+完整的清单在 [RELEASE.md](https://github.com/johana425a/mult/blob/main/RELEASE.md#main-after-r11-7)（日文）。
+
+### 安装和升级
+
+1. 下载 `DeepSteam-Setup-2026.12.23-r11.9super-x64.exe`，约 1 GB。需要 64 位的 Windows 10 或 11。
+2. 退出正在运行的旧版，再运行安装程序。还没有代码签名，所以 Windows 可能会拦一下：点“更多信息”，再点“仍要运行”。
+3. 打开新版。
+
+新版装在单独的文件夹里，不会覆盖旧版。第一次打开时，它把学习记录、复习安排、对话、工作区、课程和设置都复制过来，旧版原样不动。新版万一有问题，随时可以回去用旧版。
+
+**只有一样东西要重新填：** MCP 服务器设置里写的令牌（token）。API 密钥和 ChatGPT 登录会一起带过来。
+
+**请不要安装 r11.8 和 r11.8.1 的草稿。** 它们从旧版搬记录之后，对话会打不开。这一版已经修好了。
+
+### 还没有修好的
+
+- 便宜的小模型（例如 `gpt-6-luna`）偶尔还会讲错或算错，回答下面的“更正”也不能保证全部找出来。重要的内容，建议用 `gpt-6.2-sol` 这一级的模型。
+- 旧版里已经排好计划的书，点“强制重新生成”仍然照旧的计划写。想按新的字数和要求写，请新建一本书。
+- 模型公司限制使用次数时，聊天里还看不到什么时候恢复。
+- 正在等模型回答的那一刻软件被强行关掉，这一次提问可能会多收一次费。
+- 知识库的处理记录大部分还是英文。
+- 互动课里的编程练习页要联网才能运行。
+
+### 没有测试过的
+
+- 家用的 Windows 电脑，以及笔记本合上再打开以后的情况
+- 真实的 Claude、Gemini、Azure 模型，以及用 ChatGPT 账号登录的连接
+- 真实的语音服务和图片生成服务
+
+## 日本語
+
+r11.7 の公開後に `main` へ入った変更をすべて含む版です。r11.8 と r11.8.1 は公開していません。
+
+**プレリリースです。** ビルド、新規インストール、旧版からの引き継ぎ、アンインストールは、GitHub Actions の Windows 環境で自動確認しています。家庭のパソコンでは確認していません。安定版は引き続き r11.6.8 です。
+
+- **正しい説明**　同じモデルに直接聞くと正しいのに、DeepSteam の中では間違える原因を三つ直しました（[ADR 0093](https://github.com/johana425a/mult/blob/main/docs/adr-0093-a-question-is-read-before-it-is-answered.md)）。回答と問題は、書き終えた後に同じモデルがもう一度確かめます（[ADR 0098](https://github.com/johana425a/mult/blob/main/docs/adr-0098-an-answer-is-read-again.md)、[ADR 0095](https://github.com/johana425a/mult/blob/main/docs/adr-0095-a-question-is-read-again.md)）。
+- **資料を一度だけ、最後まで読む**　どの機能も同じ読み取り結果とメモを使い、文字認識も一度だけです（[ADR 0103](https://github.com/johana425a/mult/blob/main/docs/adr-0103-one-reading-of-a-document.md)、[ADR 0099](https://github.com/johana425a/mult/blob/main/docs/adr-0099-plans-from-whole-materials.md)）。
+- **頼んだとおりの本**　学習者の言葉、章の長さ、言語が、書くすべての段階に届きます（[ADR 0109](https://github.com/johana425a/mult/blob/main/docs/adr-0109-a-book-in-the-words-of-whoever-asked.md)）。
+- **長い会話と授業を軽く**　置き換わった古い状態を送り直さず、授業の操作の定義を最初から渡します（[ADR 0110](https://github.com/johana425a/mult/blob/main/docs/adr-0110-what-every-request-carries.md)）。
+- **一つの実行基盤**　モデルへの接続とバックグラウンドの作業を Host がまとめて受け持ち、資料の読み取りも入口を一つにしました。アプリを閉じた後も、続きから進めます（[ADR 0100](https://github.com/johana425a/mult/blob/main/docs/adr-0100-the-host-calls-the-model.md)、[ADR 0104](https://github.com/johana425a/mult/blob/main/docs/adr-0104-one-scheduler-for-background-work.md)）。
+- **旧版からの引き継ぎ**　引き継いだ会話が開かない問題を直し、API キーと ChatGPT のサインインも引き継ぎます。入力し直すのは、MCP サーバーの設定に書いたトークンだけです（[ADR 0108](https://github.com/johana425a/mult/blob/main/docs/adr-0108-stored-conversations-in-their-folders.md)、[ADR 0091](https://github.com/johana425a/mult/blob/main/docs/adr-0091-keys-sealed-for-the-windows-account.md)）。
+
+r11.8 と r11.8.1 の下書きは使わないでください。旧版から引き継いだ会話が開けなくなります。
+
+残っている問題と、確認していないことは、上の中国語の節にあります。変更の一覧は [RELEASE.md](https://github.com/johana425a/mult/blob/main/RELEASE.md#main-after-r11-7) です。
+
+## English summary
+
+Pre-release of DeepSteam r11.9 Super for Windows 10/11 x64, the first public version after r11.7. It fixes three causes of wrong explanations that the same model did not give when asked directly, reads every material once and to its end, writes books in the length, language and form that was asked for, no longer sends outdated state with every question, and goes on with reading, books, uploads and memory updates after the app was closed or killed. One part of the app now makes every connection to a model. Learning records, chats, workspaces, settings, API keys and the ChatGPT sign-in come over from r11.6.8, r11.7 or r11.8.1 on first launch; the older installation stays unchanged. Tokens in MCP server settings must be entered again. Do not install the drafts of r11.8 and r11.8.1. Not yet checked on a home computer, nor with Claude, Gemini, Azure or a ChatGPT account.

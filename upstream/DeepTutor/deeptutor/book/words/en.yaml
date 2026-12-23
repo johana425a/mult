@@ -1,0 +1,59 @@
+# English: what the app itself writes into a book. See ../fixed_words.py.
+
+guide:
+  chapter_title: How to read this book
+  chapter_summary: Auto-generated overview of the book's concept graph and chapter index.
+  objectives:
+  - See the full chapter map at a glance
+  - Understand how concepts depend on each other
+  - Pick the reading path that fits your goals
+  intro_title: How to read this book
+  intro_body: The diagram below shows how the chapters of this book depend on each other. The chapter
+    index that follows lists all {chapters} chapters — read top-to-bottom for the recommended path, or
+    jump straight to whatever you're most curious about.
+  untitled_book: This book
+  concept_map_title: Concept map
+  chapter_index_title: Chapter index
+  chapter_index_heading: '## Chapter index'
+  deep_dive_title: '{topic} (deep dive)'
+  deep_dive_objective: Go deeper into {topic}
+  deep_dive_summary: Goes deeper into one topic of the chapter “{parent}”.
+  sources_partly: 'Too long to read in full, so only parts from all over it were used: {names}.'
+  sources_unread: 'Could not be read and is not part of this book: {names}.'
+  sources_beside: '{count} documents in the knowledge bases were not read through: {names}.'
+  sources_skimmed: 'The chapters were planned from the headings alone of: {names}.'
+  sources_left_out: 'Pages of the materials that no chapter is written from: {names}.'
+  sources_pictures: '{count} places in the materials with a picture, a table or a formula were not looked
+    at. What the book says about them comes from their text.'
+  comma: ', '
+  pasted_text: The text you pasted
+callout:
+  key_idea: Key Idea
+  common_pitfall: Watch Out
+  warning: Watch Out
+  insight: Insight
+  connection: Connection
+  summary: Summary
+  tip: Tip
+export:
+  takeaway: Key takeaway
+  answer: Answer
+  front: Front
+  back: Back
+  sources: Sources
+  general: Your materials say nothing about this chapter. It is general knowledge of the model.
+  comma: ', '
+  chapters: Chapters
+  note: Note
+  untitled_book: Untitled book
+  untitled_chapter: Untitled chapter
+  not_generated: (This chapter has not been generated yet.)
+  separator: ': '
+  figure: figure
+  interactive: interactive figure
+  animation: animation
+  source_code: Source of the {kind}
+  omitted: ({kind} omitted — it only works inside the app.)
+  'true': 'True'
+  'false': 'False'
+unwritten: This part could not be written this time. Regenerate the block to add it.
