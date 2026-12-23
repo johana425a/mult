@@ -23,6 +23,8 @@ interface SessionLoadingViewProps {
   onCancel?: () => void;
   /** Render the terminal failure state instead of the spinner. */
   failed?: boolean;
+  /** Why it failed, in the reader's language, when that is known. */
+  reason?: string;
   onRetry?: () => void;
 }
 
@@ -32,6 +34,7 @@ const STILL_LOADING_AFTER_MS = 8000;
 export default function SessionLoadingView({
   onCancel,
   failed = false,
+  reason,
   onRetry,
 }: SessionLoadingViewProps) {
   const { t } = useTranslation();
@@ -78,6 +81,12 @@ export default function SessionLoadingView({
       <p className="text-sm font-medium text-[var(--foreground)]">
         {failed ? t("Failed to load session") : t("Loading conversation")}
       </p>
+
+      {failed && reason ? (
+        <p className="max-w-md text-center text-[13px] leading-relaxed text-[var(--muted-foreground)]">
+          {reason}
+        </p>
+      ) : null}
 
       {/* Terminal state: the one action that can still succeed */}
       {failed && onRetry ? (

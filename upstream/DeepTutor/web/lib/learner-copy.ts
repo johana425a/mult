@@ -23,6 +23,12 @@ export function calmActionError(error: unknown, kind: LearnerActionKind = "actio
   return learnerActionErrorText(error, kind, i18n?.language);
 }
 
+/** Why something could not be opened. Empty when nobody wrote a reason for the reader. */
+export function knownReason(error: unknown): string {
+  const message = error instanceof Error ? error.message : "";
+  return isKnownServiceMessage(message) ? serviceMessage(message) : "";
+}
+
 /** What the pages themselves say when the service gave no reason. */
 const NO_REASON = /^(?:Request failed \(\d{3}\)|Internal Server Error|Bad Gateway|Service Unavailable|Gateway Timeout)$/;
 

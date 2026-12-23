@@ -44,6 +44,7 @@ import { ChatMessageList } from "@/features/chat/messages";
 import { ConnectModelLink } from "@/features/chat/messages/TurnEndLine";
 import { TurnNavigator } from "@/components/chat/home/TurnNavigator";
 import SessionLoadingView from "@/components/chat/home/SessionLoadingView";
+import { knownReason } from "@/lib/learner-copy";
 import {
   SESSION_LOAD_TIMEOUT_MS,
   sessionSubmissionBlocked,
@@ -629,6 +630,8 @@ export default function ChatWorkspace() {
   // separate from `sessionLoading` so the overlay can tell "still
   // arriving" apart from "never arrived".
   const [sessionLoadFailed, setSessionLoadFailed] = useState(false);
+  // Why it failed, when the service gave a reason that the learner can act on.
+  const [sessionLoadReason, setSessionLoadReason] = useState("");
   const loadAbortRef = useRef<AbortController | null>(null);
   // Bridge ref: ``ChatComposer`` writes a prefill function into this on
   // mount; ``ChatMessageList`` reads it via ``handlePrefillComposer`` so an
@@ -1157,7 +1160,7 @@ export default function ChatWorkspace() {
             }
           }
         })
-        .catch(() => {
+        .catch((error: unknown) => {
           clearTimeout(timeout);
           const surface = shouldSurfaceLoadFailure({
             aborted: ctrl.signal.aborted,
@@ -1169,6 +1172,7 @@ export default function ChatWorkspace() {
           if (!surface) return;
           loadAbortRef.current = null;
           setSessionLoading(false);
+          setSessionLoadReason(knownReason(error));
           setSessionLoadFailed(true);
         });
     },
@@ -2527,6 +2531,7 @@ export default function ChatWorkspace() {
                     <SessionLoadingView
                       onCancel={cancelSessionLoad}
                       failed={sessionLoadFailed}
+                      reason={sessionLoadReason}
                       onRetry={retrySessionLoad}
                     />
                   </div>

@@ -2,7 +2,9 @@
 from pathlib import Path
 import shutil
 import sys
+from types import SimpleNamespace
 
+from fastapi import Depends, WebSocketDisconnect
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -166,3 +168,81 @@ def test_a_folder_that_takes_no_files_is_named(service, tmp_path, monkeypatch):
     with pytest.raises(WorkspaceError) as caught, workspace_context(workspace):
         pass
     assert describe_rejection(caught.value)["metadata"]["reason"] == "workspace_folder_read_only"
+
+
+def page(client, workspace, *frames):
+    """What the page hears after each of its messages, on one connection."""
+    heard = []
+    with client.websocket_connect(f"/ws?dt_workspace={workspace}") as socket:
+        for frame in frames:
+            if callable(frame):
+                frame()
+                continue
+            socket.send_json({"protocol_version": "2.0", **frame})
+            heard.append(socket.receive_json())
+    return heard
+
+
+@pytest.fixture
+def client(service, monkeypatch):
+    """The two routes the chat page lives on; a question is not answered, only counted."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from deeptutor.api.routers import auth, sessions, unified_ws
+    from deeptutor.services.workspace.context import current_workspace_id
+
+    class Turns:
+        started = []
+
+        async def start_turn(self, payload):
+            self.started.append((current_workspace_id(), payload["content"]))
+            raise RuntimeError("Model is busy")
+
+    app = FastAPI()
+    app.state.application_container = SimpleNamespace(turns=Turns())
+    app.include_router(unified_ws.router)
+    app.include_router(sessions.router, prefix="/api/sessions", dependencies=[Depends(auth.require_auth)])
+    monkeypatch.setattr(auth, "AUTH_ENABLED", False)
+    Turns.started = []
+    client = TestClient(app)
+    client.started = Turns.started
+    return client
+
+
+def test_a_page_whose_folder_is_gone_hears_the_reason_and_goes_on_when_it_is_back(service, client, tmp_path):
+    workspace, _ = study(service, tmp_path / "E")
+    ask = {"type": "start_turn", "content": "酶是什么？", "language": "zh"}
+    (tmp_path / "E").rename(tmp_path / "away")
+    pong, refused, after = page(client, workspace, {"type": "ping"}, ask,
+                                lambda: (tmp_path / "away").rename(tmp_path / "E"), ask)
+    assert pong["type"] == "pong"
+    assert "接上它所在的磁盘" in refused["content"]
+    assert refused["metadata"]["reason"] == "workspace_folder_missing" and refused["metadata"]["retryable"]
+    # The same connection serves the workspace again.
+    assert client.started == [(workspace, "酶是什么？")] and after["metadata"].get("reason") != "workspace_folder_missing"
+
+
+def test_a_running_answer_is_followed_again_only_with_its_folder(service, client, tmp_path):
+    workspace, _ = study(service, tmp_path / "E")
+    (tmp_path / "E").rename(tmp_path / "away")
+    with pytest.raises(WebSocketDisconnect) as closed:
+        page(client, workspace, {"type": "subscribe_turn", "turn_id": "turn_1"})
+    assert closed.value.code == 4004
+
+
+def test_an_unknown_workspace_is_named_as_such(service, client):
+    [refused] = page(client, "ws_" + "0" * 32, {"type": "start_turn", "content": "酶是什么？", "language": "zh"})
+    assert refused["metadata"]["reason"] == "conversation_unavailable" and not client.started
+
+
+def test_the_list_of_all_conversations_does_not_vanish_with_one_folder(service, client, tmp_path):
+    gone, _ = study(service, tmp_path / "E")
+    _, kept = study(service, tmp_path / "F", "细胞")
+    (tmp_path / "E").rename(tmp_path / "away")
+    everything = client.get(f"/api/sessions?all_workspaces=true&dt_workspace={gone}")
+    assert everything.status_code == 200 and [row["id"] for row in everything.json()["sessions"]] == [kept]
+    found = client.get(f"/api/sessions/search?q=x&all_workspaces=true&dt_workspace={gone}")
+    assert found.status_code == 200
+    # Its own list still says that the folder is missing.
+    own = client.get(f"/api/sessions?dt_workspace={gone}")
+    assert (own.status_code, own.json()["detail"]) == (404, "The selected workspace folder does not exist.")

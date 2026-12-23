@@ -214,7 +214,10 @@ async function expectJson<T>(response: Response): Promise<T> {
     return new Promise(() => {});
   }
   if (!response.ok) {
-    throw new Error(`Request failed: ${response.status}`);
+    // The service's own sentence says what to do; a page shows it only when it
+    // is written for the reader (lib/learner-copy.ts), else its calm line.
+    const detail: unknown = await response.json().then((body) => body?.detail, () => "");
+    throw new Error((typeof detail === "string" && detail) || `Request failed: ${response.status}`);
   }
   return response.json() as Promise<T>;
 }
