@@ -341,7 +341,7 @@ def _draft_inputs(engine: Any, book: Any, resolved: ResolvedBook) -> dict[str, A
         row["partial"] = bool(metadata.get("partial") and not metadata.get("locator"))
         if row["kind"] == "workspace_file":
             row["excerpt"] = ""
-            address = ("workspace_id", "content_workspace_id", "path", "locator")
+            address = ("workspace_id", "content_workspace_id", "material_id", "path", "locator")
             metadata = {key: metadata[key] for key in address if key in metadata}
         sources.append({**row, "metadata": metadata})
     return {

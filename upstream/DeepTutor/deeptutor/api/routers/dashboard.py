@@ -198,7 +198,7 @@ async def get_source_library(kind: str):
             for row in knowledge_catalog()
         ]
         return {"items": items, "unavailable_workspaces": []}
-    if kind in {"books", "practice"}:
+    if kind in {"books", "practice", "materials"}:
         return await get_learning_library(kind)
     if kind not in {"notebooks", "chats", "drafts"}:
         raise HTTPException(404, "Unknown source library")
@@ -263,6 +263,8 @@ async def get_learning_library(kind: str):
     if kind not in {"books", "mastery", "reading", "materials", "practice", "watching"}:
         raise HTTPException(status_code=404, detail="Unknown learning library")
     rows, unavailable = await read_workspace_indexes(read)
+    # What the learner used last comes first, whichever workspace it is in.
+    rows.sort(key=lambda row: row.get("updated_at") or 0, reverse=True)
     return {"items": rows, "unavailable_workspaces": unavailable, "can_create": can_create}
 
 

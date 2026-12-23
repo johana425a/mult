@@ -1,4 +1,5 @@
 import type { StreamEvent } from "@/features/chat/model/protocol";
+import type { MaterialProgress } from "@/lib/materials";
 
 export type AttachmentProcessingPhase =
   | "uploading"
@@ -7,6 +8,7 @@ export type AttachmentProcessingPhase =
   | "parsing"
   | "retrieving"
   | "completed"
+  | "partial"
   | "fallback"
   | "failed";
 
@@ -15,6 +17,10 @@ export interface AttachmentProcessingItem {
   filename: string;
   phase: AttachmentProcessingPhase;
   detail: string;
+  /** How far the document reader of this computer has come. */
+  progress?: MaterialProgress;
+  /** The conversation that waits for it. */
+  sessionId?: string;
 }
 
 interface MessageWithEvents {
@@ -29,9 +35,20 @@ const PHASES = new Set<AttachmentProcessingPhase>([
   "parsing",
   "retrieving",
   "completed",
+  "partial",
   "fallback",
   "failed",
 ]);
+
+/** After the answer these still say what it was made without. */
+function leftSomethingOut({ phase, progress }: AttachmentProcessingItem): boolean {
+  return (
+    phase === "failed" ||
+    phase === "fallback" ||
+    phase === "partial" ||
+    (phase === "completed" && progress?.empty === true)
+  );
+}
 
 function parsingEvent(event: StreamEvent): AttachmentProcessingItem | null {
   if (event.type !== "progress" || event.source !== "attachment_parsing") {
@@ -41,11 +58,13 @@ function parsingEvent(event: StreamEvent): AttachmentProcessingItem | null {
   if (!PHASES.has(phase as AttachmentProcessingPhase)) return null;
   const attachmentId = String(event.metadata.attachment_id || "");
   const filename = String(event.metadata.filename || "PDF attachment");
+  const progress = event.metadata.progress as MaterialProgress | undefined;
   return {
     attachmentId: attachmentId || filename,
     filename,
     phase: phase as AttachmentProcessingPhase,
     detail: event.content.trim(),
+    ...(progress ? { progress, sessionId: event.session_id } : {}),
   };
 }
 
@@ -95,8 +114,5 @@ export function selectAttachmentProcessing(
       }
     }
   }
-  if (isStreaming) return items;
-  return items.filter(
-    (item) => item.phase === "failed" || item.phase === "fallback",
-  );
+  return isStreaming ? items : items.filter(leftSomethingOut);
 }

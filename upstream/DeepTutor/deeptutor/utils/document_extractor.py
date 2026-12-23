@@ -1363,8 +1363,13 @@ def embedded_image_id(document_id: str, index: int) -> str:
 
 def embedded_image_source(attachment_id: str) -> str:
     """The id of the document that a picture was taken out of, or ``""``."""
-    match = re.fullmatch(r"(.+)-e\d{2,}", attachment_id or "")
-    return match.group(1) if match else ""
+    return embedded_image_mark(attachment_id)[0]
+
+
+def embedded_image_mark(attachment_id: str) -> tuple[str, int]:
+    """The document that a picture was taken out of, and the number of its mark there."""
+    match = re.fullmatch(r"(.+)-e(\d{2,})", attachment_id or "")
+    return (match.group(1), int(match.group(2))) if match else ("", 0)
 
 
 def extract_documents_from_records(

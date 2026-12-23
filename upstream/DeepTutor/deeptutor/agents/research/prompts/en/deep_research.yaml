@@ -1,0 +1,3 @@
+status:
+  from_sources: "Write a report on what I provided."
+  sources_unread: "{notice} So no report was written. Attach a file that opens, or paste its text into the chat."

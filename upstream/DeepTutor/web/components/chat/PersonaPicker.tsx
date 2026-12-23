@@ -80,7 +80,7 @@ export default function PersonaPicker({
       className="p-4 backdrop-blur-md"
       backdropClass="bg-[var(--background)]/65"
     >
-      <div className="surface-card w-full max-w-3xl overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--card)] text-[var(--card-foreground)] shadow-[0_22px_70px_rgba(0,0,0,0.18)]">
+      <div className="surface-card w-[min(48rem,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--card)] text-[var(--card-foreground)] shadow-[0_22px_70px_rgba(0,0,0,0.18)]">
         <PickerHeader
           resourceKind="persona"
           icon={UserRound}

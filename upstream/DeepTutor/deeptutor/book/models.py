@@ -410,6 +410,7 @@ class ExplorationReport(BaseModel):
     candidate_concepts: list[str] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
     unseen_pictures: int = 0  # in the sources, and no model has looked at them
+    unread_knowledge_bases: list[str] = Field(default_factory=list)
     created_at: float = Field(default_factory=_now)
 
 

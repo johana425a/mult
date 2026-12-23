@@ -67,3 +67,14 @@ it("loads later pages and selects only the visible search matches", async () => 
   fireEvent.click(screen.getByRole("button", { name: "Use Selected Questions (1)" }));
   await waitFor(() => expect(onApply.mock.calls[0][0].map((row: SelectedQuestionEntry) => row.id)).toEqual([201]));
 });
+
+it("names the types of imported questions", async () => {
+  vi.mocked(listNotebookEntries).mockResolvedValue({
+    items: ["single_choice", "multi_choice", "true_false"].map((kind, i) => ({ ...entry(i + 1), question_type: kind })),
+    total: 3,
+  });
+  render(<QuestionBankPicker open initialSelected={[]} onApply={vi.fn()} onClose={vi.fn()} />);
+  await screen.findByRole("button", { name: /Question 1/ });
+  for (const name of ["Single Choice", "Multiple Select", "True or False"]) expect(screen.getByText(name)).toBeInTheDocument();
+  expect(screen.queryByText(/_choice|true_false/)).toBeNull();
+});

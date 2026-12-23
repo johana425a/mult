@@ -8,9 +8,12 @@
  * learner source code.
  *
  * `prepareMermaid` runs before every render and changes only what Mermaid would
- * accept and then draw with words missing. `repairMermaid` runs once a render
- * has failed, so it can never spoil a diagram that works.
+ * accept and then draw with words missing or with mark-up and formulas written
+ * out. `repairMermaid` runs once a render has failed, so it can never spoil a
+ * diagram that works.
  */
+
+import { lowered, raised, withFormulasAsText } from "@/lib/formula-text";
 
 const DIAGRAM_START =
   /^(?:graph|flowchart(?:-elk)?|sequenceDiagram|classDiagram(?:-v2)?|stateDiagram(?:-v2)?|erDiagram|gantt|mindmap|pie|journey|gitGraph|timeline|quadrantChart|requirementDiagram|sankey(?:-beta)?|xychart(?:-beta)?|block(?:-beta)?|packet(?:-beta)?|architecture(?:-beta)?|radar(?:-beta)?|treemap(?:-beta)?|kanban|zenuml|C4\w+)(?=[\s:;{]|$)/;
@@ -31,13 +34,33 @@ function diagramOnly(source: string): string {
   return lines.slice(first, end < 0 ? undefined : end).join("\n");
 }
 
-function diagramKind(source: string): string {
+/** The word the diagram starts with, without the number of its version. */
+function kindOf(source: string): string {
   for (const line of source.split("\n")) {
     const match = line.trim().match(DIAGRAM_START);
-    if (match) return match[0];
+    if (match) return match[0].replace(/-(?:v2|beta|elk)$/, "");
   }
   return "";
 }
+
+// ── The words of a label ─────────────────────────────────────────────────────
+
+/** A "<" in front of a letter that opens no mark-up and no "<<choice>>". */
+const SMALLER_THAN =
+  /(?<!<)<(?!\/?(?:br|b|i|u|s|p|a|em|strong|sub|sup|span|div|font|code|small|big|mark|del|ul|ol|li|hr|img)(?:\s[^<>]*)?\/?>)(?=[A-Za-z/])/g;
+
+/**
+ * "[S]<Km 时，v 与 [S] 成正比" was drawn as "[S]": Mermaid takes "<K" for the
+ * start of a tag and drops the rest. On an arrow it writes "<sup>2+</sup>" out.
+ */
+const wholeWords = (source: string) =>
+  source
+    .replace(
+      /<(su[bp])>([^<>\n]*)<\/\1>/g,
+      (tag, kind: string, text: string) => (kind === "sup" ? raised(text) : lowered(text)) ?? tag,
+    )
+    .replace(/\|[^|\n]*\|/g, (label) => label.replace(/<\/?su[bp]>/g, ""))
+    .replace(SMALLER_THAN, "#lt;");
 
 // ── Mind maps ───────────────────────────────────────────────────────────────
 
@@ -136,6 +159,13 @@ const RESERVED = new Set([
   "interpolate",
   "direction",
 ]);
+/**
+ * Letters and digits Mermaid takes in the name of a node. It stops at "CO₂",
+ * "复合体Ⅱ" and "①": such a node keeps its words as the label and gets another
+ * name.
+ */
+const PLAIN = "A-Za-z0-9_\\u0391-\\u03c9\\u3400-\\u4db5\\u4e00-\\u9fcc";
+const PLAIN_NAME = new RegExp(`^[${PLAIN}]+(?:[-.][${PLAIN}]+)*$`);
 const NODE_SHAPES: [string, string][] = [
   ["(((", ")))"],
   ["((", "))"],
@@ -205,7 +235,7 @@ class Flowchart {
   private title(text: string): string {
     const named = text.match(/^([^\s[\]"]+)\s*\[(.*)\]$/s);
     if (named) return `${this.name(named[1], false)}[${quoted(named[2])}]`;
-    if (/^"[^"]*"$/.test(text) || /^[\p{L}\p{N}_-]+$/u.test(text))
+    if (/^"[^"]*"$/.test(text) || PLAIN_NAME.test(text))
       return RESERVED.has(text.toLowerCase()) ? `${this.name(text, false)}["${text}"]` : text;
     const inner = text.replace(/^"(.*)"$/, "$1");
     return `${this.name(inner, false)}[${quoted(inner)}]`;
@@ -229,10 +259,7 @@ class Flowchart {
 
   private name(raw: string, asLabel: boolean): string {
     const text = raw.trim();
-    const usable =
-      /^[\p{L}\p{N}_]+(?:[-.][\p{L}\p{N}_]+)*$/u.test(text) &&
-      !RESERVED.has(text.toLowerCase());
-    if (usable) return text;
+    if (PLAIN_NAME.test(text) && !RESERVED.has(text.toLowerCase())) return text;
     let name = this.names.get(text);
     const first = name === undefined;
     if (name === undefined) {
@@ -368,6 +395,30 @@ const sequenceLine = (line: string) =>
     return head + kept.replace(/\u0000(\w+)\u0001/g, "#$1;");
   });
 
+/** `6-磷酸葡萄糖 --> 果糖-6-磷酸`: a state may not have a hyphen in its name. */
+function statesByTheirWords(source: string): string {
+  const names = new Map<string, string>();
+  const name = (raw: string) => {
+    const text = raw.trim().replace(/^"(.*)"$/, "$1");
+    if (text === "[*]" || (PLAIN_NAME.test(text) && !/[-.]/.test(text))) return text;
+    if (!names.has(text)) names.set(text, `state_${names.size + 1}`);
+    return names.get(text)!;
+  };
+  const lines = source.split("\n").map((line) => {
+    const step = line.match(/^(\s*)(.+?)\s*-->\s*([^:：]+?)\s*(?:[:：]\s*(.*))?$/);
+    if (step) {
+      const [, indent, from, to, why] = step;
+      return `${indent}${name(from)} --> ${name(to)}${why ? `: ${why}` : ""}`;
+    }
+    const words = line.match(/^(\s*)([^:：\s"][^:："]*?)\s*[:：]\s*(.+)$/);
+    if (words && names.has(words[2])) return `${words[1]}${names.get(words[2])} : ${words[3]}`;
+    return line;
+  });
+  const start = lines.findIndex((line) => DIAGRAM_START.test(line.trim()));
+  const told = [...names].map(([text, short]) => `  state "${text.replace(/"/g, "'")}" as ${short}`);
+  return [...lines.slice(0, start + 1), ...told, ...lines.slice(start + 1)].join("\n");
+}
+
 const pieLine = (line: string) => {
   const row = line.match(/^(\s*)"?([^":：]+?)"?\s*[:：]\s*([\d.]+)\s*[%％]?\s*$/);
   return row ? `${row[1]}"${row[2]}" : ${row[3]}` : line;
@@ -392,20 +443,31 @@ const byLine = (source: string, change: (line: string) => string) =>
     .join("\n");
 
 export function prepareMermaid(source: string): string {
-  const diagram = diagramOnly(source);
-  return diagramKind(diagram) === "mindmap" ? mindmapWithWholeText(diagram) : diagram;
+  const diagram = withFormulasAsText(diagramOnly(source));
+  switch (kindOf(diagram)) {
+    case "graph":
+    case "flowchart":
+    case "stateDiagram":
+      return wholeWords(diagram);
+    case "mindmap":
+      return wholeWords(mindmapWithWholeText(diagram));
+    default:
+      return diagram;
+  }
 }
 
 export function repairMermaid(source: string): string {
-  const diagram = diagramOnly(source);
-  switch (diagramKind(diagram).replace(/-(?:v2|beta|elk)$/, "")) {
+  const diagram = withFormulasAsText(diagramOnly(source));
+  switch (kindOf(diagram)) {
     case "graph":
     case "flowchart":
-      return new Flowchart().repaired(diagram);
+      return wholeWords(new Flowchart().repaired(diagram));
     case "mindmap":
-      return mindmapWithWholeText(diagram);
+      return wholeWords(mindmapWithWholeText(diagram));
     case "sequenceDiagram":
       return byLine(diagram, sequenceLine);
+    case "stateDiagram":
+      return wholeWords(statesByTheirWords(diagram));
     case "pie":
       return byLine(diagram, pieLine);
     case "quadrantChart":

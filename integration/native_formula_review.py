@@ -174,6 +174,8 @@ async def present_mastery_source(grounded):
     digest = identity.get('document_sha256')
     if not digest or not grounded.available:
         raise ValueError('The source version has not been verified')
+    if identity.get('material_id'):
+        return []  # The learner opens the original in the reading library.
     service = get_content_workspace_service()
     binding = service.binding_by_id(identity['workspace_id'])
     item_id = _workspace_item_id(binding.workspace_id, identity['path'], digest)
@@ -205,7 +207,9 @@ async def resolve_mastery_source_id(path_id, source_id, source_index):
     no longer matches the current turn's manifest.
     """
     from deeptutor.learning.storage import LearningStore
-    from deeptutor.learning.workspace_sources import ground_workspace_source, validate_workspace_source
+    from deeptutor.learning.topic_materials import MAX_BOOK_CHARS
+    from deeptutor.learning.workspace_sources import (
+        ground_workspace_source, readable_id, validate_workspace_source)
 
     if not source_id.startswith('source_') or not source_index:
         return None
@@ -218,13 +222,12 @@ async def resolve_mastery_source_id(path_id, source_id, source_index):
         return None
     source = matches[0]
     validate_workspace_source(source)
-    # Only the version of the file is needed here, not its text.
-    grounded = await ground_workspace_source(source, max_chars=2000)
+    # Only the version of the file is needed here. The text that this turn
+    # already has carries it, so the file is not opened again.
+    grounded = await ground_workspace_source(source, max_chars=MAX_BOOK_CHARS, whole=True, library=True)
     if not grounded.available:
         return None
-    identity = validate_workspace_source(grounded)
-    key = f"{identity.get('workspace_id')}:{identity.get('path')}:{identity.get('document_sha256')}"
-    expected = 'wf-' + hashlib.sha256(key.encode()).hexdigest()[:24]
+    expected = readable_id(validate_workspace_source(grounded))
     return expected if source_index.get(expected) else None
 
 
@@ -238,7 +241,7 @@ async def mastery_source_evidence(path_id, source_id, *, shown=None, path=''):
     from deeptutor.learning.storage import LearningStore
     from deeptutor.learning.topic_materials import MAX_BOOK_CHARS
     from deeptutor.learning.workspace_sources import (
-        ground_workspace_source, units_in, validate_workspace_source)
+        ground_workspace_source, readable_id, units_in, validate_workspace_source)
     from deeptutor.learning.workspace_visuals import collect_workspace_visuals
 
     topic = LearningStore().get_topic(path_id)
@@ -255,10 +258,7 @@ async def mastery_source_evidence(path_id, source_id, *, shown=None, path=''):
                                                  library=True)
         if not grounded.available:
             continue
-        identity = validate_workspace_source(grounded)
-        key = f"{identity.get('workspace_id')}:{identity.get('path')}:{identity.get('document_sha256')}"
-        expected = 'wf-' + hashlib.sha256(key.encode()).hexdigest()[:24]
-        if expected != source_id:
+        if readable_id(validate_workspace_source(grounded)) != source_id:
             continue
         part = shown(grounded.excerpt)[0] if shown else grounded.excerpt
         near = grounded.model_copy(deep=True)

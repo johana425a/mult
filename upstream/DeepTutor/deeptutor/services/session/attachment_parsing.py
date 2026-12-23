@@ -8,13 +8,23 @@ import logging
 import re
 from typing import Any
 
+from deeptutor.learning.whole_documents import Progress
 from deeptutor.services.config.runtime_settings import get_chat_attachment_limits
 from deeptutor.services.parsing import get_parse_service
+from deeptutor.services.session.attachment_reading import (
+    READING_NOTE,
+    FileText,
+    cut_to,
+    read_files,
+    readable_pdf,
+)
 from deeptutor.services.storage import AttachmentStore
-from deeptutor.utils.document_images import find_markers
+from deeptutor.utils.extracted_text import own_text, pictures_by_page, with_pictures
 
 logger = logging.getLogger(__name__)
-_PDF_PAGE_HEADER = re.compile(r"--- Page (\d+) ---")
+
+#: The attachment, the phase it is in, a word for the log, and how far it has been read.
+OnProgress = Callable[[str, str, str, Progress | None], None]
 # The parse cache holds these pictures; nothing in a chat turn can open them.
 _PARSER_IMAGE_LINE = re.compile(r"^!\[[^\]]*\]\(images/[^)\s]+\)[ \t]*\n?", re.MULTILINE)
 
@@ -25,137 +35,150 @@ async def parse_chat_pdf_attachments(
     attachment_store: AttachmentStore,
     session_id: str,
     document_texts: Iterable[str],
-    on_progress: Callable[[str, str, str], None] | None = None,
+    on_progress: OnProgress | None = None,
+    request: str = "",
+    first_pages_do: bool = True,
 ) -> tuple[list[dict[str, Any]], list[str]]:
-    """Parse every chat PDF with the active engine and update model context."""
+    """Parse every chat PDF with the active engine and update model context.
+
+    The document reader of this computer reads behind the turn, and a long scan
+    is not waited for (see :mod:`~deeptutor.services.session.attachment_reading`).
+    *request* and *first_pages_do* say how much of it this turn needs.
+    """
     updated = [dict(record) for record in records]
     contexts = list(document_texts)
-    if not any(str(record.get("filename") or "").lower().endswith(".pdf") for record in updated):
+    pdfs = [record for record in updated if _filename(record).lower().endswith(".pdf")]
+    if not pdfs:
         return updated, contexts
+    tell = on_progress or (lambda *_: None)
     limits = get_chat_attachment_limits()
     total_chars = sum(
-        int(record.get("extracted_chars") or 0)
-        for record in updated
-        if not str(record.get("filename") or "").lower().endswith(".pdf")
+        int(record.get("extracted_chars") or 0) for record in updated if record not in pdfs
+    )
+    progress: dict[str, Progress] = {}
+    last_page = _last_page_in(request)
+
+    def read_on(attachment_id: str, row: Progress) -> None:
+        progress[attachment_id] = row
+        tell(attachment_id, "parsing", "Reading the document on this computer", row)
+
+    read = await read_files(
+        {
+            str(record["id"]): file
+            for record in pdfs
+            if record.get("id") and (file := readable_pdf(session_id, record))
+        },
+        session_id=session_id,
+        last_page=last_page,
+        first_pages_do=first_pages_do,
+        tell=read_on,
     )
 
-    for record in updated:
-        filename = str(record.get("filename") or "")
-        if not filename.lower().endswith(".pdf"):
-            continue
-        attachment_id = str(record.get("id") or "")
-        if on_progress:
-            on_progress(attachment_id, "submitting", "Submitting to the configured document parser")
-        path = attachment_store.resolve_path(
-            session_id=session_id,
-            attachment_id=str(record.get("id") or ""),
-            filename=filename,
-        )
-        error = ""
-        text = ""
-        fallback_text = str(record.get("extracted_text") or "").strip()
-        if path is None:
-            error = str(record.get("extraction_error") or "") or (
-                "stored attachment could not be found for configured parsing"
-            )
-        elif limits.max_chars_total - total_chars <= 0:
-            error = "total extracted-text quota exceeded"
+    for record in pdfs:
+        filename, attachment_id = _filename(record), str(record.get("id") or "")
+        room = limits.max_chars_total - total_chars
+        if room <= 0:
+            found = FileText(error="total extracted-text quota exceeded")
+        elif attachment_id in read:
+            found = read[attachment_id]
         else:
-            try:
-                parsed = await asyncio.to_thread(
-                    get_parse_service().parse,
-                    path,
-                    pictures=False,
-                    on_output=lambda message: (
-                        on_progress(attachment_id, "parsing", message) if on_progress else None
-                    ),
-                )
-                if on_progress:
-                    on_progress(attachment_id, "retrieving", "Retrieving parsed document result")
-                text = _PARSER_IMAGE_LINE.sub("", str(parsed.markdown or "")).strip()
-                if not text:
-                    error = "configured parser produced no content"
-            except Exception as exc:
-                logger.info("Configured parser failed for chat PDF %s: %s", filename, exc)
-                error = str(exc)
-        if text:
-            cap = min(limits.max_chars_per_doc, limits.max_chars_total - total_chars)
-            image_locations = _pdf_image_locations(fallback_text, text)
-            if image_locations:
-                # Reserve room for the original page-to-image mapping even if
-                # the configured parser's Markdown fills the text quota.
-                note = "\n\n[Embedded image locations in original PDF]"
-                for location in image_locations:
-                    if len(note) + 1 + len(location) > cap:
-                        break
-                    note += "\n" + location
-                if note != "\n\n[Embedded image locations in original PDF]":
-                    text = text[: cap - len(note)] + note
-                else:
-                    text = text[:cap]
-            elif len(text) > cap:
-                text = text[:cap] + f"... (truncated, {len(text)} chars total; chat quota hit)"
-            record["extracted_text"] = text
-            record["extracted_chars"] = len(text)
-            record.pop("extraction_error", None)
-            record.pop("parser_error", None)
-            total_chars += len(text)
-            phase = "completed"
-            detail = "Document parsing completed"
-        elif fallback_text:
+            path = attachment_store.resolve_path(
+                session_id=session_id, attachment_id=attachment_id, filename=filename
+            )
+            found = await _parsed(record, path, tell)
+        quick_text = str(record.get("extracted_text") or "").strip()
+        text = _within(found.text, quick_text, min(limits.max_chars_per_doc, max(room, 0)))
+        error, note = found.error, found.note
+        for key in ("extraction_error", "parser_error", READING_NOTE):
+            record.pop(key, None)
+        if note:
+            record[READING_NOTE] = note
+        if text or note:
+            row = progress.get(attachment_id)
+            asked_for = bool(last_page and row and row.units_read >= last_page)
+            phase = "partial" if note and not asked_for else "completed"
+            detail = note or "Document parsing completed"
+        elif own_text(quick_text):
             # A configured cloud/local engine can be temporarily unavailable.
             # Preserve usable native text rather than turning a readable PDF
             # into a failed attachment; the parser error remains observable.
-            text = fallback_text
-            record["extracted_text"] = text
-            record["extracted_chars"] = len(text)
-            record.pop("extraction_error", None)
-            record["parser_error"] = error
-            total_chars += len(text)
-            _replace_context(contexts, filename, text, "")
+            text, record["parser_error"] = quick_text, error
             phase = "fallback"
             detail = f"Configured parser failed; using local PDF text: {error}"
         else:
-            record["extracted_text"] = ""
-            record["extracted_chars"] = 0
             record["extraction_error"] = error
-            _replace_context(contexts, filename, text, error)
             phase = "failed"
             detail = f"Document parsing failed: {error}"
-        if text and phase == "completed":
-            _replace_context(contexts, filename, text, "")
-        if on_progress:
-            on_progress(
-                attachment_id,
-                phase,
-                detail,
-            )
+        record["extracted_text"] = text
+        record["extracted_chars"] = len(text)
+        total_chars += len(text)
+        _replace_context(contexts, filename, text, error if phase == "failed" else "", note)
+        tell(attachment_id, phase, detail, progress.get(attachment_id))
     return updated, contexts
 
 
-def _pdf_image_locations(native_text: str, parsed_text: str) -> list[str]:
-    """Keep native PDF page markers for images omitted by configured parsers."""
-    page_number: str | None = None
-    locations: list[str] = []
-    for line in native_text.splitlines():
-        stripped = line.strip()
-        page = _PDF_PAGE_HEADER.fullmatch(stripped)
-        if page:
-            page_number = page.group(1)
-        elif page_number:
-            for index, name in find_markers(stripped):
-                location = f"--- Page {page_number} ---\n[图片 {index}: {name}]"
-                if location not in parsed_text and location not in locations:
-                    locations.append(location)
-    return locations
+def _filename(record: dict[str, Any]) -> str:
+    return str(record.get("filename") or "")
 
 
-def _replace_context(contexts: list[str], filename: str, text: str, error: str) -> None:
-    replacement = (
-        f"[File: {filename}]\n{text}"
-        if not error
-        else f"[File: {filename} - could not be read: {error}]"
-    )
+def _last_page_in(request: str) -> int | None:
+    from deeptutor.agents._shared.turn_sources import last_page_in
+
+    return last_page_in(request)
+
+
+async def _parsed(record: dict[str, Any], path: Any, tell: OnProgress) -> FileText:
+    """What the configured engine makes of a PDF that the reading behind the turn cannot open."""
+    attachment_id = str(record.get("id") or "")
+    tell(attachment_id, "submitting", "Submitting to the configured document parser", None)
+    if path is None:
+        reason = "stored attachment could not be found for configured parsing"
+        return FileText(error=str(record.get("extraction_error") or "") or reason)
+    try:
+        parsed = await asyncio.to_thread(
+            get_parse_service().parse,
+            path,
+            pictures=False,
+            on_output=lambda message: tell(attachment_id, "parsing", message, None),
+        )
+    except Exception as exc:
+        logger.info("Configured parser failed for chat PDF %s: %s", _filename(record), exc)
+        return FileText(error=str(exc))
+    tell(attachment_id, "retrieving", "Retrieving parsed document result", None)
+    text = _PARSER_IMAGE_LINE.sub("", str(parsed.markdown or "")).strip()
+    return FileText(text, error="" if text else "configured parser produced no content")
+
+
+def _within(text: str, quick_text: str, limit: int) -> str:
+    """*text* in *limit* characters, with the places of the pictures that came with the message.
+
+    A text without page lines cannot have their marks where they belong. They are
+    listed below it then, in room that is kept for them.
+    """
+    if not text:
+        return ""
+    text = with_pictures(text, quick_text)
+    places = [
+        f"\n--- Page {page} ---\n{mark}"
+        for page, marks in pictures_by_page(quick_text).items()
+        for mark in marks
+        if mark not in text
+    ]
+    note = "\n\n[Embedded image locations in original PDF]"
+    listed = ""
+    for place in places:
+        if len(note) + len(listed) + len(place) > limit:
+            break
+        listed += place
+    return cut_to(text, limit - len(note + listed)) + note + listed if listed else cut_to(text, limit)
+
+
+def _replace_context(
+    contexts: list[str], filename: str, text: str, error: str, note: str = ""
+) -> None:
+    replacement = f"[File: {filename}]\n" + (f"({note})\n" if note else "") + text
+    if error:
+        replacement = f"[File: {filename} - could not be read: {error}]"
     # The first reading may have left a note instead of text. Kept beside the
     # parsed text, it told the model that a scan it can read is unreadable.
     earlier = (f"[File: {filename}]", f"[File: {filename} — ", f"[File: {filename} - ")

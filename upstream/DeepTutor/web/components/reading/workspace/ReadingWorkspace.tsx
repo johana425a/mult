@@ -18,7 +18,6 @@ import {
   ArrowLeft,
   CircleAlert,
   Expand,
-  GraduationCap,
   Loader2,
   Maximize2,
   Minimize2,
@@ -39,6 +38,7 @@ import { READER_ASK_EVENT, ReaderPane } from "@/components/reading/ReaderPane";
 import { ReadingActionsProvider } from "@/components/reading/ReadingActionsProvider";
 import { focusReadingComposer } from "@/components/reading/reading-actions-context";
 import { useChatStateAdapter } from "@/features/chat/ChatStateAdapter";
+import { useMakeFrom } from "@/hooks/useMakeFrom";
 import type { ReaderHeading } from "@/lib/reading-outline";
 import { setReadingViewport } from "@/lib/reading-turn-state";
 import { workspaceActionNeedsConfiguration } from "@/lib/workspace-mode";
@@ -187,7 +187,6 @@ export function ReadingWorkspacePage() {
     removeMaterial,
     newConversation,
     organizeNotes,
-    buildMasteryPath,
     renameWorkspace,
     reportViewport,
   } = useReadingWorkspace(workspaceId, sessionIdParam, courseId);
@@ -231,7 +230,7 @@ export function ReadingWorkspacePage() {
   const [showAddSource, setShowAddSource] = useState(false);
   const { host: menuHost, sections: menuSections } = useWorkspaceMenuHost();
   const [showRename, setShowRename] = useState(false);
-  const [showMastery, setShowMastery] = useState(false);
+  const makeFrom = useMakeFrom();
   const collectionMenu = useMemo<WorkspaceMenuItem[]>(
     () => [
       {
@@ -246,14 +245,13 @@ export function ReadingWorkspacePage() {
         label: t("Send to Notebook"),
         onSelect: () => setShowNotebook(true),
       },
-      {
-        key: "mastery",
-        icon: GraduationCap,
-        label: t("Build Mastery Path"),
-        onSelect: () => setShowMastery(true),
-      },
+      ...makeFrom(
+        workspace?.tabs.map((tab) => tab.material) ?? [],
+        workspace?.title ?? "",
+        { course: courseId },
+      ),
     ],
-    [organizeNotes, t],
+    [courseId, makeFrom, organizeNotes, t, workspace],
   );
   const [removeTarget, setRemoveTarget] =
     useState<ReadingLibraryMaterial | null>(null);
@@ -803,20 +801,6 @@ export function ReadingWorkspacePage() {
           onSubmit={async (value) => {
             await renameWorkspace(value);
             setShowRename(false);
-          }}
-        />
-      )}
-
-      {showMastery && (
-        <WorkspaceValueDialog
-          title={t("Build Mastery Path")}
-          label={t("Choose a Mastery Path ID for this collection")}
-          initialValue={`reading-${workspace.workspace_id.slice(0, 8)}`}
-          actionLabel={t("Build Mastery Path")}
-          onClose={() => setShowMastery(false)}
-          onSubmit={async (value) => {
-            await buildMasteryPath(value);
-            setShowMastery(false);
           }}
         />
       )}

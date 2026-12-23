@@ -2,23 +2,36 @@
 
 import { X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { useMaterialProgress } from '@/hooks/useMaterialProgress'
+import type { TopicSourceInput } from '@/lib/learning-api'
+import { MaterialNotes } from './MaterialNotes'
 
-/** What has been chosen, whichever list or folder it came from; each can be taken out again. */
+/**
+ * What has been chosen, whichever list or folder it came from; each can be
+ * taken out again. A file is looked at right away: the learner is told what a
+ * scanned book will cost, or that it has a password, before anything is made
+ * from it.
+ */
 export function ChosenMaterials({
   title,
   items,
   onRemove,
 }: {
   title: string
-  items: { key: string; label: string }[]
+  /** With the source of a file, its state is shown too. */
+  items: { key: string; label: string; source?: TopicSourceInput | null }[]
   onRemove: (key: string) => void
 }) {
   const { t } = useTranslation()
+  const progress = useMaterialProgress(
+    items.flatMap(({ key, source }) => (source ? [{ key, source }] : [])),
+    false
+  )
   if (!items.length) return null
   return (
-    <div>
+    <div className="space-y-1.5">
       <p className="text-xs text-muted-foreground">{title}</p>
-      <ul aria-label={title} className="mt-1.5 flex max-h-24 flex-wrap gap-1.5 overflow-y-auto">
+      <ul aria-label={title} className="flex max-h-24 flex-wrap gap-1.5 overflow-y-auto">
         {items.map(item => (
           <li
             key={item.key}
@@ -36,6 +49,7 @@ export function ChosenMaterials({
           </li>
         ))}
       </ul>
+      <MaterialNotes items={items} progress={progress} />
     </div>
   )
 }

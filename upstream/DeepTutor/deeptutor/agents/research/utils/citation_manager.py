@@ -8,22 +8,63 @@ import asyncio
 from datetime import datetime
 import html
 import json
-from pathlib import Path
+import logging
+from pathlib import Path, PurePosixPath
 from typing import Any
 
-from deeptutor.agents.research.utils.file_sources import WORKSPACE_FILE_TOOLS, shown_name
+from deeptutor.agents._shared.turn_knowledge import library_name
+from deeptutor.agents.research.utils.readings import Reading
+from deeptutor.learning.lesson_brief import place_label, places_label
 from deeptutor.services.path_service import get_path_service
 from deeptutor.utils.json_parser import parse_json_response
 
+logger = logging.getLogger(__name__)
+
 _RAG_SOURCE_FIELDS = ("chunks", "documents", "sources", "context", "retrieved_docs")
 
+#: The type of a citation of one place in one of the learner's own documents.
+DOCUMENT = "document"
+#: These places belong to the whole report and not to the sub-topic that read them.
+DOCUMENTS_BLOCK = "block_0"
 
-#: How the reference list names the tools that report their own sources.
-_TOOL_TITLES = {
-    "web_search": "Web Search",
-    "preprint": "Preprint",
-    "research_audit": "Paper and code",
-    "research_lit": "Literature",
+#: What the reference list says, by language.
+_WORDS = {
+    "en": {
+        "library": "Knowledge base “{name}”",
+        "a_library": "Knowledge base",
+        "file": "“{name}”",
+        "asked": "searched for “{query}”",
+        "comma": ", ",
+        "between": "; ",
+        "colon": ": ",
+        "web_search": "Web search",
+        "paper_search": "Paper search",
+        "preprint": "Text of a paper",
+        "research_audit": "Paper and its code",
+        "research_lit": "Literature search",
+        "exec": "Result of a calculation by program",
+        "obsidian_read": "Note",
+        "obsidian_search": "Search in the notes",
+        "obsidian_list": "Folder of the notes",
+    },
+    "zh": {
+        "library": "知识库「{name}」",
+        "a_library": "知识库",
+        "file": "《{name}》",
+        "asked": "检索“{query}”",
+        "comma": "",
+        "between": "、",
+        "colon": "：",
+        "web_search": "网络搜索",
+        "paper_search": "论文检索",
+        "preprint": "论文原文",
+        "research_audit": "论文与代码",
+        "research_lit": "文献检索",
+        "exec": "运行程序得到的结果",
+        "obsidian_read": "笔记",
+        "obsidian_search": "在笔记库中搜索",
+        "obsidian_list": "笔记库目录",
+    },
 }
 
 
@@ -69,6 +110,13 @@ def _rag_source_info(document: Any, index: int) -> dict[str, Any]:
     }
 
 
+def _file_with_places(name: str, places: list[Any], words: dict[str, str]) -> str:
+    """``《讲义.pdf》第 12 页`` or ``“notes.pdf”, pages 3–5``, as HTML."""
+    where = places_label(places, chinese=words is _WORDS["zh"])
+    title = words["file"].format(name=html.escape(name))
+    return title + (words["comma"] + html.escape(where) if where else "")
+
+
 class CitationManager:
     """Citation manager with global ID management"""
 
@@ -100,13 +148,6 @@ class CitationManager:
         self._lock = asyncio.Lock()
 
         self._load_citations()
-        # DeepSteam: the number each workspace file has, also in a report that
-        # goes on after an interruption.
-        self._file_ids: dict[str, str] = {
-            str(citation.get("query") or ""): citation_id
-            for citation_id, citation in self._citations.items()
-            if citation.get("tool_type") in WORKSPACE_FILE_TOOLS
-        }
 
     def generate_plan_citation_id(self) -> str:
         """
@@ -188,7 +229,7 @@ class CitationManager:
                         # Fallback: restore counters from existing citations
                         self._restore_counters_from_citations()
             except Exception as e:
-                print(f"⚠️ Failed to load citation file: {e}")
+                logger.warning("The citations of an earlier run could not be read: %s", e)
                 self._citations = {}
         else:
             self._citations = {}
@@ -231,7 +272,7 @@ class CitationManager:
             with open(self.citations_file, "w", encoding="utf-8") as f:
                 json.dump(data, f, ensure_ascii=False, indent=2)
         except Exception as e:
-            print(f"⚠️ Failed to save citation file: {e}")
+            logger.warning("The citations could not be kept: %s", e)
 
     def validate_citation_references(self, text: str) -> dict[str, Any]:
         """
@@ -352,7 +393,7 @@ class CitationManager:
                 return True
             return False
         except Exception as e:
-            print(f"⚠️ Failed to add citation (citation_id={citation_id}): {e}")
+            logger.warning("Citation %s was not added: %s", citation_id, e)
             return False
 
     def _extract_rag_citation(
@@ -402,7 +443,7 @@ class CitationManager:
 
         except Exception as e:
             # If parsing fails, still return basic citation info
-            print(f"⚠️ Failed to parse RAG source info: {e}")
+            logger.warning("The sources of a library search could not be read: %s", e)
 
         return citation_info
 
@@ -551,7 +592,7 @@ class CitationManager:
 
             return citation_info
         except Exception as e:
-            print(f"⚠️ Failed to parse paper citation: {e}")
+            logger.warning("The papers of a search could not be read: %s", e)
             # Still return the basic citation info
             return citation_info
 
@@ -591,50 +632,58 @@ class CitationManager:
         """Get citation JSON file path"""
         return self.citations_file
 
-    def format_citation_for_report(self, citation_id: str) -> str | None:
+    def place_of(self, citation_id: str, language: str = "en") -> str:
+        """``第 12 页`` for a number that stands for one place of a document."""
+        document = (self.get_citation(citation_id) or {}).get("document") or {}
+        return place_label(document.get("place") or (), chinese=language.startswith("zh"))
+
+    def format_citation_for_report(self, citation_id: str, language: str = "en") -> str | None:
         """Render a reference-list entry for ``citation_id`` as HTML.
 
-        Output may include ``<em>``, ``<a>``, and ``<br>`` tags. All
-        user-controlled fields are HTML-escaped inside this method so the
-        caller can drop the result directly into the page without an extra
-        escape pass.
+        It says where the learner can look something up: the file and the page,
+        the library, or the web page. Output may include ``<em>``, ``<a>``, and
+        ``<br>`` tags. All user-controlled fields are HTML-escaped inside this
+        method so the caller can drop the result directly into the page.
         """
         citation = self.get_citation(citation_id)
         if not citation:
             return None
+        words = _WORDS["zh" if language.lower().startswith("zh") else "en"]
+        tool_type = str(citation.get("tool_type") or "").lower()
+        if tool_type == DOCUMENT:
+            document = citation["document"]
+            return _file_with_places(document["name"], [document["place"]], words)
+        if tool_type == "paper_search" and (papers := self._format_paper_search_apa(citation)):
+            return papers
+        if tool_type in {"rag", "rag_naive", "rag_hybrid"} or tool_type.startswith("pageindex_"):
+            return self._format_library(citation, words)
 
-        tool_type = citation.get("tool_type", "").lower()
+        query = str(citation.get("query") or "").strip()
+        head = words.get(tool_type) or html.escape(tool_type.replace("_", " "))
+        if query and tool_type != "exec":
+            head += words["colon"] + html.escape(query)
+        links = []
+        for source in citation.get("web_sources") or []:
+            if url := str(source.get("url") or "").strip():
+                title = str(source.get("title") or "").strip() or url
+                links.append(f'<a href="{html.escape(url, quote=True)}">{html.escape(title)}</a>')
+        return "<br>".join([head, *links])
 
-        if tool_type == "paper_search":
-            return self._format_paper_search_apa(citation)
-
-        if tool_type in ("rag", "rag_naive", "rag_hybrid"):
-            query = html.escape(str(citation.get("query", "")))
-            kb_name = citation.get("kb_name", "")
-            sources = citation.get("sources", []) or []
-
-            parts = [f"RAG: {query}"]
-            if kb_name:
-                parts.append(f"[KB: {html.escape(str(kb_name))}]")
-            source_titles = [
-                html.escape(str(s.get("title") or s.get("source_file") or ""))
-                for s in sources[:3]
-                if s
-            ]
-            source_titles = [t for t in source_titles if t]
-            if source_titles:
-                parts.append(f"[Sources: {', '.join(source_titles)}]")
-            return " ".join(parts)
-
-        if tool_type == "web_search" or citation.get("web_sources"):
-            return self._format_web_search_with_links(citation)
-
-        if tool_type in WORKSPACE_FILE_TOOLS:
-            return html.escape(shown_name(str(citation.get("query", ""))))
-
-        tool_type_display = {"exec": "Code Execution"}.get(tool_type, tool_type)
-        query = html.escape(str(citation.get("query", "")))
-        return f"{html.escape(str(tool_type_display))}: {query}"
+    @staticmethod
+    def _format_library(citation: dict[str, Any], words: dict[str, str]) -> str:
+        """The library, its files and their pages; the search only when no file is known."""
+        name = library_name(str(citation.get("kb_name") or ""))
+        head = words["library"].format(name=html.escape(name)) if name else words["a_library"]
+        files: dict[str, list[tuple[str, str]]] = {}
+        for source in citation.get("sources") or []:
+            title = str(source.get("title") or source.get("source_file") or "").replace("\\", "/")
+            if title := PurePosixPath(title).name:
+                page = str(source.get("page") or "").strip()
+                files.setdefault(title, []).extend([("page", page)] if page else [])
+        said = [_file_with_places(title, places, words) for title, places in files.items()]
+        if not said and (query := str(citation.get("query") or "").strip()):
+            said = [words["asked"].format(query=html.escape(query))]
+        return head + (words["colon"] + words["between"].join(said) if said else "")
 
     def _format_paper_search_apa(self, citation: dict[str, Any]) -> str | None:
         """Render each paper in a paper_search citation as a separate APA-style
@@ -696,25 +745,6 @@ class CitationManager:
             safe_url = html.escape(url, quote=True)
             pieces.append(f'<a href="{safe_url}">{html.escape(url)}</a>')
         return " ".join(pieces)
-
-    @staticmethod
-    def _format_web_search_with_links(citation: dict[str, Any]) -> str:
-        query = str(citation.get("query") or "").strip()
-        web_sources = citation.get("web_sources") or []
-        head = _TOOL_TITLES.get(str(citation.get("tool_type") or "").lower(), "Web Search")
-        if query:
-            head = f"{head}: {html.escape(query)}"
-        link_items: list[str] = []
-        for source in web_sources:
-            url = str(source.get("url") or "").strip()
-            if not url:
-                continue
-            safe_url = html.escape(url, quote=True)
-            title = str(source.get("title") or "").strip() or url
-            link_items.append(f'<a href="{safe_url}">{html.escape(title)}</a>')
-        if not link_items:
-            return head
-        return head + "<br>" + "<br>".join(link_items)
 
     # ========== Reference Number Mapping Methods ==========
 
@@ -881,6 +911,27 @@ class CitationManager:
 
     # ========== Async thread-safe methods for parallel mode ==========
 
+    async def cite_place_async(self, reading: Reading) -> str:
+        """The ID of one place in a document, the same for every sub-topic that reads it."""
+        document = {
+            "id": reading.document,
+            "name": reading.name,
+            "place": list(reading.place),
+        }
+        async with self._lock:
+            for citation_id, citation in self._citations.items():
+                if citation.get("document") == document:
+                    return citation_id
+            citation_id = self.generate_research_citation_id(DOCUMENTS_BLOCK)
+            self._citations[citation_id] = {
+                "citation_id": citation_id,
+                "tool_type": DOCUMENT,
+                "document": document,
+                "timestamp": datetime.now().isoformat(),
+            }
+            self._save_citations()
+            return citation_id
+
     async def generate_plan_citation_id_async(self) -> str:
         """
         Thread-safe async version of generate_plan_citation_id for parallel mode
@@ -903,17 +954,6 @@ class CitationManager:
         """
         async with self._lock:
             return self.generate_research_citation_id(block_id)
-
-    async def file_citation_id_async(self, block_id: str, path: str) -> str:
-        """The number of a workspace file: the one it already has, or a new one.
-
-        DeepSteam: several parts of one research read the same lecture. A number
-        for every read listed that lecture again and again.
-        """
-        async with self._lock:
-            if path not in self._file_ids:
-                self._file_ids[path] = self.generate_research_citation_id(block_id)
-            return self._file_ids[path]
 
     async def get_next_citation_id_async(self, stage: str = "research", block_id: str = "") -> str:
         """
@@ -942,4 +982,4 @@ class CitationManager:
             return self.add_citation(citation_id, tool_type, tool_trace, raw_answer, tool_metadata)
 
 
-__all__ = ["CitationManager"]
+__all__ = ["DOCUMENT", "DOCUMENTS_BLOCK", "CitationManager"]

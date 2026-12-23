@@ -116,12 +116,12 @@ class ManifestTests(unittest.TestCase):
             with mock.patch.dict(os.environ, {"DEEPSTEAM_HARNESS_CORE": "1"}), \
                     mock.patch.object(storage, "attachment_workspace_root", return_value=root), \
                     mock.patch.object(storage, "get_attachment_store", return_value=store):
-                self.assertEqual(sources._attachment_file("s1", attachment("data.xlsx")),
+                self.assertEqual(sources.attachment_file("s1", attachment("data.xlsx")),
                                  "chat/attachments/s1/a1_data.xlsx")
             # A folder outside the workspace is not something the file tools can open.
             with mock.patch.dict(os.environ, {"DEEPSTEAM_HARNESS_CORE": "1"}), \
                     mock.patch.object(storage, "attachment_workspace_root", return_value=None):
-                self.assertEqual(sources._attachment_file("s1", attachment("data.xlsx")), "")
+                self.assertEqual(sources.attachment_file("s1", attachment("data.xlsx")), "")
 
 
 class ReadSourceTests(unittest.TestCase):

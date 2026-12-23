@@ -29,6 +29,7 @@ def emit(value):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--drain', action='store_true')
+    parser.add_argument('--drain-scans', action='store_true')
     parser.add_argument('--drain-parses', action='store_true')
     parser.add_argument('--test-root')
     args = parser.parse_args()
@@ -37,8 +38,8 @@ def main():
         allowed = [ROOT / 'runtime']
         if not any(target.is_relative_to(root.resolve()) for root in allowed):
             raise ValueError('test_root_outside_fixture_area')
-    if args.drain:
-        DocumentJobs(test_root=args.test_root, python=sys.executable).drain()
+    if args.drain or args.drain_scans:
+        DocumentJobs(test_root=args.test_root, python=sys.executable).drain('scan' if args.drain_scans else 'read')
         return 0
     if args.drain_parses:
         DocumentJobs(test_root=args.test_root, python=sys.executable).drain_parses()

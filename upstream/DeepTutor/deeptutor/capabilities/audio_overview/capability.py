@@ -7,6 +7,7 @@ from typing import Any, cast
 import uuid
 
 from deeptutor.agents._shared.capability_result import emit_plain_reply
+from deeptutor.agents._shared.turn_knowledge import FAILED, TurnKnowledge, turn_knowledge
 from deeptutor.capabilities.audio_overview.pipeline import (
     AudioOverviewError,
     AudioOverviewPipeline,
@@ -42,23 +43,28 @@ class AudioOverviewCapability(TurnCapability):
     async def run(self, context: UnifiedContext, protocol_stream: StreamBusProtocol) -> None:
         stream = cast(StreamBus, protocol_stream)
         i18n = StatusI18n(self.name, context.language, module="capabilities")
-        kb_name = str(context.knowledge_bases[0]) if context.knowledge_bases else ""
-        missing = "" if kb_name else "missing_kb"
+        libraries = await turn_knowledge(context.knowledge_bases)
+        missing = "" if libraries.searched else "missing_kb"
         if not missing and not speech_configured():
             missing = "missing_voice"
         if not missing:
             try:
-                await self._create(context, stream, i18n, kb_name)
+                await self._create(context, stream, i18n, libraries)
             except AudioOverviewError as exc:
                 logger.warning("Audio overview stopped (%s): %s", exc.reason, exc)
                 missing = exc.reason
         if missing:
             # Something for the learner to do, not a fault: no failed turn, and
             # nothing for the page to repeat by itself.
-            await emit_plain_reply(stream, i18n.t(missing, missing), source=self.name)
+            reply = [libraries.notice(context.language), i18n.t(missing, missing)]
+            await emit_plain_reply(stream, "\n\n".join(filter(None, reply)), source=self.name)
 
     async def _create(
-        self, context: UnifiedContext, stream: StreamBus, i18n: StatusI18n, kb_name: str
+        self,
+        context: UnifiedContext,
+        stream: StreamBus,
+        i18n: StatusI18n,
+        libraries: TurnKnowledge,
     ) -> None:
         request_config = AudioOverviewRequestConfig.model_validate(context.config_overrides or {})
         if request_config.topic and request_config.topic != context.user_message:
@@ -90,15 +96,14 @@ class AudioOverviewCapability(TurnCapability):
         async with stream.stage("retrieving", source=self.name):
             retrieved = await pipeline.retrieve(
                 topic=topic,
-                kb_name=kb_name,
+                knowledge_bases=libraries.searched,
                 request_config=request_config,
             )
+            for name in retrieved.failed:
+                libraries = libraries.without(name, FAILED)
             if retrieved.citations:
                 await stream.sources(
-                    [
-                        {"type": "rag", "kb_name": kb_name, **citation.reference_dict()}
-                        for citation in retrieved.citations
-                    ],
+                    [{"type": "rag", **citation.reference_dict()} for citation in retrieved.citations],
                     source=self.name,
                     stage="retrieving",
                 )
@@ -130,6 +135,8 @@ class AudioOverviewCapability(TurnCapability):
         response = artifacts.transcript
         if artifacts.audio_path is None:
             response = i18n.t("no_audio", "The voice service returned no sound.") + "\n\n" + response
+        if left_out := libraries.notice(context.language):
+            response = f"{left_out}\n\n{response}"
         await emit_plain_reply(
             stream,
             response,
@@ -137,7 +144,7 @@ class AudioOverviewCapability(TurnCapability):
             stage="publishing",
             details={
                 "title": artifacts.title,
-                "kb_name": kb_name,
+                "knowledge_bases": list(libraries.searched),
                 "selected_kbs": list(context.knowledge_bases),
                 "citations": artifacts.citations,
                 "segments": [segment.model_dump() for segment in artifacts.script.segments],

@@ -6,8 +6,13 @@ and it stays in the history of every later request of the conversation.
 
 from __future__ import annotations
 
+from bisect import bisect_right
+from collections.abc import Callable
 import re
 from typing import Any
+
+from deeptutor.learning.corpus_index import announced_place, units_of
+from deeptutor.learning.lesson_brief import place_label
 
 SOURCE_PAGE_CHARS = 24_000
 _PASSAGE_CHARS = 600
@@ -17,6 +22,39 @@ _MAX_TERMS = 6
 _MAX_HITS_PER_TERM = 400
 _WORD = re.compile(r"[a-z0-9][\w.+-]*|[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]+")
 _CJK = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
+#: The lines that may say on which page the text below them stands.
+_PLACE_LINE = re.compile(r"^(?:--- |\[locator=).+$", re.MULTILINE)
+
+
+def _place_at(text: str) -> Callable[[int], tuple[str, ...]]:
+    """Tells for an offset in *text* where that is: ``("page", "12")``, or nothing."""
+    starts, places = [], []
+    for line in _PLACE_LINE.finditer(text):
+        if place := announced_place(line.group()):
+            starts.append(line.start())
+            places.append(place)
+
+    def at(offset: int) -> tuple[str, ...]:
+        before = bisect_right(starts, offset)
+        return places[before - 1] if before else ()
+
+    return at
+
+
+def units_read(text: str, details: dict[str, Any]) -> list[tuple[tuple[str, ...], str]]:
+    """Which places of *text* a call has shown, and what of them.
+
+    *details* is what :func:`source_page` or :func:`source_passages` returned
+    beside the text.
+    """
+    place_at = _place_at(text)
+    if hits := details.get("hits"):
+        return [(place_at(at), _passage(text, at)) for at in hits]
+    start = details.get("offset")
+    if start is None or not details.get("char_count"):
+        return []
+    units = units_of(text[start : start + details["char_count"]])
+    return [(place or place_at(start), "\n".join(lines).strip()) for place, lines in units]
 
 
 def source_page(text: str, offset: int) -> tuple[str, dict[str, Any]]:
@@ -39,7 +77,8 @@ def source_page(text: str, offset: int) -> tuple[str, dict[str, Any]]:
             if end < len(text)
             else "This is the end of the source."
         )
-        body = f"[Characters {start} to {end} of {len(text)}. {rest}]\n{body}"
+        place = place_label(_place_at(text)(start))
+        body = f"[Characters {start} to {end} of {len(text)}{place and f' (from {place})'}. {rest}]\n{body}"
     return body, {
         "char_count": end - start,
         "total_chars": len(text),
@@ -60,6 +99,11 @@ def _terms(query: str, lowered: str) -> list[str]:
             # Chinese and Japanese have no spaces between words.
             terms.update(pair for pair in map("".join, zip(word, word[1:])) if pair in lowered)
     return sorted(terms, key=lambda term: (lowered.count(term), term))[:_MAX_TERMS]
+
+
+def _passage(text: str, at: int) -> str:
+    start = max(0, at - _LEAD_CHARS)
+    return text[start : start + _PASSAGE_CHARS].strip()
 
 
 def source_passages(text: str, query: str) -> tuple[str, dict[str, Any]]:
@@ -88,11 +132,17 @@ def source_passages(text: str, query: str) -> tuple[str, dict[str, Any]]:
         f"[{len(best)} of {len(windows)} matching places for {query!r} in {len(text)} characters. "
         "Call read_source with an offset to read more around one.]"
     ]
+    place_at = _place_at(text)
     for at in best:
-        start = max(0, at - _LEAD_CHARS)
-        parts.append(f"--- offset {start} ---\n{text[start : start + _PASSAGE_CHARS].strip()}")
+        where = ", ".join(filter(None, [f"offset {max(0, at - _LEAD_CHARS)}", place_label(place_at(at))]))
+        parts.append(f"--- {where} ---\n{_passage(text, at)}")
     body = "\n\n".join(parts)
-    return body, {"char_count": len(body), "total_chars": len(text), "matches": len(windows)}
+    return body, {
+        "char_count": len(body),
+        "total_chars": len(text),
+        "matches": len(windows),
+        "hits": best,
+    }
 
 
-__all__ = ["SOURCE_PAGE_CHARS", "source_page", "source_passages"]
+__all__ = ["SOURCE_PAGE_CHARS", "source_page", "source_passages", "units_read"]

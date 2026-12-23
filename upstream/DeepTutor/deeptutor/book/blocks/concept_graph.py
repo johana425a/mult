@@ -17,18 +17,6 @@ from ..models import BlockType, ConceptGraph, SourceAnchor
 from .base import BlockContext, BlockGenerator, GenerationFailure
 
 
-def _safe_id(node_id: str, used: set[str]) -> str:
-    cleaned = "".join(ch if ch.isalnum() else "_" for ch in (node_id or "n"))
-    cleaned = cleaned.strip("_") or "n"
-    candidate = cleaned[:32]
-    suffix = 1
-    while candidate in used:
-        suffix += 1
-        candidate = f"{cleaned[:30]}_{suffix}"
-    used.add(candidate)
-    return candidate
-
-
 def _escape_label(text: str) -> str:
     """Return a complete, single-line Mermaid-safe label."""
     cleaned = " ".join((text or "").split())
@@ -45,18 +33,21 @@ def render_mermaid(graph: ConceptGraph) -> str:
     for diagrams wider or taller than the available card.
     The virtual book-title root (no ``chapter_id``) gets a stadium shape
     ``(["..."])`` to stand out visually.
+
+    The nodes are numbered, not named by their titles: Mermaid keeps words such
+    as ``end`` for itself and stops at "CO₂" or "复合体Ⅱ", and a book whose
+    chapter was called that opened with a diagram that could not be drawn.
     """
     if not graph.nodes:
         return 'graph TD\n  empty["(no concepts yet)"]'
 
     chapter_mode = any(n.chapter_id for n in graph.nodes)
 
-    used: set[str] = set()
     id_map: dict[str, str] = {}
     lines = ["graph TD"]
     chapter_seq = 0
-    for node in graph.nodes:
-        sid = _safe_id(node.id or node.label, used)
+    for number, node in enumerate(graph.nodes, 1):
+        sid = f"n{number}"
         id_map[node.id] = sid
 
         if chapter_mode and node.chapter_id:

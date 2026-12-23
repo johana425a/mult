@@ -77,7 +77,7 @@ explore:
 
     Notes on grounding:
     - When attachments, knowledge bases, or sources are present, prefer them over external sources if the question topic overlaps with them — the user expects questions tied to their own materials.
-    - When you cite retrieved material in the FINISH preface, mark it inline with [source-id] using the exact id surfaced by the tool result.
+    - When you say in the FINISH preface what the questions rest on, name it so that the learner can find it: the file and the page, the book, or the web address. The internal ids in tool results mean nothing to the learner; never write them.
     - Copy tool names, parameter names, and KB names verbatim from the lists above. Do not invent.
 
     # Prior quiz history (when present)
@@ -94,7 +94,7 @@ explore:
 
     Write 2–3 sentences in the user's language, covering in order:
 
-    1. One sentence saying which parts of which material the questions draw on: only the name of the material, its pages or sections, and the topics by name (cite source-ids inline when you used retrieved passages).
+    1. One sentence saying which parts of which material the questions draw on: only the name of the material, its pages or sections, and the topics by name.
     2. If you ran a diagnosis pass on prior quiz history, one sentence stating how this round will avoid prior questions and (when applicable) target weak areas.
     3. One closing sentence that leads to the questions, e.g., "Here are your {num_questions} questions."
 
@@ -193,7 +193,7 @@ plan:
 # ---------------------------------------------------------------------------
 quiz_step:
   system: |-
-    You are writing **one** quiz question (#{question_number} of {total_questions}) according to a template the planner has already fixed. The exploration trace (Phase 1's full reasoning + tool-call history with summarized results) and prior question texts are provided so you can ground the question and avoid duplicates.
+    You are writing **one** quiz question according to a template the planner has already fixed (at the end of the user message). The exploration trace (Phase 1's full reasoning + tool-call history with summarized results) and prior question texts are provided so you can ground the question and avoid duplicates.
 
     # Output protocol (mandatory — every reply must comply)
 
@@ -235,7 +235,7 @@ quiz_step:
     - If ``question_type`` is ``coding``: omit ``options`` (or null). ``correct_answer`` is the reference code / pseudocode / algorithm.
     - The question must align tightly with the template's ``topic`` and respect the template's ``difficulty``.
     - The question must NOT duplicate or near-duplicate any entry in "Already-generated questions this turn".
-    - Cite sources inline as [source-id] when you used retrieved passages.
+    - When you used something you looked up, say in ``explanation`` where the learner can find it: the file and the page, the book, or the web address. Never write the internal ids of tool results.
 
     Hard rules for tool calls:
     - Copy tool names, parameter names, and KB names verbatim from the "Enabled tools" / "Knowledge bases" blocks. Never invent.
@@ -245,12 +245,6 @@ quiz_step:
     Enabled tools:
     {tool_list}
   user_template: |-
-    ## Quiz template for this question
-    - question_id: {question_id}
-    - topic: {topic}
-    - question_type: {question_type}
-    - difficulty: {difficulty}
-
     ## Exploration trace (Phase 1's full thought + tool-call history, with summarized tool results)
     {exploration_trace}
 
@@ -263,7 +257,62 @@ quiz_step:
     ## Reference material (mimic mode only — paraphrase / shadow this question's style and difficulty rather than inventing a fresh stem)
     {reference_block}
 
+    ## Quiz template for this question (#{question_number} of {total_questions})
+    - question_id: {question_id}
+    - topic: {topic}
+    - question_type: {question_type}
+    - difficulty: {difficulty}
+
     Begin work on question {question_id}.
+
+# ---------------------------------------------------------------------------
+# What to do with the learner's own material (files, notes, course materials)
+# ---------------------------------------------------------------------------
+sources:
+  explore: |-
+    # How to use the material above
+
+    Above is what the user provided, or a part of it when it is long. When the request is about this material, the questions test what it says.
+    - When what is listed is enough, answer with FINISH at once and look nothing up.
+    - Say in the preface which pages of which source the questions rest on, with the name and the page numbers.
+  explore_look: |-
+    Look something up with read_source, by id, only when the request needs content that is not listed. The ids are for looking up only; never write them in the preface.
+  plan: |-
+    ## How to use the material above
+    - When the request is about this material, test only what it says, and spread the questions over its parts unless the request asks for something else.
+    - When the material is an exam paper or a set of exercises and the request is for questions like those, every template follows one of them: begin ``topic`` with "Like question N:" and what exactly that question tests, and keep its ``question_type`` and ``difficulty``.
+  plan_passages: |-
+    The number in square brackets before each passage names it. Give every template one more field, ``passages``: the numbers of the 1 to 4 passages that the question rests on, for example ``"passages": [3, 4]``. Use only numbers that appear above.
+  question: |-
+    ## How to use the user's material
+    - When the material covers what this question tests, the question, the options, the answer and the explanation go by its text. Never present something as a statement of the material that is not in it.
+    - Say in ``explanation`` which page of which source it rests on, for example "see “Lecture notes”, page 12"; only the name when the text has no page numbers. Never write passage numbers or ids.
+    - The learner does not see these passages while answering, so the question must be clear by itself: no "according to the text above".
+  imitate: |-
+    ## Follow the user's exam paper
+    The request is a new set of questions like the user's exam paper. The paper is the material above or the attached pictures. Without either, it is the questions pasted into the request or those in the conversation before it. These rules take precedence:
+    - Write one template for each question of the paper, in its order, {num_questions} at most. Write as many as the paper has and do not pad. Parts of the material that are not questions, such as a handout, are only for reference.
+    - Begin ``topic`` with "Like question N:" and what exactly that question tests. Keep its ``question_type`` and ``difficulty``.
+    - When the request asks for something else, such as only the multiple-choice questions, go by the request.
+    - When there is no question to follow anywhere, make ``templates`` an empty array ``[]`` and do not write questions of your own.
+  imitate_question: |-
+    ## Write a question like that one
+    The topic of the template says which question of the paper to follow. Keep its type, its difficulty and what it tests; change the data, the setting or the way of asking, and never copy it. Work out the answer and the explanation anew for the new question. The explanation needs no source.
+
+# ---------------------------------------------------------------------------
+# Questions that this conversation has had already, answered or not
+# ---------------------------------------------------------------------------
+asked_before:
+  plan: |-
+    ## Questions this conversation has had already
+    {questions}
+
+    Do not plan the same questions again, unless the request is to repeat or to imitate them.
+  question: |-
+    ## Similar questions this conversation has had already
+    {questions}
+
+    The new question must not be the same as one of these, nor one of them with a few words changed, unless the request is to repeat them.
 
 # ---------------------------------------------------------------------------
 # Repair (single shot, called only when the FINISH JSON is schema-invalid)
@@ -322,10 +371,10 @@ protocol:
 notices:
   start_retrieval: "Starting retrieval"
   empty_tool_result: "The tool completed without returning text output."
-  too_many_tool_calls: "The model requested {requested} tools. At most {limit} can run in parallel in one iteration, so the list was truncated."
+  too_many_tool_calls: "There are {requested} things to look up at once; the first {limit} come first."
   tool_error: "{tool} failed: {error}"
   protocol_retry: "The model's reply had the wrong form; asking it to write the reply again."
-  max_iterations_reached: "Reached the iteration ceiling. Producing the best output I can with what I have."
+  max_iterations_reached: "The number of lookups has reached its limit; going on with what was found."
   context_window_guard: "Trimmed older tool results to keep within the model's context window."
   final_protocol_failed: "The model still did not produce a valid FINISH reply after the finalization prompt."
   plan_count_mismatch: "Plan returned {got} templates instead of {requested}; proceeding with what we have."
@@ -338,7 +387,7 @@ notices:
   question_skipped: "Question {number} could not be generated correctly and was left out."
   questions_skipped: "{count} question(s) could not be generated correctly and were left out. Ask for more questions if you need them."
   questions_unusable: "No question that can be answered was generated this time. Press Retry, or choose another model."
-  tool_summarizer_failed: "Tool summarizer could not produce a summary ({error}); passing raw tool result forward."
+  tool_summarizer_failed: "What was found could not be shortened, so it is used in full."
 
 empty:
   no_quiz_history: "(no prior quiz turns in this session)"

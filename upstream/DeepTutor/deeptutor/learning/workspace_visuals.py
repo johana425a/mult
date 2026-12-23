@@ -12,7 +12,9 @@ import hashlib
 import json
 from typing import Any
 
+from deeptutor.learning import reading_documents
 from deeptutor.learning.models import TopicSource
+from deeptutor.learning.whole_documents import document_key
 from deeptutor.learning.workspace_sources import validate_workspace_source
 
 MAX_VISUAL_IMAGES = 16
@@ -124,7 +126,7 @@ async def collect_workspace_visuals(
                 asset_id = asset.get("id")
                 if not isinstance(asset_id, str) or not asset_id or len(asset_id) > 256:
                     raise WorkspaceVisualError("The image reference is invalid. Read the material again.")
-                key = (identity["workspace_id"], identity["path"], identity["document_sha256"], asset_id)
+                key = (identity["workspace_id"], document_key(identity), identity["document_sha256"], asset_id)
                 if key in seen:
                     continue
                 seen.add(key)
@@ -157,11 +159,13 @@ async def collect_workspace_visuals(
     manifest: list[dict[str, Any]] = []
     total = 0
     for identity, selected_asset in selected:
-        result = await _read_asset(
-            identity["workspace_id"], path=identity["path"],
-            document_sha256=identity["document_sha256"], asset_id=selected_asset["id"],
-            max_dimension=1600,
-        )
+        request = {"document_sha256": identity["document_sha256"],
+                   "asset_id": selected_asset["id"], "max_dimension": 1600}
+        if identity.get("material_id"):
+            result = await reading_documents.answer(identity, "asset", **request)
+        else:
+            result = await _read_asset(
+                identity["workspace_id"], path=identity["path"], **request)
         if (not result.get("ok") or result.get("path") != identity["path"]
                 or result.get("workspace_id", identity["workspace_id"]) != identity["workspace_id"]
                 or (result.get("document") or {}).get("sha256") != identity["document_sha256"]):

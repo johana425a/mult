@@ -35,6 +35,7 @@ from deeptutor.core.trace import (
     new_call_id,
 )
 from deeptutor.runtime.agentic.tool_arg_guard import (
+    as_declared,
     missing_args_message,
     unsatisfied_required_args,
 )
@@ -648,6 +649,7 @@ def _resolve_tool_request(
 
     Execution retains the model-provided name so trace rows remain faithful.
     Registries without alias support keep the original name and arguments.
+    Values get the types that the tool declares.
     """
     if registry is None:
         return tool_name, dict(tool_args)
@@ -655,14 +657,26 @@ def _resolve_tool_request(
     if callable(resolver):
         try:
             resolved_name, resolved_args = resolver(tool_name, tool_args)
-            return str(resolved_name or tool_name), dict(resolved_args)
+            name = str(resolved_name or tool_name)
+            return name, _as_declared(registry, name, dict(resolved_args))
         except Exception:
             return tool_name, dict(tool_args)
     try:
         tool = registry.get(tool_name)
     except Exception:
         return tool_name, dict(tool_args)
-    return str(getattr(tool, "name", "") or tool_name), dict(tool_args)
+    name = str(getattr(tool, "name", "") or tool_name)
+    return name, _as_declared(registry, name, dict(tool_args))
+
+
+def _as_declared(registry: ToolLookup, name: str, tool_args: dict[str, Any]) -> dict[str, Any]:
+    """The arguments in the types of the tool, or as they came when it cannot be asked."""
+    try:
+        tool = registry.get(name)
+        return tool_args if tool is None else as_declared(tool.get_definition(), tool_args)
+    except Exception:  # pragma: no cover - defensive: never block dispatch
+        logger.debug("Argument types of %s are unknown", name, exc_info=True)
+        return tool_args
 
 
 def _build_per_tool_trace_meta(

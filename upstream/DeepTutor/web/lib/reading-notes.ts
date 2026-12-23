@@ -27,6 +27,11 @@ const VIEW_NOTES: Readonly<Record<string, string>> = {
   pictures_left_out: "Some pictures of this file are not shown here.",
 };
 
+/** Why a file cannot be used, as a translation key; undefined for anything that is not about the file. */
+export function fileProblem(reason: string): string | undefined {
+  return Object.hasOwn(IMPORT_REASONS, reason) ? IMPORT_REASONS[reason] : undefined;
+}
+
 /** The file itself is the problem: sending it again cannot help. */
 export class ReadingImportError extends LearnerFacingError {
   readonly reason: string;

@@ -29,6 +29,8 @@ import { useTranslation } from 'react-i18next'
 
 import type { Book, BookStatus } from '@/lib/book-types'
 import { formatRelativeTime } from '@/lib/relative-time'
+import type { BookOrder } from '@/lib/book-orders'
+import { BookOrders } from './BookOrders'
 
 const STATUS_STYLES: Record<BookStatus, { label: string; className: string; dot: string }> = {
   draft: {
@@ -84,6 +86,9 @@ export interface BookLibraryProps {
   onNewBook: () => void
   onSelectBook: (id: string, workspaceId: string) => void
   onDeleteBook: (id: string, workspaceId: string) => Promise<unknown>
+  /** For books that have been asked for but have no proposal yet. */
+  onRetryOrder: (order: BookOrder) => void
+  onDropOrder: (order: BookOrder) => void
 }
 
 export default function BookLibrary({
@@ -95,6 +100,8 @@ export default function BookLibrary({
   onNewBook,
   onSelectBook,
   onDeleteBook,
+  onRetryOrder,
+  onDropOrder,
 }: BookLibraryProps) {
   const { t, i18n } = useTranslation()
   const { rows: books, control } = useLibraryFilter(allBooks)
@@ -161,6 +168,7 @@ export default function BookLibrary({
           />
         </div>
       </div>
+      <BookOrders onRetry={onRetryOrder} onDrop={onDropOrder} />
       <div>
         {/* Stats row */}
         <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -197,7 +205,7 @@ export default function BookLibrary({
         </div>
 
         {error && <LearningErrorState message={error} onRetry={onRetry} />}
-        {loading ? (
+        {loading && !allBooks.length ? (
           <LearningSkeleton />
         ) : books.length === 0 ? (
           error ? null : (

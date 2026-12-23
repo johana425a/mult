@@ -48,6 +48,7 @@ import logging
 import time
 from typing import Any
 
+from deeptutor.agents._shared.turn_knowledge import library_name
 from deeptutor.runtime.stream_bus import StreamBus
 from deeptutor.services.workspace.activity import workspace_writer
 
@@ -237,6 +238,8 @@ def _source_limits(
             unread.append(name)
         elif metadata.get("partial") and not metadata.get("locator"):
             partly.append(name)
+    for name in exploration.unread_knowledge_bases if exploration else []:
+        unread.append(f"**{library_name(name)}**")
     lines = [
         copy[key].format(names=", ".join(names))
         for key, names in (("sources_partly", partly), ("sources_unread", unread))

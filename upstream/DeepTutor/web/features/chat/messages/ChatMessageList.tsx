@@ -71,6 +71,7 @@ import {
   extractQuizTurnId,
   extractStreamingQuizQuestions,
 } from "@/lib/quiz-types";
+import { messageTranscripts, saysSomethingInCards } from "@/lib/message-transcript";
 import { extractVisualizeResult } from "@/lib/visualize-types";
 import type { StreamEvent } from "@/features/chat/model/protocol";
 import { hasVisibleMarkdownContent } from "@/lib/markdown-display";
@@ -1423,7 +1424,8 @@ export function CopyActionButton({
   content,
   onCopy,
 }: {
-  content: string;
+  /** A function when the text is only worth putting together for a copy. */
+  content: string | (() => string);
   onCopy: CopyHandler;
 }) {
   const { t } = useTranslation();
@@ -1447,7 +1449,7 @@ export function CopyActionButton({
     // chain, so a *synchronous* throw — which is exactly what reading
     // `navigator.clipboard.writeText` on an insecure origin does — escapes it.
     void Promise.resolve()
-      .then(() => onCopy(content))
+      .then(() => onCopy(typeof content === "string" ? content : content()))
       .then(
         () => settle("copied"),
         () => settle("failed"),
@@ -2616,6 +2618,7 @@ const ChatMessageRows = memo(function ChatMessageRows({
         // A reload shows a turn that is parked on a question without a stream.
         const msgDone = !isActiveAssistant && !isWaitingForAnswer(msg.events);
         const showActions = msgDone && hasVisibleMarkdownContent(msg.content);
+        const copyable = showActions || (msgDone && saysSomethingInCards(msg));
         const events = msg.events ?? [];
         const terminalError = [...events].reverse().find(
           (event) => event.type === "error" && Boolean(event.metadata?.turn_terminal),
@@ -2760,9 +2763,9 @@ const ChatMessageRows = memo(function ChatMessageRows({
               {/* A turn that wrote nothing may have ended before any model was asked. */}
               <ResolvedModelBadge value={messageResolvedModel(msg)} showUnknown={hasVisibleMarkdownContent(msg.content)} />
             </div>
-            {(showActions || costSummary || showDelete || versions) && (
+            {(copyable || costSummary || showDelete || versions) && (
               <div className="mt-3 flex items-center">
-                {(showActions || showDelete || versions) && (
+                {(copyable || showDelete || versions) && (
                   <div className="flex items-center gap-1">
                     {versions && (
                       <BranchNavigator
@@ -2770,9 +2773,13 @@ const ChatMessageRows = memo(function ChatMessageRows({
                         onSwitch={(childId) => onSwitchBranch?.(versions.parentId, childId)}
                       />
                     )}
-                    {showActions && (
+                    {copyable && (
                       <CopyActionButton
-                        content={msg.content}
+                        // With the questions and lessons of its cards: the text
+                        // beside them is often a single line.
+                        content={() =>
+                          messageTranscripts(messageRows.map((row) => row.msg))[rowIndex]
+                        }
                         onCopy={onCopyAssistantMessage}
                       />
                     )}

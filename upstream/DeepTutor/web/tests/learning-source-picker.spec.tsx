@@ -28,6 +28,7 @@ const source = (workspace: string, label: string): SourceCandidate => ({
   content_workspace_name: workspace || 'Default workspace',
 })
 const library: SourceLibrary = {
+  readings: [],
   books: [source('', 'Original book'), source('Research', 'Research book')],
   notebooks: [],
   knowledgeBases: [],
@@ -107,5 +108,45 @@ it('never shows an internal workspace id', () => {
     <SourcesStep library={{ ...library, workspaceFiles: [file] }} loading={false} selected={new Set()} onToggle={vi.fn()} childLists={{}} onExpand={vi.fn()} />
   )
   expect(document.body.textContent).not.toContain('ws_60e7')
+  expect(screen.queryByText(/press “Add workspace”/)).not.toBeInTheDocument()
+})
+
+it('says why a row cannot be chosen, and locks the rest once the limit is reached', () => {
+  const file = (label: string, more: Partial<SourceCandidate> = {}): SourceCandidate => ({
+    ...source('ws_1', label), key: label, kind: 'workspace_file', content_workspace_name: 'Textbooks', ...more,
+  })
+  const rows = [
+    file('a.pdf'),
+    file('b.pdf'),
+    file('film.iso', { available: false, whyUnavailable: 'This kind of file cannot be read here.' }),
+    file('unit', { kind: 'workspace_directory', selectable: false, expandable: true }),
+  ]
+  const onToggle = vi.fn()
+  const { rerender } = render(
+    <SourcesStep library={{ ...library, workspaceFiles: rows }} loading={false} selected={new Set(['a.pdf'])} full={1} onToggle={onToggle} childLists={{}} onExpand={vi.fn()} />
+  )
+  expect(screen.getByRole('button', { name: /^film\.iso/ })).toHaveTextContent('This kind of file cannot be read here.')
+  expect(screen.getByRole('button', { name: /^film\.iso/ })).toBeDisabled()
+  expect(screen.getByText(/^1 materials are the most that can be chosen/)).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /^b\.pdf/ })).toBeDisabled()
+  // What is chosen can be taken out, and folders still open.
+  expect(screen.getByRole('button', { name: /^a\.pdf/ })).toBeEnabled()
+  expect(screen.getByRole('button', { name: /^unit/ })).toBeEnabled()
+  rerender(
+    <SourcesStep library={{ ...library, workspaceFiles: rows }} loading={false} selected={new Set()} onToggle={onToggle} childLists={{}} onExpand={vi.fn()} />
+  )
+  expect(screen.getByRole('button', { name: /^b\.pdf/ })).toBeEnabled()
+})
+
+it('offers no other place for something that has its place already', () => {
+  const { rerender } = render(
+    <SourcesStep library={library} loading={false} selected={new Set()} onToggle={vi.fn()} childLists={{}} onExpand={vi.fn()} />
+  )
+  expect(screen.getByText(/new content is saved to your chosen workspace/)).toBeInTheDocument()
+  expect(screen.getByText(/press “Add workspace”/)).toBeInTheDocument()
+  rerender(
+    <SourcesStep library={library} loading={false} selected={new Set()} onToggle={vi.fn()} childLists={{}} onExpand={vi.fn()} placeIsOpen={false} />
+  )
+  expect(screen.queryByText(/new content is saved/)).not.toBeInTheDocument()
   expect(screen.queryByText(/press “Add workspace”/)).not.toBeInTheDocument()
 })

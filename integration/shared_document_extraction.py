@@ -23,6 +23,8 @@ MAX_CALLS = 1500
 MAX_SECONDS = 3600
 MAX_ASSETS = 120
 MAX_ASSET_BYTES = 60 * 1024 * 1024
+# What stands in the place of a page whose picture has no text.
+PICTURE_PENDING = '[Source image pending: use read_document_image with the selected model. No image text or meaning has been verified.]'
 
 
 class SharedDocumentError(RuntimeError):
@@ -218,7 +220,7 @@ def _extract(source: Path, *, include_assets: bool, on_output, cancelled=None) -
             # Keep pixels as pending visual evidence, never recognized prose.
             row.update(status='partial', extraction='visual_only', visual_only=True,
                        visual_pending=True, image_reading='selected_model',
-                       text_is_placeholder=True, text='[Source image pending: use read_document_image with the selected model. No image text or meaning has been verified.]')
+                       text_is_placeholder=True, text=PICTURE_PENDING)
             prior = row.get('coverage') or {}
             row['coverage'] = {**prior, 'text_method': 'visual_only', 'visual_review_required': True,
                                'visual_status': 'pending',

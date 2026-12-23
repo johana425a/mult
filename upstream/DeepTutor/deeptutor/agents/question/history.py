@@ -12,8 +12,10 @@ Single public entry point:
   :class:`~deeptutor.agents.question.pipeline.QuizHistoryEntry`.
 
 Source of truth: the ``notebook_entries`` table (populated by
-``POST /sessions/{id}/quiz-results``). Messages are *not* consulted —
-they're free-text and would require fragile parsing.
+``POST /sessions/{id}/quiz-results``) for what was answered. DeepSteam: a quiz
+gets there when all of it has been answered. "Five more questions" straight
+after a quiz is asked before that, so the questions that nobody has answered
+yet are taken from the cards of the messages.
 
 Fails closed: any error returns an empty list (so the pipeline simply
 treats the session as if no quizzes had been asked before).
@@ -26,6 +28,7 @@ from typing import Any
 
 from deeptutor.agents.question.pipeline import QuizHistoryEntry
 from deeptutor.core.assessment import result_of
+from deeptutor.services.session.ask_user_trace import quiz_questions
 
 logger = logging.getLogger(__name__)
 
@@ -100,7 +103,23 @@ async def load_session_quiz_history(
                 turn_id=str(raw.get("turn_id") or "").strip(),
             )
         )
-    return entries
+    answered = {entry.question for entry in entries}
+    try:
+        messages = await store.get_messages_for_context(session_id)
+    except Exception:
+        logger.warning("Failed to load the quizzes of session %s", session_id, exc_info=True)
+        messages = []
+    entries += [
+        QuizHistoryEntry(
+            question=question,
+            question_type=str(pair.get("question_type") or "").strip(),
+            correct_answer=str(pair.get("correct_answer") or "").strip(),
+        )
+        for message in messages
+        for pair in quiz_questions(message.get("events"))
+        if (question := str(pair["question"]).strip()) not in answered
+    ]
+    return entries[-max_entries:]
 
 
 __all__ = ["DEFAULT_MAX_ENTRIES", "load_session_quiz_history"]

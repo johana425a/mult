@@ -32,7 +32,7 @@ deep research distinct — are preserved.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Sequence
+from collections.abc import Awaitable, Iterable, Sequence
 from dataclasses import dataclass, replace
 import html
 import logging
@@ -52,6 +52,9 @@ from deeptutor.agents._shared.tool_runtime import (
     bind_workspace_tool_runtime,
     fallback_task_dir_from_metadata,
 )
+from deeptutor.agents._shared.turn_knowledge import VAULT_TOOLS, TurnKnowledge, turn_knowledge
+from deeptutor.agents._shared.turn_sources import TurnSources, asked
+from deeptutor.agents._shared.workspace_prompt import workspace_lookup_note
 from deeptutor.agents.research.checkpoint import ResearchCheckpoint
 from deeptutor.agents.research.data_structures import (
     DynamicTopicQueue,
@@ -59,13 +62,13 @@ from deeptutor.agents.research.data_structures import (
     TopicBlock,
     TopicStatus,
 )
-from deeptutor.agents.research.utils.citation_manager import CitationManager
-from deeptutor.agents.research.utils.file_sources import (
-    VERBATIM_NOTE_CHARS,
-    WORKSPACE_FILE_TOOLS,
-    FilePassage,
-    file_passage,
-    tidy_markers,
+from deeptutor.agents.research.utils.citation_manager import DOCUMENT, CitationManager
+from deeptutor.agents.research.utils.citation_markers import tidy_markers
+from deeptutor.agents.research.utils.readings import (
+    READING_TOOLS,
+    Reading,
+    of_passages,
+    of_result,
 )
 from deeptutor.core.context import Attachment, UnifiedContext
 from deeptutor.core.reasoning_efforts import normalize_reasoning_effort
@@ -111,6 +114,7 @@ from deeptutor.services.prompt import get_prompt_manager
 from deeptutor.services.prompt.language import append_language_directive
 from deeptutor.services.sandbox import exec_capability_available
 from deeptutor.utils.json_parser import parse_json_response
+from deeptutor.utils.passages import best_passage, shares
 
 logger = logging.getLogger(__name__)
 
@@ -122,15 +126,6 @@ SOURCE = "deep_research"
 # produce evidence for a block-level research summary.
 RESEARCH_OPTIONAL_TOOLS: list[str] = default_optional_tools()
 
-# Read-only Obsidian tools a research block may use when the selected KB is a
-# connected Obsidian vault. Write tools stay out of research blocks — the
-# block loop only retrieves evidence, never mutates the vault. The vault root
-# is injected server-side as ``_vault_path`` (see ``_augment_tool_kwargs``).
-RESEARCH_OBSIDIAN_READ_TOOLS: tuple[str, ...] = (
-    "obsidian_search",
-    "obsidian_read",
-    "obsidian_list",
-)
 RESEARCH_BLOCK_TOOL_ALLOWLIST: frozenset[str] = frozenset(
     {
         "rag",
@@ -142,10 +137,9 @@ RESEARCH_BLOCK_TOOL_ALLOWLIST: frozenset[str] = frozenset(
         "exec",
         "workspace_list",
         "workspace_search",
-        "workspace_present",
         # DeepSteam: without the paged reader a lecture ended at its tenth page.
-        *WORKSPACE_FILE_TOOLS,
-        *RESEARCH_OBSIDIAN_READ_TOOLS,
+        *READING_TOOLS,
+        *VAULT_TOOLS,
     }
 )
 
@@ -254,16 +248,12 @@ CITABLE_TOOLS: frozenset[str] = frozenset(
         "research_audit",
         "research_lit",
         "exec",
-        *WORKSPACE_FILE_TOOLS,
-        *RESEARCH_OBSIDIAN_READ_TOOLS,
+        *VAULT_TOOLS,
     }
 )
-#: Tools that return the original text of a paper, a repository or a file of the
-#: learner. It gets a citation number like any other source, and the model reads
-#: it whole.
-PRIMARY_TEXT_TOOLS: frozenset[str] = frozenset(
-    {"preprint", "research_audit", "research_lit", *WORKSPACE_FILE_TOOLS}
-)
+#: Tools that return the original text of a paper or a repository. It gets a
+#: citation number like any other source, and the model reads it whole.
+PRIMARY_TEXT_TOOLS: frozenset[str] = frozenset({"preprint", "research_audit", "research_lit"})
 
 
 def _is_citable_tool(name: str) -> bool:
@@ -271,9 +261,15 @@ def _is_citable_tool(name: str) -> bool:
 
 
 # Token budget for the note summarization sidecar.
-# How much of the raw tool output we feed into the note summarizer: one read of
-# a file (12,000 characters) with the names of its pages.
+# How much of the raw tool output we feed into the note summarizer.
 NOTE_RAW_INPUT_TRUNCATE_CHARS = 16000
+#: A result up to this length goes on as it is: a summary costs a call and the exact words.
+SHORT_TOOL_RESULT = 2000
+#: What the step that asks the learner back reads of the files.
+REPHRASE_SOURCE_CHARS = 12_000
+#: What the writer of one section reads, and how much of it may be conclusions.
+EVIDENCE_CHARS = 16_000
+FINDINGS_SHARE = 0.4
 #: What the conclusion writer reads of all sections together.
 CONCLUSION_RECAP_CHARS = 12000
 #: A shorter report part is asked for again. In Latin letters, see ``_reading_length``.
@@ -394,36 +390,13 @@ class ResearchPipeline:
         *,
         language: str = "en",
         runtime_config: dict[str, Any] | None = None,
-        kb_name: str | None = None,
+        knowledge_bases: Iterable[str] = (),
         enabled_tools: list[str] | None = None,
     ) -> None:
         self.language = parse_language(language)
-        self.kb_name = (kb_name or "").strip() or None
+        self.knowledge_bases = [name for name in knowledge_bases if name]
         self.enabled_tools = list(enabled_tools or [])
         self.runtime_config: dict[str, Any] = dict(runtime_config or {})
-
-        # Resolve whether the attached KB is a connected Obsidian vault. The
-        # metadata comes from the access-controlled resolver (never the model),
-        # and the resolution is a pure read with no RAG usage audit. Unresolvable
-        # references / ordinary KBs behave exactly as before (``rag``-style KB).
-        self._is_obsidian_kb = False
-        self._vault_path: str | None = None
-        if self.kb_name:
-            try:
-                from deeptutor.knowledge.kb_types import OBSIDIAN_KB_TYPE
-                from deeptutor.multi_user.knowledge_access import resolve_kb_metadata
-
-                meta = resolve_kb_metadata(self.kb_name)
-                if meta and meta.get("type") == OBSIDIAN_KB_TYPE:
-                    self._is_obsidian_kb = True
-                    vault_path = str(meta.get("vault_path") or "").strip()
-                    if vault_path:
-                        self._vault_path = vault_path
-            except Exception:
-                logger.warning(
-                    "Failed to resolve KB metadata for %r; treating as non-Obsidian.",
-                    self.kb_name,
-                )
 
         # Read structured policy sub-dicts produced by
         # :func:`build_research_runtime_config`. All keys are best-effort —
@@ -575,6 +548,10 @@ class ResearchPipeline:
     # ------------------------------------------------------------------
     #: Numbered titles of the report parts that carry a note instead of text.
     _unwritten_parts: Sequence[str] = ()
+    #: What the learner attached or chose, once ``run`` has begun.
+    _sources = TurnSources()
+    #: How the learner wants answers to be, said earlier in the conversation.
+    _wishes = ""
 
     async def run(
         self,
@@ -583,6 +560,9 @@ class ResearchPipeline:
         topic: str,
         confirmed_outline: list[SubTopicItem] | None = None,
         attachments: list[Attachment] | None = None,
+        sources: TurnSources | None = None,
+        background: str = "",
+        wishes: str = "",
         stream: StreamBus,
     ) -> dict[str, Any]:
         """Drive the four phases.
@@ -593,17 +573,28 @@ class ResearchPipeline:
         to edit / confirm. A subsequent call with ``confirmed_outline``
         skips Phase 1+2 (the user already saw the questions and approved
         a structure) and runs Phase 3+4 directly.
+
+        ``sources`` is what the learner put before the report. The plan sees
+        something of every part of it, each sub-topic begins with the pages it
+        is about. ``background`` is what else the request may refer to: the page
+        that is open and the conversation so far. ``wishes`` is what the learner
+        said earlier about the answers they want; every part of the report is
+        written with it.
         """
+        self._sources = sources or TurnSources()
+        self._wishes = wishes
         attachments = list(attachments or [])
         image_attachments = [a for a in attachments if getattr(a, "type", "") == "image"]
         client = self._build_client()
 
         try:
-            await self._prepare_pageindex_tools()
+            self._knowledge = await turn_knowledge(self.knowledge_bases, registry=self.registry)
+            self.registry = self._knowledge.registry
             await self._prepare_research_providers(context)
             return await self._run_inner(
                 context=context,
                 topic=topic,
+                background=background,
                 image_attachments=image_attachments,
                 confirmed_outline=confirmed_outline,
                 stream=stream,
@@ -619,6 +610,7 @@ class ResearchPipeline:
         *,
         context: UnifiedContext,
         topic: str,
+        background: str = "",
         image_attachments: list[Attachment],
         confirmed_outline: list[SubTopicItem] | None,
         stream: StreamBus,
@@ -628,7 +620,7 @@ class ResearchPipeline:
             "ResearchPipeline.run start: lang=%s kb=%s requested_tools=%s "
             "max_iter/block=%d max_parallel=%d",
             self.language,
-            self.kb_name,
+            self.knowledge_bases,
             self.enabled_tools,
             self.block_max_iterations,
             self.max_parallel_topics,
@@ -642,6 +634,7 @@ class ResearchPipeline:
                 refined_topic = (
                     await self._rephrase(
                         topic=topic,
+                        background=background,
                         context=context,
                         image_attachments=image_attachments,
                         stream=stream,
@@ -658,11 +651,22 @@ class ResearchPipeline:
             ):
                 outline = await self._decompose(
                     topic=refined_topic,
+                    # A request that was restated says what it refers to.
+                    background="" if refined_topic != topic.strip() else background,
                     context=context,
                     image_attachments=image_attachments,
                     stream=stream,
                     client=client,
                 )
+                for left_out in self._source_notices():
+                    # Before the learner confirms the outline and waits for the
+                    # report: another library or file can still be chosen now.
+                    await stream.content(
+                        f"\n\n> {left_out}",
+                        source=SOURCE,
+                        stage="decomposing",
+                        metadata={"trace_kind": "library_notice"},
+                    )
 
             # Flat top-level keys: ``stream.result(data)`` merges ``data``
             # into the event's ``metadata`` field, and the frontend reads
@@ -801,6 +805,7 @@ class ResearchPipeline:
                 "knowledge_bases": list(context.knowledge_bases or []),
                 "tools": sorted(self.enabled_tools or []),
                 "iterations": self.block_max_iterations,
+                "sources": self._sources.key,
             },
         )
 
@@ -846,6 +851,7 @@ class ResearchPipeline:
         self,
         *,
         topic: str,
+        background: str = "",
         context: UnifiedContext,
         image_attachments: list[Attachment] | None = None,
         stream: StreamBus,
@@ -872,9 +878,9 @@ class ResearchPipeline:
             topic=topic,
         )
         user_prompt = self._t("rephrase.user_template", topic=topic)
-        messages = self._build_system_user_messages(
-            system_prompt, user_prompt, image_attachments=image_attachments
-        )
+        material = self._sources.plan(REPHRASE_SOURCE_CHARS)
+        user_prompt = self._with_material(user_prompt, material, "sources.rephrase", background)
+        messages = self._with_pictures(system_prompt, user_prompt, image_attachments, about=topic)
 
         tool_names = ["ask_user"]
         tool_schemas = (
@@ -932,6 +938,7 @@ class ResearchPipeline:
         self,
         *,
         topic: str,
+        background: str = "",
         context: UnifiedContext,
         image_attachments: list[Attachment] | None = None,
         stream: StreamBus,
@@ -951,9 +958,9 @@ class ResearchPipeline:
             topic=topic,
             num_subtopics=self.initial_subtopics,
         )
-        messages = self._build_system_user_messages(
-            system_prompt, user_prompt, image_attachments=image_attachments
-        )
+        material = self._sources.plan(about=topic)
+        user_prompt = self._with_material(user_prompt, material, "sources.decompose", background)
+        messages = self._with_pictures(system_prompt, user_prompt, image_attachments, about=topic)
         iter_meta = self._build_simple_trace_meta(
             call_id_root="research-decompose",
             label=self._t("labels.decompose", default="Decompose"),
@@ -987,6 +994,17 @@ class ResearchPipeline:
             _attempt, is_usable=_outline_payload_is_usable, logger_instance=logger
         )
         return self._parse_outline(topic, data)
+
+    def _with_material(self, request: str, material: str, how: str, background: str) -> str:
+        """*request* below what it is about, and *how* that is to be used."""
+        parts = [material]
+        if background:
+            parts.append(f"{self._t('system.background')}\n\n{background}")
+        parts += [request, self._t(how) if material else "", self._wished()]
+        return "\n\n".join(filter(None, parts))
+
+    def _wished(self) -> str:
+        return f"{self._t('system.wishes')}\n\n{self._wishes}" if self._wishes else ""
 
     def _parse_outline(self, topic: str, data: Any) -> list[SubTopicItem]:
         if isinstance(data, list):
@@ -1025,6 +1043,7 @@ class ResearchPipeline:
         citations: CitationManager,
         topic: str,
         context: UnifiedContext,
+        image_attachments: list[Attachment] | None = None,
         stream: StreamBus,
         client: Any,
     ) -> ResearchedBlock:
@@ -1033,8 +1052,14 @@ class ResearchPipeline:
         protocol. ``FINISH``'s post-label text becomes the block's
         consolidated knowledge for the report layer; ``APPEND`` triggers
         a queue mutation via :meth:`_BlockLoopHost.on_intermediate`.
+
+        DeepSteam: the block begins with the pages of the learner's material
+        that it is about. They are evidence like a search result, so a block
+        that has them may finish without looking anything up.
         """
         queue.mark_researching(block.block_id)
+        passages = self._sources.for_topic(block.sub_topic, block.overview)
+        given = await self._cite_readings(block, citations, of_passages(passages))
 
         block_tool_names = self._block_tool_names()
         native_block_tools = self._use_native_block_tools(block_tool_names)
@@ -1065,22 +1090,30 @@ class ResearchPipeline:
             kb_note=kb_note,
             tool_list=tool_list,
         )
-        from deeptutor.agents._shared.workspace_prompt import workspace_system_note
-
-        workspace_note = workspace_system_note(context, language=self.language)
-        if workspace_note:
-            system_prompt = f"{system_prompt}\n\n{workspace_note}"
-        system_prompt = append_language_directive(system_prompt, self.language)
+        notes = [system_prompt]
+        if given:
+            notes.append(self._t("sources.block"))
+        if self._sources.scope:
+            notes.append(self._t("sources.block_scope", scope=self._sources.scope))
+        if "read_source" in prompt_tool_names:
+            notes.append(self._t("sources.block_look", listing=self._sources.listing()))
+        if "workspace_list" in prompt_tool_names:
+            notes.append(workspace_lookup_note(images=False))
+        system_prompt = append_language_directive("\n\n".join(notes), self.language)
 
         sibling_topics = self._render_sibling_topics(queue, block)
         user_prompt = self._t(
             "research_step.user_template",
-            accumulated_knowledge=self._t(
-                "empty.no_evidence", default="(no evidence collected yet)"
-            ),
+            accumulated_knowledge="\n\n".join(
+                f"{self._marked(citation_id, reading)}\n{reading.text}"
+                for citation_id, reading in given
+            )
+            or self._t("empty.no_evidence", default="(no evidence collected yet)"),
             sibling_topics=sibling_topics,
         )
-        messages = self._build_system_user_messages(system_prompt, user_prompt)
+        messages = self._with_pictures(
+            system_prompt, user_prompt, image_attachments, about=block.sub_topic, passages=passages
+        )
 
         host = _BlockLoopHost(
             pipeline=self,
@@ -1091,6 +1124,7 @@ class ResearchPipeline:
             stream=stream,
             context=context,
             client=client,
+            has_evidence=bool(given),
         )
         try:
             outcome = await run_agentic_loop(
@@ -1122,6 +1156,38 @@ class ResearchPipeline:
             queue.mark_failed(block.block_id)
         block.iteration_count = outcome.iterations
         return ResearchedBlock(block=block, knowledge=knowledge)
+
+    async def _cite_readings(
+        self,
+        block: TopicBlock,
+        citations: CitationManager,
+        readings: Iterable[Reading],
+    ) -> list[tuple[str, Reading]]:
+        """Give every place its number and keep its text for the sections of the report."""
+        cited = []
+        for reading in readings:
+            citation_id = await citations.cite_place_async(reading)
+            cited.append((citation_id, reading))
+            known = next((t for t in block.tool_traces if t.citation_id == citation_id), None)
+            if known is None:
+                block.add_tool_trace(
+                    ToolTrace.create_with_size_limit(
+                        tool_id=f"{block.block_id}-tool-{citation_id}",
+                        citation_id=citation_id,
+                        tool_type=DOCUMENT,
+                        query="",
+                        raw_answer="",
+                        summary=reading.text,
+                    )
+                )
+            elif known.summary in reading.text:  # First a passage, now the whole page.
+                known.summary = reading.text
+            elif reading.text not in known.summary:
+                known.summary = f"{known.summary}\n{reading.text}"
+        return cited
+
+    def _marked(self, citation_id: str, reading: Reading) -> str:
+        return f"[{citation_id}] {reading.where(self.language)}"
 
     async def _force_finish_block(
         self,
@@ -1196,44 +1262,12 @@ class ResearchPipeline:
         return "\n".join(siblings)
 
     def _kb_system_note(self) -> str:
-        if not self.kb_name:
-            return ""
-        if self._is_obsidian_kb:
-            return self._t(
-                "system.obsidian_kb_system_note",
-                default=(
-                    f"Attached knowledge base {self.kb_name!r} is a read-only "
-                    f"Obsidian vault. Gather evidence with obsidian_search, "
-                    f"obsidian_list and obsidian_read. Do not call rag."
-                ),
-                kb_name=self.kb_name,
-            )
-        tool_context = getattr(self, "_pageindex_tool_context", None)
-        if tool_context is not None:
-            tools = ", ".join(tool.name for tool in tool_context.tools)
-            docs = (
-                "; ".join(
-                    f"{name} (doc_id: {doc_id})"
-                    for name, doc_id in sorted(tool_context.documents.items())
-                )
-                or "(no indexed documents)"
-            )
-            instructions = tool_context.instructions.strip()
-            return (
-                f"Attached PageIndex knowledge base: {self.kb_name!r}. Read it with "
-                f"these tools inside the research loop; do not call rag: {tools}. "
-                f"Documents: {docs}."
-                + (f"\nPageIndex SDK reading instructions:\n{instructions}" if instructions else "")
-            )
-        return self._t(
-            "system.kb_system_note",
-            default=(
-                f"Attached knowledge bases: {self.kb_name}. When calling rag, "
-                f"kb_name must be {self.kb_name!r}."
-            ),
-            kb_name=self.kb_name,
-            kb_name_repr=repr(self.kb_name),
-        )
+        return self._knowledge.note(self.language) if self._knowledge else ""
+
+    def _source_notices(self) -> list[str]:
+        """What the learner chose and the report cannot use."""
+        library = self._knowledge.notice(self.language) if self._knowledge else ""
+        return [notice for notice in (library, self._sources.notice()) if notice]
 
     def _fallback_empty_tool_list(self) -> str:
         return self._t("empty.no_tools", default="- none")
@@ -1271,6 +1305,7 @@ class ResearchPipeline:
                 citations=citations,
                 topic=topic,
                 context=context,
+                image_attachments=image_attachments,
                 stream=stream,
                 client=client,
             )
@@ -1336,8 +1371,8 @@ class ResearchPipeline:
         flaky summariser call.
         """
         cleaned = (raw_answer or "").strip()
-        if not cleaned:
-            return ""
+        if len(cleaned) <= SHORT_TOOL_RESULT:
+            return cleaned
         system_prompt = self._t("note.system")
         user_prompt = self._t(
             "note.user_template",
@@ -1450,10 +1485,12 @@ class ResearchPipeline:
                 metadata={"trace_kind": "report_title"},
             )
             section_texts.append(title_block)
+        notes = self._source_notices()
         if not citations.get_all_citations():
             # DeepSteam: the model is asked to say this and often does not. A
             # report that looks researched and is not misleads the learner.
-            note = f"> {self._t('notices.report_without_sources')}"
+            notes.append(self._t("notices.report_without_sources"))
+        for note in (f"> {text}" for text in notes):
             if section_texts:
                 await self._stream_report_separator(stream)
             await stream.content(
@@ -1630,7 +1667,12 @@ class ResearchPipeline:
         """
         if not text:
             return ""
-        cleaned = tidy_markers(text, citations.citation_exists, chinese=self.language == "zh")
+        cleaned = tidy_markers(
+            text,
+            citations.citation_exists,
+            chinese=self.language == "zh",
+            place_of=lambda citation_id: citations.place_of(citation_id, self.language),
+        )
         return _normalise_markdown_headings(cleaned).strip()
 
     def _format_reference_entry(
@@ -1638,28 +1680,11 @@ class ResearchPipeline:
         citations: CitationManager,
         citation_id: str,
     ) -> str | None:
-        """Return a reference-list entry as HTML-safe HTML.
+        """One entry of the reference list as HTML, in the learner's language.
 
-        ``CitationManager.format_citation_for_report`` already produces escaped
-        HTML for known tool types; the fallback path below also escapes
-        user-controlled fields so the caller can drop the result into the page
-        without re-escaping.
+        ``CitationManager.format_citation_for_report`` has escaped it already.
         """
-        formatted = citations.format_citation_for_report(citation_id)
-        if formatted:
-            return formatted
-        citation = citations.get_citation(citation_id)
-        if not citation:
-            return None
-        tool = str(citation.get("tool_type") or "tool")
-        query = str(citation.get("query") or "").strip()
-        summary = str(citation.get("summary") or "").strip()
-        parts = [html.escape(tool.replace("_", " ").title())]
-        if query:
-            parts.append(f"query: {html.escape(query)}")
-        if summary:
-            parts.append(f"note: {html.escape(summary[:180])}")
-        return " — ".join(parts)
+        return citations.format_citation_for_report(citation_id, self.language)
 
     async def _stream_report_separator(self, stream: StreamBus) -> None:
         await stream.content("\n\n", source=SOURCE, stage="reporting")
@@ -1701,6 +1726,7 @@ class ResearchPipeline:
             topic=topic,
             block_summaries="\n".join(block_summaries) or "(no researched blocks)",
         )
+        user_prompt = "\n\n".join(filter(None, [user_prompt, self._wished()]))
         messages = self._build_system_user_messages(system_prompt, user_prompt)
         iter_meta = self._build_simple_trace_meta(
             call_id_root="research-report-outline",
@@ -2023,6 +2049,7 @@ class ResearchPipeline:
         the final bubble before a retry starts. Progress / reasoning traces
         still stream live, so long report calls remain observable.
         """
+        user_prompt = "\n\n".join(filter(None, [user_prompt, self._wished()]))
         messages = self._build_system_user_messages(system_prompt, user_prompt)
         trace_extra = dict(extra_meta or {})
         iter_meta = self._build_simple_trace_meta(
@@ -2172,72 +2199,62 @@ class ResearchPipeline:
         blocks: list[ResearchedBlock],
         citations: CitationManager,
     ) -> str:
-        block_ids = section.block_ids or tuple(rb.block.block_id for rb in blocks)
-        by_id = {rb.block.block_id: rb for rb in blocks}
-        chunks: list[str] = []
-        listed: set[tuple[str, str]] = set()
-        total = 0
-        cap_per_block = 4000
-        cap_total = 12000
+        """What the sub-topics of *section* found, and the sources they found it in.
 
-        for bid in block_ids:
-            rb = by_id.get(bid)
-            if rb is None:
-                continue
-            title = _clean_report_heading_text(rb.block.sub_topic) or rb.block.sub_topic
-            lines = [f"### Block [{rb.block.block_id}] {title}"]
-            block_chars = 0
+        DeepSteam: the first sub-topic used to take the room of the others. Its
+        conclusion was cut after 1,500 characters and its evidence after 4,000,
+        so of ten pages that were read the writer saw three. Now every conclusion
+        and every source gets its share, with the part that the section is about,
+        and a page that two sub-topics read is there once.
+        """
+        wanted = section.block_ids or tuple(rb.block.block_id for rb in blocks)
+        by_id = {rb.block.block_id: rb for rb in blocks}
+        chosen = [by_id[block_id] for block_id in wanted if block_id in by_id]
+        about = f"{section.title}\n{section.intent}"
+
+        findings = [rb.knowledge.strip() for rb in chosen]
+        room = shares([len(text) for text in findings], int(EVIDENCE_CHARS * FINDINGS_SHARE))
+        findings = [
+            best_passage(text, about, limit) for text, limit in zip(findings, room, strict=True)
+        ]
+        evidence: dict[str, tuple[str, str]] = {}
+        rows_of: list[list[str]] = []
+        for rb in chosen:
+            rows = []
             for trace in rb.block.tool_traces:
-                cid = trace.citation_id or trace.tool_id
-                summary = (trace.summary or "").strip()
-                if not summary or (cid, summary) in listed:
-                    # Two parts that read the same file bring the same note.
+                citation_id = trace.citation_id or trace.tool_id
+                text = (trace.summary or "").strip()
+                before = evidence.get(citation_id)
+                if not text or (before and text in before[1]):
                     continue
-                listed.add((cid, summary))
-                citation = citations.get_citation(cid) or {}
-                source_preview = _citation_source_preview(citation)
-                line_parts = [
-                    f"#### Evidence [{cid}]",
-                    f"- tool: {trace.tool_type}",
-                    f"- query: {trace.query}",
-                ]
-                if source_preview:
-                    line_parts.append(f"- source hints: {source_preview}")
-                line_parts.append(f"- note: {summary}")
-                line = "\n".join(line_parts)
-                line = line[: cap_per_block - block_chars]
-                if not line:
-                    break
-                lines.append(line)
-                block_chars += len(line)
-                if block_chars >= cap_per_block:
-                    break
-            if rb.knowledge:
-                lines.append(f"#### Block FINISH\n{rb.knowledge[:1500]}")
-            chunk = "\n\n".join(lines)
-            if total + len(chunk) > cap_total:
-                chunk = chunk[: max(0, cap_total - total)]
-            if chunk:
-                chunks.append(chunk)
-                total += len(chunk)
-            if total >= cap_total:
-                break
-        return "\n\n".join(chunks) or "(no evidence available)"
+                if before is None:
+                    rows.append(citation_id)
+                    citation = citations.get_citation(citation_id) or {}
+                    head = _evidence_head(trace, citation, self.language)
+                    evidence[citation_id] = (head, text)
+                else:
+                    evidence[citation_id] = (before[0], f"{before[1]}\n{text}")
+            rows_of.append(rows)
+        left = EVIDENCE_CHARS - sum(map(len, findings))
+        room = shares([len(head) + len(text) for head, text in evidence.values()], left)
+        shown = {
+            citation_id: f"{head}{best_passage(text, about, max(1, limit - len(head)))}"
+            for (citation_id, (head, text)), limit in zip(evidence.items(), room, strict=True)
+        }
+        parts = []
+        for rb, finding, rows in zip(chosen, findings, rows_of, strict=True):
+            title = _clean_report_heading_text(rb.block.sub_topic) or rb.block.sub_topic
+            parts.append(f"### Block [{rb.block.block_id}] {title}")
+            if finding:
+                parts.append(f"#### Findings\n{finding}")
+            parts += [shown[citation_id] for citation_id in rows]
+        return "\n\n".join(parts) if evidence or any(findings) else "(no evidence available)"
 
     # ------------------------------------------------------------------
     # Tool composition for the block loop
     # ------------------------------------------------------------------
-    async def _prepare_pageindex_tools(self) -> None:
-        from deeptutor.services.rag.pipelines.pageindex.tools import (
-            build_pageindex_tool_context,
-        )
-
-        self._pageindex_tool_context = await build_pageindex_tool_context(
-            self.kb_name,
-            base_registry=self.registry,
-        )
-        if self._pageindex_tool_context is not None:
-            self.registry = self._pageindex_tool_context.registry
+    #: The chosen libraries, once ``run`` has looked them up.
+    _knowledge: TurnKnowledge | None = None
 
     async def _prepare_research_providers(self, context):
         from deeptutor.multi_user.paths import current_owner_id
@@ -2256,17 +2273,13 @@ class ResearchPipeline:
             caller_whitelist=frozenset(str(name) for name in raw_filter)
             if isinstance(raw_filter, list)
             else None,
-            exclusive_capability=bool(self._is_obsidian_kb),
+            exclusive_capability=bool(self._knowledge and self._knowledge.vault),
         )
         view = await build_tool_view(
             base_registry=self.registry, scope=scope, language=self.language
         )
         self.registry = view.registry
         self._scientific_mcp_names = [tool.name for tool in view.pool if scientific_mcp_tool(tool)]
-
-    def _pageindex_tool_names(self) -> list[str]:
-        tool_context = getattr(self, "_pageindex_tool_context", None)
-        return [tool.name for tool in tool_context.tools] if tool_context is not None else []
 
     def _block_tool_names(self) -> list[str]:
         """Tools available inside the per-block research loop.
@@ -2291,12 +2304,8 @@ class ResearchPipeline:
             optional_whitelist=RESEARCH_OPTIONAL_TOOLS,
             mount_flags=ToolMountFlags(
                 has_scientific_research=True,
-                has_kb=bool(
-                    self.kb_name
-                    and not self._is_obsidian_kb
-                    and not getattr(self, "_pageindex_tool_context", None)
-                ),
-                has_sources=False,
+                has_kb=bool(self._knowledge and self._knowledge.searched),
+                has_sources=bool(self._sources.index),
                 has_memory=user_has_memory(),
                 has_notebooks=user_has_notebooks(),
                 can_save_notes=user_has_notebooks(),
@@ -2308,13 +2317,8 @@ class ResearchPipeline:
             for name in composed
             if name in RESEARCH_BLOCK_TOOL_ALLOWLIST and self._tool_in_registry(name)
         ]
-        if self._vault_path:
-            names.extend(
-                name
-                for name in RESEARCH_OBSIDIAN_READ_TOOLS
-                if name in RESEARCH_BLOCK_TOOL_ALLOWLIST and self._tool_in_registry(name)
-            )
-        names.extend(self._pageindex_tool_names())
+        if self._knowledge:
+            names.extend(self._knowledge.tool_names())
         names.extend(getattr(self, "_scientific_mcp_names", []))
         return list(dict.fromkeys(names))
 
@@ -2324,7 +2328,8 @@ class ResearchPipeline:
     ) -> list[dict[str, Any]]:
         names = self._block_tool_names() if tool_names is None else tool_names
         schemas = self.registry.build_openai_schemas(names)
-        kb_choices = [self.kb_name] if self.kb_name else []
+        if self._knowledge:
+            self._knowledge.narrow(schemas)
         for schema in schemas:
             function = schema.get("function") if isinstance(schema, dict) else None
             if not isinstance(function, dict):
@@ -2336,9 +2341,9 @@ class ResearchPipeline:
             if function.get("name") == "rag" and isinstance(properties, dict):
                 if isinstance(properties.get("query"), dict):
                     properties["query"].setdefault("minLength", 1)
-                kb_schema = properties.get("kb_name")
-                if isinstance(kb_schema, dict) and kb_choices:
-                    kb_schema["enum"] = kb_choices
+            if function.get("name") == "read_source" and isinstance(properties, dict):
+                if isinstance(properties.get("source_id"), dict):
+                    properties["source_id"]["enum"] = sorted(self._sources.index)
             parameters["additionalProperties"] = False
         return schemas
 
@@ -2365,17 +2370,14 @@ class ResearchPipeline:
 
             kwargs["_vision_supported"] = supports_vision(self.binding, self.model)
             kwargs["_research_registry"] = self.registry
+        if self._knowledge:
+            self._knowledge.bind(tool_name, kwargs)
         if tool_name == "rag":
             kwargs.setdefault("mode", "hybrid")
-            if self.kb_name:
-                kwargs.setdefault("kb_name", self.kb_name)
-        elif tool_name in RESEARCH_OBSIDIAN_READ_TOOLS:
-            if self._vault_path:
-                # Server-owned: overwrite any model-supplied value so the path
-                # can't be forged to read outside the connected vault.
-                kwargs["_vault_path"] = self._vault_path
+        elif tool_name == "read_source":
+            kwargs["source_index"] = self._sources.index
         elif tool_name == "web_search":
-            kwargs.setdefault("query", context.user_message)
+            kwargs.setdefault("query", asked(context))
             if task_dir is not None:
                 kwargs.setdefault("output_dir", str(task_dir / "web_search"))
         return kwargs
@@ -2472,6 +2474,17 @@ class ResearchPipeline:
     # ------------------------------------------------------------------
     # Message + trace assembly
     # ------------------------------------------------------------------
+    def _with_pictures(
+        self, system_prompt: str, user_prompt: str, pictures: list[Attachment] | None, **step: Any
+    ) -> list[dict[str, Any]]:
+        """The messages of one step with those of *pictures* that belong to it.
+
+        *step* is what :meth:`TurnSources.pictures` goes by.
+        """
+        shown, which = self._sources.pictures(pictures or [], **step)
+        user_prompt = "\n\n".join(filter(None, [user_prompt, which]))
+        return self._build_system_user_messages(system_prompt, user_prompt, image_attachments=shown)
+
     def _build_system_user_messages(
         self,
         system_prompt: str,
@@ -2768,10 +2781,28 @@ def _citation_ids_in_first_appearance(
     return ordered
 
 
-def _citation_source_preview(citation: dict[str, Any]) -> str:
+def _evidence_head(trace: ToolTrace, citation: dict[str, Any], language: str) -> str:
+    """What stands above the text of one source in the evidence for a section."""
+    preview = _citation_source_preview(citation, language)
+    if trace.tool_type == DOCUMENT:
+        return f"#### Evidence [{trace.citation_id}] {preview}\n"
+    lines = [
+        f"#### Evidence [{trace.citation_id or trace.tool_id}]",
+        f"- tool: {trace.tool_type}",
+        f"- query: {trace.query}",
+        *([f"- source hints: {preview}"] if preview else []),
+        "- note: ",
+    ]
+    return "\n".join(lines)
+
+
+def _citation_source_preview(citation: dict[str, Any], language: str = "en") -> str:
     if not citation:
         return ""
     tool_type = str(citation.get("tool_type") or "").lower()
+    if tool_type == DOCUMENT:
+        document = citation["document"]
+        return Reading(document["id"], document["name"], tuple(document["place"]), "").where(language)
     if tool_type == "web_search":
         sources = citation.get("web_sources")
         if isinstance(sources, list):
@@ -2981,6 +3012,7 @@ class _BlockLoopHost:
         stream: StreamBus,
         context: UnifiedContext,
         client: Any,
+        has_evidence: bool = False,
     ) -> None:
         self._pipeline = pipeline
         self._block = block
@@ -2990,6 +3022,8 @@ class _BlockLoopHost:
         self._stream = stream
         self._context = context
         self._client = client
+        #: The block began with passages of the learner's material.
+        self._has_evidence = has_evidence
         self._tool_rounds_used = 0
         self._finish_refused = False
 
@@ -3084,6 +3118,7 @@ class _BlockLoopHost:
         """
         if (
             label == LABEL_FINISH
+            and not self._has_evidence
             and self._tool_rounds_used <= 0
             and not self._finish_refused
             and self._pipeline._use_native_block_tools()
@@ -3122,6 +3157,9 @@ class _BlockLoopHost:
         for tm in outcome.tool_messages:
             tool_call_id = str(tm.get("tool_call_id") or "")
             tool_name, tool_args = call_meta_by_id.get(tool_call_id, ("", {}))
+            if tool_name in READING_TOOLS and tool_call_id not in outcome.empty_call_ids:
+                await self._record_reading(tm, tool_name, tool_call_id, outcome)
+                continue
             if not _is_citable_tool(tool_name) or tool_call_id in outcome.empty_call_ids:
                 # DeepSteam: a search that failed or found nothing is no source.
                 # It used to get a number and a line in the reference list.
@@ -3130,18 +3168,6 @@ class _BlockLoopHost:
             if not raw_answer.strip():
                 continue
             try:
-                if tool_name in WORKSPACE_FILE_TOOLS:
-                    await self._record_file(
-                        tm,
-                        tool_name,
-                        file_passage(
-                            outcome.tool_metadata_by_id.get(tool_call_id),
-                            raw_answer,
-                            path=str(tool_args.get("path") or ""),
-                            chinese=self._pipeline.language == "zh",
-                        ),
-                    )
-                    continue
                 query_key = {
                     "obsidian_read": "note",
                     "obsidian_list": "folder",
@@ -3189,35 +3215,29 @@ class _BlockLoopHost:
                     self._block.block_id,
                 )
 
-    async def _record_file(
-        self, message: dict[str, Any], tool_name: str, passage: FilePassage | None
+    async def _record_reading(
+        self, message: dict[str, Any], tool_name: str, call_id: str, outcome: DispatchOutcome
     ) -> None:
-        """A file that was read is a source, with one number for all its pages."""
-        if passage is None:
-            # Still being read, or a question about how much was read.
-            return
-        note = passage.text
-        if len(note) > VERBATIM_NOTE_CHARS:
-            note = await self._pipeline._summarise_tool_result(
-                tool_name=tool_name,
-                query=f"{passage.path} ({self._block.sub_topic})",
-                raw_answer=note,
-                client=self._client,
+        """Every page that a tool has shown gets its number; the text stays as it is."""
+        text = str(message.get("content") or "")
+        try:
+            cited = await self._pipeline._cite_readings(
+                self._block,
+                self._citations,
+                of_result(
+                    tool_name,
+                    text,
+                    outcome.tool_metadata_by_id.get(call_id),
+                    outcome.sources_by_id.get(call_id, []),
+                    self._pipeline._sources,
+                ),
             )
-        block_id = self._block.block_id
-        citation_id = await self._citations.file_citation_id_async(block_id, passage.path)
-        trace = ToolTrace.create_with_size_limit(
-            tool_id=f"{block_id}-tool-{citation_id}-{len(self._block.tool_traces) + 1}",
-            citation_id=citation_id,
-            tool_type=tool_name,
-            query=passage.path,
-            raw_answer=passage.text,
-            summary=note,
-        )
-        self._block.add_tool_trace(trace)
-        if not self._citations.citation_exists(citation_id):
-            await self._citations.add_citation_async(citation_id, tool_name, trace, passage.text)
-        message["content"] = f"[{citation_id}] {message['content']}"
+        except Exception:
+            logger.exception("Failed to record what %s has read", tool_name)
+            return
+        if cited:
+            marks = [self._pipeline._marked(citation_id, reading) for citation_id, reading in cited]
+            message["content"] = "\n".join([*marks, "", text])
 
     async def resolve_pause(self, dispatch: DispatchOutcome) -> bool:
         # Per-block research never surfaces ask_user; clarification only
@@ -3593,7 +3613,6 @@ __all__ = [
     "LABEL_THINK",
     "LABEL_TOOL",
     "RESEARCH_BLOCK_TOOL_ALLOWLIST",
-    "RESEARCH_OBSIDIAN_READ_TOOLS",
     "ResearchPipeline",
     "ResearchedBlock",
     "ReportOutline",

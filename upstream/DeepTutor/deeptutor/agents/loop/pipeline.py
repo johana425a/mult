@@ -805,6 +805,8 @@ class AgenticLoopPipeline:
         )
 
     async def _pageindex_sdk_tool_bundles(self, context: UnifiedContext):
+        from fastapi import HTTPException
+
         from deeptutor.multi_user.knowledge_access import resolve_kb
         from deeptutor.services.rag.factory import PAGEINDEX_OSS_PROVIDER, PAGEINDEX_PROVIDER
         from deeptutor.services.rag.pipelines.pageindex.tools import build_sdk_tool_bundle
@@ -813,7 +815,12 @@ class AgenticLoopPipeline:
         bundles = []
         seen_providers: set[str] = set()
         for kb in self._selected_kbs(context):
-            resource = resolve_kb(kb, require_write=False)
+            try:
+                resource = resolve_kb(kb, require_write=False)
+            except HTTPException:
+                # Deleted since the conversation began. Its name used to cost
+                # the turn the tools of every other PageIndex library.
+                continue
             base_dir = str(resource.base_dir)
             provider = resolve_bound_provider(base_dir, resource.name)
             if provider not in {PAGEINDEX_PROVIDER, PAGEINDEX_OSS_PROVIDER}:

@@ -198,13 +198,14 @@ export async function deleteReadingMaterial(
   return result.removed_from ?? [];
 }
 
-export async function listReadingWorkspaces(filters?: {
-  search?: string;
-}): Promise<ReadingWorkspace[]> {
+export async function listReadingWorkspaces(
+  filters?: { search?: string },
+  contentWorkspaceId = activeWorkspaceId(),
+): Promise<ReadingWorkspace[]> {
   const params = new URLSearchParams();
   if (filters?.search) params.set("search", filters.search);
   const payload = await json<{ workspaces: ReadingWorkspace[] }>(
-    `/workspaces${params.size ? `?${params}` : ""}`,
+    scopedUrl(`/workspaces${params.size ? `?${params}` : ""}`, contentWorkspaceId),
   );
   return payload.workspaces ?? [];
 }
@@ -241,15 +242,18 @@ export async function createReadingWorkspace(
  * the conversations about it, or a new one. Opening the same attachment again
  * goes on where the learner was instead of starting over beside it.
  */
-export async function openMaterialForReading(material: {
-  material_id: string;
-  title: string;
-}): Promise<ReadingWorkspace> {
-  const known = await listReadingWorkspaces().catch(() => []);
+export async function openMaterialForReading(
+  material: { material_id: string; title: string },
+  contentWorkspaceId = activeWorkspaceId(),
+): Promise<ReadingWorkspace> {
+  const known = await listReadingWorkspaces(undefined, contentWorkspaceId).catch(() => []);
   const own = known
     .filter(({ tabs }) => tabs.length === 1 && tabs[0].material.material_id === material.material_id)
     .sort((a, b) => b.updated_at - a.updated_at)[0];
-  return own ?? createReadingWorkspace({ title: material.title, material_ids: [material.material_id] });
+  return own ?? createReadingWorkspace(
+    { title: material.title, material_ids: [material.material_id] },
+    contentWorkspaceId,
+  );
 }
 
 export async function updateReadingWorkspace(
@@ -481,26 +485,4 @@ export async function sendReadingToNotebook(
       material_ids: materialIds,
     }),
   });
-}
-
-export async function generateMasteryPathFromReading(
-  workspaceId: string,
-  bookId: string,
-  materialIds: string[] = [],
-): Promise<Record<string, unknown>> {
-  return unwrap(
-    await apiFetch(
-      apiUrl(
-        `/api/mastery-paths/progress/${encodeURIComponent(bookId)}/generate-from-reading`,
-      ),
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          workspace_id: workspaceId,
-          material_ids: materialIds,
-        }),
-      },
-    ),
-  );
 }
