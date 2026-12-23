@@ -3,9 +3,10 @@ name: windows-installer
 # Builds a DeepSteam installer candidate from this checkout, then installs, starts, probes,
 # stops and uninstalls it on a second clean runner. Two more runners each install a published
 # version (r11.6.8 and r11.7) with synthetic learner data, install the candidate beside it and
-# check that the data moved. With a release tag (pushed tag r*, or the release_tag input), an
-# installer that passed these tests is attached to a DRAFT pre-release for that tag. Nothing
-# here makes a release public: a maintainer reviews the draft and publishes it by hand.
+# check that the data moved; `older_run` tests that with a version that was never published.
+# With a release tag (pushed tag r*, or the release_tag input), an installer that passed these
+# tests is attached to a DRAFT pre-release for that tag. Nothing here makes a release public:
+# a maintainer reviews the draft and publishes it by hand.
 #
 # Code signing (docs/code-signing.md): with the ES_* secrets set, release builds (tag r* or
 # release_tag) and runs with `sign` are signed through SSL.com eSigner. Other builds stay
@@ -23,6 +24,10 @@ on:
         default: ''
       compare_run:
         description: 'Only time the installer of this earlier run id against the one of reuse_run, both on one runner'
+        required: false
+        default: ''
+      older_run:
+        description: 'Only test the upgrade from the installer of this earlier run id (a version without a public release)'
         required: false
         default: ''
       release_tag:
@@ -43,7 +48,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: windows-installer-${{ github.ref }}-${{ inputs.reuse_run || 'build' }}-${{ inputs.compare_run }}
+  group: windows-installer-${{ github.ref }}-${{ inputs.reuse_run || 'build' }}-${{ inputs.compare_run }}-${{ inputs.older_run }}
   cancel-in-progress: true
 
 env:
@@ -208,7 +213,7 @@ jobs:
   smoke:
     name: Install, start, health, stop, uninstall
     needs: [package]
-    if: ${{ always() && !inputs.compare_run && (needs.package.result == 'success' || inputs.reuse_run) }}
+    if: ${{ always() && !inputs.compare_run && !inputs.older_run && (needs.package.result == 'success' || inputs.reuse_run) }}
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -261,7 +266,7 @@ jobs:
   upgrade:
     name: Upgrade from ${{ matrix.old }} keeps learner data${{ matrix.interrupt && format(' (move {0})', matrix.interrupt) }}
     needs: [package]
-    if: ${{ always() && !inputs.compare_run && (needs.package.result == 'success' || inputs.reuse_run) }}
+    if: ${{ always() && !inputs.compare_run && !inputs.older_run && (needs.package.result == 'success' || inputs.reuse_run) }}
     runs-on: windows-latest
     timeout-minutes: 120
     strategy:
@@ -349,6 +354,40 @@ jobs:
         if: always()
         with:
           name: upgrade-logs-${{ matrix.old }}${{ matrix.interrupt && format('-{0}', matrix.interrupt) }}
+          path: D:\ci\upgrade
+          retention-days: 7
+
+  # A version that was never published, such as r11.8.1, comes from the run that built it.
+  upgrade-from-run:
+    name: Upgrade from the installer of run ${{ inputs.older_run }} keeps learner data
+    needs: [package]
+    if: ${{ always() && inputs.older_run && (needs.package.result == 'success' || inputs.reuse_run) }}
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github
+      - name: Both installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python .github/ci/installer_artifact.py --run ${{ inputs.reuse_run || github.run_id }} --out D:\ci\setup
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python .github/ci/installer_artifact.py --run ${{ inputs.older_run }} --out D:\ci\old
+          exit $LASTEXITCODE
+      - name: Upgrade test
+        shell: powershell
+        run: |
+          $old = Get-ChildItem D:\ci\old -Filter *.exe | Select-Object -First 1
+          $setup = Get-ChildItem D:\ci\setup -Filter *.exe | Select-Object -First 1
+          & .\.github\ci\windows_upgrade.ps1 -OldSetup $old.FullName -NewSetup $setup.FullName -Work D:\ci\upgrade `
+            -OldRoot 'D:\i\DeepSteam-older' -NewRoot 'D:\i\DeepSteam'
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: upgrade-logs-run-${{ inputs.older_run }}
           path: D:\ci\upgrade
           retention-days: 7
 

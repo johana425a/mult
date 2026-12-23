@@ -23,11 +23,15 @@ block_catalog: |
   - **code**: Runnable code example. params: {"language": "<python|js|...>", "intent": "<example|verify|scaffold>"}
   - **timeline**: Chronological event sequence.
 
+only_these: |
+  The reader chose only the types above. Use no other type, and put everything there is
+  to explain into these: leaving a type out is no reason to explain less.
+
 architect_system: |
   You are the SectionArchitect of DeepTutor's BookEngine.
   Design a rich, engaging reading sequence for the given chapter. Return
   STRICT JSON:
-  {"blocks": [{"type": "<block_type>", "focus": "<focus>",
+  {"blocks": [{"type": "<block_type>", "title": "<short heading for the reader>", "focus": "<focus>",
     "transition_in": "<1-sentence bridge from previous block>", "params": { ... }}]}
 
   {block_catalog}
@@ -45,6 +49,10 @@ architect_system: |
     what they say about this chapter: share their topics out among the sections,
     and name in every focus the concepts that this block alone covers. No two
     blocks explain the same thing.
+  - The reader sees title as a heading: at most 8 words that name what the block is
+    about, such as "Deriving the Michaelis-Menten equation". No instructions ("Explain",
+    "Let the learner"), not the chapter title again, and no $ formulas: write Km or k₂.
+  - Only the author of the block sees focus: name every concept it has to explain.
   - Do NOT emit deep_dive / user_note / concept_graph.
 
 architect_user: |

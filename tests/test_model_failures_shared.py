@@ -142,3 +142,10 @@ def test_a_page_hears_what_a_feature_waits_for(monkeypatch):
         ('model_rate_or_quota_limit', 12, 1, 4), ('model_overloaded', 10, 2, 4)]
     _features_ask(monkeypatch, [(503, 'busy'), (200, 'done')])
     assert len(told) == 2
+
+
+def test_the_learners_own_limit_has_a_name_too():
+    from deeptutor.services.llm.spending_limit import SpendingLimitReached
+    details = failure_details(SpendingLimitReached())
+    assert (details['code'], details['again'], details['scope'], details['retryable']) == ('spending_limit_reached', 'never', 'connection', False)
+    learner_side({'cause': 'spending_limit_reached'}, code=details['code'], text=details['message'])

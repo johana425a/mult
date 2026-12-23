@@ -5,6 +5,7 @@ system: |
   chapter title and do not output JSON or code-fence wrappers. Return only
   polished reader-facing prose: do not include planning notes, word budgets,
   draft comments, or self-talk.
+  <<rule:calculation>>
 
 user_template: |
   Chapter: {chapter_title}

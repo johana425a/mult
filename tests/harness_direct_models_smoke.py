@@ -80,9 +80,31 @@ def shape(request):
             **{name: value for name, value in body.items() if name not in ('messages', 'tools')}}
 
 
-async def exercise(folder, direct):
-    import httpx
-    import websockets
+async def listed_work():
+    """A piece of work behind the screens, taken from the list of the real Host (ADR 0104)."""
+    from deeptutor.services.llm import complete
+    from integration import background_work as bg
+
+    async def steps(_work):
+        return [{'key': 'ask'}]
+
+    async def run(_step, _work):
+        return await complete('翻译：cell membrane', system_prompt='Translate.', max_retries=0)
+
+    async def product(work):
+        said = await work.result('ask')
+        return said and {'said': said}
+    bg.define_work('fixture', bg.Kind(steps, run, product))
+    asked = await bg.request_work(workspace='fixture', key='one', kind='fixture', wanted_by='test')
+    async with asyncio.timeout(20):
+        while (seen := await bg.seen_work(asked['id'], 'fixture'))['state'] in ('queued', 'running', 'waiting'):
+            await asyncio.sleep(.05)
+    assert seen['state'] == 'done', seen
+    return seen['result']
+
+
+def settle(folder, direct=True):
+    """DeepTutor with its data in *folder*, as the app starts it. Returns its default workspace."""
     os.environ['DEEPSTEAM_HOST_MODELS'] = '1' if direct else '0'
     os.environ['DEEPSTEAM_STATE_ROOT'] = str(folder)
     sys.path[:0] = [str(ROOT / 'runtime/deeptutor-packages'), str(ROOT / 'upstream/DeepTutor'), str(ROOT), str(ROOT / 'scripts')]
@@ -94,7 +116,46 @@ async def exercise(folder, direct):
     os.environ['EDUAGENT_DATA'] = str(isolated.data)
     dt.initialize()
     from initialize_deepsteam import initialize
-    workspace = initialize()['workspace_id']
+    return dt, initialize()['workspace_id']
+
+
+def choose_model(url):
+    """The provider of the test is the model of the settings."""
+    from deeptutor.services.config import get_model_catalog_service
+
+    def prepare(catalog):
+        llm = catalog['services']['llm']
+        llm.pop('selection_required', None)
+        llm.update(active_profile_id='fixture', active_model_id='fixture', profiles=[{
+            'id': 'fixture', 'binding': 'custom', 'api_format': 'openai_chat', 'name': 'Fixture', 'api_key': KEY,
+            'base_url': url, 'models': [{'id': 'fixture', 'model': 'fixture-model', 'name': 'Fixture',
+                'context_window': '128000', 'capabilities': {'tools': True, 'vision': False}}]}])
+    get_model_catalog_service().update(prepare)
+
+
+def begin_host(folder, number, portal):
+    """The real Host in a process of its own, with its log in *folder*."""
+    profile = folder / 'runtime/harness-state/profile'
+    profile.mkdir(parents=True, exist_ok=True)
+    token = profile.parent / 'control-token'
+    if not token.is_file():
+        token.write_text(secrets.token_urlsafe(48), 'ascii')
+    os.environ['DEEPSTEAM_HARNESS_PORT'] = str(number)
+    env = {k: v for k, v in os.environ.items() if not any(item in k.upper() for item in ('API_KEY', 'SECRET', 'PASSWORD', 'TOKEN', 'NODE_OPTIONS'))}
+    env.update(DEEPSTEAM_HARNESS_PYTHON=sys.executable, DEEPSTEAM_HARNESS_PROFILE=str(profile), DEEPSTEAM_HARNESS_TOKEN_FILE=str(token),
+               DSH_HOME=str(profile), DEEPSTEAM_PORTAL_ORIGIN=portal)
+    bundled = ROOT / 'runtime/node/node.exe'
+    entry = next(path for path in (ROOT / 'integration/harness/sidecar.mjs', ROOT / 'runtime/harness/sidecar.mjs')
+                 if (path.parent / 'node_modules').is_dir())
+    with (folder / 'host.log').open('ab') as output:
+        return subprocess.Popen([str(bundled) if bundled.is_file() else shutil.which('node'), str(entry)], env=env, cwd=folder,
+                                stdout=output, stderr=output, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+
+
+async def exercise(folder, direct):
+    import httpx
+    import websockets
+    dt, workspace = settle(folder, direct)
     (dt.CONTENT / 'fixture.txt').write_text('FIXTURE_FILE_731', encoding='utf8')
     # The backend's own address is fixed (its model leases name it), so nothing else may listen there.
     host, portal, native, model = port(), port(), 8011, port()
@@ -105,14 +166,9 @@ async def exercise(folder, direct):
     os.environ['DEEPSTEAM_HARNESS_ORIGIN'] = harness_bridge.GATEWAY
     from integration.deeptutor_shared_provider import install_routes
     from deeptutor.api.main import app
-    from deeptutor.services.config import get_model_catalog_service
     import portal.app as gateway
     gateway.harness_bridge().transport.dt_url = f'http://127.0.0.1:{native}'
     install_routes(app)
-    profile = folder / 'runtime/harness-state/profile'
-    profile.mkdir(parents=True)
-    token = profile.parent / 'control-token'
-    token.write_text(secrets.token_urlsafe(48), 'ascii')
     provider = Provider()
     provider.file = str(dt.CONTENT / 'fixture.txt')
     without_host = []
@@ -135,24 +191,8 @@ async def exercise(folder, direct):
         way['backend'] += scope['type'] == 'http' and scope['path'].endswith('/internal/model/v1/chat/completions')
         await app(scope, receive, send)
 
-    def prepare(catalog):
-        llm = catalog['services']['llm']
-        llm.pop('selection_required', None)
-        llm.update(active_profile_id='fixture', active_model_id='fixture', profiles=[{
-            'id': 'fixture', 'binding': 'custom', 'api_format': 'openai_chat', 'name': 'Fixture', 'api_key': KEY,
-            'base_url': f'http://127.0.0.1:{model}/v1', 'models': [{'id': 'fixture', 'model': 'fixture-model', 'name': 'Fixture',
-                'context_window': '128000', 'capabilities': {'tools': True, 'vision': False}}]}])
-    get_model_catalog_service().update(prepare)
-    env = {k: v for k, v in os.environ.items() if not any(item in k.upper() for item in ('API_KEY', 'SECRET', 'PASSWORD', 'TOKEN', 'NODE_OPTIONS'))}
-    env.update(DEEPSTEAM_HARNESS_PYTHON=sys.executable, DEEPSTEAM_HARNESS_PROFILE=str(profile), DEEPSTEAM_HARNESS_TOKEN_FILE=str(token),
-               DSH_HOME=str(profile), DEEPSTEAM_PORTAL_ORIGIN=harness_execution.PORTAL)
-    bundled = ROOT / 'runtime/node/node.exe'
-    entry = next(path for path in (ROOT / 'integration/harness/sidecar.mjs', ROOT / 'runtime/harness/sidecar.mjs')
-                 if (path.parent / 'node_modules').is_dir())
-    log = folder / 'host.log'
-    with log.open('wb') as output:
-        node = subprocess.Popen([str(bundled) if bundled.is_file() else shutil.which('node'), str(entry)], env=env, cwd=folder,
-                                stdout=output, stderr=output, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    choose_model(f'http://127.0.0.1:{model}/v1')
+    node, log = begin_host(folder, host, harness_execution.PORTAL), folder / 'host.log'
     result = {}
     try:
         async with httpx.AsyncClient(trust_env=False) as client, asyncio.timeout(60):
@@ -194,8 +234,10 @@ async def exercise(folder, direct):
             assert await complete('翻译：cell membrane', system_prompt='Translate.', max_retries=0) == '细胞膜'
             result['feature'] = [shape(item) for item in provider.asked[before:]]
             assert without_host == [], without_host
-            # Two requests of the first chat and the stopped one, then the feature's.
-            assert way == ({'backend': 0, 'relayed': 1} if direct else {'backend': 3, 'relayed': 0}), way
+            if direct:
+                assert await listed_work() == {'said': '细胞膜'}
+            # Two requests of the first chat and the stopped one, then the feature's and the listed work's.
+            assert way == ({'backend': 0, 'relayed': 2} if direct else {'backend': 3, 'relayed': 0}), way
         assert KEY not in log.read_text('utf8', 'replace')
         return result
     finally:

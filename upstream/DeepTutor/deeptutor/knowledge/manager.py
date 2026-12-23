@@ -95,7 +95,8 @@ _ORPHAN_PRUNE_GRACE_SECONDS = 60
 _CATALOG_CACHE_SECONDS = 2.0
 
 # Files are prepared by this process. A state saved before it started belongs
-# to work that has ended, whether its end was saved or not.
+# to work that has ended, whether its end was saved or not. Accepted work that
+# goes on after a restart (ADR 0104) saves its own state when it begins again.
 _STARTED_AT = datetime.now()
 
 

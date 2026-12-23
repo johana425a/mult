@@ -6,6 +6,7 @@ Handles knowledge base CRUD operations, file uploads, and initialization.
 """
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from contextlib import contextmanager
 from datetime import datetime
 import json
@@ -41,6 +42,7 @@ from deeptutor.api.routers.auth import require_admin
 from deeptutor.api.utils.progress_broadcaster import ProgressBroadcaster
 from deeptutor.api.utils.task_id_manager import TaskIDManager
 from deeptutor.api.utils.task_log_stream import capture_task_logs, get_task_stream_manager
+from deeptutor.knowledge import library_work
 from deeptutor.knowledge.add_documents import (
     DocumentAdder,
     hashes_for_indexed_files,
@@ -252,6 +254,137 @@ def _build_unique_task_id(task_type: str, task_key_prefix: str) -> str:
     task_manager = TaskIDManager.get_instance()
     task_key = f"{task_key_prefix}_{datetime.now().isoformat()}_{uuid4().hex[:8]}"
     return task_manager.generate_task_id(task_type, task_key)
+
+
+async def _begin(
+    background_tasks: BackgroundTasks,
+    operation: str,
+    function: Callable[..., Awaitable[None]],
+    *arguments: Any,
+    order: dict[str, Any],
+    **named: Any,
+) -> None:
+    """Have *function* done after what already writes this knowledge base (ADR 0104).
+
+    *order* is what the next start needs to go on, should the app be closed meanwhile.
+    """
+
+    async def run() -> None:
+        await function(*arguments, **named)
+        _ended_well(order["task_id"])
+
+    try:
+        await library_work.order(operation, run, **order)
+    except library_work.HostAway:
+        background_tasks.add_task(function, *arguments, **named)
+    except Exception:
+        # Nobody will do it, with a full disk for example. The page already says that it is being done.
+        tracker = ProgressTracker(order["kb_name"], Path(order["base_dir"]))
+        tracker.task_id = order["task_id"]
+        _tell_interrupted(tracker, order["task_id"])
+        raise
+
+
+def _ended_well(task_id: str) -> None:
+    """These functions write a failure where the learner sees it. The ledger hears of it too."""
+    task = TaskIDManager.get_instance().get_task_metadata(task_id) or {}
+    if task.get("status") == "error":
+        raise RuntimeError(str(task.get("error") or "The knowledge base could not be prepared."))
+
+
+async def _go_on(
+    operation: str, kb_name: str, base_dir: Path, task_id: str, order: dict[str, Any]
+) -> None:
+    """Do what an earlier run of the app has accepted and not finished."""
+    manager = KnowledgeBaseManager(base_dir=str(base_dir))
+    entry = manager.config.get("knowledge_bases", {}).get(kb_name)
+    if entry is None:
+        return  # Deleted or moved meanwhile.
+    TaskIDManager.get_instance().take_up(f"kb_{operation}", task_id)
+    get_task_stream_manager().ensure_task(task_id)
+    tracker = ProgressTracker(kb_name, base_dir)
+    tracker.task_id = task_id
+    provider = _validate_registered_provider(entry.get("rag_provider") or DEFAULT_PROVIDER)
+    if provider == LIGHTRAG_PROVIDER and operation != "upload":
+        # Its models are confirmed for each build. Nobody is here to do that now.
+        _tell_interrupted(tracker, task_id)
+        raise RuntimeError(_INTERRUPTED)
+    try:
+        await _once_more(operation, kb_name, base_dir, task_id, order, provider)
+    except Exception as error:
+        # A model or a folder that is there no more. The functions tell the rest themselves.
+        failure = tracker.fail(error)
+        TaskIDManager.get_instance().update_task_status(task_id, "error", error=str(failure))
+        get_task_stream_manager().emit_failed(
+            task_id, str(failure), **_exception_failure_metadata(failure)
+        )
+        raise
+    _ended_well(task_id)
+
+
+async def _once_more(
+    operation: str,
+    kb_name: str,
+    base_dir: Path,
+    task_id: str,
+    order: dict[str, Any],
+    provider: str,
+) -> None:
+    if operation == "upload":
+        root = Path(order["folder_root"] or base_dir / kb_name / "raw")
+        await run_upload_processing_task(
+            kb_name=kb_name,
+            base_dir=str(base_dir),
+            uploaded_file_paths=[str(root / name) for name in order["files"]],
+            task_id=task_id,
+            rag_provider=provider,
+            folder_id=order["folder_id"],
+            folder_root=order["folder_root"],
+            accepted_indexing_snapshot=_freeze_append_indexing(
+                kb_name, base_dir, provider, order["image_analysis"]
+            ),
+        )
+    elif operation == "create":
+        await run_initialization_task(
+            KnowledgeBaseInitializer(
+                kb_name=kb_name, base_dir=str(base_dir), rag_provider=provider
+            ),
+            task_id,
+        )
+    else:
+        from deeptutor.services.embedding.config import get_embedding_config
+
+        selection = order["embedding_selection"]
+        await run_reindex_task(
+            kb_name=kb_name,
+            base_dir=str(base_dir),
+            task_id=task_id,
+            signature_hash=order["signature_hash"],
+            embedding_selection=selection,
+            embedding_config=get_embedding_config(selection) if selection else None,
+        )
+
+
+library_work.goes_on_with(_go_on, "upload", "create", "reindex")
+
+_INTERRUPTED = (
+    "Knowledge-base processing was interrupted by a server restart. "
+    "Retry the operation to continue."
+)
+
+
+def _tell_interrupted(tracker: ProgressTracker, task_id: str) -> None:
+    """Nothing goes on with this task. The learner has to ask for it again."""
+    tracker.update(
+        ProgressStage.ERROR,
+        message=_INTERRUPTED,
+        error=_INTERRUPTED,
+        error_code="knowledge_task_interrupted",
+        retryable=True,
+    )
+    get_task_stream_manager().emit_failed(
+        task_id, _INTERRUPTED, error_code="knowledge_task_interrupted", retryable=True
+    )
 
 
 def _mark_kb_queued_for_processing(
@@ -3215,10 +3348,11 @@ async def delete_kb_file(kb_name: str, filename: str):
     }
 
 
-def _delete_kb(kb_name: str) -> dict[str, str]:
+async def _delete_kb(kb_name: str) -> dict[str, str]:
     """Delete ``kb_name``, whichever route addressed it."""
     try:
-        manager, resolved_name, _ = _writable_kb(kb_name)
+        manager, resolved_name, base_dir = _writable_kb(kb_name)
+        await library_work.forget(base_dir, resolved_name)
         success = manager.delete_knowledge_base(resolved_name, confirm=True)
     except HTTPException:
         # Re-raised before the catch-all below, which used to turn a 404 from
@@ -3254,13 +3388,13 @@ async def delete_knowledge_base_by_name(payload: DeleteKnowledgeBaseRequest):
     declared ahead of the DELETE routes for linked folders, GitHub sources and
     web sources, and a greedy converter would silently swallow all three.
     """
-    return _delete_kb(payload.name)
+    return await _delete_kb(payload.name)
 
 
 @router.delete("/knowledge-bases/{kb_name}")
 async def delete_knowledge_base(kb_name: str):
     """Delete a knowledge base."""
-    return _delete_kb(kb_name)
+    return await _delete_kb(kb_name)
 
 
 @router.get("/knowledge-bases/tasks/{task_id}/stream")
@@ -3361,8 +3495,19 @@ async def upload_files(
             batch.undo()
             raise
 
-        background_tasks.add_task(
+        await _begin(
+            background_tasks,
+            "upload",
             run_upload_processing_task,
+            order={
+                "kb_name": kb_name,
+                "base_dir": kb_base_dir,
+                "task_id": task_id,
+                "files": [_raw_relative(Path(path), raw_dir) for path in batch.paths],
+                "folder_id": None,
+                "folder_root": None,
+                "image_analysis": image_analysis,
+            },
             accepted_indexing_snapshot=accepted_snapshot,
             kb_name=kb_name,
             base_dir=str(kb_base_dir),
@@ -3677,10 +3822,13 @@ async def _create_knowledge_base_owned(
 
         from deeptutor.services.workspace.context import current_workspace_id
 
-        background_tasks.add_task(
+        await _begin(
+            background_tasks,
+            "create",
             run_initialization_task,
             initializer,
             task_id,
+            order={"kb_name": name, "base_dir": kb_base_dir, "task_id": task_id},
             storage_workspace_id=current_workspace_id(),
         )
 
@@ -4017,9 +4165,19 @@ async def reindex_knowledge_base(
         force_reindex = str(kb_entry.get("status") or "").lower() == "error"
         from deeptutor.knowledge.indexing_run import visible_run
 
+        waiting = await library_work.unfinished(kb_base_dir, kb_name)
+        rebuild = next((one for one in waiting if library_work.operation_of(one) == "reindex"), None)
+        if rebuild and not (isinstance(embedding_model, str) and embedding_model):
+            # Pressed twice, or it waits for files that are just being added.
+            return {
+                "message": f"Re-indexing '{kb_name}' in the background.",
+                "task_id": library_work.task_of(rebuild),
+                "noop": False,
+            }
         previous_run = visible_run(kb_base_dir / kb_name)
         if previous_run:
-            if previous_run["state"] == "running":
+            # What the ledger knows of ends first. Anything else keeps its right.
+            if previous_run["state"] == "running" and not waiting:
                 raise HTTPException(
                     status_code=409, detail="An indexing worker still owns this knowledge base."
                 )
@@ -4148,8 +4306,17 @@ async def reindex_knowledge_base(
             manager, kb_name, task_id, "Queueing re-index...", status="initializing"
         )
 
-        background_tasks.add_task(
+        await _begin(
+            background_tasks,
+            "reindex",
             run_reindex_task,
+            order={
+                "kb_name": kb_name,
+                "base_dir": kb_base_dir,
+                "task_id": task_id,
+                "signature_hash": signature_hash,
+                "embedding_selection": embedding_selection,
+            },
             kb_name=kb_name,
             base_dir=str(kb_base_dir),
             task_id=task_id,
@@ -4237,11 +4404,23 @@ async def get_indexing_run(kb_name: str):
 
 @router.post("/knowledge-bases/{kb_name}/indexing-run/{task_id}/cancel")
 async def cancel_indexing_run(kb_name: str, task_id: str):
-    from deeptutor.knowledge.indexing_run import request_cancel
+    from deeptutor.knowledge.indexing_run import IndexingCancelled, request_cancel
 
     _, name, base_dir = _writable_kb(kb_name)
     if not request_cancel(base_dir / name, task_id):
-        raise HTTPException(status_code=409, detail="This indexing run is no longer active.")
+        # Its turn has not come yet, or it has not begun to index.
+        operation = await library_work.stop(base_dir, name, task_id)
+        if operation is None:
+            raise HTTPException(status_code=409, detail="This indexing run is no longer active.")
+        tracker = ProgressTracker(name, base_dir)
+        tracker.task_id = task_id
+        failure = tracker.fail(
+            IndexingCancelled("Cancelled before it began."), kb_usable=operation != "create"
+        )
+        TaskIDManager.get_instance().update_task_status(task_id, "cancelled", error=str(failure))
+        get_task_stream_manager().emit_failed(
+            task_id, str(failure), **_exception_failure_metadata(failure)
+        )
     return {
         "cancel_requested": True,
         "message": "Cancellation takes effect at the next safe boundary; completed parser outputs remain reusable.",
@@ -4377,48 +4556,40 @@ async def websocket_progress(websocket: WebSocket, kb_name: str):
                 await websocket.send_json({"type": "progress", "data": initial_progress})
                 return
 
-            if not task_metadata:
+            if not task_metadata and not await library_work.goes_on(
+                base_dir, kb_name, expected_task_id
+            ):
                 # Task IDs and background asyncio tasks are process-local. If
                 # the browser reconnects with an expected id that this process
                 # does not know, the server was restarted (or the task was
                 # evicted) and it cannot ever produce another event. Convert
                 # that orphan into a durable, retryable terminal state so both
                 # SSE and WebSocket consumers settle immediately.
-                error_message = (
-                    "Knowledge-base processing was interrupted by a server restart. "
-                    "Retry the operation to continue."
-                )
                 if progress_task_id == expected_task_id and stage not in {
                     "completed",
                     "error",
                 }:
                     progress_tracker.task_id = expected_task_id
-                    progress_tracker.update(
-                        ProgressStage.ERROR,
-                        message=error_message,
-                        error=error_message,
-                        error_code="knowledge_task_interrupted",
-                        retryable=True,
-                    )
+                    _tell_interrupted(progress_tracker, expected_task_id)
                     initial_progress = progress_tracker.get_progress()
                 else:
                     initial_progress = {
                         "kb_name": kb_name,
                         "task_id": expected_task_id,
                         "stage": "error",
-                        "message": error_message,
-                        "error": error_message,
+                        "message": _INTERRUPTED,
+                        "error": _INTERRUPTED,
                         "error_code": "knowledge_task_interrupted",
                         "retryable": True,
                         "progress_percent": 0,
                         "timestamp": datetime.now().isoformat(),
                     }
-                get_task_stream_manager().emit_failed(
-                    expected_task_id,
-                    error_message,
-                    error_code="knowledge_task_interrupted",
-                    retryable=True,
-                )
+                    get_task_stream_manager().emit_failed(
+                        expected_task_id,
+                        _INTERRUPTED,
+                        error_code="knowledge_task_interrupted",
+                        retryable=True,
+                    )
                 await websocket.send_json({"type": "progress", "data": initial_progress})
                 return
 
@@ -4743,8 +4914,19 @@ async def sync_folder(kb_name: str, folder_id: str, background_tasks: Background
 
         # Add background task to process files
         accepted_snapshot = _freeze_append_indexing(kb_name, kb_base_dir, kb_provider)
-        background_tasks.add_task(
+        await _begin(
+            background_tasks,
+            "upload",
             run_upload_processing_task,
+            order={
+                "kb_name": kb_name,
+                "base_dir": kb_base_dir,
+                "task_id": task_id,
+                "files": [_raw_relative(Path(path), Path(folder_path)) for path in files_to_process],
+                "folder_id": folder_id,
+                "folder_root": folder_path,
+                "image_analysis": None,
+            },
             accepted_indexing_snapshot=accepted_snapshot,
             kb_name=kb_name,
             base_dir=str(kb_base_dir),

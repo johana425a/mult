@@ -6,6 +6,7 @@ and kept the last one, so the rules were missing without any error.
 """
 import pytest
 
+from deeptutor.services.llm.provider_core.azure_openai_provider import AzureOpenAIProvider
 from deeptutor.services.llm.provider_core.openai_compat_provider import OpenAICompatProvider
 from deeptutor.services.llm.provider_core.openai_responses import convert_messages
 from deeptutor.services.provider_registry import find_by_name
@@ -44,9 +45,36 @@ def test_an_empty_rule_adds_nothing():
     assert len(convert_messages([QUESTION, {'role': 'developer', 'content': None}])[1]) == 1
 
 
-def test_the_request_to_openai_carries_the_rules():
-    provider = OpenAICompatProvider(api_key='fixture', api_base='https://api.openai.com/v1', default_model='gpt-6-luna',
+def openai_request(model, messages):
+    provider = OpenAICompatProvider(api_key='fixture', api_base='https://api.openai.com/v1', default_model=model,
         spec=find_by_name('openai'))
-    request = provider._build_responses_body([{'role': 'developer', 'content': 'Cite the page.'}, QUESTION],
-        None, 'gpt-6-luna', 1000, 0.7, 'low', None)
+    return provider._build_responses_body(messages, None, model, 1000, 0.7, 'low', None)
+
+
+def azure_request(model, messages):
+    provider = AzureOpenAIProvider(api_key='fixture', api_base='https://example.openai.azure.com', default_model=model)
+    return provider._build_body(messages, None, model, 1000, 0.7, 'low', None)
+
+
+@pytest.mark.parametrize('request_to', [openai_request, azure_request])
+def test_the_request_to_openai_carries_the_rules(request_to):
+    request = request_to('gpt-6-luna', [{'role': 'developer', 'content': 'Cite the page.'}, QUESTION])
     assert request['instructions'] == 'Cite the page.'
+    assert [item['role'] for item in request['input']] == ['user']
+
+
+@pytest.mark.parametrize('request_to', [openai_request, azure_request])
+@pytest.mark.parametrize('model', ['gpt-6.2-sol', 'gpt-6.2-luna', 'gpt-7'])
+def test_newer_models_find_the_rules_in_front_of_the_conversation(request_to, model):
+    """They read `instructions` last and charge the full price for them in every step (ADR 0107)."""
+    request = request_to(model, [{'role': 'system', 'content': 'You are the tutor.'}, {'role': 'system', 'content': 'Cite the page.'},
+        QUESTION, {'role': 'system', 'content': '[Context checkpoint]'}])
+    assert request['instructions'] is None
+    assert [item['role'] for item in request['input']] == ['developer', 'user', 'developer']
+    assert request['input'][0]['content'] == [{'type': 'input_text', 'text': 'You are the tutor.\n\nCite the page.'}]
+
+
+def test_without_rules_nothing_is_put_in_front():
+    request = openai_request('gpt-6.2-sol', [QUESTION])
+    assert request['instructions'] is None
+    assert [item['role'] for item in request['input']] == ['user']

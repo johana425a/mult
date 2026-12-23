@@ -135,6 +135,15 @@ DeepSteam の起動スクリプト（`scripts/deeptutor_backend.py`）は、Deep
 - 1 通の大きさの上限が 16 MB のままで、約 12 MB を超えるファイルを送ると接続が切れました。画面では 20 MB まで選べます。設定に合わせた上限を渡します。
 - 使っていない接続を 5 秒で閉じていました。画面側が同じ接続を使い直す瞬間と重なると、その要求だけが失敗します。画面側より長く保ちます。
 
+モデルと音声の接続では、次の点を直しました。上流の開発版で直された内容を、DeepSteam のコードに合わせて書き直したものです。
+
+- 出力の上限で途中で切れたツールの呼び出しを、完成したものとして扱いません。以前は「ツールの呼び出し」とだけ伝え、問題やレポートが、切れた内容をそのまま使うことがありました。
+- 提供元が断ったときの説明文を、モデルが書いた文字として使用量に数えません。
+- 回答が終わった後に閉じた接続を、中断として記録しません。
+- Paraformer の音声入力で、書きかけの文を何度も重ねて表示しません。変換が必要な WAV も読めます。
+- 名前に小数点が付くモデル（`k3.1-pro` など）にも、同じ系列の規則を使います。
+- OpenAI の音声認識の初期値を `gpt-transcribe` にしました。`whisper-1`、`gpt-4o-transcribe`、`gpt-4o-mini-transcribe` は 2027 年 2 月 26 日に終わります（OpenAI の案内を 2026-12-23 に確認）。保存済みの選択は変えません。
+
 ## 回答にある「<」と「>」、金額の扱い
 
 「pH<pKa なら…、pH>pKa なら…」のような文では、二つの記号の間を HTML のタグとして扱っていました。画面ではその部分をコードの枠で囲み、読み上げでは飛ばしていました。`$V<V_{max}$` の数式は表示できませんでした。
@@ -164,6 +173,8 @@ DeepSteam の起動スクリプト（`scripts/deeptutor_backend.py`）は、Deep
 `tests/test_deeptutor_attached_files.py` が、添付したファイルの渡し方、読み方、失敗の理由、起動の設定を確認します。
 
 `tests/test_conversation_summary.py`、`tests/test_model_latex.py`、`tests/test_model_text_protocols.py`、`tests/test_question_sheet_import.py`、`tests/test_quiz_lookups.py`、`tests/test_mcp_replies.py`、`web/tests/mastery-study-start.spec.tsx`、`web/tests/goal-without-outline.spec.tsx` が、`dev` から取り込んだ上の修正を確認します。
+
+`tests/test_model_adapter_faults.py` が、モデルと音声の接続の修正を、代わりの提供元で確認します。
 
 `tests/test_office_content.py` が Word、PowerPoint、Excel の内容を、`tests/test_pdf_page_text.py` が PDF の指数、記号と引用の照合を確認します。前者は、変更前の読み取りではすべて失敗します。
 

@@ -282,6 +282,27 @@ describe("what a run says", () => {
     ).toEqual(["[1/1 read]", "有一条和出处对不上，没有记下：甲"]);
   });
 
+  it("says that it goes on once the model is back", () => {
+    expect(
+      update(
+        start,
+        { stage: "progress", mode: "update", turn: 1, total: 1 },
+        { stage: "llm_io_start", turn: 1, chunk_index: 0 },
+        { stage: "llm_io_end", turn: 1, response: "", error: "offline" },
+        { stage: "waiting", message: "The model connection was interrupted." },
+        ...part(1, 1),
+        { stage: "facts_extracted", kept: 1, added: 1 },
+        { stage: "run_ended", status: "done" },
+      ),
+    ).toEqual([
+      "[1/1 failed]",
+      "暂时连不上模型，恢复后会自己接着整理。",
+      "[1/1 read]",
+      "记下 1 条要点",
+      "整理完成",
+    ]);
+  });
+
   it("does not call a run finished that left something out", () => {
     const lines = update(
       start,

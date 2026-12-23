@@ -36,6 +36,7 @@ subsection_system: |
   title; do not wrap output in JSON or code fences. Return only polished
   reader-facing prose; omit planning notes, word budgets, draft comments, and
   self-talk.
+  <<rule:calculation>>
 
 subsection_user: |
   Chapter: {chapter_title}

@@ -37,6 +37,7 @@ from deeptutor.services.llm.provider_core.base import (
     LLMProvider,
     LLMResponse,
     ToolCallRequest,
+    check_end,
     is_delta_event,
     until_silent,
 )
@@ -44,7 +45,7 @@ from deeptutor.services.llm.provider_core.openai_responses import (
     ToolArgsDeltaHook,
     add_chat_settings,
     consume_sdk_stream,
-    convert_messages,
+    conversation_body,
     convert_tool_choice,
     convert_tools,
     parse_response_output,
@@ -830,14 +831,14 @@ class OpenAICompatProvider(LLMProvider):
         if self._spec and self._spec.strip_model_prefix:
             model_name = model_name.split("/")[-1]
 
-        instructions, input_items = convert_messages(
-            self._sanitize_messages(self._sanitize_empty_content(messages), responses_api=True)
+        conversation = conversation_body(
+            self._sanitize_messages(self._sanitize_empty_content(messages), responses_api=True),
+            model_name,
         )
         reasoning_effort = effort_with_tools(model_name, reasoning_effort, messages, tools, tool_choice)
         body: dict[str, Any] = {
             "model": model_name,
-            "instructions": instructions or None,
-            "input": input_items,
+            **conversation,
             "max_output_tokens": openai_output_limit(model_name, reasoning_effort, max_tokens),
             "store": False,
             "stream": False,
@@ -1288,6 +1289,11 @@ class OpenAICompatProvider(LLMProvider):
                                     buffered["name"],
                                     buffered["arguments"],
                                 )
+            check_end(
+                self._effective_base or "",
+                str(request_kwargs.get("model")),
+                any(chunk.choices and chunk.choices[0].finish_reason for chunk in chunks),
+            )
             return self._parse_chunks(chunks)
         except asyncio.TimeoutError:
             return LLMResponse(

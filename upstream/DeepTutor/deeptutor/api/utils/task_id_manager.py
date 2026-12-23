@@ -63,6 +63,17 @@ class TaskIDManager:
 
             return task_id
 
+    def take_up(self, task_type: str, task_id: str) -> None:
+        """A task that an earlier run of the app has begun goes on under its own ID."""
+        with self._lock:
+            self._task_ids[task_id] = task_id
+            self._task_metadata[task_id] = {
+                "task_type": task_type,
+                "task_key": task_id,
+                "created_at": datetime.now().isoformat(),
+                "status": "running",
+            }
+
     def get_task_id(self, task_key: str) -> str | None:
         """Get task ID"""
         with self._lock:
