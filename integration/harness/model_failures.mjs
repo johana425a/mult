@@ -67,6 +67,13 @@ export const isDeclined = text => any(String(text ?? '').toLowerCase(), ['conten
   'content_filter', 'limited access to this content for safety reasons', 'sensitive content', 'sensitive information', '敏感内容',
   'sensitivecontentdetected', 'riskdetection', 'considered high risk', 'new_sensitive', 'content violates usage guidelines',
   'input was flagged', 'safety check declined']);
+/** What the learner's agent gets when a model cannot call tools. The same as in integration/model_failures.py. */
+const NO_TOOLS = 'MODEL_TOOLS_UNSUPPORTED: The selected model does not support tools, which a conversation needs. Choose a model that can call tools.';
+/** Ollama, vLLM, llama.cpp, OpenRouter, Mistral, Groq, DeepSeek, Alibaba Cloud. */
+const LACKS_TOOLS = new RegExp("(?:does not|doesn't|do not) support (?:native )?(?:tools?\\b(?! choice)|function call)"
+  + '|(?:\\btools?|tool use|tool call(?:s|ing)?|function call(?:s|ing)?)[`\'"]?(?: is| are)? not (?:supported|enabled)'
+  + '|(?:unsupported|unknown) parameter:? [\'"`]?tools\\b|endpoints found that support (?:tool use|the provided .?tool_choice)'
+  + '|tool choice requires|tools param requires|不支持(?:工具|函数)调用');
 /** A provider answers only so many requests of this account at once, and others were under way: Kimi, Claude, relays,
  * and GLM, whose limits count nothing else and whose words speak of a rate. */
 const FULL = /concurren|simultaneous|并发|同时请求|\b1302\b/i;
@@ -153,6 +160,8 @@ export function failureDetails(error) {
       : 'The selected provider reports a usage limit for this account. Check that account quota.', passing);
   }
   if (isDeclined(words)) return details('model_declined', 'request', 400, DECLINED);
+  // OpenRouter says it with 404, llama.cpp with 500. Work without tools goes on with this model.
+  if (LACKS_TOOLS.test(words)) return details('model_tools_unsupported', 'configuration', status || 400, NO_TOOLS);
   if (status === 404 || [400, 422].includes(status) && missingModel(words))
     return details('model_not_found', 'configuration', status,
       'MODEL_NOT_FOUND: The provider does not offer the selected model. Check its name and address in model settings.');
