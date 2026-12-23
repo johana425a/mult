@@ -55,9 +55,8 @@ _MD_FENCE_RE = re.compile(r"^```")
 _MD_CODE_RE = re.compile(
     r"(^[ \t]*```.*?(?:^[ \t]*```[ \t]*$|\Z)|`[^`\n]+`)", re.DOTALL | re.MULTILINE
 )
-#: What only arranges the rows of a formula.
-_TEX_LAYOUT_RE = re.compile(r"\\(?:begin|end)\s*\{[^{}]*\}(?:\{[^{}]*\})?|(?<!\\)&")
-_TEX_ROW_RE = re.compile(r"\\\\(?:\[[^\]]*\])?")
+#: Where a row of a formula ends, with the room that is asked for below it.
+_TEX_ROW_RE = re.compile(r"\\\\(?:\[-?[\d.][^\]]*\])?")
 
 _UNPARSEABLE_ROW_CELL = "(unparseable row)"
 # Marks as the preview reads them: "2 * 3 * 4" and "K_m, V_max" hold none.
@@ -534,7 +533,7 @@ def _joined_blocks(blocks: list[tuple[str, str]]) -> str:
 
 
 def _formula_rows(tex: str) -> str:
-    rows = (written_formula(row) for row in _TEX_ROW_RE.split(_TEX_LAYOUT_RE.sub(" ", tex)))
+    rows = map(written_formula, _TEX_ROW_RE.split(tex))
     return "\n\n".join(_ESCAPE_RE.sub(r"\\\1", row) for row in rows if row)
 
 
