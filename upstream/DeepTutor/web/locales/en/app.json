@@ -6096,5 +6096,7 @@
   "These pages of your materials are in no chapter. A cover, a table of contents or an index can stay here. If a topic is missing, make a chapter of its pages.": "These pages of your materials are in no chapter. A cover, a table of contents or an index can stay here. If a topic is missing, make a chapter of its pages.",
   "Make it a chapter": "Make it a chapter",
   "Put it back": "Put it back",
-  "Your materials say nothing about this chapter. It is general knowledge of the model.": "Your materials say nothing about this chapter. It is general knowledge of the model."
+  "Your materials say nothing about this chapter. It is general knowledge of the model.": "Your materials say nothing about this chapter. It is general knowledge of the model.",
+  "{{read}} of {{count}} documents": "{{read}} of {{count}} documents",
+  "None of its documents could be read in full. Only a search finds passages in them.": "None of its documents could be read in full. Only a search finds passages in them."
 }

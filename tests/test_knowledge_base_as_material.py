@@ -1,4 +1,4 @@
-"""The documents of a knowledge base are read whole for a goal (ADR 0098).
+"""The documents of a knowledge base are read whole for a goal (ADR 0099).
 
 The base, its files and the document reader are real; only the process that the
 reader runs in is replaced by a direct call.
@@ -374,6 +374,13 @@ class AGoal(Bases):
         said = self.client.post('/api/mastery-paths/materials/progress', json={
             'path_id': path_id, 'whole': True, 'sources': [base.model_dump(mode='json')]}).json()['materials']
         self.assertEqual([(row['state'], row['units_read'], row['unit_count']) for row in said], [('ready', 2, 2)])
+
+    def test_what_a_book_is_to_teach_decides_what_is_read_for_it(self):
+        base = self.base(files={f'讲义{number}.md': f'第 {number} 讲' for number in range(45)} | {'酶动力学.md': '米氏方程'})
+        self.client.post('/api/mastery-paths/materials/progress', json={
+            'goal': '弄懂酶的动力学', 'whole': True, 'sources': [base.model_dump(mode='json')]})
+        whole_documents.wait_until_read()
+        self.assertEqual((len(set(self.asked)), '酶动力学.md' in self.asked), (40, True))
 
     def test_a_document_is_shown_where_a_knowledge_point_says(self):
         path_id = self.goal(self.base(files={'第1章.md': '# 一', '部分 二/第2章.md': '# 二'}), self.picked('第1章.md'))

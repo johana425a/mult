@@ -318,8 +318,10 @@ class MaterialProgressRequest(BaseModel):
     #: Read them to their end. Without it, a scanned textbook is only looked at,
     #: to tell the learner who is still choosing how long it will take.
     whole: bool = False
-    #: The goal that has them. It decides which documents of a large base are read.
+    #: The goal that has them, or what a book from them is to teach. It decides
+    #: which documents of a large base are read.
     path_id: str = ""
+    goal: str = ""
 
 
 class OpenSourceRequest(BaseModel):
@@ -846,7 +848,7 @@ async def material_progress(body: MaterialProgressRequest) -> dict:
     rows = await materials_progress(
         _topic_sources(body.sources),
         whole=body.whole,
-        goal=chosen.goal or chosen.name,
+        goal=body.goal or chosen.goal or chosen.name,
         taught=chosen.taught,
     )
     return {"materials": [asdict(row) for row in rows]}

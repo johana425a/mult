@@ -1023,7 +1023,7 @@ class BookEngine:
             spine.left_out,
         )
         if limits:
-            intro_md += "\n\n" + "\n".join(f"> {line}" for line in limits)
+            intro_md += "\n\n" + "\n>\n".join(f"> {line}" for line in limits)
         intro_block = Block(
             type=BlockType.TEXT,
             status=BlockStatus.READY,

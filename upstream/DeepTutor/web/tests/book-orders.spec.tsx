@@ -25,6 +25,7 @@ initI18n('en')
 const file = (label: string) => ({
   kind: 'workspace_file' as const, source_id: label, label, metadata: { workspace_id: 'lesson', path: label },
 })
+const base = { kind: 'knowledge_base', source_id: 'account:kb:bio', label: 'Biochemistry', metadata: {} }
 const payload = (...labels: string[]) =>
   ({ user_intent: 'Learn enzymes', source_refs: labels.map(file) }) as unknown as CreateBookPayload
 const row = (more: Partial<MaterialProgress>): MaterialProgress => ({
@@ -63,6 +64,19 @@ it('plans a book only when its files are read, in the workspace it was asked for
   })
   expect(create).toHaveBeenCalledWith(expect.objectContaining({ user_intent: 'Learn enzymes' }), undefined, 'lesson')
   expect(screen.queryByText('Learn enzymes')).toBeNull()
+})
+
+it('waits for the documents of a knowledge base too', async () => {
+  const notes = { kind: 'notebook', source_id: 'n1', label: 'Notes', metadata: {} }
+  const { id } = orderBook({ ...payload('scan.pdf'), source_refs: [base, notes, file('scan.pdf')] } as CreateBookPayload, 'lesson')
+  render(<BookOrders onRetry={vi.fn()} onDrop={vi.fn()} />)
+  act(() => reading.say([row({ state: 'reading', format: 'documents', units_read: 3, unit_count: 12 }), row({})]))
+  expect(screen.getByText('Biochemistry · Being read · 3 of 12 documents')).toBeInTheDocument()
+  // Which of them are read depends on what the book is to teach.
+  const [files, options] = follow.mock.calls[0]
+  expect(files.map(({ label }: { label: string }) => label)).toEqual(['Biochemistry', 'scan.pdf'])
+  expect(options.goal).toBe('Learn enzymes')
+  await act(async () => dropBookOrder(id))
 })
 
 it('ends without a book when the learner stops waiting', async () => {

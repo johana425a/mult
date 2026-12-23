@@ -4,7 +4,7 @@ import { FileText, Loader2 } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { placeLabel, type PlaceInMaterial } from '@/lib/reading-place'
+import { pageOf, placeLabel, type PlaceInMaterial } from '@/lib/reading-place'
 
 //: More of them push down what they are about.
 const SHOWN = 6
@@ -44,7 +44,13 @@ export function PlaceChips<Place extends PlaceInMaterial>({
               named && <FileText aria-hidden="true" className="h-3 w-3 shrink-0" />
             )}
             {named && <span className="min-w-0 truncate">{place.name}</span>}
-            {where && <span className="shrink-0 tabular-nums text-[var(--foreground)]">{where}</span>}
+            {where && (
+              <span
+                className={`tabular-nums text-[var(--foreground)] ${pageOf(place) ? 'shrink-0' : 'min-w-0 truncate'}`}
+              >
+                {where}
+              </span>
+            )}
           </>
         )
         return (
