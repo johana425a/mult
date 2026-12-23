@@ -516,6 +516,35 @@ class PreviousInstallMigrationTests(unittest.TestCase):
         self.assertEqual(journal["items"]["learning-content"]["left_out"], 1)
         self.assertTrue((self.new / "data" / "deeptutor" / "notes" / "week1.md").exists())
 
+    def test_the_records_themselves_get_more_tries(self):
+        for name, item in (("learning.sqlite3", "learning-records"), ("chat_history.db", "learning-content")):
+            with self.subTest(name=name):
+                with redirect_stdout(io.StringIO()):
+                    self.migration().run("profile", self.old)
+                opened, held, short = self.locked(name)
+                with opened, held, short:
+                    for _try in range(pim.RECORDS_POSTPONED_AT_MOST):
+                        self.assertEqual(self.run_both_data()["reason"], "previous_running")
+                    journal = self.run_both_data()  # the app must open in the end
+                self.assertEqual(journal["state"], "partial")
+                self.assertEqual(pim.summary(journal)["failed"], [item])
+            self.tearDown()
+            self.setUp()
+
+    def test_defaults_set_aside_before_a_kill_return(self):
+        self.break_off("learning-settings")
+        journal_file = self.new / pim.WORK_FOLDER / "journal.json"
+        journal = json.loads(journal_file.read_text())
+        journal["items"]["learning-settings"]["state"] = "staged"
+        journal_file.write_text(json.dumps(journal))
+        home, replaced = self.new / "runtime" / "deeptutor-home", self.new / pim.WORK_FOLDER / "replaced" / "learning-settings"
+        replaced.mkdir(parents=True)
+        home.rename(replaced / home.name)
+        write(self.new / pim.WORK_FOLDER / pim.STARTED_NOTE, "")
+        self.assertIn("learning-settings", pim.summary(self.run_both_data())["failed"])
+        settings = home / "data" / "user" / "settings" / "interface.json"
+        self.assertEqual(json.loads(settings.read_text()), {"language": "en"})
+
     @unittest.skipUnless(os.name == "nt", "file sharing modes exist only on Windows")
     def test_windows_tells_a_held_file_from_a_forbidden_one(self):
         import ctypes
