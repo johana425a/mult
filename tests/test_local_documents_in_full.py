@@ -25,6 +25,10 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'upstream' / 'DeepTutor'))
 
+# Before the first replacement in sys.modules: what is loaded behind one is forgotten with
+# it, and the PDF library does not bear being loaded a second time by the same process.
+import pymupdf  # noqa: E402, F401
+
 from deeptutor.book.inputs import build_book_inputs  # noqa: E402
 # topic_generation reads where the settings are when it is imported.
 from deeptutor.learning import (  # noqa: E402
