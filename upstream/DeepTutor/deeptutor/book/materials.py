@@ -3,7 +3,7 @@
 The chapters of a book were planned from 24 passages of 320 characters. Now the
 model takes notes on all of the materials
 (:mod:`~deeptutor.learning.material_notes`), the chapters are planned from these
-notes, and each one names the pages that it is written from (ADR 0098).
+notes, and each one names the pages that it is written from (ADR 0099).
 """
 
 from __future__ import annotations
@@ -311,7 +311,7 @@ def _others(inputs: BookInputs, say: dict[str, str]) -> Iterator[SelectedText]:
     if inputs.texts is not None:
         yield from inputs.texts
     elif inputs.source_refs or not inputs.source_inventory:
-        # A book from before ADR 0098. Without sources there is only a remark.
+        # A book from before ADR 0099. Without sources there is only a remark.
         text = inputs.grounded_source_context
         text = inputs.source_context if text is None else text
         yield SelectedText(id="selected", name=say["selected"], text=text)

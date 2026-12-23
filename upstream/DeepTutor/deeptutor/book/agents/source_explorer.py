@@ -10,7 +10,7 @@ Given the user's confirmed ``BookProposal`` plus the ``BookInputs`` snapshot,
 
 What the learner chose (files, notebooks, chats, the documents of a knowledge
 base) is read from its first page to its last, and the report has the notes on
-every page and the text (:mod:`..materials`, ADR 0098). A knowledge base that has
+every page and the text (:mod:`..materials`, ADR 0099). A knowledge base that has
 more than was read is searched as well. For it there are two more LLM calls:
 
 1. Query design (``queries_system`` / ``queries_user``) — turns the proposal

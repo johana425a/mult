@@ -3,7 +3,7 @@
 A knowledge base was only searched for a book, and its chapters were planned
 from the few passages that came back. Now every document of a base that has a
 text is read to its end like a file that was chosen by itself, and stands beside
-these in the inputs of the book (ADR 0098,
+these in the inputs of the book (ADR 0099,
 :mod:`~deeptutor.learning.knowledge_documents`).
 
 The book keeps the text that it has read, so that its chapters keep their pages.

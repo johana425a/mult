@@ -1,4 +1,4 @@
-"""The outline of a goal is designed from everything its materials say (ADR 0098)."""
+"""The outline of a goal is designed from everything its materials say (ADR 0099)."""
 from __future__ import annotations
 
 import asyncio

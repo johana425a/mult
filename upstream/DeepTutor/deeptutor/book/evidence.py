@@ -5,7 +5,7 @@ always the first characters of a passage: a file read as one passage contributed
 its opening lines to every chapter, and a file from the workspace little more
 than its own path and checksum.
 
-A chapter is written from the pages that the outline gives for it (ADR 0098).
+A chapter is written from the pages that the outline gives for it (ADR 0099).
 Among these, and among everything else in the sources, the passages are chosen
 by their words, the way a lesson of a goal chooses them.
 """

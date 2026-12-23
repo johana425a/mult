@@ -1,4 +1,4 @@
-"""A book has the documents of its knowledge bases from their first page to their last (ADR 0098).
+"""A book has the documents of its knowledge bases from their first page to their last (ADR 0099).
 
 The bases, their files, the document reader, the inputs and the engine are real.
 Replaced are the model and the search in a base.

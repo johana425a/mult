@@ -5,7 +5,7 @@ opened. A textbook opened page by page fills the conversation before its second
 chapter, and the rest of it was missing from the course without a word. Now the
 model reads the materials to their last page, behind the first questions to the
 learner, and the tutor gets the notes on all of them before an outline is stored
-(ADR 0098, :mod:`~deeptutor.learning.material_notes`).
+(ADR 0099, :mod:`~deeptutor.learning.material_notes`).
 
 An outline names the pages that each knowledge point is taught from, and its
 lesson opens there.

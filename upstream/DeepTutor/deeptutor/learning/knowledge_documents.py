@@ -3,7 +3,7 @@
 A search brings back a few passages. That is no basis for the outline of a
 course or of a book, and it cannot open page 45. So each document of a base that
 has a text is a source of its own: it is read to its end once, behind the
-conversation, and what is planned or taught names its pages (ADR 0098). What has
+conversation, and what is planned or taught names its pages (ADR 0099). What has
 no such text, and what comes after the first :data:`MOST_DOCUMENTS`, is left to
 the search.
 

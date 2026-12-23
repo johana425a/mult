@@ -215,7 +215,7 @@ class BookInputs(BaseModel):
     source_refs: list[dict[str, Any]] = Field(default_factory=list)
     source_mode: str = "general"
     source_context: str = ""
-    # The materials beside the files, each for itself. None in books made before ADR 0098:
+    # The materials beside the files, each for itself. None in books made before ADR 0099:
     # those have all of them in one string, and even older ones only the text with warnings.
     texts: list[SelectedText] | None = None
     grounded_source_context: str | None = None
@@ -227,7 +227,7 @@ class BookInputs(BaseModel):
     chat_history: list[ChatMessageSnapshot] = Field(default_factory=list)
     notebook_refs: list[NotebookRef] = Field(default_factory=list)
     knowledge_bases: list[str] = Field(default_factory=list)
-    # Empty in books made before ADR 0098: those only searched their knowledge bases.
+    # Empty in books made before ADR 0099: those only searched their knowledge bases.
     bases: list[ReadBase] = Field(default_factory=list)
     question_categories: list[int] = Field(default_factory=list)
     question_entries: list[int] = Field(default_factory=list)
@@ -480,7 +480,7 @@ class ExplorationReport(BaseModel):
     unread_knowledge_bases: list[str] = Field(default_factory=list)
     #: Read from their first document to their last: no block has to search them.
     whole_bases: list[str] = Field(default_factory=list)
-    #: The materials from their first page to their last (ADR 0098).
+    #: The materials from their first page to their last (ADR 0099).
     page_notes: list[PageNote] = Field(default_factory=list)
     #: The pages that the chapters were planned from by their headings alone.
     skimmed: list[str] = Field(default_factory=list)

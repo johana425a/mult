@@ -8,7 +8,7 @@ The chat runtime consumes this module from two places:
 A mode without sources of its own gets the pages as one text with a limit
 (:func:`build_book_context`). A conversation that opens its sources gets every
 page whole, and the pages of the materials that it was written from beside it
-(:func:`book_texts`, ADR 0098).
+(:func:`book_texts`, ADR 0099).
 
 Keep this module pure and storage-backed only. It should not call an LLM or
 depend on FastAPI so it remains cheap to unit test and reuse. A long textbook

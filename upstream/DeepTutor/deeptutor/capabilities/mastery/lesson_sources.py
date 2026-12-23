@@ -1,7 +1,7 @@
 """What a lesson is taught from, and the note on its card that names it.
 
 Before the tutor's first word the program opens the pages that the outline names
-for the current objective (ADR 0098), looks it up in the materials of the course,
+for the current objective (ADR 0099), looks it up in the materials of the course,
 then in the text files of the workspace. What the tutor reads later in the turn
 is remembered as well. The note on the card is written from these and from
 nothing else (ADR 0006, ADR 0060): it never names a passage the tutor did not

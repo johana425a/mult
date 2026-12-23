@@ -158,7 +158,7 @@ async def build_inventory(
     same sid); historical refs are then collected from the active branch's
     ancestor messages. The caller passes already-resolved notebook records.
     With *book_originals* a page of a book brings the pages of the materials
-    that it was written from (ADR 0098).
+    that it was written from (ADR 0099).
     """
     inv = SourceInventory()
     _add_fresh(

@@ -80,7 +80,7 @@ class LearningStage(str, Enum):
 
 
 class SourcePlace(BaseModel):
-    """The pages of one material that a knowledge point is taught from (ADR 0098)."""
+    """The pages of one material that a knowledge point is taught from (ADR 0099)."""
 
     model_config = ConfigDict(extra="ignore")
 

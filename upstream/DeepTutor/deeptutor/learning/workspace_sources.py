@@ -6,7 +6,7 @@ the active workspace. Text and provenance come only from the document reader.
 Two kinds of documents lie outside of the workspace. One with a ``material_id``
 belongs to the reading library, which :mod:`~deeptutor.learning.reading_documents`
 opens (ADR 0069). One with a ``kb_name`` belongs to a knowledge base, which
-:mod:`~deeptutor.learning.knowledge_documents` opens (ADR 0098).
+:mod:`~deeptutor.learning.knowledge_documents` opens (ADR 0099).
 """
 
 from __future__ import annotations

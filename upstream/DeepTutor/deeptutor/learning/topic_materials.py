@@ -25,7 +25,7 @@ knowledge point. Notebooks stay whole — they are already record-sized.
 Knowledge bases are listed but carry no ``source_id``: they are searched with
 ``rag``, not read. Listing them anyway is the point — the tutor must be able to
 tell what it has from what it merely knows the name of. DeepSteam: the documents
-in them are read like files, each with a row of its own (ADR 0098).
+in them are read like files, each with a row of its own (ADR 0099).
 """
 
 from __future__ import annotations

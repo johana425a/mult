@@ -3,7 +3,7 @@
 The notes themselves come from :mod:`deeptutor.learning.outline_materials`. A
 conversation remembers which materials it has had them on, because the letters in
 ``A12-14`` go by that list, and because no outline is stored before the tutor has
-seen all of them (ADR 0098).
+seen all of them (ADR 0099).
 """
 
 from __future__ import annotations

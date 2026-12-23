@@ -98,7 +98,7 @@ class BlockContext:
     knowledge_bases: list[str] = field(default_factory=list)
     rag_enabled: bool = True
     extra: dict[str, Any] = field(default_factory=dict)
-    #: What the book was made from, as its chapter sees it (ADR 0098).
+    #: What the book was made from, as its chapter sees it (ADR 0099).
     sources: ChapterSources | None = None
 
     @property

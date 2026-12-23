@@ -5,7 +5,7 @@ of the materials. A textbook does not fit into the request that asks for them:
 the outline was made from one line of 220 characters about each file, and a book
 from 24 passages of 320. So the model reads a material once from its first page
 to its last, in parts, and notes what each stretch of pages says. Plans are made
-from these notes, and the text is there to look things up (ADR 0098).
+from these notes, and the text is there to look things up (ADR 0099).
 
 The notes do not know what is being planned. They are kept by the text that they
 were made from, so a textbook is read once, however many courses and books come
