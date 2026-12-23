@@ -225,7 +225,8 @@ export function sessionCompaction({ routeFor, outputTokens, userText, seedShorte
     }
 
     async * sendIfItFits(agent, signal, next) {
-      const message = await this.tooLarge(agent, signal);
+      // The service decides when there is no estimate.
+      const message = await this.tooLarge(agent, signal).catch(error => { if (!signal.aborted) console.warn('Request size unknown:', error?.message); });
       if (!message) return yield* next();
       heldBack.add(signal);
       yield { type: 'finish', reason: { kind: 'error', failure: { code: CONTEXT_WINDOW_EXCEEDED_CODE, message } } };
