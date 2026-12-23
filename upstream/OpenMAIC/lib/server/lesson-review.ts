@@ -43,9 +43,9 @@ export interface LessonReviewRecord {
 export const REVIEW_ROUNDS = 3;
 const MAX_NEW_PAGES = 2;
 const WORDS = {
-  zh: { calculation: (line: string, value: number) => `“${line}”算得不对，应为 ${value}。`,
+  zh: { calculation: (line: string, right: string) => `“${line}”算得不对，应为 ${right}。`,
     unchecked: '这节课还没有核对完，学的时候请对照资料。' },
-  en: { calculation: (line: string, value: number) => `“${line}” is not right; the result is ${value}.`,
+  en: { calculation: (line: string, right: string) => `“${line}” is not right; the result is ${right}.`,
     unchecked: 'This lesson has not been checked to its end. Compare it with your material.' },
 };
 
@@ -177,7 +177,7 @@ const SYSTEM = `You are the second reader of a lesson, before its learner sees i
 
 function reviewPrompt(contract: SourceContract, pages: LessonPage[], round: number, fixedPages = false): string {
   const calculated = pages.flatMap(({ lines }) => lines.filter(line => !['program', 'controls'].includes(line.label))
-    .flatMap(line => wrongCalculations(line.text).map(fault => `${line.id}: "${fault.line}" is wrong, the result is ${fault.value}`)));
+    .flatMap(line => wrongCalculations(line.text).map(fault => `${line.id}: "${fault.line}" is wrong, the result is ${fault.right}`)));
   return `${sourcePrompt(contract)}THE LESSON (every line has an id)
 ${lessonText(pages)}
 ${calculated.length ? `\nRECALCULATED BY THE PROGRAM (certainly wrong; correct these lines and every line that says the same, spoken ones too)\n${calculated.join('\n')}\n` : ''}
@@ -453,7 +453,7 @@ export async function reviewLesson(options: {
       return found ? [{ sceneId, page: found.page, note }] : [];
     }),
     ...pages.flatMap(({ scene, page, lines }) => lines.filter(line => ['slide', 'formula', 'table row', 'spoken'].includes(line.label) || line.label.startsWith('analysis'))
-      .flatMap(line => wrongCalculations(line.text).map(fault => ({ sceneId: scene.id, page, note: words.calculation(fault.line, fault.value) })))),
+      .flatMap(line => wrongCalculations(line.text).map(fault => ({ sceneId: scene.id, page, note: words.calculation(fault.line, fault.right) })))),
     ...(review.unchecked && pages.length ? [{ sceneId: pages[0].scene.id, page: 1, note: words.unchecked }] : []),
   ].filter((point, index, all) => all.findIndex(other => other.sceneId === point.sceneId && other.note === point.note) === index);
   return { scenes, review };

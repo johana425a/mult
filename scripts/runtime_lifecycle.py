@@ -113,6 +113,41 @@ def record_child(path: Path, child, *, previous=None, **fields):
         raise
 
 
+class Activity:
+    """Tells a starting process that is slow from one that hangs.
+
+    No number of seconds fits both. On an old computer a cold start reads thousands of files
+    beside three other services and a virus scanner and needs minutes, but all that time it
+    uses the processor or reads. A start that hangs does neither.
+    """
+
+    def __init__(self, pid):
+        self._pid = pid
+        self._processor, self._reads = 0.0, 0
+        self._since = time.monotonic()
+
+    def _work(self):
+        import psutil
+        try:
+            process = psutil.Process(self._pid)
+            times = process.cpu_times()
+        except psutil.Error:
+            return 0.0, 0
+        try:
+            reads = process.io_counters().read_count
+        except (psutil.Error, AttributeError):
+            reads = 0
+        return times.user + times.system, reads
+
+    def idle_seconds(self):
+        """How long the process has done next to nothing."""
+        processor, reads = self._work()
+        now = time.monotonic()
+        if processor - self._processor >= 0.2 or reads - self._reads >= 20:
+            self._processor, self._reads, self._since = processor, reads, now
+        return now - self._since
+
+
 def terminate_owned(process):
     """The caller must first verify the recorded process identity and command."""
     import psutil

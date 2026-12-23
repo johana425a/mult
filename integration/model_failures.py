@@ -19,6 +19,15 @@ _DECLINED_WORDS = ('content exists risk','data_inspection_failed','datainspectio
                    'input was flagged','safety check declined')
 
 
+#: Contains 'does not support tools', by which the features of DeepTutor know that they may ask without them.
+NO_TOOLS = 'MODEL_TOOLS_UNSUPPORTED: The selected model does not support tools, which a conversation needs. Choose a model that can call tools.'
+# Ollama, vLLM, llama.cpp, OpenRouter, Mistral, Groq, DeepSeek, Alibaba Cloud. The same as in integration/harness/model_failures.mjs.
+_NO_TOOLS_WORDS = re.compile(r"(?:does not|doesn't|do not) support (?:native )?(?:tools?\b(?! choice)|function call)"
+                             r"|(?:\btools?|tool use|tool call(?:s|ing)?|function call(?:s|ing)?)[`'\"]?(?: is| are)? not (?:supported|enabled)"
+                             r"|(?:unsupported|unknown) parameter:? ['\"`]?tools\b|endpoints found that support (?:tool use|the provided .?tool_choice)"
+                             r"|tool choice requires|tools param requires|不支持(?:工具|函数)调用")
+
+
 # A key or a sign-in that has to be replaced, whatever the status says: GLM answers the key of another product with 429.
 _WRONG_KEY = ('login expired','sign in','sign-in','authentication required','replace the api key','更换对应产品类型')
 
@@ -26,6 +35,11 @@ _WRONG_KEY = ('login expired','sign in','sign-in','authentication required','rep
 def is_declined(words):
     """Whether a provider's safety check, not a fault of the request, stopped the answer."""
     return any(item in words for item in _DECLINED_WORDS)
+
+
+def lacks_tools(words):
+    """Whether the model, or the program that runs it, cannot call tools at all."""
+    return bool(_NO_TOOLS_WORDS.search(words))
 
 
 def failure_details(exc):
@@ -68,6 +82,10 @@ def failure_details(exc):
         # declined before it asks the next question (declined_history.mjs).
         status=400;code='model_declined';phase='request'
         message=DECLINED
+    elif lacks_tools(words):
+        # OpenRouter says it with 404, llama.cpp with 500. Work without tools goes on with this model.
+        status=status or 400;code='model_tools_unsupported';phase='configuration'
+        message=NO_TOOLS
     elif status==404 or status in (400,422) and is_missing_model(words):
         # Only the name and the address in the settings can be wrong here.
         code='model_not_found';phase='configuration'

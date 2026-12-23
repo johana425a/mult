@@ -82,6 +82,12 @@ class InstallerExtractTests(unittest.TestCase):
     def test_a_file_that_cannot_be_placed_stops_the_installation(self):
         self.unpack('blocked')
 
+    def test_a_file_that_a_virus_scanner_has_open_is_waited_for(self):
+        self.unpack('held')
+
+    def test_files_that_are_held_do_not_stop_the_others(self):
+        self.unpack('line')
+
     def test_cancelling_leaves_no_unfinished_file(self):
         self.unpack('cancel')
 

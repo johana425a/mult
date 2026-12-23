@@ -36,6 +36,14 @@ class DesktopPublicNavigationTests(unittest.TestCase):
         self.assertNotIn('localhost', json.dumps(value))
         self.assertEqual(value['counts'], {'materials': 0, 'lessons': 0, 'attempts': 0})
 
+    def test_service_status_counts_the_records_without_reading_them(self):
+        for number in range(3):
+            self.api.store.insert('materials', {'id': str(number), 'title': 'Notes', 'text': 'long ' * 1000,
+                                                'created_at': '2026-01-01'})
+        with patch.object(self.api, 'healthy', new=AsyncMock(return_value=True)), \
+                patch.object(self.api.store, 'list', side_effect=AssertionError('the status reads every record')):
+            self.assertEqual(self.client.get('/api/status').json()['counts'], {'materials': 3, 'lessons': 0, 'attempts': 0})
+
     def test_the_page_offers_the_filmed_lesson_only_where_it_is(self):
         film = Path(self.temp.name) / 'lesson.mp4'
         with patch.object(self.api, 'healthy', new=AsyncMock(return_value=True)), \

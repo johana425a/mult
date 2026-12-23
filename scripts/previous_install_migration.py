@@ -22,8 +22,10 @@ Rules this module keeps:
 * One file that cannot be read or one damaged database does not keep the rest
   of its folder behind. It is left out or copied as it is, and reported.
 * A file that another program holds, or a full disk, postpones the move: the
-  desktop says so and does not start the services. A file that stays locked is
-  treated as unreadable after a few tries, so that the app always opens.
+  desktop says so and does not start the services. This goes for the files of
+  the older version and for the copies here, which a virus scanner may have open.
+  A file that stays locked is treated as unreadable after a few tries, so that
+  the app always opens.
 * Only one move runs at a time, also after the desktop itself was killed.
 * No key arrives as plain text. The keys in the settings that this version
   seals for the Windows account (ADR 0091) are sealed on the way. Other
@@ -79,6 +81,9 @@ STARTED_NOTE = "services-started"
 # learner gets more tries to close whatever holds them.
 POSTPONED_AT_MOST = 2
 RECORDS_POSTPONED_AT_MOST = 6
+# The window's own files have two tries: before the window shows, and when the
+# app has started itself once more for them. The second one is the last.
+PROFILE_POSTPONED_AT_MOST = 1
 LOCKED_WAIT_SECONDS = 5.0
 SERVICE_PORTS = (3791, 3792, 3793, 3794, 3795, 3796, 8011)
 MARKER = ".deepsteam-installed"
@@ -101,6 +106,8 @@ ITEMS = (
     ("classroom-server", "runtime/openmaic-standalone/data", "data", "state"),
     ("extensions", "extensions", "data", "program"),
 )
+
+PROFILE_ITEMS = {key for key, _relative, phase, _base in ITEMS if phase == "profile"}
 
 # Signs that the destination has already been used, and the item each belongs
 # to. Before the first service start none of these exist: the installer only
@@ -139,6 +146,7 @@ REBOUND_BY_BACKEND = {
 SECRET_KEY = re.compile(r"(?i)(?:^|[_-])(?:api[_-]?key|apikey|api[_-]?token|access[_-]?token|refresh[_-]?token|secret[_-]?key|client[_-]?secret|password|token|secret)$")
 SQLITE_HEADER = b"SQLite format 3\x00"
 UNUSABLE_DATABASE = {sqlite3.SQLITE_ERROR, sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB}
+HELD_DATABASE = {sqlite3.SQLITE_IOERR, sqlite3.SQLITE_BUSY, sqlite3.SQLITE_CANTOPEN, sqlite3.SQLITE_READONLY}
 
 
 # ---------------------------------------------------------------- small tools
@@ -556,12 +564,30 @@ def disk_full(error: Exception) -> bool:
             or getattr(error, "sqlite_errorcode", 0) & 0xFF == sqlite3.SQLITE_FULL)
 
 
+def held_open(error: Exception) -> bool:
+    """Whether another program, such as a virus scanner, had one of the copies open.
+
+    Windows refuses to rename a folder while a file in it is open (5). SQLite
+    waits 1.4 seconds for its own files and then says "disk I/O error".
+    """
+    if isinstance(error, PermissionError):
+        return (getattr(error, "winerror", None) in (5, 32, 33)
+                or bool(error.filename) and in_use(Path(error.filename)))
+    return getattr(error, "sqlite_errorcode", 0) & 0xFF in HELD_DATABASE
+
+
 class Interrupted(Exception):
     """The older installation changed or locked a file during the copy."""
 
 
 class Unreadable(Exception):
     """One file of the older installation cannot be read by anybody."""
+
+
+def postponed_at_most(item: str) -> int:
+    if item in PROFILE_ITEMS:
+        return PROFILE_POSTPONED_AT_MOST
+    return RECORDS_POSTPONED_AT_MOST if item in MARKER_ITEMS else POSTPONED_AT_MOST
 
 
 def skipped(item: str, relative: str) -> bool:
@@ -672,7 +698,7 @@ def copy_item(item: str, source: Path, target: Path, progress: Callable[[int], N
     if is_link(source):
         return 0
     if longpath(source).is_file():
-        postpone = postponed < (RECORDS_POSTPONED_AT_MOST if item in MARKER_ITEMS else POSTPONED_AT_MOST)
+        postpone = postponed < postponed_at_most(item)
         target.mkdir(parents=True)
         copy_file(source, target / source.name, progress, postpone)
         for suffix in ("-wal", "-shm"):
@@ -703,9 +729,9 @@ def copy_item(item: str, source: Path, target: Path, progress: Callable[[int], N
             relative = os.path.normpath(os.path.join(relative_folder, name))
             if skipped(item, relative) or is_link(Path(folder) / name):
                 continue
+            at_most = POSTPONED_AT_MOST if item in MARKER_ITEMS and not required(relative) else postponed_at_most(item)
             try:
-                copy_file(Path(folder) / name, target / relative, progress,
-                          postponed < (RECORDS_POSTPONED_AT_MOST if required(relative) else POSTPONED_AT_MOST))
+                copy_file(Path(folder) / name, target / relative, progress, postponed < at_most)
             except Unreadable as error:
                 leave_out(relative, error)
                 if longpath(target / relative).exists():
@@ -1100,19 +1126,22 @@ class Migration:
             source_root, destination_root = self.roots(source, base)
             try:
                 self.move_item(journal, key, source_root / relative, destination_root / relative, mapping, progress)
-            except Interrupted:
-                # The older app touched its files: stop, keep the journal and
-                # try again on the next launch. Nothing was replaced.
-                self.give_up(key, destination_root / relative)
-                entry.update(state="waiting", postponed=entry.get("postponed", 0) + 1)
-                journal["reason"] = "previous_running"
-                self.save(journal)
-                return journal
             except Exception as error:  # noqa: BLE001 - never stop the app start
+                if entry["state"] == "done":
+                    raise  # it is in place, only the journal could not be written: the next try sees that
                 self.give_up(key, destination_root / relative)
                 if disk_full(error):
                     entry.update(state="waiting")
                     journal["reason"] = "not_enough_space"
+                    self.save(journal)
+                    return journal
+                postponed = entry.get("postponed", 0)
+                if isinstance(error, Interrupted) or held_open(error) and postponed < postponed_at_most(key):
+                    # The older app touched its files, or another program has one
+                    # open: stop, keep the journal and try again on the next
+                    # launch. Nothing was replaced.
+                    entry.update(state="waiting", postponed=postponed + 1)
+                    journal["reason"] = "previous_running" if self.old_install_busy(source) else "file_in_use"
                     self.save(journal)
                     return journal
                 entry.update(state="failed", error=type(error).__name__)
@@ -1190,17 +1219,25 @@ class Migration:
             self.save(journal)
         if entry["state"] == "swapping":
             destination.parent.mkdir(parents=True, exist_ok=True)
-            if single:
-                for part in sorted(os.listdir(longpath(staged))):
+            if not longpath(staged).exists():
+                # Placed, and then the journal could not be written.
+                if not longpath(destination).exists():
+                    raise FileNotFoundError(key)
+            elif single:
+                # The database comes after its log: once it is there, it counts as used.
+                for part in sorted(os.listdir(longpath(staged)), reverse=True):
                     target = destination.parent / part
                     if not longpath(target).exists():
                         rename(staged / part, target)
-            elif longpath(staged).exists() and not longpath(destination).exists():
+            elif not longpath(destination).exists():
                 rename(staged, destination)
             if longpath(staged).exists():
                 if not single or os.listdir(longpath(staged)):
                     raise FileExistsError(key)  # somebody else has written there
-                remove_owned(staged, self.work)
+                try:
+                    remove_owned(staged, self.work)
+                except OSError:
+                    pass  # an empty folder; it goes when the move has finished
             entry.update(state="done", at=now())
             self.save(journal)
 

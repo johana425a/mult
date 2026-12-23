@@ -20,7 +20,7 @@ import zipfile
 import psutil
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from runtime_paths import browser_executable, node_executable
+from runtime_paths import browser_executable, node_executable, node_options
 from runtime_lifecycle import process_rows, record_child, serialized, terminate_owned
 from storage_paths import select_storage
 
@@ -161,7 +161,8 @@ def start(*, coordinated=False):
     chrome = browser_executable()
     browser_version = subprocess.check_output(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', "(Get-Item -LiteralPath '" + str(chrome).replace("'", "''") + "').VersionInfo.FileVersion"], text=True, creationflags=subprocess.CREATE_NO_WINDOW).strip()
     env = environment(executable, chrome, browser_version)
-    command = [str(NODE), str(SERVICE / "node_modules" / "tsx" / "dist" / "cli.mjs"), str(SERVICE / "src" / "main.ts")]
+    # tsx starts the service in a process of its own and hands on what stands between the two names.
+    command = [str(NODE), str(SERVICE / "node_modules" / "tsx" / "dist" / "cli.mjs"), *node_options(), str(SERVICE / "src" / "main.ts")]
     with (LOCAL / "service.log").open("ab", buffering=0) as log:
         child = subprocess.Popen(command, cwd=SERVICE, env=env, stdout=log, stderr=log, stdin=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP)
     record_child(STATE, child, command=command)

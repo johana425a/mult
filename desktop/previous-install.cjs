@@ -263,6 +263,7 @@ function nextStep(result, { relaunched }) {
   if (!result || FINAL.has(result.state)) return 'continue';
   if (result.reason === 'profile_pending') return relaunched ? 'continue_without_profile' : 'relaunch';
   if (result.reason === 'previous_running') return 'previous_running';
+  if (result.reason === 'file_in_use') return 'file_in_use';
   if (result.reason === 'not_enough_space') return 'no_space';
   return 'continue';
 }

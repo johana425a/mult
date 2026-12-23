@@ -29,6 +29,7 @@
   "err.driveNotReady": "Ổ đĩa cài đặt chưa sẵn sàng.",
   "err.needNtfs": "Hãy chọn ổ đĩa NTFS. Ứng dụng dùng junction thư mục, và gói model có thể lớn hơn 4 GB.",
   "err.diskSpace": "Ổ đĩa cài đặt không đủ dung lượng. Cần trống ít nhất {0} GB.",
+  "err.fileHeld": "Một chương trình khác đang giữ một tệp mới nên không thể tiếp tục cài đặt: {0}. Thường đó là phần mềm diệt vi-rút, sao lưu hoặc tìm kiếm. Hãy tạm dừng chương trình đó rồi tiếp tục cài đặt.",
   "err.fileLinkInLocation": "Vị trí cài đặt có chứa liên kết tệp. Hãy chọn một thư mục mới, thông thường.",
   "err.pathOutsideFolder": "Một đường dẫn tệp trong trình cài đặt trỏ ra ngoài thư mục đã chọn.",
   "err.extractLength": "Kích thước của một tệp đã giải nén không khớp với danh sách tệp. Hãy tải lại trình cài đặt.",

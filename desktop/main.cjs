@@ -635,6 +635,8 @@ async function carryOverPreviousInstall() {
   if (step === 'previous_running')
     return showStartupFailure('error-services', 'service_start', { code: 'PREVIOUS_RUNNING',
       report: { ok: false, reason: 'port_in_use', services: [{ service: 'portal', port: 3791, holder_kind: 'deepsteam' }] } });
+  if (step === 'file_in_use')
+    return showStartupFailure('error-services', 'service_start', { code: 'PREVIOUS_FILE_IN_USE', report: { ok: false, reason: 'file_locked', services: [] } });
   if (step === 'no_space')
     return showStartupFailure('error-services', 'service_start', { code: 'PREVIOUS_NO_SPACE', report: { ok: false, reason: 'disk_full', services: [] } });
   // The interface language came over with the settings.

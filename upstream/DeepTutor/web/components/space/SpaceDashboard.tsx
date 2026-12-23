@@ -23,7 +23,7 @@ import {
 
 import { SPACE_MCP_SURFACE, loadMcpSurface } from "@/components/mcp/surface";
 import { getCliApps } from "@/lib/cli-apps-api";
-import { listSessions } from "@/lib/session-api";
+import { listAllSessions } from "@/lib/session-api";
 import { listNotebooks, listNotebookEntries } from "@/lib/notebook-api";
 import { listPersonas } from "@/lib/personas-api";
 import { listKnowledgeBases } from "@/features/knowledge/api/catalog";
@@ -105,7 +105,11 @@ const GROUPS: DashboardGroup[] = [
         },
         unit: { zh: "条对话", en: "conversations" },
         tile: "bg-sky-500/10 text-sky-600 dark:text-sky-400",
-        load: async () => (await listSessions(200, 0, { force: true })).length,
+        // As many as the page behind it lists: all workspaces, no archived ones.
+        load: async () =>
+          (await listAllSessions({ allWorkspaces: true })).filter(
+            (session) => !session.preferences?.archived,
+          ).length,
       },
       {
         key: "notebooks",

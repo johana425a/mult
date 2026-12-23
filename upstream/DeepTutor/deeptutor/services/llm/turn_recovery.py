@@ -612,6 +612,7 @@ MODEL_REQUIRED = "model_selection_required"
 CERTIFICATE_REFUSED = "model_tls_failed"
 SPENDING_LIMIT = "spending_limit_reached"
 MODEL_DECLINED = "model_declined"
+TOOLS_UNSUPPORTED = "model_tools_unsupported"
 
 CAUSE_RETRYABLE: dict[str, bool] = {
     # The material changed under the request: retrying the same request
@@ -635,6 +636,7 @@ CAUSE_RETRYABLE: dict[str, bool] = {
     SPENDING_LIMIT: True,
     # The learner chooses another model, then retries; the same model declines again.
     MODEL_DECLINED: True,
+    TOOLS_UNSUPPORTED: True,
 }
 CAUSE_CODES = frozenset(CAUSE_RETRYABLE)
 
@@ -661,10 +663,10 @@ _CAUSE_ALIASES: dict[str, str] = {
     # The chosen model disappeared, or cannot run a turn, after it was admitted.
     "model_selection_unavailable": MODEL_REQUIRED,
     "model_not_allowed": MODEL_REQUIRED,
-    "model_tools_unsupported": MODEL_REQUIRED,
     CERTIFICATE_REFUSED: CERTIFICATE_REFUSED,
     SPENDING_LIMIT: SPENDING_LIMIT,
     MODEL_DECLINED: MODEL_DECLINED,
+    TOOLS_UNSUPPORTED: TOOLS_UNSUPPORTED,
 }
 #: Codes whose cause may still be retried inside the turn (a Host that is
 #: briefly restarting). Every other named cause ends the attempt at once:
@@ -734,6 +736,11 @@ _CAUSE_MESSAGES: dict[str, dict[str, str]] = {
         "en": "The model's safety check stopped this answer, and the same words will probably be stopped again. Word the question differently, or choose another model and press Retry; your question is saved.",
         "zh": "模型的安全检查拦下了这次回答，用同样的说法再问，多半还会被拦下。换个说法再问，或者换一个模型后点「重试」；你的问题已经保存。",
         "ja": "モデルの安全確認が、この回答を止めました。同じ言い方では、また止められる可能性が高いです。言い方を変えて質問するか、別のモデルを選んでから「再試行」を押してください。質問は保存されています。",
+    },
+    TOOLS_UNSUPPORTED: {
+        "en": "This model cannot call tools, and a conversation needs them to open materials and keep your learning records. Choose a model that supports tool calling, then press Retry; your question is saved.",
+        "zh": "这个模型不能调用工具，而对话要靠工具来打开资料、记录学习。请换一个支持工具调用的模型，然后点「重试」；你的问题已经保存。",
+        "ja": "このモデルはツールを呼び出せません。会話では、資料を開いたり学習を記録したりするためにツールを使います。ツールの呼び出しに対応したモデルを選んでから「再試行」を押してください。質問は保存されています。",
     },
 }
 _CAUSE_SAFE = frozenset(text for group in _CAUSE_MESSAGES.values() for text in group.values())

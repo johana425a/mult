@@ -7,6 +7,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomBytes } = require('node:crypto');
+const { replaceFile } = require('./replace-file.cjs');
 
 const UI_TOKEN_HEADER = 'x-deepsteam-ui-token';
 const UI_TOKEN_FILE = 'desktop-ui-token';
@@ -26,7 +27,7 @@ function publishUiToken(stateRoot, token) {
   const temporary = `${target}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
   try {
     fs.writeFileSync(temporary, token, { encoding: 'utf8', mode: 0o600 });
-    fs.renameSync(temporary, target);
+    replaceFile(fs, temporary, target);
   } finally {
     try { fs.unlinkSync(temporary); } catch {}
   }

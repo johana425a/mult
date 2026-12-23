@@ -29,6 +29,7 @@
   "err.driveNotReady": "La unidad de instalación no está lista.",
   "err.needNtfs": "Elige una unidad NTFS. La aplicación usa puntos de unión de carpetas, y los paquetes de modelos pueden superar los 4 GB.",
   "err.diskSpace": "No hay suficiente espacio en la unidad de instalación. Se necesitan al menos {0} GB libres.",
+  "err.fileHeld": "Otro programa mantiene abierto un archivo nuevo, así que la instalación no puede continuar: {0}. Suele ser un antivirus, una copia de seguridad o un programa de búsqueda. Páusalo y reanuda después la instalación.",
   "err.fileLinkInLocation": "La ubicación de instalación contiene un vínculo de archivo. Elige una carpeta nueva y normal.",
   "err.pathOutsideFolder": "Una ruta de archivo del instalador sale de la carpeta elegida.",
   "err.extractLength": "El tamaño de un archivo extraído no coincide con la lista de archivos. Vuelve a descargar el instalador.",

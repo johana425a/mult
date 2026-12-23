@@ -177,7 +177,7 @@ class ClassificationTests(unittest.TestCase):
             ("model_not_found", recovery.MODEL_NOT_FOUND, True),
             ("model_selection_unavailable", recovery.MODEL_REQUIRED, True),
             ("model_not_allowed", recovery.MODEL_REQUIRED, True),
-            ("model_tools_unsupported", recovery.MODEL_REQUIRED, True),
+            ("model_tools_unsupported", recovery.TOOLS_UNSUPPORTED, True),
         ):
             cause = recovery.cause_of(code=code)
             self.assertEqual(cause, expected)
