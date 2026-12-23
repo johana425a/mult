@@ -258,6 +258,30 @@ test("a failed sweep is reported as failed, not silently skipped", () => {
   assert.equal(sweep?.detail, "Retrieval failed — written from the plan alone");
 });
 
+test("the strip says how far the materials have been read", () => {
+  const reading = (metadata: Record<string, unknown>, overrides: Partial<Book> = {}) =>
+    buildBookActivity({
+      book: book({ status: "draft", ...overrides }),
+      pages: [],
+      generation: null,
+      progress: feed([{ type: "progress", metadata: { kind: "materials_reading", ...metadata } }]),
+      t,
+    });
+
+  const activity = reading({ pages_read: 120, page_count: 300 });
+  const sweep = activity.preparation.find((row) => row.id === "exploration");
+  assert.equal(sweep?.state, "running");
+  assert.equal(sweep?.detail, "Reading your materials… 120 of 300 pages");
+  // The layer holds what is finished: the strip alone can say it.
+  assert.equal(activity.label, `${sweep?.title} · ${sweep?.detail}`);
+
+  // They have been read, and the knowledge bases of the book are asked now.
+  const after = (overrides?: Partial<Book>) =>
+    reading({}, overrides).preparation.find((row) => row.id === "exploration")?.detail;
+  assert.equal(after({ knowledge_bases: ["Cells"] }), "Searching your knowledge bases…");
+  assert.equal(after(), "Reading your materials…");
+});
+
 test("a chapter with a failed block still counts as written", () => {
   const activity = buildBookActivity({
     book: book({ status: "compiling" }),

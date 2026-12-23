@@ -12,8 +12,8 @@ BookEngine v2 architecture
 The architect runs in two layers:
 
 1. **LLM layer (``SectionArchitect.plan_blocks_async``)** — best effort. Calls
-   one LLM with the chapter spec and (optionally) the cached
-   ``ExplorationReport`` summary. The LLM returns a JSON ``blocks`` list with
+   one LLM with the chapter spec and the notes on the pages of the materials that
+   the chapter is written from. The LLM returns a JSON ``blocks`` list with
    ``type``, ``focus``, ``transition_in``, and free-form ``params``. We
    validate / clip / coerce, then return.
 
@@ -38,17 +38,21 @@ from deeptutor.utils.model_replies import first_value, whole_number, words
 
 from ..blocks._llm_writer import llm_json
 from ..blocks._prompts import get_book_prompt, load_book_prompts
+from ..blocks._rag_helpers import noted
+from ..evidence import ChapterSources
 from ..models import (
     Block,
     BlockStatus,
     BlockType,
     Chapter,
     ContentType,
-    ExplorationReport,
     depth_scale,
 )
 
 logger = logging.getLogger(__name__)
+
+#: What the notes on the pages of a chapter may take of the request.
+_NOTES_TOKENS = 6_000
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -209,7 +213,6 @@ def _build_block(
         "chapter_title": chapter.title,
         "chapter_summary": chapter.summary,
         "objectives": chapter.learning_objectives,
-        "anchors": [a.model_dump() for a in chapter.source_anchors],
         **params,
     }
     metadata: dict[str, Any] = {}
@@ -291,13 +294,7 @@ def _architect_prompts(language: str) -> tuple[str, str]:
     return system_prompt, user_template
 
 
-def _architect_user_prompt(
-    *,
-    chapter: Chapter,
-    language: str,
-    exploration_summary: str,
-    user_template: str,
-) -> str:
+def _architect_user_prompt(*, chapter: Chapter, language: str, user_template: str) -> str:
     none_label = "(无)" if language == "zh" else "(none)"
     objs = "\n".join(f"- {o}" for o in chapter.learning_objectives) or none_label
     return user_template.format(
@@ -305,7 +302,6 @@ def _architect_user_prompt(
         chapter_summary=chapter.summary or none_label,
         content_type=chapter.content_type.value,
         objectives_block=objs,
-        exploration_summary=exploration_summary or none_label,
     )
 
 
@@ -345,7 +341,7 @@ class SectionArchitect:
         self,
         chapter: Chapter,
         *,
-        exploration: ExplorationReport | None = None,
+        sources: ChapterSources | None = None,
         language: str = "en",
         depth: str | None = None,
         allowed: set[BlockType] | None = None,
@@ -355,16 +351,15 @@ class SectionArchitect:
 
         try:
             system_prompt, user_template = _architect_prompts(language)
+            notes = await noted(sources, room=_NOTES_TOKENS, language=language)
             # ``llm_json`` rather than ``llm_text`` + a parse: it retries once
             # with thinking turned down when the first response is all hidden
             # tokens and no JSON, which is what silently dropped whole chapter
             # plans back to the static planner (#1316).
             payload = await llm_json(
-                user_prompt=_architect_user_prompt(
-                    chapter=chapter,
-                    language=language,
-                    exploration_summary=(exploration.summary if exploration else ""),
-                    user_template=user_template,
+                user_prompt=notes
+                + _architect_user_prompt(
+                    chapter=chapter, language=language, user_template=user_template
                 ),
                 system_prompt=system_prompt,
                 max_tokens=1200,

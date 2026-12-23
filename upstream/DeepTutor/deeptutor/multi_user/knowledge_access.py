@@ -15,6 +15,7 @@ from deeptutor.knowledge.manifest import (
     KbManifest,
     build_manifest,
     document_root,
+    iter_kb_documents,
 )
 
 from .context import get_current_user
@@ -395,6 +396,36 @@ def resolve_kb_manifest(
     )
 
 
+def _local_documents(kb_ref: str | None) -> Path | None:
+    """The folder on this computer that holds the documents of ``kb_ref``.
+
+    ``None`` when the KB is inaccessible or its documents are somewhere else.
+    """
+    if not kb_ref:
+        return None
+    try:
+        resource = resolve_kb(str(kb_ref), require_write=False)
+    except HTTPException:
+        return None
+    manager = _manager_for(str(resource.base_dir.resolve()))
+    entry = manager.get_kb_entry(resource.name)
+    if entry is None:
+        return None
+    root = document_root(resource.base_dir / resource.name, entry)
+    return root if root is not None and root.is_dir() else None
+
+
+def resolve_kb_document_names(kb_ref: str | None) -> list[str]:
+    """The paths of the documents of ``kb_ref`` that lie on this computer.
+
+    Each of them can be given to :func:`resolve_kb_document_path`.
+    """
+    root = _local_documents(kb_ref)
+    if root is None:
+        return []
+    return [path.relative_to(root).as_posix() for path in iter_kb_documents(root)]
+
+
 def resolve_kb_document_path(kb_ref: str | None, rel_path: str) -> Path | None:
     """Access-checked path to one document inside ``kb_ref``.
 
@@ -409,18 +440,10 @@ def resolve_kb_document_path(kb_ref: str | None, rel_path: str) -> Path | None:
     ``None`` when the KB is inaccessible, has no local documents (a connected
     external resource), or the path is not a file inside it.
     """
-    if not kb_ref or not str(rel_path or "").strip():
+    if not str(rel_path or "").strip():
         return None
-    try:
-        resource = resolve_kb(str(kb_ref), require_write=False)
-    except HTTPException:
-        return None
-    manager = _manager_for(str(resource.base_dir.resolve()))
-    entry = manager.get_kb_entry(resource.name)
-    if entry is None:
-        return None
-    root = document_root(resource.base_dir / resource.name, entry)
-    if root is None or not root.is_dir():
+    root = _local_documents(kb_ref)
+    if root is None:
         return None
     try:
         resolved_root = root.resolve()

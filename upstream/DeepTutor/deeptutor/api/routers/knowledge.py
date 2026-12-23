@@ -51,6 +51,7 @@ from deeptutor.knowledge.failures import no_files, nothing_readable
 from deeptutor.knowledge.initializer import KnowledgeBaseInitializer
 from deeptutor.knowledge.kb_types import is_connected_kb, supports_local_raw_files
 from deeptutor.knowledge.manager import KnowledgeBaseManager
+from deeptutor.knowledge.manifest import document_root
 from deeptutor.knowledge.naming import validate_knowledge_base_name
 from deeptutor.knowledge.progress_tracker import ProgressStage, ProgressTracker
 from deeptutor.knowledge.unread_files import record_not_added, unread_progress
@@ -104,7 +105,7 @@ from deeptutor.services.rag.visual_assets import VisualAssetStore
 from deeptutor.services.web_source.scheduler import get_web_source_sync_scheduler
 from deeptutor.services.workspace.knowledge import workspace_id_for_kb_base_dir
 from deeptutor.utils.document_extractor import (
-    MAX_EXTRACTED_CHARS_PER_DOC,
+    MAX_PREVIEW_CHARS,
     DocumentExtractionError,
     extract_text_from_path,
     extract_text_from_path_isolated,
@@ -3044,13 +3045,16 @@ async def get_knowledge_base_details(kb_name: str):
         raise HTTPException(status_code=500, detail=str(e))
 
 
-def _resolve_kb_raw_dir(kb_name: str, *, allow_unsupported: bool = False) -> Path | None:
+def _resolve_kb_raw_dir(
+    kb_name: str, *, allow_unsupported: bool = False, linked: bool = False
+) -> Path | None:
     """Resolve a KB's managed ``raw/`` directory without inventing one.
 
     Connected KBs are external-resource pointers and intentionally have no
     DeepTutor-managed raw directory.  File listing treats that as an empty
     collection for backwards compatibility; endpoints that require a local
-    file receive an explicit conflict response.
+    file receive an explicit conflict response. *linked* is for those that only
+    show a file: they get the folder that a connected KB points at.
     """
     manager = _overridden_kb_manager()
     if manager is not None:
@@ -3062,8 +3066,9 @@ def _resolve_kb_raw_dir(kb_name: str, *, allow_unsupported: bool = False) -> Pat
 
     kb_entry = _load_kb_entry_or_404(manager, resolved_name)
     if not supports_local_raw_files(kb_entry):
-        if allow_unsupported:
-            return None
+        folder = document_root(manager.base_dir / resolved_name, kb_entry) if linked else None
+        if folder is not None or allow_unsupported:
+            return folder
         raise HTTPException(
             status_code=409,
             detail=(
@@ -3095,8 +3100,8 @@ def _resolve_raw_file_or_404(raw_dir: Path, filename: str) -> Path:
 
 
 def _resolve_kb_raw_file_or_404(kb_name: str, filename: str) -> Path:
-    """Resolve a raw KB file while preventing traversal outside raw/."""
-    raw_dir = _resolve_kb_raw_dir(kb_name)
+    """Resolve a KB file to be shown while preventing traversal outside its folder."""
+    raw_dir = _resolve_kb_raw_dir(kb_name, linked=True)
     assert raw_dir is not None  # allow_unsupported=False guarantees a path
     return _resolve_raw_file_or_404(raw_dir, filename)
 
@@ -3229,7 +3234,7 @@ async def serve_kb_raw_file_text_preview(kb_name: str, filename: str):
     try:
         extraction_kwargs = {
             "max_bytes": DocumentValidator.MAX_FILE_SIZE,
-            "max_chars": MAX_EXTRACTED_CHARS_PER_DOC,
+            "max_chars": MAX_PREVIEW_CHARS,
         }
         if extract_text_from_path is _DEFAULT_EXTRACT_TEXT_FROM_PATH:
             text = await extract_text_from_path_isolated(target, **extraction_kwargs)
@@ -3248,8 +3253,8 @@ async def serve_kb_raw_file_text_preview(kb_name: str, filename: str):
 async def serve_kb_raw_file(kb_name: str, filename: str):
     """Serve a single raw document for inline preview / download.
 
-    Resolution is sandboxed to the KB's raw/ directory; any path that
-    escapes via traversal yields 403.
+    Resolution is sandboxed to the KB's raw/ directory, or to the folder that a
+    connected KB points at; any path that escapes via traversal yields 403.
     """
     target = _resolve_kb_raw_file_or_404(kb_name, filename)
     media_type, _ = mimetypes.guess_type(target.name)

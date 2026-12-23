@@ -22,7 +22,16 @@ from typing import Any
 
 from deeptutor.agents._shared.turn_knowledge import library_name
 
-from .models import Block, BlockStatus, BlockType, Book, ContentType, Page, Spine
+from .models import (
+    Block,
+    BlockStatus,
+    BlockType,
+    Book,
+    ContentType,
+    Page,
+    Spine,
+    by_material,
+)
 
 _SAFE_FILENAME = re.compile(r"[^\w.-]+")
 
@@ -37,6 +46,8 @@ _LABELS: dict[str, dict[str, str]] = {
         "front": "Front",
         "back": "Back",
         "sources": "Sources",
+        "general": "Your materials say nothing about this chapter. It is general knowledge of the model.",
+        "comma": ", ",
         "chapters": "Chapters",
         "note": "Note",
         "untitled_book": "Untitled book",
@@ -57,6 +68,8 @@ _LABELS: dict[str, dict[str, str]] = {
         "front": "正面",
         "back": "背面",
         "sources": "来源",
+        "general": "你的资料里没有讲到这一章，内容来自模型的通用知识。",
+        "comma": "、",
         "chapters": "章节",
         "note": "提示",
         "untitled_book": "未命名书籍",
@@ -317,6 +330,12 @@ def render_block(block: Block, language: str = "en") -> str:
     return "\n\n".join(parts)
 
 
+def _is_general(page: Page) -> bool:
+    """Whether the book has materials, and none of them says anything about *page*."""
+    looked = any(block.metadata.get("had_sources") for block in page.blocks)
+    return looked and not any(block.source_anchors for block in page.blocks)
+
+
 def render_book_markdown(book: Book, spine: Spine | None, pages: list[Page]) -> str:
     """The whole book as one Markdown document."""
     labels = _labels(book.language)
@@ -326,14 +345,16 @@ def render_book_markdown(book: Book, spine: Spine | None, pages: list[Page]) -> 
         out.append(f"*{book.description}*")
 
     meta: list[str] = []
-    if book.knowledge_bases:
-        libraries = ", ".join(map(library_name, book.knowledge_bases))
-        meta.append(f"**{labels['sources']}**{labels['separator']}{libraries}")
     chapters = [
         chapter
         for chapter in (spine.chapters if spine else [])
         if chapter.content_type != ContentType.OVERVIEW
     ]
+    sources = [*map(library_name, book.knowledge_bases)]
+    sources.extend(by_material(place for chapter in chapters for place in chapter.places))
+    if sources:
+        names = labels["comma"].join(sources)
+        meta.append(f"**{labels['sources']}**{labels['separator']}{names}")
     if chapters:
         meta.append(f"**{labels['chapters']}**{labels['separator']}{len(chapters)}")
     if meta:
@@ -346,6 +367,13 @@ def render_book_markdown(book: Book, spine: Spine | None, pages: list[Page]) -> 
 
         if page.learning_objectives:
             out.append("\n".join(f"- {objective}" for objective in page.learning_objectives))
+        chapter = spine.chapter_by_id(page.chapter_id) if spine else None
+        if chapter and chapter.places:
+            there = by_material(chapter.places, labels["comma"])
+            named = " · ".join(f"{name} {at}".rstrip() for name, at in there.items())
+            out.append(f"**{labels['sources']}**{labels['separator']}{named}")
+        elif _is_general(page):
+            out.append(f"_{labels['general']}_")
 
         rendered = [render_block(block, book.language) for block in page.blocks]
         body = [chunk for chunk in rendered if chunk]

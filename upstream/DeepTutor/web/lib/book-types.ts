@@ -1,4 +1,5 @@
 import type { LearningOrigin } from "@/lib/learning-library";
+import type { PlaceInMaterial } from "@/lib/reading-place";
 // Type definitions mirroring deeptutor.book.models on the backend.
 // Kept loose (Record<string, unknown>) where the payload is block-type
 // specific so we don't have to keep these in lock-step.
@@ -75,10 +76,25 @@ export interface ConceptGraph {
   edges: ConceptEdge[];
 }
 
+/** Pages of a material that a chapter or a block is written from. */
+export interface SourcePlace extends PlaceInMaterial {
+  /** What the book calls the file; empty when there is no original to open. */
+  source_id: string;
+  material: string;
+}
+
+export interface PageNote {
+  place: SourcePlace;
+  title: string;
+}
+
 export interface SourceAnchor {
   kind: string;
+  /** The knowledge base that it was found in. */
+  kb_name?: string;
   ref: string;
   snippet: string;
+  place?: SourcePlace | null;
 }
 
 export interface Block {
@@ -127,6 +143,8 @@ export interface Chapter {
   page_ids: string[];
   summary: string;
   order: number;
+  /** The pages of the materials that it is written from. */
+  places?: SourcePlace[];
   /** Engine-injected overview chapter — not user-authored. */
   auto_overview?: boolean;
   /** Spawned by a deep dive; lives outside the book's chapter structure. */
@@ -140,6 +158,8 @@ export interface Spine {
   updated_at: number;
   concept_graph?: ConceptGraph;
   exploration_summary?: string;
+  /** The pages that no chapter is written from, with the titles of what stands there. */
+  left_out?: PageNote[];
 }
 
 export interface BookProposal {

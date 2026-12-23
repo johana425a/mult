@@ -37,6 +37,8 @@ architect_system: |
   - 根据内容本身的需要选择 block 类型：推导需要 animation/code，概念需要
     figure（svg/chartjs/mermaid），交互探索需要 interactive，实践需要
     quiz/code
+  - 给出了资料笔记时，整页合起来要把笔记里属于这一章的内容都讲到：把它们分给各个
+    section，每个 focus 写明本块具体讲哪些概念，不要有两块讲同一件事
   - 不要返回 deep_dive / user_note / concept_graph
 
 architect_user: |
@@ -45,8 +47,5 @@ architect_user: |
   内容类型提示：{content_type}（仅供参考，自由选择最合适的 block 组合）
   学习目标：
   {objectives_block}
-
-  [资料探索摘要]
-  {exploration_summary}
 
   请设计一个丰富多样、穿插排列的 block 序列。直接输出 JSON。

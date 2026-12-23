@@ -20,6 +20,7 @@ import Tooltip from '@/shared/ui/Tooltip'
 import { UnifiedModelControl } from '@/components/common/UnifiedModelControl'
 import type { LLMSelection } from '@/features/chat/model/protocol'
 import { WorkspaceSourceStatus } from '@/components/workspaces/WorkspaceSourceStatus'
+import { knowledgeBaseName } from '@/lib/knowledge-helpers'
 import { activeWorkspaceId } from '@/lib/workspace-scope'
 import { asSourceInput, draftSourceKey, levelLabel, type BookDraftInputs } from '@/lib/book-draft-inputs'
 import { OrderedFiles } from './BookOrders'
@@ -450,7 +451,7 @@ function ProposalForm({
   const { t } = useTranslation()
   const shown: ProposalMaterial[] = materials.length > 0
     ? materials
-    : (savedKbs ?? []).map(kb => ({ key: kb, label: kb, state: 'read' }))
+    : (savedKbs ?? []).map(kb => ({ key: kb, label: knowledgeBaseName(kb), state: 'read' }))
   const update = (patch: Partial<BookProposal>) => onChange({ ...proposal, ...patch })
   return (
     <div className="grid gap-3 sm:grid-cols-2">

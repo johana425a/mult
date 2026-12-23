@@ -10,11 +10,12 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from collections.abc import Callable
+from itertools import groupby
 import re
 from typing import Any
 
 from deeptutor.learning.corpus_index import announced_place, units_of
-from deeptutor.learning.lesson_brief import place_label
+from deeptutor.learning.lesson_brief import place_label, places_label
 from deeptutor.utils.extracted_text import CUT
 
 SOURCE_PAGE_CHARS = 24_000
@@ -29,15 +30,20 @@ _WORD = re.compile(r"[a-z0-9][\w.+-]*|[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]+
 _CJK = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
 #: The lines that may say on which page the text below them stands.
 _PLACE_LINE = re.compile(r"^(?:--- |\[locator=).+$", re.MULTILINE)
+#: ``12``, ``12-18`` and ``第 12–18 页``.
+_PAGE_RUN = re.compile(r"(\d+)(?:\s*[-–—~～至到]\s*(\d+))?")
+
+
+def _places(text: str) -> list[tuple[int, tuple[str, ...]]]:
+    """Where each page, slide or range of lines of *text* begins."""
+    lines = ((line.start(), announced_place(line.group())) for line in _PLACE_LINE.finditer(text))
+    return [(start, place) for start, place in lines if place]
 
 
 def _place_at(text: str) -> Callable[[int], tuple[str, ...]]:
     """Tells for an offset in *text* where that is: ``("page", "12")``, or nothing."""
-    starts, places = [], []
-    for line in _PLACE_LINE.finditer(text):
-        if place := announced_place(line.group()):
-            starts.append(line.start())
-            places.append(place)
+    found = _places(text)
+    starts, places = [start for start, _ in found], [place for _, place in found]
 
     def at(offset: int) -> tuple[str, ...]:
         before = bisect_right(starts, offset)
@@ -49,8 +55,8 @@ def _place_at(text: str) -> Callable[[int], tuple[str, ...]]:
 def units_read(text: str, details: dict[str, Any]) -> list[tuple[tuple[str, ...], str]]:
     """Which places of *text* a call has shown, and what of them.
 
-    *details* is what :func:`source_page` or :func:`source_passages` returned
-    beside the text.
+    *details* is what :func:`source_page`, :func:`source_places` or
+    :func:`source_passages` returned beside the text.
     """
     place_at = _place_at(text)
     if hits := details.get("hits"):
@@ -58,8 +64,11 @@ def units_read(text: str, details: dict[str, Any]) -> list[tuple[tuple[str, ...]
     start = details.get("offset")
     if start is None or not details.get("char_count"):
         return []
-    units = units_of(text[start : start + details["char_count"]])
-    return [(place or place_at(start), "\n".join(lines).strip()) for place, lines in units]
+    return [
+        (place or place_at(begin), "\n".join(lines).strip())
+        for begin, end in details.get("spans") or [(start, start + details["char_count"])]
+        for place, lines in units_of(text[begin:end])
+    ]
 
 
 def page_size(window: int) -> int:
@@ -83,10 +92,7 @@ def source_page(
             f"This source ends at character {len(text)}; nothing is left to read. {the_end}",
             {"char_count": 0, "total_chars": len(text), "offset": start, "next_offset": None},
         )
-    end = min(len(text), start + size)
-    if end < len(text):
-        line = text.rfind("\n", start + size * 3 // 4, end)
-        end = line + 1 if line > start else end
+    end = _end_of_page(text, start, size, len(text))
     body = text[start:end]
     if start > 0 or end < len(text):
         rest = (
@@ -102,6 +108,62 @@ def source_page(
         "total_chars": len(text),
         "offset": start,
         "next_offset": end if end < len(text) else None,
+    }
+
+
+def _end_of_page(text: str, start: int, size: int, most: int) -> int:
+    if most <= start + size:
+        return most
+    line = text.rfind("\n", start + size * 3 // 4, start + size)
+    return line + 1 if line > start else start + size
+
+
+def source_places(
+    text: str, pages: str, size: int = SOURCE_PAGE_CHARS
+) -> tuple[str, dict[str, Any]]:
+    """The pages or slides that *pages* names, such as ``12-18, 45``, as far as they fit."""
+    numbered = [
+        (start, int(place[1]))
+        for start, place in _places(text)
+        if place[0] in {"page", "slide"} and place[1].isdigit()
+    ]
+    asked = [sorted((int(first), int(last or first))) for first, last in _PAGE_RUN.findall(pages)]
+    wanted = [any(first <= number <= last for first, last in asked) for _, number in numbered]
+    if not any(wanted):
+        there = (
+            f"This source has the pages {numbered[0][1]} to {numbered[-1][1]}, not {pages}."
+            if numbered
+            else "This source has no numbered pages. Find a passage with query, or read on with "
+            "offset."
+        )
+        return there, {"total_chars": len(text), "matches": 0}
+    starts = [*(start for start, _ in numbered), len(text)]
+    spans: list[tuple[int, int]] = []
+    left, rest = size, None
+    for named, run in groupby(range(len(numbered)), key=wanted.__getitem__):
+        if not named:
+            continue
+        first, *others = run
+        start, end = starts[first], starts[(others or [first])[-1] + 1]
+        stop = _end_of_page(text, start, left, end)
+        if stop > start:
+            spans.append((start, stop))
+            left -= stop - start
+        if stop < end:
+            rest = stop
+            break
+    place_at = _place_at(text)
+    shown = [place_at(at) for at in starts[:-1] if any(a <= at < b for a, b in spans)]
+    note = f"[{places_label(shown)} of a source with {len(text)} characters."
+    if rest is not None:
+        note += f" The rest did not fit: call read_source with offset={rest} to read on."
+    body = "\n\n".join([f"{note}]", *(text[start:end].strip() for start, end in spans)])
+    return body, {
+        "char_count": sum(end - start for start, end in spans),
+        "total_chars": len(text),
+        "offset": spans[0][0],
+        "next_offset": rest,
+        "spans": spans,
     }
 
 
@@ -163,4 +225,11 @@ def source_passages(text: str, query: str) -> tuple[str, dict[str, Any]]:
     }
 
 
-__all__ = ["SOURCE_PAGE_CHARS", "page_size", "source_page", "source_passages", "units_read"]
+__all__ = [
+    "SOURCE_PAGE_CHARS",
+    "page_size",
+    "source_page",
+    "source_passages",
+    "source_places",
+    "units_read",
+]

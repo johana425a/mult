@@ -79,6 +79,22 @@ class LearningStage(str, Enum):
         return cls(mapped) if mapped else None
 
 
+class SourcePlace(BaseModel):
+    """The pages of one material that a knowledge point is taught from (ADR 0099)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    #: The source of the goal, for the learner to open, and what ``read_source`` calls it.
+    source_id: str = ""
+    material: str
+    name: str = ""
+    #: ``第 12–14 页``. Empty for a text that has no places of its own.
+    label: str = ""
+    #: The first and the last of these places, as the index names them: ``["page", "12"]``.
+    first: list[str] = Field(default_factory=list)
+    last: list[str] = Field(default_factory=list)
+
+
 class KnowledgePoint(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -91,6 +107,8 @@ class KnowledgePoint(BaseModel):
     # Selected non-goal sources that justify this objective. They are curriculum
     # provenance, not proof of factual correctness or retrieval permission.
     topic_source_ids: list[str] = Field(default_factory=list)
+    # Where in these sources it is taught. Its lesson opens there.
+    places: list[SourcePlace] = Field(default_factory=list)
     required_visual_tasks: list[
         Literal["identification", "relationship", "table_graph", "comparison"]
     ] = Field(default_factory=list)

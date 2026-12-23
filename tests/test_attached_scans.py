@@ -301,7 +301,7 @@ class TheMessagesAfterIt(Attachments):
 
         return asyncio.run(source_inventory.build_inventory(
             Store(), session_id="s1", leaf_message_id=None, current_turn_ordinal=2,
-            fresh_attachment_records=sent, fresh_notebook_records=[], fresh_book_context_text="",
+            fresh_attachment_records=sent, fresh_notebook_records=[],
             fresh_book_references=[], fresh_history_session_ids=[], fresh_question_entry_ids=[]))
 
     def first_message(self, pages=30):

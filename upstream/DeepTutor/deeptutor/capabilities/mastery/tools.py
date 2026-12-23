@@ -16,6 +16,7 @@ race on a shared object.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 import hashlib
 import json
 import logging
@@ -49,6 +50,7 @@ from deeptutor.capabilities.mastery.mode import (
     tool_is_allowed,
     wrong_mode_message,
 )
+from deeptutor.capabilities.mastery.outline_notes import OutlineCall, notes_for
 from deeptutor.core.tool_protocol import BaseTool, ToolDefinition, ToolParameter, ToolResult
 
 # ``learning.models`` and ``learning.policy`` only depend on pydantic — safe to
@@ -66,6 +68,7 @@ from deeptutor.learning.models import (
     KnowledgeType,
     LearningModule,
     PendingQuestion,
+    SourcePlace,
     TopicSourceKind,
 )
 from deeptutor.learning.objective_relations import (
@@ -130,6 +133,7 @@ MASTERY_TOOL_NAMES: tuple[str, ...] = (
     "mastery_repair_question",
     "mastery_defer_objective",
     "mastery_assess",
+    "mastery_materials",
     "mastery_build",
     "mastery_mode",
     "mastery_profile",
@@ -138,6 +142,9 @@ MASTERY_TOOL_NAMES: tuple[str, ...] = (
     "mastery_switch",
     "mastery_leave",
 )
+
+#: Turns the pages that a model names into places of the learner's materials.
+PlacesOf = Callable[[object], list[SourcePlace]]
 
 _QUESTION_TYPES = ("choice", "short", "open")
 _ALLOWED_KP_TYPES = {t.value for t in KnowledgeType}
@@ -2235,6 +2242,7 @@ async def _unbuilt_status_message(
     service: LearningService,
     active_path_id: str,
     topic: Any | None = None,
+    name: str = "",
 ) -> str:
     """What to tell the model when the active path has no objectives.
 
@@ -2256,17 +2264,16 @@ async def _unbuilt_status_message(
     """
     goal_text = str(getattr(getattr(topic, "metadata", None), "goal", "") or "").strip()
     if goal_text:
-        name = str(getattr(topic, "name", "") or "").strip() or active_path_id
         return (
-            f"This conversation is on the mastery goal {name!r}, which the learner "
+            f"This conversation is on the mastery goal {name or active_path_id!r}, which the learner "
             "created and which has no outline yet. Designing that outline is what "
             "this conversation is for — it is a first draft, not an edit of "
             f"something they already agreed to. In their own words they want: "
             f"{goal_text!r}. The materials they chose for it are listed under "
             "[Topic Materials]; all of them are in play. Do NOT offer to switch to "
             "another goal and do NOT ask which course they mean — they are already "
-            "in this one. Read the materials, ask what you cannot read off them, "
-            "then call mastery_build."
+            "in this one. Ask what no material can tell you, get the notes on all "
+            "of the materials with mastery_materials, then call mastery_build."
         )
     overviews = await asyncio.to_thread(service.list_path_overviews)
     elsewhere = [
@@ -2276,8 +2283,8 @@ async def _unbuilt_status_message(
     ]
     if not elsewhere:
         return (
-            "No mastery path has been built yet. Design one from the learner's "
-            "materials and call mastery_build."
+            "No mastery path has been built yet. Design one from the notes on the "
+            "learner's materials (mastery_materials) and call mastery_build."
         )
     if len(elsewhere) == 1:
         return (
@@ -2348,7 +2355,9 @@ class MasteryStatusTool(BaseTool):
                     "status": "empty",
                     "path_revision": progress.version if progress is not None else 0,
                     **identity,
-                    "message": await _unbuilt_status_message(service, path_id, topic),
+                    "message": await _unbuilt_status_message(
+                        service, path_id, topic, identity["path_name"]
+                    ),
                     **_profile_status(progress),
                 },
                 meta_key="mastery_status",
@@ -4983,6 +4992,42 @@ class MasteryDeferObjectiveTool(BaseTool):
         return _json_result(payload, meta_key="mastery_defer_objective")
 
 
+_PAGES_PARAMETER = {
+    "type": "array",
+    "items": {"type": "string"},
+    "description": (
+        "The pages that teach it, as the notes from mastery_materials name them, such as "
+        "['A12-14', 'B3']. Its lesson opens there."
+    ),
+}
+
+
+class MasteryMaterialsTool(BaseTool):
+    """The notes on every page of the learner's materials, to design the outline from."""
+
+    def get_definition(self) -> ToolDefinition:
+        return ToolDefinition(
+            name="mastery_materials",
+            description=(
+                "Get notes on everything in the learner's materials for this goal, from the first "
+                "page to the last. Call it before you design or extend the outline, once the "
+                "learner has answered your first questions: they have been read behind these "
+                "questions, and it waits for the rest. Each note names its pages, such as A12-14, "
+                "and the knowledge points in mastery_build take these names."
+            ),
+            parameters=[],
+        )
+
+    async def execute(self, **kwargs: Any) -> ToolResult:
+        refusal = _wrong_mode_result("mastery_materials", kwargs)
+        if refusal is not None:
+            return refusal
+        path_id = _resolve_path_id(kwargs)
+        if not path_id:
+            return _no_path_result()
+        return await notes_for(kwargs, path_id)
+
+
 class MasteryBuildTool(BaseTool):
     """Create / extend the skill map from objectives the tutor designed."""
 
@@ -4991,9 +5036,10 @@ class MasteryBuildTool(BaseTool):
             name="mastery_build",
             description=(
                 "Create or extend the learner's mastery goal. Design modules and "
-                "their knowledge points from the learner's materials (use rag / "
-                "read_source first when materials are attached) and pass them "
-                "here, with a short path_name the learner will recognise. Each "
+                "their knowledge points from the notes on the learner's materials "
+                "(mastery_materials; rag for the rest of a knowledge base) and "
+                "pass them here, with a short path_name the learner will "
+                "recognise. Each "
                 "module needs an 'objective': one sentence saying what the "
                 "learner can do once it is cleared — it is shown beside the "
                 "module and is the contract mastery_revise reshapes its "
@@ -5002,7 +5048,9 @@ class MasteryBuildTool(BaseTool):
                 "to understand), or design (open-ended judgement). Use "
                 "mode='replace' to start a new outline — semantically new "
                 "objectives get fresh IDs and do not inherit previous mastery — "
-                "or 'append' to add to an existing path."
+                "or 'append' to add to an existing path. An outline of more than "
+                "about 40 knowledge points goes in several calls: the first with "
+                "'replace', the next ones with 'append'."
             ),
             parameters=[
                 ToolParameter(
@@ -5010,7 +5058,7 @@ class MasteryBuildTool(BaseTool):
                     type="array",
                     description=(
                         "Ordered modules: each {name, objective, knowledge_points: "
-                        "[{name, type}]}. objective is one sentence naming the "
+                        "[{name, type, pages}]}. objective is one sentence naming the "
                         "ability this module delivers. type is one of "
                         "memory/procedure/concept/design."
                     ),
@@ -5035,6 +5083,7 @@ class MasteryBuildTool(BaseTool):
                                             "type": "string",
                                             "enum": sorted(_ALLOWED_KP_TYPES),
                                         },
+                                        "pages": _PAGES_PARAMETER,
                                         "client_ref": {
                                             "type": "string",
                                             "description": (
@@ -5100,12 +5149,16 @@ class MasteryBuildTool(BaseTool):
         if mode not in {"replace", "append"}:
             mode = "replace"
 
+        outline = await OutlineCall.of(kwargs, path_id)
+        if (notes := await outline.notes_first()) is not None:
+            return notes
         service = _new_service()
         new_modules, relation_refs, error = _parse_modules_with_refs(
             kwargs.get("modules"),
             path_id,
             0,
             fallback_module_name=str(kwargs.get("path_name") or "").strip()[:200],
+            places_of=outline.places,
         )
         if error:
             return ToolResult(content=error, success=False)
@@ -5137,6 +5190,7 @@ class MasteryBuildTool(BaseTool):
                 "modules_added": len(new_modules),
                 "knowledge_points_added": kp_count,
                 "map": map_summary(progress),
+                **await outline.stored(progress.modules),
                 "do_next": do_next,
             },
             meta_key="mastery_build",
@@ -5455,8 +5509,8 @@ class MasteryReviseTool(BaseTool):
                     type="array",
                     description=(
                         "Knowledge points to restate: each {knowledge_point_id, "
-                        "name, type}. type is optional and keeps its current "
-                        "value when omitted."
+                        "name, type, pages}. type and pages are optional and keep "
+                        "their current value when omitted."
                     ),
                     required=False,
                     items={
@@ -5465,6 +5519,7 @@ class MasteryReviseTool(BaseTool):
                             "knowledge_point_id": {"type": "string"},
                             "name": {"type": "string"},
                             "type": {"type": "string", "enum": sorted(_ALLOWED_KP_TYPES)},
+                            "pages": _PAGES_PARAMETER,
                             "prerequisite_ids": {
                                 "type": "array",
                                 "items": {"type": "string"},
@@ -5484,13 +5539,16 @@ class MasteryReviseTool(BaseTool):
                 ToolParameter(
                     name="add",
                     type="array",
-                    description=("Knowledge points to append to this module: each {name, type}."),
+                    description=(
+                        "Knowledge points to append to this module: each {name, type, pages}."
+                    ),
                     required=False,
                     items={
                         "type": "object",
                         "properties": {
                             "name": {"type": "string"},
                             "type": {"type": "string", "enum": sorted(_ALLOWED_KP_TYPES)},
+                            "pages": _PAGES_PARAMETER,
                             "prerequisite_ids": {"type": "array", "items": {"type": "string"}},
                             "topic_source_ids": {"type": "array", "items": {"type": "string"}},
                         },
@@ -5548,7 +5606,10 @@ class MasteryReviseTool(BaseTool):
                 success=False,
             )
 
-        revised, error, reset_names, rewrite_ids = _revise_points(progress, target, kwargs)
+        outline = await OutlineCall.of(kwargs, path_id)
+        revised, error, reset_names, rewrite_ids = _revise_points(
+            progress, target, kwargs, places_of=outline.places
+        )
         if error:
             return ToolResult(content=error, success=False)
 
@@ -5872,10 +5933,32 @@ def _revised_point_id(module_id: str, taken: set[str]) -> str:
         index += 1
 
 
+#: "酶动力学 [A12-14]": the notes begin like that, and some models copy it into the name.
+_PAGES_IN_NAME = re.compile(r"\s*[\[【](?P<pages>[A-Z]{1,2}\d[-–—\dA-Z\s,，、]*)[\]】]\s*$")
+
+
+def _name_and_places(raw: Any, places_of: PlacesOf) -> tuple[str, list[SourcePlace]]:
+    """What a knowledge point is called, and the pages it is taught from."""
+    name = _display_name(raw, _KP_NAME_KEYS)
+    places = places_of(raw.get("pages")) if isinstance(raw, dict) else []
+    if match := _PAGES_IN_NAME.search(name):
+        there = places_of(match["pages"])
+        if there:
+            return name[: match.start()].rstrip(), places or there
+    return name, places
+
+
+def _with_sources(refs: list[str], places: list[SourcePlace]) -> list[str]:
+    """The sources that are named, and the ones that the pages belong to."""
+    return list(dict.fromkeys([*refs, *(place.source_id for place in places if place.source_id)]))
+
+
 def _revise_points(
     progress: LearningProgress,
     module: LearningModule,
     kwargs: dict[str, Any],
+    *,
+    places_of: PlacesOf,
 ) -> tuple[list[KnowledgePoint], str | None, list[str], dict[str, str]]:
     """Apply one module's rewrite / add / remove instructions.
 
@@ -5946,7 +6029,7 @@ def _revise_points(
         if raw is None:
             points.append(kp)
             continue
-        name = _display_name(raw, _KP_NAME_KEYS)
+        name, places = _name_and_places(raw, places_of)
         if len(name) < 2:
             return (
                 [],
@@ -5965,7 +6048,10 @@ def _revise_points(
                 type=resolved,
                 module_id=module.id,
                 prerequisite_ids=relation_values(raw, "prerequisite_ids", kp.prerequisite_ids),
-                topic_source_ids=relation_values(raw, "topic_source_ids", kp.topic_source_ids),
+                topic_source_ids=_with_sources(
+                    relation_values(raw, "topic_source_ids", kp.topic_source_ids), places
+                ),
+                places=places or kp.places,
                 required_visual_tasks=raw.get("required_visual_tasks", kp.required_visual_tasks),
             )
         )
@@ -5973,7 +6059,7 @@ def _revise_points(
         reset_names.append(kp.name)
 
     for raw in additions:
-        name = _display_name(raw, _KP_NAME_KEYS)
+        name, places = _name_and_places(raw, places_of)
         if len(name) < 2:
             continue
         kp_type = "concept"
@@ -5992,11 +6078,13 @@ def _revise_points(
                     if isinstance(raw, dict)
                     else []
                 ),
-                topic_source_ids=(
+                topic_source_ids=_with_sources(
                     normalize_refs(raw.get("topic_source_ids"), label="topic source")
                     if isinstance(raw, dict)
-                    else []
+                    else [],
+                    places,
                 ),
+                places=places,
                 required_visual_tasks=(raw.get("required_visual_tasks") or [])
                 if isinstance(raw, dict)
                 else [],
@@ -6025,7 +6113,11 @@ def _revise_points(
 
 
 def _parse_modules_with_refs(
-    raw_modules: Any, path_id: str, offset: int, fallback_module_name: str = ""
+    raw_modules: Any,
+    path_id: str,
+    offset: int,
+    fallback_module_name: str = "",
+    places_of: PlacesOf = lambda said: [],
 ) -> tuple[list[LearningModule], dict[str, RelationRefs], str | None]:
     """Validate the model-designed module tree into engine models.
 
@@ -6043,7 +6135,7 @@ def _parse_modules_with_refs(
         name = raw_name or fallback_module_name or f"Module {index + 1}"
         kps: list[KnowledgePoint] = []
         for raw_kp in raw_kps:
-            kp_name = _display_name(raw_kp, _KP_NAME_KEYS)
+            kp_name, places = _name_and_places(raw_kp, places_of)
             if len(kp_name) < 2:
                 continue
             kp_type = "concept"
@@ -6067,6 +6159,7 @@ def _parse_modules_with_refs(
                     name=kp_name,
                     type=KnowledgeType(kp_type),
                     module_id=module_id,
+                    places=places,
                     required_visual_tasks=(raw_kp.get("required_visual_tasks") or [])
                     if isinstance(raw_kp, dict)
                     else [],
@@ -6075,7 +6168,7 @@ def _parse_modules_with_refs(
             relation_refs[kps[-1].id] = RelationRefs(
                 client_ref=client_ref,
                 prerequisite_refs=prerequisite_refs,
-                topic_source_refs=topic_source_refs,
+                topic_source_refs=_with_sources(topic_source_refs, places),
             )
         if not kps:
             continue
@@ -6116,6 +6209,7 @@ MASTERY_TOOL_TYPES: tuple[type[BaseTool], ...] = (
     MasteryRepairQuestionTool,
     MasteryDeferObjectiveTool,
     MasteryAssessTool,
+    MasteryMaterialsTool,
     MasteryBuildTool,
     MasteryModeTool,
     MasteryProfileTool,
@@ -6136,6 +6230,7 @@ __all__ = [
     "MasteryReteachTool",
     "MasteryGradeTool",
     "MasteryLeaveTool",
+    "MasteryMaterialsTool",
     "MasteryPathsTool",
     "MasteryModeTool",
     "MasteryNoteExplainedTool",

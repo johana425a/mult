@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import type { StreamEvent } from "@/features/chat/model/protocol";
 import { StreamingStatus } from "@/features/chat/trace";
+import { groupHasTraceSubstance } from "@/features/chat/trace/selectors";
 import { initI18n } from "@/i18n/init";
 import { PRODUCT_NAME } from "@/lib/product-brand";
 
@@ -78,6 +79,26 @@ describe("chat activity status", () => {
       <StreamingStatus events={[step("running"), step("complete")]} isStreaming content="" />,
     );
     expect(screen.getByRole("status")).not.toHaveTextContent("Reading your materials…");
+  });
+
+  it("tells recognizing a scan from reading, and repeats neither in the step", () => {
+    const step = (metadata: Record<string, unknown>) =>
+      ({
+        type: "progress",
+        source: "mastery",
+        content: "Reading the materials",
+        metadata: { trace_kind: "materials_reading", call_id: "c1", call_state: "running", ...metadata },
+        timestamp: Date.now() / 1000,
+      }) as unknown as StreamEvent;
+    const scan = step({ units_read: 40, unit_count: 300, recognizing: true });
+    const { rerender } = render(<StreamingStatus events={[scan]} isStreaming content="" />);
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Recognizing the text of your materials… 40 of 300 pages",
+    );
+    const read = step({ units_read: 30, unit_count: 60 });
+    rerender(<StreamingStatus events={[scan, read]} isStreaming content="" />);
+    expect(screen.getByRole("status")).toHaveTextContent("Reading your materials… 30 of 60 pages");
+    expect(groupHasTraceSubstance([scan, read])).toBe(false);
   });
 
   it("shows the opaque reasoning-progress status until action starts", () => {

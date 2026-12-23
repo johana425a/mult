@@ -30,7 +30,12 @@ from deeptutor.agents.research.utils.readings import Reading, of_result  # noqa:
 from deeptutor.core.context import Attachment, UnifiedContext  # noqa: E402
 from deeptutor.learning.lesson_brief import places_label  # noqa: E402
 from deeptutor.runtime.stream_bus import StreamBus  # noqa: E402
-from deeptutor.tools.source_pages import source_page, source_passages, units_read  # noqa: E402
+from deeptutor.tools.source_pages import (  # noqa: E402
+    source_page,
+    source_passages,
+    source_places,
+    units_read,
+)
 
 LLM = SimpleNamespace(
     binding='openai', model='gpt-x', api_key='k', base_url='u', api_version=None, extra_headers={},
@@ -259,6 +264,9 @@ class WhatAToolHasRead(unittest.TestCase):
         self.assertEqual(rows[0].place, ('page', '5'))
         self.assertEqual([row.place[1] for row in rows], [str(number) for number in range(5, 5 + len(rows))])
         self.assertEqual({row.name for row in rows}, {'讲义.pdf'})
+        body, details = source_places(text, '3-4, 9')
+        rows = of_result('read_source', body, {**details, 'source_id': 'at-1'}, [], given)
+        self.assertEqual([row.place for row in rows], [('page', '3'), ('page', '4'), ('page', '9')])
         body, details = source_passages(text, '竞争性抑制剂')
         rows = of_result('read_source', body, {**details, 'source_id': 'at-1'}, [], given)
         self.assertEqual([row.place for row in rows], [('page', '12')])

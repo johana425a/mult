@@ -10,6 +10,7 @@ from typing import Any
 from ..models import BlockType, SourceAnchor
 from ._llm_writer import llm_prose
 from ._prompts import get_book_prompt, load_book_prompts
+from ._rag_helpers import SHORT_TOKENS, came_from, optional_rag_lookup, told
 from .base import BlockContext, BlockGenerator, GenerationFailure
 
 _VARIANT_LABELS = {
@@ -47,8 +48,9 @@ class CalloutGenerator(BlockGenerator):
             variant=variant,
             label=label,
         )
+        found = await optional_rag_lookup(query=ctx.about, ctx=ctx, room=SHORT_TOKENS)
         body = await llm_prose(
-            user_prompt=user_prompt + ctx.emphasis(),
+            user_prompt=told(found, ctx.language) + user_prompt + ctx.emphasis(),
             system_prompt=get_book_prompt(prompts, "system"),
             max_tokens=250,
             temperature=0.5,
@@ -58,8 +60,8 @@ class CalloutGenerator(BlockGenerator):
             raise GenerationFailure("LLM returned no visible callout content.")
         return (
             {"variant": variant, "label": label, "body": body},
-            [],
-            {},
+            came_from(ctx, [found]),
+            {"used_rag": found.used},
         )
 
 
