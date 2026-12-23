@@ -12,6 +12,7 @@ labels:
   reasoning: "推理"
   tool_call: "工具调用"
   retrieve: "检索"
+  second_look: "核对第 {number} 题"
   repair: "修复题目格式"
   reflecting: "反思"
 
@@ -371,6 +372,10 @@ notices:
   repair_attempted: "这道题的格式不完整，正在修正。"
   repair_reasoning_retry: "正在增加输出空间并重新整理题目，保持当前模型设置。"
   repair_failed: "这道题仍有小问题，已按目前最好的版本给出。"
+  second_look_fine: "没有发现错误。"
+  second_look_corrected: "改正了 {count} 处。"
+  second_look_rewritten: "答案有疑问，已经改写了这道题。"
+  second_look_failed: "这次没能核对，题目按原样给出。"
   question_skipped: "第 {number} 题没能正确生成，已略过。"
   paper_longer: "试卷共有 {count} 道题，这次仿写了前 {made} 道。想要更多，可以在「测验设置」里调高上限，再发一次。"
   questions_skipped: "有 {count} 道题没能正确生成，已经略过。需要的话，可以再出一次题。"

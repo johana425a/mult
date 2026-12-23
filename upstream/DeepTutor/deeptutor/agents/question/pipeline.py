@@ -26,9 +26,11 @@ to :mod:`deeptutor.runtime.agentic` and the shared tool-composition policy.
 from __future__ import annotations
 from deeptutor.product_brand import PRODUCT_NAME
 
+import asyncio
 from collections.abc import Awaitable, Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from enum import StrEnum
+import functools
 import json
 import logging
 from pathlib import Path
@@ -99,10 +101,12 @@ from deeptutor.services.prompt.language import append_language_directive
 from deeptutor.services.sandbox import exec_capability_available
 from deeptutor.utils.json_parser import parse_json_response
 from deeptutor.utils.latex_text import loads_with_latex, restore_latex
+from deeptutor.utils.second_look import look_again
 from deeptutor.agents.question.plan_contract import (
     TYPE_ALIASES, QuizGenerationError, QuizPlanningError, plan_payload, plan_issues,
     questions_in_paper, says_there_is_nothing,
 )
+from deeptutor.agents.question.in_order import InOrder
 from deeptutor.agents.question.quiz_tools import (
     lookup_tools,
     question_tools,
@@ -119,6 +123,8 @@ _FOLLOWS_A_QUESTION = re.compile(r"\s*(?:仿第|like question\b)", re.IGNORECASE
 #: How many questions of earlier quizzes a new one is told not to repeat.
 _ASKED_ALIKE = 4
 _ASKED_CHARS = 160
+#: A second look at a question may take this long; after that it is shown as it is.
+_SECOND_LOOK_S = 60.0
 
 STAGE_EXPLORING = "exploring"
 STAGE_PLANNING = "planning"
@@ -208,6 +214,7 @@ class QuestionType(StrEnum):
 _VALID_QUESTION_TYPES: frozenset[str] = frozenset(qt.value for qt in QuestionType)
 _TYPES_WITH_OPTIONS: frozenset[str] = frozenset({QuestionType.CHOICE.value})
 _VALID_DIFFICULTIES = ("easy", "medium", "hard")
+_PAYLOAD_FIELDS = ("question_type", "question", "options", "correct_answer", "explanation")
 _CHOICE_KEYS = ("A", "B", "C", "D")
 _FILL_IN_BLANK_TOKEN = "____"
 _CONCEPT_ANSWERS: frozenset[str] = frozenset({"true", "false"})
@@ -434,6 +441,9 @@ class QuizPair:
     topic: str = ""
     difficulty: str = ""
     metadata: dict[str, Any] = field(default_factory=dict)
+    #: Text of the learner's material and of lookups that the question was written
+    #: from: for the second look at it, not for the page.
+    written_from: str = field(default="", repr=False)
 
 
 # ---------------------------------------------------------------------------
@@ -446,6 +456,11 @@ def _passage_numbers(value: Any) -> tuple[int, ...]:
     return tuple(dict.fromkeys(int(number) for number in re.findall(r"\d{1,6}", str(value or ""))))
 
 
+def _tool_results(messages: Iterable[dict[str, Any]]) -> list[str]:
+    """What the tools found, without anything that the model thought about it."""
+    return [str(m["content"]) for m in messages if m.get("role") == "tool" and m.get("content")]
+
+
 def _is_answerable(qa_pair: QuizPair) -> bool:
     if _UNANSWERABLE & set(qa_pair.metadata.get("issues") or ()):
         return False
@@ -456,6 +471,9 @@ def _is_answerable(qa_pair: QuizPair) -> bool:
 
 class QuestionPipeline:
     """One-shot orchestrator: instantiate per turn, call :meth:`run` once."""
+
+    #: What the tools found while the quiz was explored.
+    _looked_up: Sequence[str] = ()
 
     def __init__(
         self,
@@ -700,6 +718,7 @@ class QuestionPipeline:
 
         # ----- Phase 3: Quiz (per-question) -----
         qa_pairs: list[QuizPair] = []
+        written: list[QuizPair] = []
         skipped = 0
         notes = [self._knowledge.notice(self.language)] if self._knowledge else []
         if plan.questions_in_paper > len(plan.templates) == num_questions:
@@ -708,45 +727,65 @@ class QuestionPipeline:
                 self._t("notices.paper_longer", count=plan.questions_in_paper, made=num_questions)
             )
         notes = [note for note in (*notes, self._sources.notice()) if note]
+
+        async def show(number: int, qa_pair: QuizPair | None) -> None:
+            nonlocal skipped
+            if qa_pair is None or not _is_answerable(qa_pair):
+                # DeepSteam: it used to be shown as "[Generation failed]"
+                # with the answer "N/A", and marked against the learner.
+                skipped += 1
+                await stream.progress(
+                    self._t("notices.question_skipped", number=number),
+                    source=SOURCE,
+                    stage=STAGE_QUIZZING,
+                    metadata={"trace_kind": "warning", "code": "quiz_question_skipped"},
+                )
+                return
+            if not qa_pairs:
+                # With the first question and not before: words on screen
+                # end the quiet repetition of a call that failed.
+                await self._emit_notes(stream, notes)
+            await self._emit_quiz_question(
+                stream=stream,
+                qa_pair=qa_pair,
+                index=len(qa_pairs),
+                total=len(plan.templates),
+            )
+            qa_pairs.append(qa_pair)
+
         async with stream.stage(STAGE_QUIZZING, source=SOURCE):
-            for index, template in enumerate(plan.templates):
-                self._check_reading_source(context)
-                qa_pair = await self._quiz_one(
-                    user_message=user_message,
-                    template=template,
-                    question_number=index + 1,
-                    total_questions=len(plan.templates),
-                    exploration_trace=exploration_trace,
-                    plan=plan,
-                    previous_pairs=qa_pairs,
-                    image_attachments=image_attachments,
-                    context=context,
-                    stream=stream,
-                    client=client,
-                )
-                self._check_reading_source(context)
-                if not _is_answerable(qa_pair):
-                    # DeepSteam: it used to be shown as "[Generation failed]"
-                    # with the answer "N/A", and marked against the learner.
-                    skipped += 1
-                    await stream.progress(
-                        self._t("notices.question_skipped", number=index + 1),
-                        source=SOURCE,
-                        stage=STAGE_QUIZZING,
-                        metadata={"trace_kind": "warning", "code": "quiz_question_skipped"},
+            # Each question is read a second time while the next one is written.
+            async with InOrder() as checked:
+                for number, template in enumerate(plan.templates, 1):
+                    self._check_reading_source(context)
+                    qa_pair = await self._quiz_one(
+                        user_message=user_message,
+                        template=template,
+                        question_number=number,
+                        total_questions=len(plan.templates),
+                        exploration_trace=exploration_trace,
+                        plan=plan,
+                        previous_pairs=written,
+                        image_attachments=image_attachments,
+                        context=context,
+                        stream=stream,
+                        client=client,
                     )
-                    continue
-                if not qa_pairs:
-                    # With the first question and not before: words on screen
-                    # end the quiet repetition of a call that failed.
-                    await self._emit_notes(stream, notes)
-                await self._emit_quiz_question(
-                    stream=stream,
-                    qa_pair=qa_pair,
-                    index=len(qa_pairs),
-                    total=len(plan.templates),
-                )
-                qa_pairs.append(qa_pair)
+                    self._check_reading_source(context)
+                    checked.add(
+                        functools.partial(
+                            self._read_again,
+                            qa_pair,
+                            template=template,
+                            number=number,
+                            image_attachments=image_attachments,
+                            stream=stream,
+                            client=client,
+                        ),
+                        functools.partial(show, number),
+                    )
+                    if _is_answerable(qa_pair):
+                        written.append(qa_pair)
             if skipped and qa_pairs:
                 # DeepSteam: this was only in the result, which no page shows,
                 # so somebody who asked for five questions got four in silence.
@@ -862,6 +901,7 @@ class QuestionPipeline:
             for call in message.get("tool_calls") or ()
         }
         exploration_trace = self._render_exploration_trace(explored, finish_text=finish_text)
+        self._looked_up = [*([grounding.seed] if grounding else []), *_tool_results(explored)]
         if grounding:
             # Original source evidence must reach planning, writing and repair,
             # even when exploration does not request another read tool.
@@ -1167,7 +1207,102 @@ class QuestionPipeline:
                     stage=STAGE_QUIZZING,
                     metadata={"trace_kind": "warning"},
                 )
-        return self._payload_to_qa_pair(template, normalized, issues=issues)
+        written_from = [
+            *([material] if self._sources.short else []),
+            *self._looked_up,
+            *([] if self._sources.short else [material]),
+            *_tool_results(outcome.messages),
+        ]
+        return replace(
+            self._payload_to_qa_pair(template, normalized, issues=issues),
+            written_from="\n\n".join(filter(None, written_from)),
+        )
+
+    async def _read_again(
+        self,
+        qa_pair: QuizPair,
+        *,
+        template: QuizTemplate,
+        number: int,
+        image_attachments: list[Attachment],
+        stream: StreamBus,
+        client: Any,
+    ) -> QuizPair | None:
+        """The question after a second look at it; None when its answer stays in dispute.
+
+        DeepSteam (ADR 0095): what is wrong is corrected where it stands. When the
+        reader gets another answer than the writer, the question is written anew once.
+        """
+        if not _is_answerable(qa_pair):
+            return qa_pair
+        row = self._build_simple_trace_meta(
+            call_id_root=f"quiz-check-{template.question_id}",
+            label=self._t("labels.second_look", number=number),
+            stage=STAGE_QUIZZING,
+            trace_group=TRACE_GROUP_QUIZ,
+            question_id=template.question_id,
+        )
+
+        async def ask(system_prompt: str, user_prompt: str) -> str:
+            async with asyncio.timeout(_SECOND_LOOK_S):
+                step = await self._run_labeled_step(
+                    client=client,
+                    messages=self._with_pictures(
+                        system_prompt, user_prompt, image_attachments, about=template.topic
+                    ),
+                    tool_schemas=None,
+                    protocol=_PROTOCOL_REPAIR,
+                    stream=stream,
+                    stage=STAGE_QUIZZING,
+                    iter_meta=row,
+                    max_tokens=self._budgets["quiz_finish"]["max_tokens"],
+                )
+            return step.text
+
+        payload: dict[str, Any] = {
+            name: value for name, value in asdict(qa_pair).items() if name in _PAYLOAD_FIELDS
+        }
+        corrected, rewritten = 0, False
+        while True:
+            look = await look_again(
+                payload, ask=ask, language=self.language, material=qa_pair.written_from
+            )
+            payload, corrected = look.question, corrected + look.corrected
+            if not look.open_points or rewritten:
+                break
+            rewritten = True
+            repaired = await self._repair_quiz_payload(
+                template=template,
+                payload=payload,
+                issues=list(look.open_points),
+                stream=stream,
+                client=client,
+                exploration_trace=qa_pair.written_from,
+            )
+            better = self._normalize_quiz_payload(template, repaired or {})
+            if self._collect_quiz_issues(template, better):
+                break
+            payload = better
+        if not look.read:
+            said = self._t("notices.second_look_failed")
+        elif rewritten:
+            said = self._t("notices.second_look_rewritten")
+        elif corrected:
+            said = self._t("notices.second_look_corrected", count=corrected)
+        else:
+            said = self._t("notices.second_look_fine")
+        # Never what was wrong: the learner has yet to answer.
+        await stream.thinking(
+            said,
+            source=SOURCE,
+            stage=STAGE_QUIZZING,
+            metadata=merge_trace_metadata(row, {"trace_kind": "llm_chunk"}),
+        )
+        if look.disputed:
+            return None
+        return self._payload_to_qa_pair(
+            template, payload, issues=list(qa_pair.metadata.get("issues", []))
+        )
 
     async def _repair_quiz_payload(
         self,

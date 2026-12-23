@@ -46,15 +46,19 @@ def _run_async_tests(names):
 
 
 class Model:
-    """Answers each call with the next reply: a text, or a list of tool calls."""
+    """Answers each call with the next reply: a text, or a list of tool calls.
+
+    The second look at a finished question (tests/test_second_look.py) finds nothing here.
+    """
 
     def __init__(self, *replies):
-        self.replies, self.requests = list(replies), []
+        self.replies, self.requests, self.looks = list(replies), [], []
         self.chat = NS(completions=NS(create=self.create))
 
     async def create(self, **request):
-        self.requests.append(request)
-        reply = self.replies.pop(0)
+        second_look = request['messages'][0]['content'].startswith('你是审题老师')
+        (self.looks if second_look else self.requests).append(request)
+        reply = '{"own_answer": "A", "mistakes": []}' if second_look else self.replies.pop(0)
         if callable(reply):
             reply = reply(request)
         if isinstance(reply, Exception):

@@ -29,6 +29,7 @@ labels:
   reasoning: "Reasoning"
   tool_call: "Tool call"
   retrieve: "Retrieve"
+  second_look: "Checking question {number}"
   repair: "Repair question format"
   reflecting: "Reflecting"
 
@@ -390,6 +391,10 @@ notices:
   repair_attempted: "This question is incomplete; correcting it."
   repair_reasoning_retry: "The repair round produced no final question; retrying with a larger output budget and the same model settings."
   repair_failed: "This question still has a small flaw; showing the best version."
+  second_look_fine: "No mistake found."
+  second_look_corrected: "Corrected in {count} place(s)."
+  second_look_rewritten: "The answer was in doubt, so the question was rewritten."
+  second_look_failed: "The question could not be checked and is given as it is."
   question_skipped: "Question {number} could not be generated correctly and was left out."
   paper_longer: "The paper has {count} questions; new ones were written for the first {made}. For more, raise the limit in the quiz settings and send the request again."
   questions_skipped: "{count} question(s) could not be generated correctly and were left out. Ask for more questions if you need them."
