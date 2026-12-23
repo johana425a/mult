@@ -27,7 +27,7 @@
 |---|---|
 | 一つの回答で使う資料を集め、計画には全文を、ほかの手順には合う箇所を渡す | `deeptutor/agents/_shared/turn_sources.py` |
 | 一度に読めないモデルのために、資料を分けて読み、要点を書き留める | `deeptutor/agents/_shared/read_through.py` |
-| 会話に付けた長い PDF を、最後のページまで読めるようにする | `deeptutor/services/session/source_inventory.py`、`attachment_reading.py`（`to_the_end`）、`deeptutor/tools/source_pages.py` |
+| 会話に付けた長いファイル（PDF、Word、TXT、EPUB など）を、最後まで読めるようにする | `deeptutor/services/session/source_inventory.py`、`attachment_reading.py`（`to_the_end`）、`deeptutor/tools/source_pages.py` |
 | 選んだ知識ベースを、読む道具ごとに分ける | `deeptutor/agents/_shared/turn_knowledge.py` |
 | 出題に使う道具だけを渡す | `deeptutor/agents/question/quiz_tools.py` |
 | レポートが読んだ箇所に、ページごとの番号を付ける | `deeptutor/agents/research/utils/readings.py`、`citation_manager.py` |
@@ -50,7 +50,7 @@
 - 計画より前の手順（出題では調べること、レポートでは依頼を確かめること）は、全体から選んだ 12,000 字を見ます。
 - 依頼が場所を指すときは、その場所だけを使います。「第三章和第五章」「3.2 节」「第 3、5–8 页」「第 12 页以后」「pages 12 to 14」が分かります。「写一份 5 页的报告」は長さなので、場所とは扱いません。見つからない場所は、見つからないと伝えます。
 - 会話に付けられる長さを超えたファイルは、ADR 0069 の読み取り器で最後まで読みます。最大 90 秒待ち、その間は読めたページ数を出します。
-- 普通の会話でも、長い PDF は `read_source` で最後のページまで読めます。切れる前の位置は変わらないので、前のメッセージで伝えた位置もそのまま使えます。一度に返す量はモデルに合わせます（[ADR 0037](adr-0037-attached-source-reading.md)）。
+- 普通の会話でも、長い PDF、Word、TXT、EPUB は `read_source` で最後まで読めます。ファイルが多くて本文がメッセージに入らなかったものも同じです。切れる前の位置は変わらないので、前のメッセージで伝えた位置もそのまま使えます。一度に返す量はモデルに合わせます（[ADR 0037](adr-0037-attached-source-reading.md)）。
 - 資料のないメッセージは、前のメッセージの資料を使います。「再出 5 道」「换一批」「难一点的」は、同じ資料の続きです。別のテーマを言ったときは、すぐに使える本文だけを見ます。
 - 送る画像は、渡した段落のあるページのものだけです。一つの手順に 2 MB までで、どの画像がどのページかを添えます。
 - 読めなかった資料は、名前と理由をモデルと学習者に伝えます。読めたものが一つもなければ、出題しません。中身を想像した問題を作らないためです。

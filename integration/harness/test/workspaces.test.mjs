@@ -280,7 +280,7 @@ test('workspace access takes the absolute paths that the model is told, and only
       assert.equal(catalog.result.is_error, false, catalog.result.text);
       const state = JSON.parse(catalog.result.text);
       assert.equal(state.catalog_complete, true, catalog.result.text);
-      assert.ok(state.sources.some(source => source.source_identity.source_id.endsWith('source.md')), catalog.result.text);
+      assert.ok(state.sources.some(source => source.path === 'catalog/source.md'), catalog.result.text);
     }
     const read = await f.command('read_document', { path: join(f.folder, 'catalog', 'source.md') }, 'allow', 45000);
     assert.equal(read.result.is_error, false, read.result.text);

@@ -11,11 +11,14 @@ import json
 import os
 from contextlib import contextmanager, redirect_stdout
 from pathlib import Path
+import shutil
 import socket
 import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -388,10 +391,10 @@ class PreviousInstallMigrationTests(unittest.TestCase):
     def test_an_unreadable_item_is_reported_and_the_rest_moves(self):
         real_copy = pim.copy_file
 
-        def denied(source, target, progress):
+        def denied(source, target, progress, postpone):
             if "uploads" in str(source):
                 raise PermissionError(13, "denied")
-            return real_copy(source, target, progress)
+            return real_copy(source, target, progress, postpone)
 
         with patch.object(pim, "copy_file", denied):
             journal = self.run_both()
@@ -399,6 +402,275 @@ class PreviousInstallMigrationTests(unittest.TestCase):
         self.assertEqual(journal["items"]["uploads"]["state"], "failed")
         self.assertEqual(journal["items"]["learning-records"]["state"], "done")
         self.assertIn("uploads", pim.summary(journal)["failed"])
+
+    def test_folders_of_the_learner_and_of_extensions_move_whole(self):
+        content, notes = self.old / "data" / "deeptutor", self.old / "extensions" / "notes"
+        files = [write(content / "Biology" / "Cache" / "L1-L3.md", "# CPU"), write(content / "site" / "yarn.lock", "x@1"),
+                 write(content / "site" / "runtime.json", "{}"), write(self.old / "data" / "uploads" / "draft.tmp", "text"),
+                 write(notes / "node_modules" / "undici" / "lib" / "cache" / "memory.js", "module.exports = 1\n")]
+        self.old_hashes = tree_hashes(self.old)
+        self.assertEqual(self.run_both()["state"], "done")
+        for path in files:
+            moved = self.new / path.relative_to(self.old)
+            self.assertTrue(moved.is_file(), moved)
+            self.assertEqual(moved.read_bytes(), path.read_bytes())
+        # The window's own caches and a stopped process leave nothing behind.
+        self.assertFalse((self.new / "cache" / "desktop-session" / "Cache").exists())
+        self.assertFalse((self.new / "runtime" / "openmaic-standalone" / "data" / "embedded-postgres" / "postmaster.pid").exists())
+
+    def test_one_bad_file_does_not_hold_back_the_records_beside_it(self):
+        user = self.old / "data" / "deeptutor" / ".deeptutor" / "data" / "user"
+        whole = (user / "chat_history.db").read_bytes()
+        damaged = whole[:100] + b"\xff" * (len(whole) - 100)
+        write(user / "workspace" / "cache" / "pages.sqlite3", damaged)
+        write(user / "workspace" / "scan.pdf", b"%PDF-1.4 nobody can read this")
+        os.chmod(write(user / "workspace" / "marked.json", json.dumps({"path": str(self.old / "data" / "deeptutor")})), 0o444)
+        self.old_hashes = tree_hashes(self.old)
+        real_open = open
+
+        def refuses(path, *arguments, **options):
+            if str(path).endswith("scan.pdf") and str(self.old) in str(path):
+                raise PermissionError(13, "denied")
+            return real_open(path, *arguments, **options)
+
+        with patch.object(pim, "open", refuses, create=True):
+            journal = self.run_both()
+        entry = journal["items"]["learning-content"]
+        self.assertEqual((entry["state"], entry["left_out"], entry["damaged"]), ("done", 1, 1))
+        self.assertEqual(journal["state"], "partial")  # the learner is told about the file
+        shown = pim.summary(journal)
+        self.assertEqual((shown["failed"], shown["incomplete"]), ([], ["learning-content"]))
+        moved = self.new / "data" / "deeptutor" / ".deeptutor" / "data" / "user"
+        self.assertEqual(self.query(moved / "chat_history.db", "SELECT id FROM sessions"), [("s1",)])
+        self.assertEqual((moved / "workspace" / "cache" / "pages.sqlite3").read_bytes(), damaged)
+        self.assertFalse((moved / "workspace" / "scan.pdf").exists())
+        self.assertEqual(json.loads((moved / "workspace" / "marked.json").read_text())["path"],
+                         str(self.new / "data" / "deeptutor"))
+
+    def test_conversations_that_cannot_be_read_are_not_called_moved(self):
+        real_open = open
+
+        def refuses(path, *arguments, **options):
+            if str(path).endswith("chat_history.db") and str(self.old) in str(path):
+                raise PermissionError(13, "denied")
+            return real_open(path, *arguments, **options)
+
+        with patch.object(pim, "open", refuses, create=True):
+            journal = self.run_both()
+        self.assertIn("learning-content", pim.summary(journal)["failed"])
+        self.assertTrue((self.new / "data" / "deeptutor").is_dir())
+
+    def test_a_full_disk_postpones_the_move(self):
+        full = sqlite3.OperationalError("database or disk is full")
+        full.sqlite_errorcode = sqlite3.SQLITE_FULL
+        for owner, name, error in ((pim, "adjust_sqlite", full), (pim.os, "fsync", OSError(28, "No space left on device"))):
+            real = getattr(owner, name)
+            with self.subTest(name=name):
+                with redirect_stdout(io.StringIO()):
+                    self.migration().run("profile", self.old)
+
+                def fails(*arguments):
+                    if name == "fsync" and "staging" not in os.readlink(f"/proc/self/fd/{arguments[0]}"):
+                        return real(*arguments)
+                    raise error
+
+                if name == "adjust_sqlite" or os.path.isdir("/proc/self/fd"):
+                    with patch.object(owner, name, fails):
+                        journal = self.run_both_data()
+                    self.assertEqual((journal["state"], journal["reason"]), ("profile_done", "not_enough_space"))
+                    self.assertFalse(any(entry["state"] == "failed" for entry in journal["items"].values()))
+                    self.assertEqual(os.listdir(self.new / pim.WORK_FOLDER / "staging"), [])
+                self.assertEqual(self.run_both_data()["state"], "done")
+            self.tearDown()
+            self.setUp()
+
+    def run_both_data(self):
+        with redirect_stdout(io.StringIO()):
+            return self.migration().run("data", self.old)
+
+    def locked(self, name):
+        """Another program holds one file of the older version, as on Windows."""
+        real_open = open
+
+        def refuses(path, *arguments, **options):
+            if str(path).endswith(name) and str(self.old) in str(path):
+                raise PermissionError(13, "Permission denied")  # no winerror from open()
+            return real_open(path, *arguments, **options)
+
+        return (patch.object(pim, "open", refuses, create=True), patch.object(pim, "in_use", lambda _path: True),
+                patch.object(pim, "LOCKED_WAIT_SECONDS", 0))
+
+    def test_a_locked_file_postpones_the_move_but_not_for_ever(self):
+        write(self.old / "data" / "deeptutor" / "open.pdf", b"%PDF-1.4 open in another program")
+        self.old_hashes = tree_hashes(self.old)
+        with redirect_stdout(io.StringIO()):
+            self.migration().run("profile", self.old)
+        opened, held, short = self.locked("open.pdf")
+        with opened, held, short:
+            for _launch in range(pim.POSTPONED_AT_MOST):
+                journal = self.run_both_data()
+                self.assertEqual((journal["state"], journal["reason"]), ("profile_done", "previous_running"))
+                self.assertFalse((self.new / "data" / "deeptutor" / "notes").exists())
+            journal = self.run_both_data()
+        self.assertEqual(journal["state"], "partial")
+        self.assertEqual(journal["items"]["learning-content"]["left_out"], 1)
+        self.assertTrue((self.new / "data" / "deeptutor" / "notes" / "week1.md").exists())
+
+    @unittest.skipUnless(os.name == "nt", "file sharing modes exist only on Windows")
+    def test_windows_tells_a_held_file_from_a_forbidden_one(self):
+        import ctypes
+        from ctypes import wintypes
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateFileW.restype = wintypes.HANDLE
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        held = self.old / "data" / "deeptutor" / ".deeptutor" / "data" / "user" / "chat_history.db"
+        self.assertFalse(pim.in_use(self.old / "data"))  # a folder is no held file
+        with redirect_stdout(io.StringIO()):
+            self.migration().run("profile", self.old)
+        # Read access and no sharing at all, as an exclusive writer has it.
+        handle = kernel32.CreateFileW(str(held), 0x80000000, 0, None, 3, 0, None)
+        self.assertNotEqual(handle, wintypes.HANDLE(-1).value)
+        try:
+            self.assertTrue(pim.in_use(held))
+            with patch.object(pim, "LOCKED_WAIT_SECONDS", 0.5):
+                journal = self.run_both_data()
+        finally:
+            kernel32.CloseHandle(handle)
+        self.assertEqual((journal["state"], journal["reason"]), ("profile_done", "previous_running"))
+        self.assertEqual(self.run_both_data()["state"], "done")
+
+    def test_a_file_that_is_let_go_moves_on_the_next_launch(self):
+        with redirect_stdout(io.StringIO()):
+            self.migration().run("profile", self.old)
+        opened, held, short = self.locked("learning.sqlite3")
+        with opened, held, short:
+            self.assertEqual(self.run_both_data()["reason"], "previous_running")
+        self.assertEqual(self.run_both_data()["state"], "done")
+
+    def test_a_reopened_older_version_does_not_cost_the_window_profile(self):
+        with redirect_stdout(io.StringIO()):
+            self.migration().plan(self.old)  # begun, nothing copied yet
+            busy = self.migration(desktop_check=lambda _root: True)
+            self.assertEqual(busy.run("profile", self.old)["reason"], "previous_running")
+            deferred = busy.run("data", self.old, without_profile=True)
+        self.assertEqual((deferred["state"], deferred["reason"]), ("copying", "previous_running"))
+        self.assertFalse(any(entry["state"] == "failed" for entry in deferred["items"].values()))
+        self.assertEqual(self.run_both()["state"], "done")
+
+    def test_an_unreadable_folder_is_reported(self):
+        folder = self.old / "data" / "deeptutor" / "notes"
+        real_scan = os.scandir
+
+        def refuses(path="."):
+            if str(path) in (str(folder), str(pim.longpath(folder))):
+                raise PermissionError(13, "Permission denied", str(path))
+            return real_scan(path)
+
+        with patch.object(os, "scandir", refuses):
+            journal = self.run_both()
+        self.assertEqual(journal["state"], "partial")
+        self.assertEqual(journal["items"]["learning-content"]["left_out"], 1)
+
+    def test_a_second_helper_waits_for_the_first(self):
+        # The desktop was killed, its helper still copies, the app opens again.
+        order = []
+        with redirect_stdout(io.StringIO()):
+            self.migration().run("profile", self.old)
+        folder = self.new / pim.WORK_FOLDER
+
+        def runs(migration, phase, *arguments, **options):
+            order.append("second")
+            return {"state": "done", "items": {}}
+
+        with patch.object(pim.Migration, "run", runs), redirect_stdout(io.StringIO()) as said:
+            with pim.operation_lock(folder / "move.lock"):
+                other = threading.Thread(target=pim.main, args=(["data", "--install-root", str(self.new)],))
+                other.start()
+                # The profile phase is over: the window must not wait for it.
+                self.assertEqual(pim.main(["profile", "--install-root", str(self.new)]), 0)
+                time.sleep(0.3)
+                order.append("first")
+            other.join(10)
+        self.assertEqual(order, ["first", "second"])
+        self.assertIn('"state": "profile_done"', said.getvalue())
+
+    def test_a_refused_rename_leaves_the_defaults_in_place(self):
+        real_replace = os.replace
+
+        def refuses(source, target):
+            if "staging" in str(source) and Path(target).name == "deeptutor-home":
+                raise PermissionError(13, "a scanner reads the folder")
+            return real_replace(source, target)
+
+        with patch.object(pim.os, "replace", refuses), patch.object(pim.time, "sleep", lambda _seconds: None):
+            journal = self.run_both()
+        self.assertEqual(journal["items"]["learning-settings"]["state"], "failed")
+        settings = self.new / "runtime" / "deeptutor-home" / "data" / "user" / "settings" / "interface.json"
+        self.assertEqual(json.loads(settings.read_text()), {"language": "en"})
+        self.assertEqual(sorted(os.listdir(self.new / pim.WORK_FOLDER)), ["journal.json"])
+
+    def break_off(self, item):
+        """The helper dies at one item, as when it is stopped from outside."""
+        real_adjust = pim.adjust_item
+
+        def dies(key, *arguments):
+            if key == item:
+                raise KeyboardInterrupt
+            return real_adjust(key, *arguments)
+
+        with redirect_stdout(io.StringIO()):
+            self.migration().run("profile", self.old)
+            with patch.object(pim, "adjust_item", dies), self.assertRaises(KeyboardInterrupt):
+                self.migration().run("data", self.old)
+
+    def write_in_the_new_version(self):
+        chats = self.new / "data" / "deeptutor" / ".deeptutor" / "data" / "user" / "chat_history.db"
+        chats.parent.mkdir(parents=True, exist_ok=True)
+        db = sqlite3.connect(chats)
+        db.execute("CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, title TEXT, workspace_path TEXT)")
+        db.execute("INSERT INTO sessions VALUES ('new', 'Written after the update', '')")
+        db.commit()
+        db.close()
+        return chats
+
+    def test_what_is_written_after_a_broken_move_is_never_replaced(self):
+        for noted in (True, False):
+            with self.subTest(noted=noted):
+                self.break_off("learning-content")
+                chats = self.write_in_the_new_version()
+                if noted:
+                    write(self.new / pim.WORK_FOLDER / pim.STARTED_NOTE, "")
+                with redirect_stdout(io.StringIO()):
+                    journal = self.migration().run("data", self.old)
+                self.assertEqual((journal["state"], journal["reason"]), ("partial", "destination_in_use"))
+                self.assertEqual(self.query(chats, "SELECT id FROM sessions"), [("new",)])
+                self.assertEqual(journal["items"]["learning-records"]["state"], "done")
+                self.assertIn("learning-content", pim.summary(journal)["failed"])
+                self.assertEqual(sorted(os.listdir(self.new / pim.WORK_FOLDER)), ["journal.json"])
+            self.tearDown()
+            self.setUp()
+
+    def test_a_move_that_brought_nothing_names_every_part(self):
+        self.break_off("learning-records")
+        self.write_in_the_new_version()
+        shutil.rmtree(self.old / "data" / "materials")
+        self.old_hashes = tree_hashes(self.old)
+        shown = pim.summary(self.run_both_data())
+        self.assertEqual((shown["state"], shown["reason"]), ("partial", "destination_in_use"))
+        self.assertIn("learning-records", shown["failed"])
+        self.assertIn("learning-content", shown["failed"])
+        self.assertNotIn("materials", shown["failed"])  # the older version has none
+
+    def test_settings_changed_after_a_broken_move_stay(self):
+        self.break_off("learning-settings")
+        settings = self.new / "runtime" / "deeptutor-home" / "data" / "user" / "settings" / "interface.json"
+        write(settings, json.dumps({"language": "ja"}))
+        write(self.new / pim.WORK_FOLDER / pim.STARTED_NOTE, "")
+        with redirect_stdout(io.StringIO()):
+            journal = self.migration().run("data", self.old)
+        self.assertEqual(json.loads(settings.read_text()), {"language": "ja"})
+        self.assertEqual(journal["items"]["learning-content"]["state"], "done")
+        self.assertIn("learning-settings", pim.summary(journal)["failed"])
 
     def test_used_destination_is_never_overwritten(self):
         write(self.new / "data" / "learning.sqlite3", b"already used")
