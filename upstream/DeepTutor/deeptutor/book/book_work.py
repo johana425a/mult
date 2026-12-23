@@ -57,11 +57,20 @@ def _reader(book_id: str) -> str:
 async def _steps(work: ledger.Work) -> list[ledger.Step]:
     from deeptutor.book.engine import get_book_engine
 
-    # The chapters that are finished are left out. Their names hold the run,
-    # so one that is to be written once more is not taken for done.
-    return [
-        {"key": f"{work.input['run']}:{page.id}", "title": page.title, "data": {"page": page.id}}
+    # Their names hold the run, so a chapter that is to be written once more is
+    # not taken for done. One that this run could not write is not tried again.
+    run = f"{work.input['run']}:"
+    begun = (await ledger.seen_work(work.id, work.workspace))["steps"]
+    done = [
+        {"key": step["key"], "title": step["title"]}
+        for step in begun
+        if step["state"] == "done" and step["key"].startswith(run)
+    ]
+    over = {step["key"] for step in done}
+    return done + [
+        {"key": run + page.id, "title": page.title, "data": {"page": page.id}}
         for page in get_book_engine().unfinished_pages(work.key)
+        if run + page.id not in over
     ]
 
 

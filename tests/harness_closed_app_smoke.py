@@ -90,13 +90,56 @@ def document(folder, workspace):
         while (seen := await progress()).units_read < 60:
             assert seen.state != 'failed', seen
             await asyncio.sleep(0.05)
-        print('read enough', flush=True)
+        print('far enough', flush=True)
 
     async def told():
         before = (folder / 'requests.txt').read_text()
         seen = await progress()
         await asyncio.sleep(0.5)
         return {'state': seen.state, 'units': seen.units_read, 'again': (folder / 'requests.txt').read_text() != before}
+    return ask, told
+
+
+def book(folder, _workspace):
+    """A book of three chapters, whose blocks a stand-in writes. The first run is closed in the second chapter."""
+    from contextlib import nullcontext
+
+    from deeptutor.book import engine as engine_module
+    from deeptutor.book.models import BlockType, Book, Chapter, Page, Spine
+    from test_book_generation import Writer
+
+    engine_module.book_model_scope = lambda *_a, **_k: nullcontext(None)
+    engine = engine_module.get_book_engine()
+    engine.compiler.options = engine_module.CompilerOptions(phase=1, architect_llm_enabled=False)
+    pages = [f'page{number}' for number in range(3)]
+
+    class Slow(Writer):
+        async def _generate(self, ctx):
+            with (folder / 'blocks.txt').open('a') as log:
+                log.write(f'{ctx.page.id}/{ctx.block.id}\n')
+            await asyncio.sleep(0.5)
+            return await super()._generate(ctx)
+    for kind in BlockType:
+        if kind != BlockType.USER_NOTE:
+            engine.compiler.registry.register(Slow(kind))
+
+    async def no_bridge(*_args, **_more):
+        pass
+    engine.compiler.attach_bridge_text = no_bridge
+
+    async def ask():
+        chapters = [Chapter(id=f'c{at}', title=f'Chapter {at}', summary='s', learning_objectives=['x'], order=at) for at in range(3)]
+        engine.storage.save_book(Book(id='closed', title='Enzymes', language='en', knowledge_bases=[]))
+        engine.storage.save_spine(Spine(book_id='closed', chapters=chapters))
+        for at, page in enumerate(pages):
+            engine.storage.save_page(Page(id=page, book_id='closed', chapter_id=f'c{at}', title=page, order=at))
+        await engine.resume_book(book_id='closed')
+        while sum(block.status.value == 'ready' for block in engine.load_page('closed', pages[1]).blocks) < 2:
+            await asyncio.sleep(0.02)
+        print('far enough', flush=True)
+
+    async def told():
+        return {'states': [engine.load_page('closed', page).status.value for page in pages], 'book': engine.load_book('closed').status.value}
     return ask, told
 
 
@@ -107,4 +150,4 @@ if __name__ == '__main__':
         choose_model(url + '/v1')
     process = begin_host(place, port(), 'http://127.0.0.1:9')
     print('host', process.pid, flush=True)
-    asyncio.run(run(process, is_first, *{'notes': notes, 'document': document}[sys.argv[4]](place, home)))
+    asyncio.run(run(process, is_first, *{'notes': notes, 'document': document, 'book': book}[sys.argv[4]](place, home)))

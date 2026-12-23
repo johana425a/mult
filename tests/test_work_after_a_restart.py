@@ -90,7 +90,7 @@ def test_notes_go_on_after_the_app_was_closed(tmp_path, provider):  # noqa: F811
 
 def test_a_long_document_is_read_to_its_end_after_the_app_was_closed(tmp_path, provider):  # noqa: F811
     process, host = app(tmp_path, provider.url, 'first', 'document')
-    assert any(line.startswith('read enough') for line in process.stdout)
+    assert any(line.startswith('far enough') for line in process.stdout)
     close(process, host)
     log = tmp_path / 'requests.txt'
     before = log.read_text().split()
@@ -99,3 +99,16 @@ def test_a_long_document_is_read_to_its_end_after_the_app_was_closed(tmp_path, p
     assert told == {'titles': ['book.pdf'], 'state': 'ready', 'units': 160, 'again': False}
     # It goes on from what was kept a moment before, not from the first page.
     assert int(begin) > 30 and 'first' not in rest, (begin, rest)
+
+
+def test_a_book_is_written_on_after_the_app_was_closed(tmp_path, provider):  # noqa: F811
+    process, host = app(tmp_path, provider.url, 'first', 'book')
+    assert any(line.startswith('far enough') for line in process.stdout)
+    close(process, host)
+    log = tmp_path / 'blocks.txt'
+    before = log.read_text().split()
+    told = what_came_of_it(tmp_path, provider.url, 'book')
+    after = log.read_text().split()[len(before):]
+    assert told == {'titles': ['Enzymes'], 'states': ['ready'] * 3, 'book': 'ready'}
+    # A block that was finished is not written, and paid for, again. The one that was cut off is.
+    assert set(before) & set(after) <= {before[-1]} and len(after) == len(set(after))
