@@ -11,7 +11,8 @@ from contextlib import closing
 from pathlib import Path
 import re
 import sqlite3
-from urllib.parse import quote
+
+from deeptutor.services.file_io import open_database
 
 _WORKSPACE_ID = re.compile(r"ws_[0-9a-f]{32}")
 _NEWEST_OWNER = """
@@ -31,9 +32,7 @@ def carried_workspace_id(root: Path) -> str:
     try:
         if not database.is_file() or database.resolve() != root.resolve() / database.relative_to(root):
             return ""
-        location = quote(database.as_posix())
-        location = location if location.startswith("/") else f"/{location}"
-        with closing(sqlite3.connect(f"file://{location}?mode=ro", uri=True, timeout=5)) as conn:
+        with closing(open_database(database, read_only=True, timeout=5)) as conn:
             row = conn.execute(_NEWEST_OWNER).fetchone()
     except (OSError, ValueError, sqlite3.Error):
         return ""

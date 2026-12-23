@@ -13,6 +13,8 @@ from pathlib import Path
 import sqlite3
 from typing import Any
 
+from deeptutor.services.file_io import open_database
+
 from .model_prices import call_cost
 from .usage_identity import safe_usage_identifier
 
@@ -103,7 +105,7 @@ def usage_records(
         return []
     from .metrics import TurnUsage
 
-    with closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=5)) as conn:
+    with closing(open_database(path, read_only=True, timeout=5)) as conn:
         if not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'llm_calls'").fetchone():
             return []
         rows = conn.execute(
@@ -223,7 +225,7 @@ def combined_usage_records(
     )
     persisted: set[str] = set()
     if candidates and path.exists():
-        with closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=5)) as conn:
+        with closing(open_database(path, read_only=True, timeout=5)) as conn:
             if not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'llm_calls'").fetchone():
                 return merge_records(history, ledger)
             for start in range(0, len(candidates), 500):

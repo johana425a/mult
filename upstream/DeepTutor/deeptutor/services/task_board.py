@@ -12,6 +12,7 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
+from deeptutor.services.file_io import open_database
 from deeptutor.utils.secret_files import ensure_private_directory
 
 TaskStatus = Literal["todo", "doing", "done"]
@@ -330,7 +331,7 @@ class TaskBoardStore:
             or source == self.path
         ):
             return
-        with closing(sqlite3.connect(f"{source.as_uri()}?mode=ro", uri=True)) as legacy:
+        with closing(open_database(source, read_only=True)) as legacy:
             legacy.row_factory = sqlite3.Row
             rows = [dict(row) for row in legacy.execute("SELECT * FROM cards")]
         if not rows:

@@ -13,6 +13,7 @@ across refreshes.
 
 from __future__ import annotations
 
+from contextlib import closing
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -24,6 +25,7 @@ from typing import Any
 from deeptutor.core.assessment import result_of
 from deeptutor.multi_user.paths import get_account_path_service
 from deeptutor.services.config.catalog_lock import CatalogUnreadable, read_catalog
+from deeptutor.services.file_io import open_database
 from deeptutor.services.memory.paths import Surface
 from deeptutor.services.memory.snapshot.entity import Entity, EntityStamp
 from deeptutor.services.path_service import get_path_service
@@ -466,7 +468,7 @@ def read_chat_entities() -> list[Entity]:
         if not db_path.exists():
             continue
         try:
-            with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True) as conn:
+            with closing(open_database(db_path, read_only=True)) as conn:
                 conn.row_factory = sqlite3.Row
                 sessions = conn.execute(
                     "SELECT id, title, created_at, updated_at FROM sessions ORDER BY updated_at DESC"
@@ -518,7 +520,7 @@ def read_quiz_entities() -> list[Entity]:
         if not db_path.exists():
             continue
         try:
-            with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True) as conn:
+            with closing(open_database(db_path, read_only=True)) as conn:
                 conn.row_factory = sqlite3.Row
                 # Every column: a workspace that has not been opened since the
                 # update has no ``result`` yet, and naming it would lose them all.
@@ -598,7 +600,7 @@ def probe_chat_entities() -> list[EntityStamp]:
         if not db_path.exists():
             continue
         try:
-            with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True) as conn:
+            with closing(open_database(db_path, read_only=True)) as conn:
                 conn.row_factory = sqlite3.Row
                 last_msg_id: dict[str, int] = {
                     row["session_id"]: row["id"]

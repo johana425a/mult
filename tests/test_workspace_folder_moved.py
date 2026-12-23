@@ -1,6 +1,9 @@
 """A workspace stays itself when its folder is renamed, moved or copied (ADR 0108)."""
+import asyncio
+from contextlib import closing
 from pathlib import Path
 import shutil
+import sqlite3
 import sys
 from types import SimpleNamespace
 
@@ -246,3 +249,23 @@ def test_the_list_of_all_conversations_does_not_vanish_with_one_folder(service, 
     # Its own list still says that the folder is missing.
     own = client.get(f"/api/sessions?dt_workspace={gone}")
     assert (own.status_code, own.json()["detail"]) == (404, "The selected workspace folder does not exist.")
+
+
+@pytest.mark.parametrize("name", ["C#笔记", "100%25", "a & 'b' [1]"])
+def test_a_name_with_signs_of_an_address_hides_no_conversation(service, tmp_path, name):
+    from deeptutor.api.routers.sessions import session_diagnostics
+    from deeptutor.services.memory.snapshot import adapters
+    from deeptutor.services.workspace import data_migration
+
+    workspace, session = study(service, tmp_path / name)
+    before = {path.name for path in tmp_path.iterdir()}
+    assert [entity.id for entity in adapters.read_chat_entities()] == [f"ws:{workspace}:{session}"]
+    with workspace_context(workspace):
+        assert asyncio.run(session_diagnostics(session))["session_id"] == session
+        assert [row["id"] for row in data_migration._sqlite_sessions(paths.get_current_path_service())] == [session]
+        source = get_session_store().db_path
+    # A copy for a move or a backup holds the conversations too.
+    data_migration._snapshot(source.parent, tmp_path / "copy")
+    with closing(sqlite3.connect(tmp_path / "copy" / source.name)) as copy:
+        assert copy.execute("SELECT id FROM sessions").fetchall() == [(session,)]
+    assert {path.name for path in tmp_path.iterdir()} == before | {"copy"}
