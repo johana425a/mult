@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import os
 from pathlib import Path
 import subprocess
@@ -75,7 +76,19 @@ def junit_counts(path: Path) -> dict:
     counts = {'tests': 0, 'failures': 0, 'errors': 0, 'skipped': 0, 'failed': []}
     if not path.is_file():
         return counts
-    root = ET.parse(path).getroot()
+    try:
+        root = ET.parse(path).getroot()
+    except ET.ParseError:
+        # Node's junit reporter copies a test's output into the report as it is, and an escape
+        # code from a colored log makes the XML unreadable. Drop the characters XML forbids.
+        text = path.read_text('utf-8', errors='replace')
+        text = re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f]', '', text)
+        try:
+            root = ET.fromstring(text)
+        except ET.ParseError:
+            # Still unreadable: count the file as one error so it is never read as a pass.
+            counts.update(errors=1, failed=[f'{path.name}: unreadable junit report'])
+            return counts
     for case in root.iter('testcase'):
         counts['tests'] += 1
         name = f"{case.get('classname', '')}::{case.get('name', '')}"

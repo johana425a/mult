@@ -5,12 +5,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const web = path.join(root, 'upstream/DeepTutor/web');
-const failure = await import(path.join(web, 'lib/learner-failure.ts'));
-const policy = await import(path.join(web, 'lib/turn-recovery-policy.ts'));
+const failure = await import(pathToFileURL(path.join(web, 'lib/learner-failure.ts')).href);
+const policy = await import(pathToFileURL(path.join(web, 'lib/turn-recovery-policy.ts')).href);
 const read = (relative) => fs.readFileSync(path.join(root, relative), 'utf8');
 
 const {
@@ -449,7 +449,7 @@ test('chat surfaces no longer show raw failure text or error toasts', () => {
 });
 
 test('a pending start keeps reconnecting through a backend restart', async () => {
-  const module = await import(path.join(web, 'features/chat/transport/reconnect-policy.ts'));
+  const module = await import(pathToFileURL(path.join(web, 'features/chat/transport/reconnect-policy.ts')).href);
   const { shouldReconnect } = module;
   assert.equal(shouldReconnect({ attempt: 5, activeTurnId: null, pageVisible: true }), false);
   assert.equal(shouldReconnect({ attempt: 5, activeTurnId: null, pageVisible: true, pendingCommands: 1 }), true);
