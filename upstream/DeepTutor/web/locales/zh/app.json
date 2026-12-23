@@ -6242,5 +6242,7 @@
   "The record of your model usage was damaged. What could be read is back, so earlier totals may be too low.": "模型用量的记录损坏了，能读出来的已经恢复，之前的合计可能偏少。",
   "The record of your model usage was damaged and could not be read, so the totals start at zero.": "模型用量的记录损坏了，读不出内容，所以合计从零开始。",
   "The file with your tasks was damaged. What could be read is back; some may be missing.": "存放任务的文件损坏了，能读出来的已经恢复，可能缺少一部分。",
-  "The file with your tasks was damaged and could not be read, so the list starts empty.": "存放任务的文件损坏了，读不出内容，所以任务列表是空的。"
+  "The file with your tasks was damaged and could not be read, so the list starts empty.": "存放任务的文件损坏了，读不出内容，所以任务列表是空的。",
+  "The file with your models and keys was damaged. What could be read is back.": "存放模型和密钥的文件损坏了，能读出来的已经恢复。",
+  "The file with your models and keys was damaged and could not be read. Connect your model again in the settings.": "存放模型和密钥的文件损坏了，读不出内容。请在设置里重新连接模型。"
 }

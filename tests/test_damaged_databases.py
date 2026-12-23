@@ -364,3 +364,40 @@ def test_what_an_interrupted_attempt_left_behind_goes(database):
     database.write_bytes(bytes(PAGE))
     sqlite_store._store_at(database)
     assert not left.exists() and busy.exists()
+
+
+@pytest.mark.parametrize("damaged", [b"", bytes(600), b'{"services": {"llm": {"pro'])
+def test_models_and_keys_come_back_from_their_copy(tmp_path, damaged):
+    """Without them every question ends with "no model", and nobody else has the keys."""
+    from deeptutor.services.config.model_catalog import ModelCatalogService
+    catalog = ModelCatalogService(tmp_path / "model_catalog.json")
+    profile = {"id": "p", "name": "p", "binding": "openai", "base_url": "https://example.com/v1", "api_key": "k", "models": []}
+    catalog.update(lambda value: value["services"]["llm"]["profiles"].append(profile))
+    catalog.path.write_bytes(damaged)
+    found = ModelCatalogService(catalog.path).load()
+    assert [item["api_key"] for item in found["services"]["llm"]["profiles"]] == ["k"]
+    assert json.loads(catalog.path.read_text(encoding="utf-8"))["services"]["llm"]["profiles"]
+    assert [item.read_bytes() for item in kept_copies(catalog.path)] == ([damaged] if damaged else [])
+    assert database_rescue.rescued_files() == []
+
+
+def test_the_learner_reads_when_models_and_keys_are_lost(tmp_path):
+    from deeptutor.services.config.model_catalog import ModelCatalogService
+    catalog = ModelCatalogService(tmp_path / "model_catalog.json")
+    catalog.load()
+    catalog.path.write_bytes(bytes(600))
+    catalog._copy.write_bytes(bytes(600))
+    assert catalog.load()["services"]["llm"]["profiles"] == []
+    entry, = database_rescue.rescued_files()
+    assert entry["what"] == "models" and Path(entry["kept"]).read_bytes() == bytes(600)
+    # It is told once, and what is saved next has a copy again.
+    catalog.load()
+    assert len(database_rescue.rescued_files()) == 1 and json.loads(catalog._copy.read_text(encoding="utf-8"))
+
+
+def test_models_are_saved_also_when_the_copy_cannot_be(tmp_path):
+    from deeptutor.services.config.model_catalog import ModelCatalogService
+    catalog = ModelCatalogService(tmp_path / "model_catalog.json")
+    catalog._copy.mkdir(parents=True)
+    catalog.update(lambda value: value["services"]["llm"].update(marker=1))
+    assert json.loads(catalog.path.read_text(encoding="utf-8"))["services"]["llm"]["marker"] == 1
