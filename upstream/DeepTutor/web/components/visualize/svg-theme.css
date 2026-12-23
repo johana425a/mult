@@ -8,7 +8,8 @@
    Ramp values are Claude's 9-ramp palette. Light = 50 fill / 600 stroke /
    800 text; dark = 800 fill / 200 stroke / 100 text — switched via .dark. */
 
-.dt-svg-root svg {
+/* Only the drawing itself: an <svg> inside it keeps the size that it names. */
+.dt-svg-root > svg {
   display: block;
   width: 100%;
   height: auto;

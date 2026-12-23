@@ -22,6 +22,7 @@ from typing import Any
 
 from deeptutor.agents._shared.turn_knowledge import library_name
 
+from .figure_picture import picture_to_read_anywhere
 from .models import (
     Block,
     BlockStatus,
@@ -34,6 +35,11 @@ from .models import (
 )
 
 _SAFE_FILENAME = re.compile(r"[^\w.-]+")
+_FENCE = re.compile(r"\s*(`{3,}|~{3,})")
+_HEADING = re.compile(r"(#{1,6})(?=\s)")
+
+# The outline of the document: the book is 1 and a chapter 2.
+_BLOCK, _PASSAGE = 3, 4
 
 # Structural labels the export adds around generated content. The book's own
 # prose is already in its language; these must follow, or a Chinese book exports
@@ -107,6 +113,27 @@ def _payload_text(payload: dict[str, Any], *keys: str) -> str:
     return ""
 
 
+def _headings_from(level: int, text: str) -> str:
+    """*text* with its headings moved down until the highest one is at *level*."""
+    lines = text.split("\n")
+    found: dict[int, int] = {}
+    fence = ""
+    for index, line in enumerate(lines):
+        mark = _FENCE.match(line)
+        if mark and not fence:
+            fence = mark[1]
+        elif mark and mark[1].startswith(fence) and line.strip() == mark[1]:
+            fence = ""
+        elif not fence and (heading := _HEADING.match(line)):
+            # A "# note" inside a program is no heading.
+            found[index] = len(heading[1])
+    down = level - min(found.values(), default=level)
+    if down > 0:
+        for index, now in found.items():
+            lines[index] = "#" * min(down, 6 - now) + lines[index]
+    return "\n".join(lines)
+
+
 def _quoted(label: str, text: str) -> str:
     """A labelled block quote. A bare first line would leave the rest outside it."""
     first, *_ = text.split("\n", 1)
@@ -121,7 +148,7 @@ def _details(summary: str, *parts: str) -> str:
     return f"<details><summary>{summary}</summary>\n\n{body}\n\n</details>"
 
 
-def _render_section(payload: dict[str, Any], labels: dict[str, str]) -> str:
+def _render_section(payload: dict[str, Any], labels: dict[str, str], level: int) -> str:
     parts: list[str] = []
     intro = _payload_text(payload, "intro")
     if intro:
@@ -134,10 +161,11 @@ def _render_section(payload: dict[str, Any], labels: dict[str, str]) -> str:
                 continue
             heading = _payload_text(sub, "heading")
             body = _payload_text(sub, "body")
-            if heading:
-                parts.append(f"### {heading}")
+            # A passage is stored together with its heading.
+            if heading and not body.startswith("#"):
+                body = f"# {heading}\n\n{body}".rstrip()
             if body:
-                parts.append(body)
+                parts.append(_headings_from(level, body))
 
     body = _payload_text(payload, "body")
     if body and not subsections:
@@ -245,7 +273,8 @@ def _render_visual(payload: dict[str, Any], kind: str, labels: dict[str, str]) -
         content, language = _payload_text(payload, "mermaid"), "mermaid"
 
     if content and language == "svg" and "<svg" in content:
-        picture = base64.b64encode(content.encode("utf-8")).decode("ascii")
+        drawing = picture_to_read_anywhere(content).encode("utf-8")
+        picture = base64.b64encode(drawing).decode("ascii")
         shown = [f"![{kind}](data:image/svg+xml;base64,{picture})"]
     elif content and language == "mermaid":
         shown = [_fenced_code(content, language)]
@@ -292,9 +321,9 @@ def render_block(block: Block, language: str = "en") -> str:
     bridge = _payload_text(payload, "bridge_text")
 
     if block.type in (BlockType.TEXT, BlockType.USER_NOTE):
-        body = _payload_text(payload, "body", "content")
+        body = _headings_from(_BLOCK, _payload_text(payload, "body", "content"))
     elif block.type == BlockType.SECTION:
-        body = _render_section(payload, labels)
+        body = _render_section(payload, labels, _PASSAGE if block.title else _BLOCK)
     elif block.type == BlockType.CALLOUT:
         label = _payload_text(payload, "label")
         text = _payload_text(payload, "body")
@@ -324,9 +353,9 @@ def render_block(block: Block, language: str = "en") -> str:
     parts: list[str] = []
     if bridge:
         parts.append(bridge)
-    # The overview intro already opens with its own H1.
-    if block.title and block.type not in (BlockType.TEXT, BlockType.SECTION):
-        parts.append(f"#### {block.title}")
+    # The overview intro already opens with its own heading.
+    if block.title and block.type != BlockType.TEXT:
+        parts.append(f"{'#' * _BLOCK} {block.title}")
     parts.append(body)
     return "\n\n".join(parts)
 

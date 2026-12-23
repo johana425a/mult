@@ -7,19 +7,22 @@ page around them is.
 from __future__ import annotations
 
 import asyncio
+import base64
 from contextlib import nullcontext
 from pathlib import Path
+import re
 import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest import mock
+from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'upstream' / 'DeepTutor'))
 
 from deeptutor.api.routers import book as book_router  # noqa: E402
-from deeptutor.book import engine as engine_module  # noqa: E402
+from deeptutor.book import engine as engine_module, figure_picture  # noqa: E402
 from deeptutor.book.agents import spine_synthesizer  # noqa: E402
 from deeptutor.book.agents.page_planner import _named_block_type  # noqa: E402
 from deeptutor.book.blocks import base, callout, flash_cards, timeline  # noqa: E402
@@ -523,8 +526,8 @@ class ABookTakenOut(unittest.TestCase):
     """The Markdown a reader takes away from the app."""
 
     @staticmethod
-    def of(kind, payload, language='zh'):
-        return render_block(Block(type=kind, status=BlockStatus.READY, payload=payload), language)
+    def of(kind, payload, language='zh', title=''):
+        return render_block(Block(type=kind, status=BlockStatus.READY, payload=payload, title=title), language)
 
     def test_nothing_gives_the_answer_away(self):
         text = self.of(BlockType.QUIZ, {'questions': [
@@ -547,6 +550,8 @@ class ABookTakenOut(unittest.TestCase):
     def test_a_figure_is_a_picture_and_a_program_is_folded(self):
         svg = self.of(BlockType.FIGURE, {'code': {'language': 'svg', 'content': '<svg>酶</svg>'}})
         self.assertTrue(svg.startswith('![图](data:image/svg+xml;base64,'))
+        drawn = base64.b64decode(svg.split('base64,')[1].rstrip(')')).decode()
+        self.assertRegex(drawn, r'^<svg><style>[^<]+</style>酶</svg>$')
         code = {'language': 'mermaid', 'content': 'graph LR'}
         told = self.of(BlockType.FIGURE, {'code': code, 'description': '让学习者看出……', 'caption': '酶的循环。'})
         self.assertEqual(told, '酶的循环。\n\n```mermaid\ngraph LR\n```')
@@ -557,6 +562,38 @@ class ABookTakenOut(unittest.TestCase):
         video = self.of(BlockType.ANIMATION, {'video_url': '/api/outputs/a.mp4', 'summary': '酶的循环'})
         self.assertNotIn('/api/', video)
         self.assertIn('酶的循环\n\n_（此处有动画，只能在应用里打开。）_', video)
+
+    def test_every_heading_stands_once_and_below_its_block(self):
+        """A passage is stored with its heading, and the export wrote it a second time."""
+        code = '```python\n# 注释\n```'
+        payload = {'intro': '先看能垒。', 'subsections': [
+            {'heading': '降低能垒', 'body': f'### 降低能垒\n\n一句。\n\n#### 例子\n\n{code}'},
+            {'heading': '只有正文', 'body': '第二句。'}]}
+        self.assertEqual(self.of(BlockType.SECTION, payload), (
+            '先看能垒。\n\n### 降低能垒\n\n一句。\n\n#### 例子\n\n' + code + '\n\n### 只有正文\n\n第二句。'))
+        self.assertEqual(self.of(BlockType.SECTION, payload, title='三种办法'), (
+            '### 三种办法\n\n先看能垒。\n\n#### 降低能垒\n\n一句。\n\n##### 例子\n\n' + code
+            + '\n\n#### 只有正文\n\n第二句。'))
+        self.assertEqual(self.of(BlockType.TEXT, {'body': '# 全书\n\n## 索引'}), '### 全书\n\n#### 索引')
+        self.assertEqual(self.of(BlockType.TIMELINE, {'events': [{'title': '一'}]}, title='接力'),
+                         '### 接力\n\n- **一**')
+
+    def test_a_figure_brings_its_colours_along(self):
+        """The classes of a drawing live in the app's style sheet: outside, all was black."""
+        app = (ROOT / 'upstream/DeepTutor/web/components/visualize/svg-theme.css').read_text('utf-8')
+        light = app.split('.dark .dt-svg-root')[0]
+        shown = {name: tuple(re.findall(r'--(?:fill|stroke|text): (#[0-9a-f]{6});', body))
+                 for name, body in re.findall(r'\.dt-svg-root \.c-(\w+) \{([^}]*)\}', light)}
+        self.assertEqual(shown, figure_picture.COLOURS)
+
+        svg = ('<svg viewBox="0 0 9 9" aria-label="a > b"><g id="h" class="c-teal"><rect width="9" height="9"/>'
+               '<text>$K_m$ &lt; 5</text></g><use href="#h"/><text>\\1 $5</text></svg>')
+        picture = figure_picture.picture_to_read_anywhere(svg)
+        self.assertTrue(picture.startswith('<svg viewBox="0 0 9 9" aria-label="a > b"><style>:root{'))
+        self.assertIn('.c-teal{--fill:#e1f5ee;--stroke:#0f6e56;--text:#085041;', picture)
+        self.assertIn('<text>Km &lt; 5</text>', picture)
+        self.assertIn('<text>\\1 $5</text>', picture)
+        ElementTree.fromstring(picture)
 
     def test_a_highlight_keeps_its_paragraphs(self):
         text = book_router._normalize_capture_text(' 酶  降低\t活化能。\r\n\n $K_m$  不变。 ')
