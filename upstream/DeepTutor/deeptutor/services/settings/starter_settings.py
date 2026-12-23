@@ -14,7 +14,7 @@ import json
 import logging
 from typing import Any
 
-from deeptutor.services.file_io import atomic_write_json
+from deeptutor.services.file_io import atomic_write_json, read_text
 from deeptutor.services.path_service import get_path_service
 
 logger = logging.getLogger(__name__)
@@ -51,7 +51,7 @@ def get_starter_settings() -> dict[str, Any]:
     """Current settings, with defaults filled in. Never raises."""
     try:
         path = _settings_file()
-        raw = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        raw = json.loads(read_text(path)) if path.exists() else {}
     except (OSError, json.JSONDecodeError):
         logger.debug("starter settings unreadable; using defaults", exc_info=True)
         raw = {}

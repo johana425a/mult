@@ -33,7 +33,7 @@ from deeptutor.partners.config.paths import (
     get_partner_dir,
     get_partner_sessions_dir,
 )
-from deeptutor.services.file_io import atomic_write_text
+from deeptutor.services.file_io import _atomic_replace, atomic_write_text, read_text
 from deeptutor.services.partners.interaction import forget_partner_stores
 from deeptutor.services.partners.links import forget_partner_links
 from deeptutor.services.partners.runtime import PartnerRunner
@@ -587,7 +587,7 @@ class PartnerManager:
         if not path.exists():
             return None
         try:
-            data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+            data = yaml.safe_load(read_text(path)) or {}
             return PartnerConfig(
                 name=data.get("name", partner_id),
                 description=data.get("description", ""),
@@ -656,14 +656,14 @@ class PartnerManager:
 
         tmp_path = path.with_suffix(path.suffix + ".tmp")
         tmp_path.write_text(yaml.dump(data, allow_unicode=True), encoding="utf-8")
-        tmp_path.replace(path)
+        _atomic_replace(tmp_path, path)
 
     def _load_auto_start(self, partner_id: str, *, default: bool = False) -> bool:
         path = self._partner_dir(partner_id) / "config.yaml"
         if not path.exists():
             return default
         try:
-            data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+            data = yaml.safe_load(read_text(path)) or {}
             return bool(data.get("auto_start", default))
         except Exception:
             logger.exception("Failed to load auto_start flag for partner '%s'", partner_id)
@@ -1520,7 +1520,7 @@ class PartnerManager:
             if (self._partner_dir(partner_id) / "config.yaml").exists():
                 continue
             try:
-                data = yaml.safe_load(legacy_config.read_text(encoding="utf-8")) or {}
+                data = yaml.safe_load(read_text(legacy_config)) or {}
                 config = PartnerConfig(
                     name=data.get("name", partner_id),
                     description=data.get("description", ""),
@@ -1556,7 +1556,7 @@ class PartnerManager:
         if not path.exists():
             self._seed_default_souls()
         try:
-            data = yaml.safe_load(path.read_text(encoding="utf-8"))
+            data = yaml.safe_load(read_text(path))
             souls = data if isinstance(data, list) else []
         except Exception:
             return []

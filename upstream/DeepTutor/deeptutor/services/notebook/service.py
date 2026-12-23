@@ -19,7 +19,7 @@ import uuid
 
 from pydantic import BaseModel
 
-from deeptutor.services.file_io import atomic_write_json
+from deeptutor.services.file_io import atomic_write_json, read_text
 from deeptutor.services.llm import clean_thinking_tags
 from deeptutor.services.notebook.export import render_notebook_markdown
 from deeptutor.services.path_service import get_path_service
@@ -133,8 +133,7 @@ class NotebookManager:
 
     def _load_index(self) -> dict:
         try:
-            with open(self.index_file, encoding="utf-8") as f:
-                index = json.load(f)
+            index = json.loads(read_text(self.index_file))
             if not isinstance(index, dict) or not isinstance(index.get("notebooks"), list):
                 raise ValueError("notebook index must contain a notebooks list")
             if any(
@@ -209,8 +208,7 @@ class NotebookManager:
         if not filepath.exists():
             return None
         try:
-            with open(filepath, encoding="utf-8") as f:
-                notebook = json.load(f)
+            notebook = json.loads(read_text(filepath))
             if (
                 not isinstance(notebook, dict)
                 or not isinstance(notebook.get("id"), str)

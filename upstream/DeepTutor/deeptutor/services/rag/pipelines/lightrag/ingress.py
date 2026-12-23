@@ -12,7 +12,7 @@ import shutil
 from typing import Any
 import uuid
 
-from deeptutor.services.file_io import atomic_write_json
+from deeptutor.services.file_io import _atomic_replace, atomic_write_json
 from deeptutor.services.parsing.types import ParsedDocument
 
 from . import block_policy
@@ -284,7 +284,7 @@ def freeze_document(working_dir: Path, source: Path, parsed: ParsedDocument) -> 
             "block_policy": decision.ledger if decision is not None else None,
         }
         atomic_write_json(temp_bundle / MANIFEST_FILENAME, manifest)
-        os.replace(temp_bundle, final_bundle)
+        _atomic_replace(temp_bundle, final_bundle)
         return StagedDocument(
             canonical_name=canonical_name,
             source_path=staged_source,

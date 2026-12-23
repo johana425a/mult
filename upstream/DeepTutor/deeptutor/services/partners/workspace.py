@@ -40,7 +40,7 @@ from deeptutor.multi_user.paths import (
     get_path_service_for_scope,
 )
 from deeptutor.services.config.catalog_lock import CatalogUnreadable, catalog_lock, read_catalog
-from deeptutor.services.file_io import atomic_write_json
+from deeptutor.services.file_io import atomic_write_json, read_text
 from deeptutor.services.partners.scope import partner_scope
 from deeptutor.services.path_service import PathService
 
@@ -105,7 +105,7 @@ def read_soul(partner_id: str) -> str:
     if not path.exists():
         return ""
     try:
-        return path.read_text(encoding="utf-8")
+        return read_text(path)
     except OSError:
         logger.exception("Failed to read SOUL.md for partner %s", partner_id)
         return ""
@@ -275,7 +275,7 @@ def _copy_notebook(notebook_id: str, partner_id: str) -> str:
     if entry is None:
         # Fall back to a minimal entry derived from the notebook payload.
         try:
-            payload = json.loads(src_file.read_text(encoding="utf-8"))
+            payload = json.loads(read_text(src_file))
         except (OSError, json.JSONDecodeError):
             payload = {}
         entry = {
@@ -296,7 +296,7 @@ def _index_entry(index_path: Path, notebook_id: str) -> dict[str, Any] | None:
     if not index_path.exists():
         return None
     try:
-        data = json.loads(index_path.read_text(encoding="utf-8"))
+        data = json.loads(read_text(index_path))
     except (OSError, json.JSONDecodeError):
         return None
     for entry in data.get("notebooks", []) or []:
@@ -309,7 +309,7 @@ def _merge_index_entry(index_path: Path, entry: dict[str, Any]) -> None:
     data: dict[str, Any] = {"notebooks": []}
     if index_path.exists():
         try:
-            loaded = json.loads(index_path.read_text(encoding="utf-8"))
+            loaded = json.loads(read_text(index_path))
             if isinstance(loaded, dict) and isinstance(loaded.get("notebooks"), list):
                 data = loaded
         except (OSError, json.JSONDecodeError):
@@ -355,7 +355,7 @@ def list_assets(partner_id: str) -> dict[str, list[dict[str, Any]]]:
     index_path = service.get_notebook_dir() / "notebooks_index.json"
     if index_path.exists():
         try:
-            data = json.loads(index_path.read_text(encoding="utf-8"))
+            data = json.loads(read_text(index_path))
             for nb_entry in data.get("notebooks", []) or []:
                 notebooks.append(
                     {
@@ -416,7 +416,7 @@ def remove_asset(partner_id: str, asset_type: str, name: str) -> bool:
         index_path = notebook_dir / "notebooks_index.json"
         if index_path.exists():
             try:
-                data = json.loads(index_path.read_text(encoding="utf-8"))
+                data = json.loads(read_text(index_path))
                 before = len(data.get("notebooks", []) or [])
                 data["notebooks"] = [
                     n for n in data.get("notebooks", []) or [] if str(n.get("id")) != name
