@@ -1,9 +1,11 @@
 """One run of the backend with the real Host, for tests/test_work_after_a_restart.py."""
 import asyncio
+from contextlib import suppress
 import faulthandler
 import json
 from pathlib import Path
 import sys
+import time
 
 # The bundled Python knows neither the folder of a script nor PYTHONPATH.
 sys.path[:0] = [str(Path(__file__).resolve().parent)]
@@ -12,13 +14,13 @@ from harness_direct_models_smoke import begin_host, choose_model, port, settle  
 PAGES = 160
 
 
-async def run(host, first, ask, told):
+async def run(first, ask, told):
     """The first run asks and is closed meanwhile. The second only starts, and tells what came of it."""
     from deeptutor.multi_user.context import set_current_user
     from deeptutor.multi_user.paths import local_admin_user
     from deeptutor.services import background_work
     from deeptutor.services.model_selection.runtime import activate_llm_selection
-    from integration.background_work import HostAway, _call
+    from integration.background_work import ENDED, HostAway, _call
 
     async def listed():
         return (await _call('GET', '', params={'workspace': 'local-admin'}))['work']
@@ -34,13 +36,15 @@ async def run(host, first, ask, told):
         activate_llm_selection({'profile_id': 'fixture', 'model_id': 'fixture'})
         await ask()
         await asyncio.sleep(100)
-    faulthandler.dump_traceback_later(110)  # The test waits 120 seconds.
-    while not (work := await listed()) or any(row['state'] != 'done' for row in work):
-        assert not any(row['state'] in ('failed', 'partial', 'stopped') for row in work), work
+    work, until = [], time.monotonic() + 90  # Sooner than the test gives up, and with what it saw.
+    while not work or any(row['state'] not in ENDED for row in work):
+        assert time.monotonic() < until, work
         await asyncio.sleep(0.1)
+        with suppress(HostAway):  # A single answer can be lost, here as in the work itself.
+            work = await listed()
+    assert all(row['state'] == 'done' for row in work), work
     set_current_user(local_admin_user())
     print(json.dumps({'titles': [row['title'] for row in work], **await told()}), flush=True)
-    host.terminate()
 
 
 def notes(_folder, _workspace):
@@ -215,6 +219,11 @@ if __name__ == '__main__':
     _, home = settle(place)
     if is_first:
         choose_model(url + '/v1')
+    else:
+        faulthandler.dump_traceback_later(110, exit=True)  # Where it hangs, if it is not the work.
     process = begin_host(place, port(), 'http://127.0.0.1:9')
     print('host', process.pid, flush=True)
-    asyncio.run(run(process, is_first, *{'notes': notes, 'document': document, 'book': book, 'library': library, 'memory': memory}[sys.argv[4]](place, home)))
+    try:
+        asyncio.run(run(is_first, *{'notes': notes, 'document': document, 'book': book, 'library': library, 'memory': memory}[sys.argv[4]](place, home)))
+    finally:
+        process.terminate()

@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
 from contextlib import contextmanager
+from itertools import count
 import os
 from pathlib import Path
 import socket
@@ -157,6 +159,53 @@ def test_a_killed_host_costs_no_step(host):
         return await until(asked['id'], 'done')
     assert run(work())['result'] == ['a', 'b', 'c']
     assert ran == ['a', 'b', 'c']
+
+
+@pytest.mark.parametrize('lost', ['request', 'answer'])
+def test_no_single_call_that_is_lost_ends_the_work(host, monkeypatch, lost):
+    """Twenty pieces of work. The first one loses its first call to the Host, the second one its second, and so on."""
+    ran, calls, loses, numbers, real = Counter(), Counter(), {}, count(1), bg._call
+
+    async def steps(work):
+        await begun(work)  # As books, documents and libraries do it.
+        return [{'key': 'a'}, {'key': 'b'}]
+
+    async def begun(work):
+        return (await bg.seen_work(work.id, work.workspace))['steps']
+
+    async def step(step, work):
+        ran[work.id, step['key']] += 1
+
+    async def product(work):
+        return {'steps': len(there)} if (there := await begun(work)) else None
+    bg.define_work('book', bg.Kind(steps, step, product))
+
+    async def unsteady(method, path, *rest, **more):
+        # The sign of life comes at any moment and is repeated anyway.
+        if threading.current_thread().name != 'deepsteam-work-book' or path.endswith('/renew'):
+            return await real(method, path, *rest, **more)
+        work = path.split('/')[1]
+        if work not in loses:
+            loses[work] = next(numbers)
+        calls[work] += 1
+        gone = calls[work] == loses[work]
+        if gone and lost == 'request':
+            raise bg.HostAway('PermissionError')
+        answer = await real(method, path, *rest, **more)
+        if gone:
+            raise bg.HostAway('ReadError')
+        return answer
+    monkeypatch.setattr(bg, '_call', unsteady)
+
+    async def work():
+        asked = [await ask(key=f'k{number}') for number in range(20)]
+        return [await until(one['id'], *bg.ENDED) for one in asked]
+    seen = run(work())
+    assert [(one['state'], one['result']) for one in seen] == [('done', {'steps': 2})] * 20, seen
+    # The last ones had no such call any more: each call of the way was lost once.
+    assert any(calls[work] < number for work, number in loses.items()), (calls, loses)
+    # And no step was done, and paid for, a second time.
+    assert len(ran) == 40 and set(ran.values()) == {1}, ran
 
 
 def test_a_killed_backend_goes_on_after_its_last_step(host, tmp_path):
