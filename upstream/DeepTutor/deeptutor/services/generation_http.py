@@ -11,14 +11,22 @@ deliberately scoped to image/video generation rather than refactoring voice.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 
 import httpx
 
+from integration import awake
+
 # Auth header styles understood by the generation adapters.
 AUTH_BEARER = "bearer"  # Authorization: Bearer <key>  (OpenAI, Volcengine, gateways)
 AUTH_API_KEY_HEADER = "api_key_header"  # api-key: <key>  (Azure OpenAI)
+
+#: Answers of a service that is busy or restarts. They say nothing about the task.
+_PASSING = frozenset({408, 429, 500, 502, 503, 504})
+_DOWNLOADS = 3
+_PAUSE_SECONDS = 1.0
 
 
 class GenerationProviderError(RuntimeError):
@@ -83,12 +91,53 @@ def raise_for_provider(resp: httpx.Response, action: str) -> None:
     )
 
 
+async def ask_about_task(
+    client: httpx.AsyncClient, url: str, headers: dict[str, str], *, action: str, ends: float
+) -> httpx.Response | None:
+    """Ask once how a picture or a video is getting on. ``None`` when nothing came back.
+
+    The service goes on with the task, and it has to be paid for, whatever
+    happens to one question. So before *ends* (a time of ``awake.seconds()``) a
+    lost connection or a busy service is no failure, and the caller asks again.
+    """
+    last = awake.seconds() >= ends
+    try:
+        resp = await client.get(url, headers=headers)
+    except httpx.TransportError:
+        if last:
+            raise
+        return None
+    if resp.status_code in _PASSING and not last:
+        return None
+    raise_for_provider(resp, action)
+    return resp
+
+
+async def fetch_finished(client: httpx.AsyncClient, url: str, action: str) -> httpx.Response:
+    """Fetch a finished picture or video. It is paid for, so a broken download begins again."""
+    tries = 1
+    while True:
+        try:
+            resp = await client.get(url)
+        except httpx.TransportError:
+            if tries == _DOWNLOADS:
+                raise
+        else:
+            if resp.status_code not in _PASSING or tries == _DOWNLOADS:
+                raise_for_provider(resp, action)
+                return resp
+        await asyncio.sleep(tries * _PAUSE_SECONDS)
+        tries += 1
+
+
 __all__ = [
     "AUTH_BEARER",
     "AUTH_API_KEY_HEADER",
     "GenerationProviderError",
+    "ask_about_task",
     "build_auth_headers",
     "decode_base64_media",
+    "fetch_finished",
     "join_api_path",
     "raise_for_provider",
 ]

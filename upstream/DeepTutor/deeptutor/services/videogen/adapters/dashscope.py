@@ -4,19 +4,21 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import time
 from typing import Any
 
 import httpx
 
 from deeptutor.services.generation_http import (
     GenerationProviderError,
+    ask_about_task,
     build_auth_headers,
+    fetch_finished,
     join_api_path,
     raise_for_provider,
 )
 from deeptutor.services.videogen.base import BaseVideogenAdapter, ProgressFn
 from deeptutor.services.videogen.config import VideogenConfig
+from integration import awake
 from integration.host_transport import model_http_client
 
 logger = logging.getLogger(__name__)
@@ -86,8 +88,7 @@ class DashScopeVideogenAdapter(BaseVideogenAdapter):
             async with model_http_client(timeout=config.request_timeout) as client:
                 video_url = await self._poll(client, config, headers, task_id, progress)
                 await self._notify(progress, "Downloading rendered DashScope video...")
-                resp = await client.get(video_url)
-                raise_for_provider(resp, "DashScope video download")
+                resp = await fetch_finished(client, video_url, "DashScope video download")
         except httpx.HTTPError as exc:
             raise GenerationProviderError(f"DashScope video request error: {exc}") from exc
         if not resp.content:
@@ -199,11 +200,15 @@ class DashScopeVideogenAdapter(BaseVideogenAdapter):
         progress: ProgressFn | None,
     ) -> str:
         poll_url = join_api_path(config.base_url, f"tasks/{task_id}")
-        deadline = time.monotonic() + config.poll_timeout
+        ends = awake.seconds() + config.poll_timeout
         polls = 0
         while True:
-            resp = await client.get(poll_url, headers=headers)
-            raise_for_provider(resp, "DashScope video task status")
+            resp = await ask_about_task(
+                client, poll_url, headers, action="DashScope video task status", ends=ends
+            )
+            if resp is None:
+                await asyncio.sleep(config.poll_interval)
+                continue
             data = resp.json()
             if not isinstance(data, dict):
                 raise GenerationProviderError("Malformed DashScope video task response.")
@@ -220,7 +225,7 @@ class DashScopeVideogenAdapter(BaseVideogenAdapter):
             if status in {"failed", "canceled", "cancelled", "expired", "unknown"}:
                 message = output.get("message") or "no detail provided"
                 raise GenerationProviderError(f"DashScope video task {status}: {message}")
-            if time.monotonic() >= deadline:
+            if awake.seconds() >= ends:
                 raise GenerationProviderError(
                     f"DashScope video task {task_id} timed out after {config.poll_timeout}s "
                     f"(last status: {status or 'unknown'})."

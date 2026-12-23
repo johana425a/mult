@@ -23,6 +23,7 @@ from deeptutor.services.generation_http import (
     GenerationProviderError,
     build_auth_headers,
     decode_base64_media,
+    fetch_finished,
     join_api_path,
     raise_for_provider,
 )
@@ -115,8 +116,7 @@ class ChatCompletionsImagegenAdapter(BaseImagegenAdapter):
             if not content_type.startswith("image/"):
                 raise GenerationProviderError("Image data URI had a non-image content type.")
             return decode_base64_media(encoded, "Image generation"), content_type
-        resp = await client.get(src)
-        raise_for_provider(resp, "Image download")
+        resp = await fetch_finished(client, src, "Image download")
         content_type = resp.headers.get("content-type") or "image/png"
         if not content_type.startswith("image/"):
             content_type = "image/png"

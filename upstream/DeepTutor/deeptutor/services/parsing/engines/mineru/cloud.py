@@ -34,6 +34,7 @@ import httpx
 from pypdf import PdfReader, PdfWriter
 
 from deeptutor.services.keypool import KeyPool
+from integration import awake
 
 from .checkpoints import SliceCheckpoint, job_directory
 from .config import MinerUConfig, MinerUError
@@ -48,6 +49,8 @@ DEFAULT_TIMEOUT_SECONDS = 300.0
 _SUBMIT_TIMEOUT_SECONDS = 60.0
 _UPLOAD_TIMEOUT_SECONDS = 300.0
 _DOWNLOAD_TIMEOUT_SECONDS = 300.0
+_DOWNLOADS = 3
+_PAUSE_SECONDS = 1.0
 
 _TERMINAL_OK = "done"
 _TERMINAL_FAIL = "failed"
@@ -442,11 +445,19 @@ def _poll_for_zip(
     on_progress: Callable[[str], None] | None = None,
 ) -> str:
     """Poll the batch results until our file is ``done``; return full_zip_url."""
-    deadline = time.monotonic() + timeout
+    ends = awake.seconds() + timeout
     last_state = ""
     last_report = ""
     while True:
-        payload = _get_json(client, f"/api/v4/extract-results/batch/{batch_id}", key_pool)
+        last = awake.seconds() >= ends
+        try:
+            payload = _get_json(client, f"/api/v4/extract-results/batch/{batch_id}", key_pool)
+        except MinerUError as exc:
+            # MinerU reads on, whatever happens to one question about it.
+            if last or not _passes(exc.__cause__):
+                raise
+            time.sleep(poll_interval)
+            continue
         results = (payload.get("data") or {}).get("extract_result") or []
         entry = _match_entry(results, file_name)
         if entry is not None:
@@ -472,7 +483,7 @@ def _poll_for_zip(
             if state == _TERMINAL_FAIL:
                 err = str(entry.get("err_msg") or "unknown error")
                 raise MinerUError(f"MinerU failed to parse the document: {err}")
-        if time.monotonic() >= deadline:
+        if last:
             raise MinerUError(
                 f"MinerU parsing timed out after {int(timeout)}s "
                 f"(last state: {last_state or 'unknown'})."
@@ -503,17 +514,29 @@ def verify_credentials(config: MinerUConfig) -> None:
 
 
 def _download(zip_url: str) -> bytes:
-    try:
-        response = httpx.get(zip_url, timeout=_DOWNLOAD_TIMEOUT_SECONDS, follow_redirects=True)
-        response.raise_for_status()
-        return response.content
-    except httpx.HTTPError as exc:
-        raise MinerUError(f"Failed to download MinerU result archive: {exc}") from exc
+    tries = 1
+    while True:
+        try:
+            response = httpx.get(zip_url, timeout=_DOWNLOAD_TIMEOUT_SECONDS, follow_redirects=True)
+            response.raise_for_status()
+            return response.content
+        except httpx.HTTPError as exc:
+            if tries == _DOWNLOADS or not _passes(exc):
+                raise MinerUError(f"Failed to download MinerU result archive: {exc}") from exc
+        time.sleep(tries * _PAUSE_SECONDS)
+        tries += 1
 
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+
+def _passes(cause: BaseException | None) -> bool:
+    """Whether a request failed for a reason that says nothing about the document."""
+    if isinstance(cause, httpx.HTTPStatusError):
+        return cause.response.status_code == 429 or cause.response.status_code >= 500
+    return isinstance(cause, httpx.TransportError)
 
 
 def _match_entry(results: list, file_name: str) -> dict | None:

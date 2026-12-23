@@ -73,6 +73,10 @@ export function wayOut({ proxy = null, verify = true, ca_file = null }, limits =
  * A sleep breaks these requests as well. They have no proxy here, and keep Node's limits. */
 setGlobalDispatcher(new Agent().compose(() => (options, handler) => wayOut({}, {}).dispatch(options, handler)));
 
+/** A question to another part of the app. The one who asks keeps the time: Node hangs up after five minutes without a
+ * word, and a tool that makes a video or reads a whole book needs longer. */
+export const askApp = (url, options) => fetch(url, { ...options, dispatcher: wayOut({}) });
+
 /** Some services refuse a text with a NUL, which PDF files and commands leave in it, and with it every later question of the
  * conversation. Nobody can see one, so nothing is lost. */
 const withoutNul = (_key, value) => typeof value === 'string' && value.includes('\0') ? value.replaceAll('\0', '') : value;

@@ -17,19 +17,21 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import time
 from typing import Any
 
 import httpx
 
 from deeptutor.services.generation_http import (
     GenerationProviderError,
+    ask_about_task,
     build_auth_headers,
+    fetch_finished,
     join_api_path,
     raise_for_provider,
 )
 from deeptutor.services.videogen.base import BaseVideogenAdapter, ProgressFn
 from deeptutor.services.videogen.config import VideogenConfig
+from integration import awake
 from integration.host_transport import model_http_client
 
 logger = logging.getLogger(__name__)
@@ -78,8 +80,7 @@ class AsyncTaskVideogenAdapter(BaseVideogenAdapter):
             async with model_http_client(timeout=config.request_timeout) as client:
                 video_url = await self._poll(client, config, headers, task_id, progress)
                 await self._notify(progress, "Downloading rendered video…")
-                video_resp = await client.get(video_url)
-                raise_for_provider(video_resp, "Video download")
+                video_resp = await fetch_finished(client, video_url, "Video download")
                 content = video_resp.content
                 content_type = video_resp.headers.get("content-type") or "video/mp4"
         except httpx.HTTPError as exc:
@@ -99,11 +100,15 @@ class AsyncTaskVideogenAdapter(BaseVideogenAdapter):
         progress: ProgressFn | None,
     ) -> str:
         poll_url = join_api_path(config.base_url, f"{_SUBMIT_PATH}/{task_id}")
-        deadline = time.monotonic() + config.poll_timeout
+        ends = awake.seconds() + config.poll_timeout
         polls = 0
         while True:
-            resp = await client.get(poll_url, headers=headers)
-            raise_for_provider(resp, "Video task status")
+            resp = await ask_about_task(
+                client, poll_url, headers, action="Video task status", ends=ends
+            )
+            if resp is None:
+                await asyncio.sleep(config.poll_interval)
+                continue
             status, video_url, error = self._extract_status(resp)
             if status in _SUCCESS_STATES and video_url:
                 return video_url
@@ -111,7 +116,7 @@ class AsyncTaskVideogenAdapter(BaseVideogenAdapter):
                 raise GenerationProviderError(
                     f"Video task {task_id} {status}: {error or 'no detail provided'}"
                 )
-            if time.monotonic() >= deadline:
+            if awake.seconds() >= ends:
                 raise GenerationProviderError(
                     f"Video task {task_id} timed out after {config.poll_timeout}s "
                     f"(last status: {status or 'unknown'})."

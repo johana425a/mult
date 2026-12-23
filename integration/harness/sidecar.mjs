@@ -14,6 +14,7 @@ import sharp from 'sharp';
 import { deploymentProtectedPaths } from './deployment_policy.mjs';
 import { executionError } from './execution_errors.mjs';
 import { answerModelRequest, ModelConnections } from './model_connections.mjs';
+import { askApp } from './model_network.mjs';
 import { relayModelRequest } from './model_relay.mjs';
 import { modelSeats, tellAsked, WORK_HEADER, workOf } from './model_seats.mjs';
 import { createBackgroundWork, fail } from './background_work.mjs';
@@ -37,7 +38,7 @@ const bearer = req => String(req.headers.authorization ?? '').replace(/^Bearer /
 async function rpc(path, body, signal) {
   const limit = awake.limit(path.includes('surface-tools') ? 86400000 : path.endsWith('/web-search') ? 100000 : 30000);
   try {
-    const response = await fetch(portal + path, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify(body), signal: signal ? AbortSignal.any([signal, limit.signal]) : limit.signal });
+    const response = await askApp(portal + path, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify(body), signal: signal ? AbortSignal.any([signal, limit.signal]) : limit.signal });
     if (!response.ok) {
       const body = await response.json().catch(() => ({}));
       const detail = body.error ?? body.detail ?? {};

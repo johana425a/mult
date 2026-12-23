@@ -4,19 +4,21 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import time
 from typing import Any
 
 import httpx
 
 from deeptutor.services.generation_http import (
     GenerationProviderError,
+    ask_about_task,
     build_auth_headers,
+    fetch_finished,
     join_api_path,
     raise_for_provider,
 )
 from deeptutor.services.imagegen.base import BaseImagegenAdapter
 from deeptutor.services.imagegen.config import ImagegenConfig
+from integration import awake
 from integration.host_transport import model_http_client
 
 logger = logging.getLogger(__name__)
@@ -102,10 +104,14 @@ class DashScopeImagegenAdapter(BaseImagegenAdapter):
         task_id: str,
     ) -> list[dict[str, Any]]:
         poll_url = join_api_path(config.base_url, f"tasks/{task_id}")
-        deadline = time.monotonic() + config.poll_timeout
+        ends = awake.seconds() + config.poll_timeout
         while True:
-            resp = await client.get(poll_url, headers=headers)
-            raise_for_provider(resp, "DashScope image task status")
+            resp = await ask_about_task(
+                client, poll_url, headers, action="DashScope image task status", ends=ends
+            )
+            if resp is None:
+                await asyncio.sleep(config.poll_interval)
+                continue
             data = resp.json()
             if not isinstance(data, dict):
                 raise GenerationProviderError("Malformed DashScope image task response.")
@@ -122,7 +128,7 @@ class DashScopeImagegenAdapter(BaseImagegenAdapter):
             if status in {"failed", "canceled", "cancelled", "expired", "unknown"}:
                 message = output.get("message") or "no detail provided"
                 raise GenerationProviderError(f"DashScope image task {status}: {message}")
-            if time.monotonic() >= deadline:
+            if awake.seconds() >= ends:
                 raise GenerationProviderError(
                     f"DashScope image task {task_id} timed out after {config.poll_timeout}s "
                     f"(last status: {status or 'unknown'})."
@@ -134,8 +140,7 @@ class DashScopeImagegenAdapter(BaseImagegenAdapter):
         url = result.get("url")
         if not isinstance(url, str) or not url:
             raise GenerationProviderError("DashScope image result had no URL.")
-        resp = await client.get(url)
-        raise_for_provider(resp, "DashScope image download")
+        resp = await fetch_finished(client, url, "DashScope image download")
         if not resp.content:
             raise GenerationProviderError("DashScope image download returned empty data.")
         content_type = resp.headers.get("content-type") or "image/png"

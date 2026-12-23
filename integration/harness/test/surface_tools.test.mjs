@@ -1,7 +1,12 @@
 /** What the teaching tools return to the model. Offline: no model or network. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
 import { register } from 'node:module';
+import { setTimeout as pause } from 'node:timers/promises';
+import timers from 'undici/lib/util/timers.js';
+import { askApp } from '../model_network.mjs';
 
 register('./support/deepseek_stub_hooks.mjs', import.meta.url);
 const { installSurfaceTools } = await import('../surface_tools.mjs');
@@ -47,4 +52,17 @@ test('An operation of another step is refused with the names of those there are'
     error.code === 'SURFACE_TOOL_UNAVAILABLE' && /Available now: mastery_quiz, mastery_status\./.test(error.message));
   assert.deepEqual(await call('surface_tools', { name: 'mastery_assess' }), { tool: null, available_now: ['mastery_quiz', 'mastery_status'] });
   assert.equal((await call('invoke_surface_tool', { name: 'mastery_status', arguments: {} })).content, 'done');
+});
+
+test('A tool may take longer than Node waits for an answer', async t => {
+  let answer;
+  const app = createServer((req, res) => { req.resume(); answer = res; }).listen(0, '127.0.0.1');
+  t.after(() => { app.closeAllConnections(); app.close(); });
+  await once(app, 'listening');
+  const video = askApp(`http://127.0.0.1:${app.address().port}/`, { method: 'POST', body: '{}' }).then(response => response.text());
+  await once(app, 'request');
+  // undici's own clock, twice six minutes on.
+  for (const _ of [1, 2]) { timers.tick(6 * 60_000); await pause(20); }
+  answer.end('the video');
+  assert.equal(await video, 'the video');
 });

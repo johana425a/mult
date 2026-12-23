@@ -18,6 +18,7 @@ from deeptutor.services.generation_http import (
     GenerationProviderError,
     build_auth_headers,
     decode_base64_media,
+    fetch_finished,
     join_api_path,
     raise_for_provider,
 )
@@ -85,8 +86,7 @@ class OpenAICompatImagegenAdapter(BaseImagegenAdapter):
             return decode_base64_media(b64, "Image generation"), "image/png"
         src = item.get("url")
         if isinstance(src, str) and src:
-            resp = await client.get(src)
-            raise_for_provider(resp, "Image download")
+            resp = await fetch_finished(client, src, "Image download")
             content_type = resp.headers.get("content-type") or "image/png"
             if not content_type.startswith("image/"):
                 content_type = "image/png"
