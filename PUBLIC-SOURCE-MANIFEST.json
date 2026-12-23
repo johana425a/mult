@@ -598,9 +598,9 @@
     },
     {
       "path": "docs/adr-0020-previous-install-migration.md",
-      "bytes": 10296,
-      "sha256": "bf5e2c76d5857747c229ee81f82b1cc2a45ce320b85b580245fa0af1b71e021f",
-      "git_blob_sha": "7ea9a04e69ab6feff96b97f4b6cdace1948bc33f"
+      "bytes": 10423,
+      "sha256": "6bab51cd53a5acb964b9d01a68f601a7c69970d879b47f36448497c9b37fef00",
+      "git_blob_sha": "f2f0c500af690e4755aa9f3dc8743acf77431c19"
     },
     {
       "path": "docs/adr-0020-today-home.md",
@@ -6628,9 +6628,9 @@
     },
     {
       "path": "scripts/previous_install_migration.py",
-      "bytes": 53750,
-      "sha256": "0e6424590e7abee3154b1caafeb9ca440d325ff4f7cb305ef700c8d48d28346a",
-      "git_blob_sha": "031f6fa1c6c9d01c2d1aaa27270c8c0a7af1ea57"
+      "bytes": 54295,
+      "sha256": "3076fa6d30667559b3e07a5ad8710aa028b29f35ea6eec9f61d121f2aaded9f5",
+      "git_blob_sha": "9b391316c7a6610c5ce40936d0f94c43dfdf7095"
     },
     {
       "path": "scripts/release_version.py",
@@ -8284,9 +8284,9 @@
     },
     {
       "path": "tests/test_previous_install_migration.py",
-      "bytes": 42563,
-      "sha256": "d79ce5af242be06517e6ada63c4b1eea45f66b531c725b8726a8d6a8fbada8a7",
-      "git_blob_sha": "3492dd072eaa5f441fc053e11128478f2d23e68b"
+      "bytes": 44281,
+      "sha256": "bdc28d77b26c7b082adb8cfddf23622ea0e9294e380e1b7d4398dafcbbd073f3",
+      "git_blob_sha": "5bc3d00753b5b4a9bff010f1724496b7cabfef9e"
     },
     {
       "path": "tests/test_provider_display_name.py",
