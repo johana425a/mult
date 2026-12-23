@@ -15,6 +15,7 @@ from deeptutor.services.session.turn_rejection import describe_rejection  # noqa
 from deeptutor.services.workspace import ContentWorkspaceService, WorkspaceError  # noqa: E402
 from deeptutor.services.workspace import service as workspace_service  # noqa: E402
 from deeptutor.services.workspace.context import workspace_context  # noqa: E402
+from deeptutor.services.workspace.identity import folder_name  # noqa: E402
 
 
 def installation(data, monkeypatch):
@@ -79,6 +80,10 @@ def test_a_name_taken_from_the_folder_follows_the_folder(service, tmp_path):
     (tmp_path / "生化").rename(tmp_path / "生物化学")
     opened = service.create_workspace("生物化学", str(tmp_path / "生物化学"))
     assert (opened["workspace_id"], opened["display_name"], opened["archived"]) == (workspace, "生物化学", False)
+
+
+def test_a_whole_drive_has_its_letter_as_name():
+    assert [folder_name(path) for path in ("E:\\", "E:\\生化\\", "/media/usb/生化", "\\\\nas\\study")] == ["E:", "生化", "生化", "study"]
 
 
 def test_a_copy_is_a_workspace_of_its_own_with_its_conversations(service, tmp_path):

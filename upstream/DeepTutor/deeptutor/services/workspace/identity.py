@@ -20,6 +20,11 @@ _NEWEST_OWNER = """
 """
 
 
+def folder_name(path: Path | str) -> str:
+    """The name under which the page offers a folder; for a whole drive its letter."""
+    return re.split(r"[\\/]", str(path).rstrip("\\/"))[-1]
+
+
 def carried_workspace_id(root: Path) -> str:
     """The workspace that the conversations in *root* belong to, or nothing."""
     database = root / ".deeptutor" / "data" / "user" / "chat_history.db"
