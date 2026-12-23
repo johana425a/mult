@@ -7198,9 +7198,9 @@
     },
     {
       "path": "tests/harness_direct_models_smoke.py",
-      "bytes": 12638,
-      "sha256": "d3b58ffff82a14aa1198e250f19774d4413754ffb6c8328d679a17e3f8d8b938",
-      "git_blob_sha": "458a120150e6bb96882ed2f6fa0bf24ef05f1735"
+      "bytes": 12780,
+      "sha256": "256d7343c39484ebf7e72962613ebe68633be6ecd48acd965546bebdf1b7b323",
+      "git_blob_sha": "99e6b133e4bd389c7e5b06a81cd902596d261b6e"
     },
     {
       "path": "tests/host_models_runner.mjs",
@@ -8230,9 +8230,9 @@
     },
     {
       "path": "tests/test_direct_models_chain.py",
-      "bytes": 1315,
-      "sha256": "e56e03779109b03b612342c40cff73d5a54835735d923995b483bf65fb45ecf3",
-      "git_blob_sha": "614be91282d21cf6e0fe25d7e4f575949d56aed3"
+      "bytes": 1239,
+      "sha256": "f37032f323cfef4d3af80f9f0443377dbd7988fd8c87635e3a73d8d66c5e2ca6",
+      "git_blob_sha": "1adac6350042867a057db6639ab25d7e9082b5e9"
     },
     {
       "path": "tests/test_document_advanced_batches.py",
