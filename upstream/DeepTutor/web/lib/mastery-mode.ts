@@ -118,7 +118,7 @@ export function hasChosenMaterials(topic: { sources?: { kind: string }[] } | nul
 export function masteryOpeningMessage(
   mode: MasteryMode,
   translate: (key: string, vars?: Record<string, unknown>) => string,
-  options: { dueTitles?: string[]; hasMaterials?: boolean } = {},
+  options: { dueTitles?: string[]; hasMaterials?: boolean; objective?: string } = {},
 ): string {
   if (mode === "outline") {
     return options.hasMaterials
@@ -126,6 +126,11 @@ export function masteryOpeningMessage(
       : translate("Design the outline for this goal with me.");
   }
   if (mode === "review") {
+    if (options.objective) {
+      return translate('Quiz me on "{{name}}". Start with one multiple-choice question.', {
+        name: options.objective,
+      });
+    }
     const due = (options.dueTitles ?? []).filter(Boolean);
     return due.length
       ? translate("Let's review what is due today: {{items}}.", {

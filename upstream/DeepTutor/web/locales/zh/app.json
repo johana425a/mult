@@ -6206,5 +6206,6 @@
   "It is protected by a password.": "它有密码。",
   "It is damaged.": "文件已损坏。",
   "Its name is too long for this computer.": "名字或路径太长，这台电脑存不下。",
-  "Its place in the archive is not valid.": "它在压缩包里的位置无效。"
+  "Its place in the archive is not valid.": "它在压缩包里的位置无效。",
+  "Quiz me on \"{{name}}\". Start with one multiple-choice question.": "考我「{{name}}」，先出一道选择题。"
 }

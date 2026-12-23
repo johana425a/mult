@@ -126,6 +126,7 @@ function Harness({
     sessionLoading: session.sessionLoading,
     sessionError: session.sessionError,
     sessionMode: session.sessionMode,
+    openingMode: sessionId ? null : "outline",
     isStreaming: state.isStreaming,
     submit,
   });
@@ -407,6 +408,7 @@ it("says the step the learner started in the conversation it was started for", (
       sessionLoading: loading,
       sessionError: null,
       sessionMode: "study",
+      openingMode: null,
       isStreaming: false,
       submit,
       sessionKey: id,
@@ -435,9 +437,10 @@ it("only admits the exact committed draft and configuration", () => {
     masteryPathId: "topic",
     pathId: "topic",
     masterySessionMode: "outline",
-    requestedMode: "outline",
   };
   expect(isMasteryDraftSendReady(ready)).toBe(true);
+  // The learner may change the mode before the first message.
+  expect(isMasteryDraftSendReady({ ...ready, masterySessionMode: "study" })).toBe(true);
   for (const override of [
     { binding: null },
     { sessionKey: "old-session" },
@@ -445,7 +448,7 @@ it("only admits the exact committed draft and configuration", () => {
     { routeKey: "other:new" },
     { workspaceMode: "chat" },
     { masteryPathId: "other" },
-    { masterySessionMode: "study" },
+    { masterySessionMode: null },
   ])
     expect(isMasteryDraftSendReady({ ...ready, ...override })).toBe(
       false,
