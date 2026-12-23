@@ -2,16 +2,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { statedWindow } from '../compaction.mjs';
 import { failureDetails, isFull, libraryFailure, ModelFailure, ProviderError } from '../model_failures.mjs';
 import { failureInfo } from '../protocol.mjs';
 
 const examples = JSON.parse(await readFile(new URL('../../../tests/fixtures/model_failures.json', import.meta.url), 'utf8'));
 
 test('a provider failure has the same name, scope and next step as in the backend', () => {
-  for (const { status, text, code, again, scope, wait_ms } of examples.cases) {
+  for (const { status, text, code, again, scope, wait_ms, window } of examples.cases) {
     const details = failureDetails(new ProviderError(text, { status }));
     assert.deepEqual({ code: details.code, again: details.again, scope: details.scope }, { code, again, scope }, text);
     assert.equal(details.retry_after_ms, wait_ms, text);
+    if (window) assert.equal(statedWindow(details.message), window, text);
   }
 });
 
