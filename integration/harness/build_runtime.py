@@ -32,8 +32,9 @@ RUNTIME_SOURCE_FILES += ("model_failures.mjs", "model_limits.mjs", "kept_thought
 # The Host reports each model call to the one usage record (ADR 0101).
 RUNTIME_SOURCE_FILES += ("model_calls.mjs",)
 # ADR-0100: requests that the backend has built, on their way through the Host.
-RUNTIME_SOURCE_FILES += ("model_relay.mjs",)
-# ADR-0104: the one ledger for background work, not yet imported by sidecar.mjs.
+RUNTIME_SOURCE_FILES += ("model_relay.mjs", "model_seats.mjs")
+# ADR-0104: the seats of every model connection (model_seats.mjs) and the one ledger for
+# background work, which sidecar.mjs does not import yet.
 RUNTIME_SOURCE_FILES += ("background_work.mjs", "background_seats.mjs", "background_runner.mjs", "background_work_http.mjs")
 for name in RUNTIME_SOURCE_FILES:
     shutil.copy2(SOURCE / name, DESTINATION / name)

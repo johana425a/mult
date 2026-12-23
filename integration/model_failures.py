@@ -25,7 +25,11 @@ def failure_details(exc):
     if isinstance(exc,HTTPException): status=exc.status_code
     code,phase,retryable='model_execution_failed','model',False
     message='The model request did not complete. Retry once; if it persists, use the diagnostic reference.'
-    if status in (401,403) or any(x in words for x in ('login expired','sign in','sign-in','authentication required')):
+    if 'spending_limit_reached' in words:
+        # The learner's own limit (services/llm/spending_limit.py): nothing was asked.
+        status=402;code='spending_limit_reached';phase='configuration'
+        message="SPENDING_LIMIT_REACHED: The month's model cost has reached the limit in the settings."
+    elif status in (401,403) or any(x in words for x in ('login expired','sign in','sign-in','authentication required')):
         status=status or 401; code='model_authentication_required'; phase='authentication'
         message='The selected model account needs authorization. Reconnect it in model settings.'
     elif any(x in words for x in ('certificate_verify_failed','tls certificate verification failed')) or 'sslcertverificationerror' in names:
@@ -76,6 +80,7 @@ def failure_details(exc):
 #: The same tables as in integration/harness/model_failures.mjs.
 AGAIN={'model_connection_interrupted':'soon'}
 SCOPE={'model_authentication_required':'connection','model_tls_failed':'connection','model_rate_or_quota_limit':'connection',
+       'spending_limit_reached':'connection',
        'model_connection_interrupted':'connection','model_not_found':'model','model_overloaded':'model'}
 
 

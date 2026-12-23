@@ -11,6 +11,9 @@ takes the direct way as before.
 from __future__ import annotations
 
 import base64
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from functools import lru_cache
 import importlib
 import json
@@ -27,6 +30,8 @@ log = logging.getLogger(__name__)
 
 RELAY = 'x-deepsteam-relay'
 ENVELOPE = 'x-deepsteam-envelope'
+WORK = 'x-deepsteam-work'
+_work: ContextVar[dict[str, str] | None] = ContextVar('model_work', default=None)
 _FAILURES = {
     'connect': ('ConnectError', 'Connection failed'),
     'timeout': ('ConnectTimeout', 'Connection timed out'),
@@ -34,6 +39,24 @@ _FAILURES = {
     'certificate': ('ConnectError', '[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed'),
     'interrupted': ('ReadError', 'Connection reset'),
 }
+
+
+@contextmanager
+def model_work(what: str, priority: str = 'background') -> Iterator[None]:
+    """Say what the model requests inside this block are for (ADR 0104).
+
+    ``background`` work leaves a place free for the learner's own question and
+    does not ask while the provider refuses others. ``next`` is work that an open
+    screen waits for. A request outside such a block counts as the learner's own.
+    ``what`` is a short name in ASCII for the list of open requests.
+    """
+    if priority not in ('now', 'next', 'background'):
+        raise ValueError(f'unknown priority: {priority}')
+    token = _work.set({'priority': priority, 'what': what})
+    try:
+        yield
+    finally:
+        _work.reset(token)
 
 
 def host_address() -> str:
@@ -67,6 +90,8 @@ class HostWay:
         host = http.URL(host_address())
         if request.url.host in ('127.0.0.1', 'localhost') and request.url.port == host.port:
             # The managed DeepSeek connection: the Host is the provider itself.
+            if work := _work.get():
+                request.headers[WORK] = json.dumps(work)
             return await self._without_host(request)
         try:
             token = _host_token()
@@ -98,7 +123,8 @@ class HostWay:
         from integration.model_connection import _network
         value = {'url': str(request.url), 'method': request.method,
                  'headers': [(name.decode('latin-1'), data.decode('latin-1')) for name, data in request.headers.raw],
-                 'network': {**_network(str(request.url)), 'verify': self._verify is not False}}
+                 'network': {**_network(str(request.url)), 'verify': self._verify is not False},
+                 **({'work': work} if (work := _work.get()) else {})}
         return base64.b64encode(json.dumps(value).encode()).decode()
 
     async def _without_host(self, request: Any, reason: Exception | None = None) -> Any:

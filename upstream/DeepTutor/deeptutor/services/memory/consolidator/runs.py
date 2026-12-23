@@ -272,7 +272,10 @@ class RunManager:
             async def on_event(evt: dict[str, Any]) -> None:
                 await self._emit(run, evt)
 
-            await runner(on_event)
+            from integration.host_transport import model_work
+
+            with model_work("memory"):
+                await runner(on_event)
             if run.status == "running":
                 run.status = "done"
         except asyncio.CancelledError:

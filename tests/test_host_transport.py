@@ -324,3 +324,42 @@ def test_the_managed_connection_is_not_sent_in_a_circle(provider, monkeypatch):
 def test_it_is_a_choice_until_it_is_proven(monkeypatch):
     monkeypatch.delenv(model_connection.SWITCH)
     assert host_transport.model_transport() is None
+
+
+def test_work_behind_the_screen_waits_while_the_provider_refuses_and_the_learner_does_not(provider, relay):
+    """ADR 0104: what a request is for reaches the Host, also through a task of its own."""
+    from deeptutor.services.model_selection.tasks import TaskKind, task_llm_scope
+    limited = lambda request: request.answer(429, b'{"error": {"message": "Rate limit reached"}}', {'Retry-After': '30'})
+
+    async def ask(client):
+        return await client.post(provider.url + '/v1/chat/completions', headers={'Authorization': 'Bearer sk-1'}, json={'model': 'm'})
+
+    async def work():
+        async with host_transport.model_http_client() as client:
+            provider.reply = limited
+            assert (await ask(client)).status_code == 429
+            with task_llm_scope(TaskKind.CHAT_ASK_HINT):
+                refused = await asyncio.create_task(ask(client))
+            assert refused.status_code == 429 and 0 < int(refused.headers['retry-after']) <= 30
+            assert failure_details(httpx.HTTPStatusError('429 Rate limit reached', request=refused.request, response=refused))['again'] == 'later'
+            assert len(provider.asked) == 1
+            provider.reply = lambda request: request.answer(200, CHAT)
+            assert (await ask(client)).status_code == 200
+            # A job that the learner clicked for is the learner's own.
+            with task_llm_scope(TaskKind.READING_TRANSLATION):
+                assert (await ask(client)).status_code == 200
+            assert len(provider.asked) == 3
+    run(work())
+
+
+def test_the_hosts_own_provider_learns_what_a_request_is_for(provider, monkeypatch):
+    monkeypatch.setenv('DEEPSTEAM_HARNESS_PORT', provider.url.rsplit(':', 1)[1])
+
+    async def work():
+        async with host_transport.model_http_client() as client:
+            with host_transport.model_work('memory'):
+                await client.post(provider.url + '/v1/chat/completions', json={})
+            await client.post(provider.url + '/v1/chat/completions', json={})
+    run(work())
+    assert [json.loads(headers.get('x-deepsteam-work', 'null')) for _, _, headers, _ in provider.asked] == [
+        {'priority': 'background', 'what': 'memory'}, None]

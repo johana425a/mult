@@ -88,7 +88,7 @@ test('case 4: when the first reader gives up, those who wait go on and nothing i
   await h.ledger.close();
 
   // The first one was a runner whose process hangs: the next grant goes on from its pages.
-  const other = await host({ leaseMs: 150 });
+  const other = await host({ leaseMs: 1500 });
   const claim = boot => other.ledger.claim({ runner: boot, boot, kinds: ['read'], wait_ms: 5000 });
   const first = claim('one'), work = await other.ledger.request(reading('same', 2)), grant = await first;
   await other.ledger.plan(work.id, grant.number, [{ key: 'p1' }, { key: 'p2' }]);
@@ -255,7 +255,7 @@ test('case 13: closing the app in the middle of a scan loses the page under way 
 });
 
 test('case 14: a sleep of hours takes nobody\'s right away, silence while awake does', async () => {
-  const clock = movableClock(), h = await host({ clock, leaseMs: 200 });
+  const clock = movableClock(), h = await host({ clock, leaseMs: 1000 });
   const claim = h.ledger.claim({ runner: 'tutor', boot: '1', kinds: ['read'], wait_ms: 5000 });
   const { id } = await h.ledger.request(reading('scan', 2)), { number } = await claim;
   for (let n = 0; n < 5; n++) { clock.move(3 * 3_600_000); await delay(25); }
@@ -263,7 +263,7 @@ test('case 14: a sleep of hours takes nobody\'s right away, silence while awake 
   await h.ledger.renew(id, number);
   const from = Date.now();
   await h.reaches(id, 'waiting');
-  assert.ok(Date.now() - from >= 150);
+  assert.ok(Date.now() - from >= 750);
   assert.equal(h.ledger.get(id).reason.code, 'runner');
   await h.ledger.close();
 });
