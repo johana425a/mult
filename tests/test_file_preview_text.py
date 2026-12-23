@@ -15,10 +15,13 @@ sys.path[:0] = [str(ROOT / 'upstream' / 'DeepTutor'), str(ROOT / 'tests')]
 from fastapi import FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
-from deeptutor.api.routers import file_preview, knowledge  # noqa: E402
 from deeptutor.services import storage  # noqa: E402
 from deeptutor.utils.document_extractor import extract_text_from_path  # noqa: E402
 from test_knowledge_base_as_material import an_epub  # noqa: E402
+
+# The router reads the settings of an installed program while it is imported.
+with mock.patch('deeptutor.services.config.load_config_with_main', return_value={}):
+    from deeptutor.api.routers import file_preview, knowledge
 
 LONG = 'ATP synthase turns. ' * 12_000
 

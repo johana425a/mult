@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import itertools
 import json
 from pathlib import Path
 import sys
@@ -19,7 +20,7 @@ from test_mastery_turn_steps import TurnCase  # noqa: E402
 from test_material_notes import Model, pdf  # noqa: E402
 
 from deeptutor.capabilities.mastery import tools as T  # noqa: E402
-from deeptutor.learning import material_notes, topic_materials  # noqa: E402
+from deeptutor.learning import material_notes, outline_materials, topic_materials  # noqa: E402
 from deeptutor.learning.models import TopicMetadata, TopicSource  # noqa: E402
 from deeptutor.learning.outline_materials import hand_out  # noqa: E402
 from deeptutor.learning.service import LearningService  # noqa: E402
@@ -340,7 +341,11 @@ class WhatIsNotThere(OutlineCase):
         async def tell(read, count, recognizing):
             told.append((read, count, recognizing))
 
-        notes = await hand_out(PATH, language="zh", tell=tell, seconds=0.2)
+        # Seven of its twenty seconds are over at every look.
+        clock = SimpleNamespace(monotonic=itertools.count(0, 7).__next__)
+        with patch.object(outline_materials, "time", clock), \
+                patch.object(outline_materials, "_LOOK_AGAIN_SECONDS", 0):
+            notes = await hand_out(PATH, language="zh", tell=tell, seconds=20)
         self.assertEqual(told[0], (20, 90, True))
         self.assertIn("## Still on its way\n- 扫描.pdf", notes.text)
         self.assertIn("the first 20 of 90 pages", notes.text)

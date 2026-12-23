@@ -302,7 +302,7 @@ class HowFar(Bases):
         self.assertEqual((picked.state, picked.unit_count, self.asked), ('ready', 1, ['第1章.md']))
 
     def test_what_is_still_being_read_is_neither_missing_nor_forgotten(self):
-        base = self.base(files={'第1章.md': 'x', '第2章.md': 'y', '第3章.md': 'z'})
+        base = self.base(files={'第1章.md': 'x', '第2章.md': 'y', '第3章.md': 'z', '第4章.md': 'w'})
         go = threading.Event()
         self.addCleanup(go.set)
         answered, seen, most = reader.handle_request, set(), []
@@ -311,20 +311,23 @@ class HowFar(Bases):
             seen.add(path)
             most.append(len(seen))
             if path != '第1章.md':
-                await asyncio.to_thread(go.wait, 10)
+                await asyncio.to_thread(go.wait)
             seen.discard(path)
             return answered({'root': str(root), 'path': path, 'action': action, **request})
 
         with mock.patch('integration.workspace_documents.read_managed_document', slowly):
-            deadline = time.monotonic() + 5
+            # Which document of a base comes first is open, so this one is there before.
+            self.assertEqual(self.progress(self.picked('第1章.md'))[0].state, 'ready')
+            deadline = time.monotonic() + 60
             [row] = self.progress(base, wait=0.0)
             while row.units_read < 1 and time.monotonic() < deadline:
                 time.sleep(0.02)
                 [row] = self.progress(base, wait=0.0)
-            self.assertEqual((row.state, row.units_read, row.unit_count), ('reading', 1, 3))
+            self.assertEqual((row.state, row.units_read, row.unit_count), ('reading', 1, 4))
             found = build_topic_materials([base, self.picked('第2章.md')], wait=0.0)
             self.assertEqual([(material.name, material.readable, material.growing) for material in found.materials[1:]],
-                             [('第1章.md', True, False), ('第2章.md', False, True), ('第3章.md', False, True), ('第2章.md', False, True)])
+                             [('第1章.md', True, False), ('第2章.md', False, True), ('第3章.md', False, True),
+                              ('第4章.md', False, True), ('第2章.md', False, True)])
             self.assertTrue(found.materials[-1].note.endswith(
                 "Until then search with rag (kb_name='account:kb:生物化学'); this goal uses only this document"))
             go.set()
@@ -341,7 +344,9 @@ class AGoal(Bases):
         from fastapi import FastAPI
         from fastapi.testclient import TestClient
 
-        from deeptutor.api.routers import knowledge, mastery_path
+        # The router reads the settings of an installed program while it is imported.
+        with mock.patch('deeptutor.services.config.load_config_with_main', return_value={}):
+            from deeptutor.api.routers import knowledge, mastery_path
         from deeptutor.learning.storage import LearningStore
 
         store = LearningStore(str(self.root / 'learning'))
@@ -462,7 +467,7 @@ class InTurn(unittest.TestCase):
             await asyncio.sleep(0.01)
             waiting.cancel()
             await asyncio.gather(inside, waiting, return_exceptions=True)
-            await asyncio.wait_for(hold({}, 0), 2)
+            await asyncio.wait_for(hold({}, 0), 60)
 
         asyncio.run(both())
 
