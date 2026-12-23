@@ -16,7 +16,9 @@ export async function installExtensionTools(ctx,options) {
   const root=options.extensionsRoot || join(import.meta.dirname,'../../extensions'), config=join(options.profile,'mcp-servers.json');
   const registryPath=join(root,'registry.json');let chain=Promise.resolve();
   const transaction=configurationTransaction(join(options.profile,'extension-transaction.json'),[config,registryPath]);
-  await transaction.recover();
+  // An unfinished or unreadable change of an extension closes the extensions, whose tools
+  // ask for it again below. It must not keep the conversations from being answered.
+  await transaction.recover().catch(error=>console.warn('Harness: an extension change could not be completed:',error.message));
   await mkdir(root,{recursive:true});
   async function execute(args,exec) {
     await transaction.recover();

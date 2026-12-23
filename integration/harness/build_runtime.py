@@ -11,7 +11,7 @@ DESTINATION.mkdir(parents=True, exist_ok=True)
 for path in DESTINATION.rglob("*"):
     if "node_modules" not in path.relative_to(DESTINATION).parts and path.name in {"profile", "control-token", "runtime.json", "credentials.dpapi", ".credentials.yaml", "sessions"}:
         raise RuntimeError("Private state found in public Harness runtime")
-RUNTIME_SOURCE_FILES = ("package.json", "package-lock.json", "sidecar.mjs", "host.mjs", "workspaces.mjs", "workspace_http.mjs", "workspace_management.mjs", "execution_tasks.mjs", "execution_errors.mjs", "operation_receipts.mjs", "immutable_deliveries.mjs", "capabilities.mjs", "interaction_surfaces.mjs", "interaction_http.mjs", "public_web_fetch.mjs", "task_ledger.mjs", "documents.mjs", "credentials.mjs", "protocol.mjs", "credential_store.py", "surface_tools.mjs", "extensions.mjs", "repairs.mjs", "deployment_policy.mjs", "README.md", "pinned-source-build.json")
+RUNTIME_SOURCE_FILES = ("package.json", "package-lock.json", "sidecar.mjs", "host.mjs", "workspaces.mjs", "workspace_http.mjs", "workspace_management.mjs", "workspace_records.mjs", "execution_tasks.mjs", "execution_errors.mjs", "operation_receipts.mjs", "immutable_deliveries.mjs", "capabilities.mjs", "interaction_surfaces.mjs", "interaction_http.mjs", "public_web_fetch.mjs", "task_ledger.mjs", "documents.mjs", "credentials.mjs", "protocol.mjs", "credential_store.py", "surface_tools.mjs", "extensions.mjs", "repairs.mjs", "deployment_policy.mjs", "README.md", "pinned-source-build.json")
 RUNTIME_SOURCE_FILES += ("configuration_transaction.mjs",)
 RUNTIME_SOURCE_FILES += ("workspace_jobs.mjs", "background_windows.mjs")
 # ADR-0017: the single owner of host approvals, imported by several modules.
@@ -46,6 +46,8 @@ RUNTIME_SOURCE_FILES += ("superseded_context.mjs",)
 RUNTIME_SOURCE_FILES += ("conversation_seed.mjs",)
 # ADR-0092: files keep the mark by which Excel knows UTF-8, imported by workspaces.mjs.
 RUNTIME_SOURCE_FILES += ("marked_files.mjs",)
+# ADR-0036: a tool that does not come back ends at its limit, imported by host.mjs.
+RUNTIME_SOURCE_FILES += ("tool_time_limits.mjs",)
 # ADR-0101: an answer that goes in circles ends, imported by host.mjs.
 RUNTIME_SOURCE_FILES += ("repeated_steps.mjs",)
 for name in RUNTIME_SOURCE_FILES:

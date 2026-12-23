@@ -258,6 +258,8 @@ class OpenAICompatibleEmbeddingAdapter(BaseEmbeddingAdapter):
         )
         last_exc: Exception | None = None
         rate_limit_retries = 0
+        # Somebody waits for a question's vector (limits.py); indexing has time.
+        repeats = min(1, self._MAX_RETRIES) if request.interactive else self._MAX_RETRIES
         # 槽位必须 > 限流重试上限：429 的 continue 也消耗 attempt，若循环
         # 先耗尽而 last_exc 仍为 None，会静默落到循环外的 data 引用上
         # （UnboundLocalError）。多给 4 个槽位兜住 8 轮限流 + 网络重试。
@@ -369,17 +371,17 @@ class OpenAICompatibleEmbeddingAdapter(BaseEmbeddingAdapter):
                 # Retrying any of these with backoff is safe and obviates the
                 # need to keep extending an explicit allow-list.
                 last_exc = exc
-                if attempt < self._MAX_RETRIES:
+                if attempt < repeats:
                     wait = self._RETRY_BACKOFF * (2**attempt)
                     logger.warning(
                         f"Embedding request transport error ({type(exc).__name__}: {exc}) "
-                        f"on attempt {attempt + 1}/{1 + self._MAX_RETRIES}, "
+                        f"on attempt {attempt + 1}/{1 + repeats}, "
                         f"retrying in {wait:.1f}s..."
                     )
                     await asyncio.sleep(wait)
                 else:
                     logger.error(
-                        f"Embedding request failed after {1 + self._MAX_RETRIES} attempts "
+                        f"Embedding request failed after {1 + repeats} attempts "
                         f"({type(exc).__name__}: {exc})"
                     )
                     raise

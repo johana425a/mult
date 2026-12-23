@@ -24,7 +24,9 @@
 | ウィンドウを開いている間に終わったサービス（回答、画面、教室、描画、ポータル、Host）の再起動 | `desktop/service-watch.cjs`。起動は `scripts/desktop_runtime.py ensure-owned` |
 
 - 会話ごと、タスクごと、質問ごとの記録は、保存のたびに変わった一件だけをファイルの終わりに一行で書き足します（`state_files.mjs` の `openStateJournal`、`workspace-model-selections.jsonl`、`execution-tasks/tasks.jsonl`、`interaction-state.jsonl`）。同じキーでは最後の行が有効です。以前はファイル全体を書き直していたため、会話が 1,200 件あると質問のたびに約 36 MB を何度も書き、最初の文字までの時間がほぼ倍になりました。古い行が増えると、ファイルを新しく書き直します。書きかけの最後の行は無視し、途中の行が壊れていれば、写しを残して知らせます。以前の版の `.json` は起動時に一度だけ引き継ぎ、書き終えてから削除します。
-- 壊れたファイルは `.damaged-<時刻>` として同じ場所に残し、空の状態から始めます。空の状態が権限を与えない場合だけに使います。`workspace-management.json` と拡張機能の記録は、これまでどおり壊れていれば停止します。`workspace-model-selections.jsonl` が壊れた場合、記録のない会話は次の質問まで「ワークスペースのみ」の権限になります。
+- 壊れたファイルは `.damaged-<時刻>` として同じ場所に残し、空の状態から始めます。空の状態が権限を与えない場合だけに使います。`workspace-management.json`（ワークスペースの表示名とアーカイブ）も同じです。失われると、アーカイブしたワークスペースが一覧に戻ります。途中で止まった拡張機能の変更が読めないときは、拡張機能だけを閉じます。どちらも前は Host が起動せず、すべての会話に答えられませんでした。`workspace-model-selections.jsonl` が壊れた場合、記録のない会話は次の質問まで「ワークスペースのみ」の権限になります。
+- ワークスペースの一覧（`storage/workspace.json`）は Harness のライブラリが書き、開くときに検査します。壊れたファイル、同じフォルダーの記録が二つ、順番にない記録、二つの記録に入った会話のどれか一つでもあると、ライブラリは起動を断ります。画面からは直せず、再起動しても同じでした。Host は、ライブラリが開く前に `workspace_records.mjs` で確かめ、矛盾があれば元のファイルを残して直します。会話の所属は、会話の記録からライブラリが読み直します。名前と番号は `workspace-folders.json` にもあるので、一覧が失われても残ります。別の版の形式には触れません。
+- 学習サービスが起動のたびに読む小さなファイルも、壊れていても起動を止めません。前は、初回起動の記録（`.deepsteam-defaults-v1.json`）、`main.yaml`、`lightrag.json` のどれか一つが途中で切れていると、アプリが開かなくなりました。初回起動の記録は、ワークスペースの一覧から作り直します（`initialize_deepsteam.py` の `read_marker`）。YAML の設定は `read_yaml_settings` だけが読み、読めなければ既定値を使い、ファイルは残します。`lightrag.json` が読めないときは、その方式の知識ベースだけが理由を伝えます。その場で上書きしていた記録（この三つのほか、能力ごとの設定、人格、スキル、パートナーの一覧）は、すべて一度に置き換えます。ディスクがいっぱいでも、前の内容が残ります。
 - ファイルを開けないことと、中身が空であることは別です。以前は、ウイルス対策ソフトがモデル一覧を開いている一瞬に質問すると、「使えるモデルがない」と断りました。今は、読み取りも置き換えも約 3 秒まで待ちます。新しい記録を読み書きするコードは、`open` や `os.replace` を直接使わず、上の表の処理を使います。
 - 失敗または中断したタスクは「続ける」で再開するため、元の依頼をそのまま残します。完了したタスクはツール一覧の代わりにハッシュを残し、後からの照合に使います。
 - 途中で切れたモデルの応答は、セッションの記録に残りません。そのため「続ける」を押すと、画面には途中までの回答が見えているのに、モデルはそれを知らず、最初から書き直していました。「続ける」は新しいメッセージなので、直前の回答の文章を再開の依頼に添え、止まった箇所の続きを書くよう伝えます。12,000 字を超える文章は、始めと終わりに、省いた字数を添えて渡します。同じターンの中での自動の再試行は、途中の文章を画面から外して全体を書き直すため、この文章を渡しません。
@@ -42,4 +44,4 @@
 
 ## 確認
 
-`integration/harness` で `node --test test/state_files.test.mjs`、リポジトリのルートで `python -m pytest tests/test_host_recovery.py` を実行します。画像の変換は `tests/test_turn_pictures.py`、質問全体は `tests/test_user_journeys_backend.py`、破損した画像は `integration/harness/test/workspaces.test.mjs` で確認します。ウィンドウ側は `node --test desktop/service-watch.test.cjs desktop/startup.test.cjs` で確認し、Windows では `.github/ci/windows_upgrade.ps1` が実際のアプリでサービスを終了させて復帰を確かめます。実機の Windows、インストール済みのアプリ、実際のモデルでの確認は別途必要です。
+`integration/harness` で `node --test test/state_files.test.mjs test/workspace_records.test.mjs`、リポジトリのルートで `python -m pytest tests/test_host_recovery.py` を実行します。画像の変換は `tests/test_turn_pictures.py`、質問全体は `tests/test_user_journeys_backend.py`、破損した画像は `integration/harness/test/workspaces.test.mjs` で確認します。ウィンドウ側は `node --test desktop/service-watch.test.cjs desktop/startup.test.cjs` で確認し、Windows では `.github/ci/windows_upgrade.ps1` が実際のアプリでサービスを終了させて復帰を確かめます。実機の Windows、インストール済みのアプリ、実際のモデルでの確認は別途必要です。

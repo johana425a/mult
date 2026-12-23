@@ -21,6 +21,10 @@ _MAX_RETRIES = 2
 _RETRY_DELAY_S = 3.0
 
 
+class PaperSearchFailed(RuntimeError):
+    """arXiv was not searched. An empty list would say that no such paper exists."""
+
+
 class ArxivSearchTool:
     """Search arXiv preprints and return normalized metadata."""
 
@@ -57,6 +61,9 @@ class ArxivSearchTool:
                 - url: Paper URL
                 - arxiv_id: ArXiv ID
                 - published: Publication date (ISO format)
+
+        Raises:
+            PaperSearchFailed: arXiv did not answer, or refused.
         """
         query = (query or "").strip()
         if not query:
@@ -90,7 +97,7 @@ class ArxivSearchTool:
             logger.warning(
                 "arXiv search timed out after %ss for query: %s", _REQUEST_TIMEOUT_S, query
             )
-            return []
+            raise PaperSearchFailed(f"no answer within {_REQUEST_TIMEOUT_S} seconds") from None
         except arxiv.HTTPError as exc:
             logger.warning("arXiv HTTP error (status %s) for query: %s", exc.status, query)
             if exc.status == 429:
@@ -100,14 +107,14 @@ class ArxivSearchTool:
                         asyncio.to_thread(lambda: list(self.client.results(search))),
                         timeout=_REQUEST_TIMEOUT_S,
                     )
-                except Exception:
+                except Exception as again:
                     logger.warning("arXiv retry also failed for query: %s", query)
-                    return []
+                    raise PaperSearchFailed("too many requests") from again
             else:
-                return []
-        except Exception:
+                raise PaperSearchFailed(f"HTTP {exc.status}") from exc
+        except Exception as exc:
             logger.exception("Unexpected error during arXiv search for query: %s", query)
-            return []
+            raise PaperSearchFailed("no connection to arXiv") from exc
 
         for result in results:
             published_date = result.published

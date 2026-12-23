@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 const LOCKED = new Set(['EPERM', 'EACCES', 'EBUSY']);
 const RETRY_DELAYS_MS = [20, 40, 80, 160, 320, 500, 750, 1000];
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
-const damagedName = path => path + '.damaged-' + new Date().toISOString().replace(/[:.]/g, '-');
+export const damagedName = path => path + '.damaged-' + new Date().toISOString().replace(/[:.]/g, '-');
 function tellDamaged(kept, onDamaged) {
   console.warn('Harness state file was damaged and set aside:', kept.split(/[\\/]/).at(-1));
   onDamaged?.(kept);
@@ -45,13 +45,18 @@ export async function writeStateFile(path, data, { mode, ...replace } = {}) {
   }
 }
 
+/** The text of a file, or `null` where there is none. */
+export async function readText(path, { read = readFile } = {}) {
+  try { return await whenUnlocked(() => read(path, 'utf8')); }
+  catch (cause) { if (cause.code === 'ENOENT') return null; throw cause; }
+}
+
 /** Read a JSON object. A missing file is `null`. A damaged one is kept beside
  * the original for inspection and also reads as `null`. Only use this where
  * starting empty grants nothing; permission records must fail instead. */
-export async function readStateFile(path, { onDamaged, read = readFile } = {}) {
-  let text;
-  try { text = await whenUnlocked(() => read(path, 'utf8')); }
-  catch (cause) { if (cause.code === 'ENOENT') return null; throw cause; }
+export async function readStateFile(path, { onDamaged, read } = {}) {
+  const text = await readText(path, { read });
+  if (text === null) return null;
   try {
     const value = JSON.parse(text);
     if (value && typeof value === 'object' && !Array.isArray(value)) return value;

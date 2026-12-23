@@ -16,6 +16,7 @@ import { homedir } from 'node:os';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { checkedTaskPath, checkedWorkspacePath } from './workspaces.mjs';
 import { requestCredential } from './credentials.mjs';
+import { WEB_LIMIT } from './tool_time_limits.mjs';
 import { HOST_PERMISSION_IDS, MODEL_QUESTION_TOOLS, RESERVED_QUESTION_REASON, planModeDenial, reservedQuestionIds } from './permission_policy.mjs';
 
 const PLAN_READ_TOOLS = new Set(['read', 'read_image', 'read_document', 'read_document_image', 'document_engine_status',
@@ -153,7 +154,8 @@ export async function createInteractionSurfaces(ctx, options) {
       }
     } };
   ctx.web.registerSearchProvider(registeredSearch);
-  await ctx.plugin(WebTools, { searchMaxQueries: 4, searchMaxResults: 8, fetchMaxOutputChars: 100_000 });
+  await ctx.plugin(WebTools, { searchMaxQueries: 4, searchMaxResults: 8, fetchMaxOutputChars: 100_000,
+    searchTimeoutMs: WEB_LIMIT, fetchTimeoutMs: WEB_LIMIT });
 
   function planActive(agent) {
     const seen = new Set();
