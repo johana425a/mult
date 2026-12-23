@@ -6,6 +6,7 @@ from collections.abc import Mapping
 import json
 from typing import Any
 
+from deeptutor.services.llm.openai_models import rules_go_into_input
 from deeptutor.services.session.provider_response_state import (
     normalize_provider_response_state,
 )
@@ -91,6 +92,15 @@ def convert_messages(messages: list[dict[str, Any]]) -> tuple[str, list[dict[str
             )
 
     return "\n\n".join(rules), input_items
+
+
+def conversation_body(messages: list[dict[str, Any]], model: str | None) -> dict[str, Any]:
+    """The ``instructions`` and ``input`` of a request to *model*."""
+    instructions, input_items = convert_messages(messages)
+    if instructions and rules_go_into_input(model):
+        rules = {"role": "developer", "content": [{"type": "input_text", "text": instructions}]}
+        return {"instructions": None, "input": [rules, *input_items]}
+    return {"instructions": instructions or None, "input": input_items}
 
 
 def _plain_text(content: Any) -> str:

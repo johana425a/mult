@@ -133,7 +133,9 @@ def _responses(provider, config):
     def build(messages, tools, longest, temperature):
         return provider._build_responses_body(messages, tools, config.model, longest, temperature,
             config.reasoning_effort, 'auto' if tools else None)
-    return {'protocol': 'responses', 'model': build(_QUESTION, None, 1, 0.7)['model'], 'steps': _settings(build)}
+    probe = build([{'role': 'system', 'content': 'x'}, *_QUESTION], None, 1, 0.7)
+    return {'protocol': 'responses', 'model': probe['model'], 'rules_in_input': not probe['instructions'],
+            'steps': _settings(build)}
 
 
 def _network(base):
