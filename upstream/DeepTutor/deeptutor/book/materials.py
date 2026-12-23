@@ -129,7 +129,7 @@ class BookMaterials:
             "document_sha256": metadata.get("document_sha256"),
             "partial": bool(metadata.get("partial")),
             "warnings": metadata.get("warnings") or [],
-            **{key: metadata[key] for key in ("material_id",) if key in metadata},
+            **{key: metadata[key] for key in ("material_id", "kb_name") if key in metadata},
         }
         for at, unit in enumerate(metadata.get("units") or []):
             text, assets = str(unit.get("text") or "").strip(), unit.get("assets") or []
@@ -138,6 +138,7 @@ class BookMaterials:
             locator = unit.get("locator") or {}
             yield SourceChunk(
                 chunk_id=f"workspace::{sid}::{at}",
+                kb_name=str(metadata.get("kb_name") or ""),
                 source="workspace_file",
                 ref=str(metadata.get("path") or source.get("source_id") or ""),
                 text=text or PICTURE_ONLY,

@@ -263,8 +263,8 @@ class _OpenBook:
         )
         if not all(known):  # The outline does not say what this page was written from.
             found = self._every_picture()
-        # The tool named below opens files of a workspace, not of the reading library.
-        return (row for row in found if not row[0].get("material_id"))
+        # The tool named below opens only the files of a workspace.
+        return (row for row in found if not (row[0].get("material_id") or row[0].get("kb_name")))
 
     def _every_picture(self) -> Iterator[tuple[dict, dict, dict]]:
         load = getattr(self._store, "load_inputs", None)

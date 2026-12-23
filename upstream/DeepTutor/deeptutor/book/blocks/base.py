@@ -106,6 +106,14 @@ class BlockContext:
         return self.knowledge_bases[0] if self.knowledge_bases else None
 
     @property
+    def searched_bases(self) -> list[str]:
+        """The knowledge bases that have more than the book has read."""
+        if not self.rag_enabled:
+            return []
+        read = self.sources.whole_bases if self.sources else []
+        return [name for name in self.knowledge_bases if name not in read]
+
+    @property
     def language_is_chinese(self) -> bool:
         return str(self.language or "").lower().startswith("zh")
 

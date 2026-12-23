@@ -244,13 +244,15 @@ def detect_kb_drift(
                 anchors.extend(block.source_anchors)
             page_impacted = False
             for kb_name, refs in changed_documents.items():
+                # A document that was read whole has an anchor of its own kind.
                 scoped = [
                     anchor
                     for anchor in anchors
-                    if anchor.kind == "kb"
-                    and (
-                        str(anchor.kb_name or "") == kb_name
-                        or (not anchor.kb_name and len(book.knowledge_bases) == 1)
+                    if str(anchor.kb_name or "") == kb_name
+                    or (
+                        anchor.kind == "kb"
+                        and not anchor.kb_name
+                        and len(book.knowledge_bases) == 1
                     )
                 ]
                 if not refs or not scoped:
@@ -281,11 +283,7 @@ def detect_kb_drift(
             # Removed KBs have no current refs. Scope when explicit KB names
             # exist; otherwise preserve the conservative legacy behavior.
             for kb_name in removed_kbs:
-                scoped = [
-                    anchor
-                    for anchor in anchors
-                    if anchor.kind == "kb" and str(anchor.kb_name or "") == kb_name
-                ]
+                scoped = [anchor for anchor in anchors if str(anchor.kb_name or "") == kb_name]
                 if scoped or anchor_kb_names_exist(anchors):
                     page_impacted = page_impacted or bool(scoped)
                 else:

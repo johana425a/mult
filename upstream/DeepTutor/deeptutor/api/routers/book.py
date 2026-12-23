@@ -31,6 +31,7 @@ from deeptutor.book.models import (
     LearningCapture,
     LearningCaptureStatus,
     Spine,
+    is_from_base,
 )
 from deeptutor.book.storage import get_book_storage
 from deeptutor.book.streaming import SOURCE as BOOK_SOURCE
@@ -337,6 +338,8 @@ def _draft_inputs(engine: Any, book: Any, resolved: ResolvedBook) -> dict[str, A
         return None
     sources = []
     for source in inputs.source_refs:
+        if is_from_base(source):
+            continue
         metadata = dict(source.get("metadata") or {})
         row = {key: source.get(key) for key in ("kind", "source_id", "label", "excerpt")}
         row["available"] = bool(source.get("available", True))

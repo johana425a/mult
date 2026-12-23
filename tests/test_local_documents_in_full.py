@@ -869,7 +869,7 @@ class ABookFromAScannedTextbook(Files):
         self.pdf('scan.pdf', 40)
         self.scans['scan.pdf'] = bool
         self.tickets = threading.Semaphore(2)
-        with mock.patch('deeptutor.book.inputs._READ_SECONDS', 0.5), \
+        with mock.patch('deeptutor.book.source_files._READ_SECONDS', 0.5), \
                 self.assertRaisesRegex(ValueError, r'scan.pdf.+still being read \(1 of 40 pages'):
             self.book('scan.pdf')
 

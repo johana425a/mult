@@ -8,10 +8,10 @@ Given the user's confirmed ``BookProposal`` plus the ``BookInputs`` snapshot,
 ``SourceExplorer`` gathers what the book is written from and keeps it in an
 ``ExplorationReport``, which drives every later stage.
 
-What the learner chose by itself (files, notebooks, chats) is read from its
-first page to its last, and the report has the notes on every page and the text
-(:mod:`..materials`, ADR 0098). A knowledge base can only be searched. For it
-there are two more LLM calls:
+What the learner chose (files, notebooks, chats, the documents of a knowledge
+base) is read from its first page to its last, and the report has the notes on
+every page and the text (:mod:`..materials`, ADR 0098). A knowledge base that has
+more than was read is searched as well. For it there are two more LLM calls:
 
 1. Query design (``queries_system`` / ``queries_user``) — turns the proposal
    into a small, diverse set of search queries, which run *in parallel* across
@@ -42,6 +42,7 @@ from ..models import (
     BookProposal,
     ExplorationReport,
     SourceChunk,
+    is_from_base,
 )
 
 logger = logging.getLogger(__name__)
@@ -167,7 +168,7 @@ class SourceExplorer(BaseAgent):
         """Read the materials and search the knowledge bases; *tell* hears of the pages read."""
 
         intent = (inputs.user_intent or proposal.description or "").strip()
-        kb_list = list(inputs.knowledge_bases or [])
+        kb_list = [name for name in inputs.knowledge_bases if name not in inputs.whole_bases]
         from deeptutor.services.rag.pipelines.pageindex import (
             validate_pageindex_oss_selection,
         )
@@ -193,9 +194,12 @@ class SourceExplorer(BaseAgent):
         queries: list[str] = []
         found: list[SourceChunk] = []
         if kb_list:
-            queries = await self._design_queries(proposal=proposal, inputs=inputs)
+            queries = await self._design_queries(
+                proposal=proposal, inputs=inputs, knowledge_bases=kb_list
+            )
             queries = (queries or _DEFAULT_QUERIES)[: self.max_queries]
             found = _each_once(await self._retrieve_kb_chunks(queries, kb_list, stream=stream))
+            found = _not_read_yet(found, inputs)
         if self.failed_knowledge_bases and not found and not materials.chunks:
             # Nothing was read at all. Reported as "no relevant content", a
             # broken index produced a book that looked like it had sources.
@@ -250,9 +254,11 @@ class SourceExplorer(BaseAgent):
             notes=notes,
             unseen_pictures=visuals.unseen,
             unread_knowledge_bases=[
-                *self.skipped_knowledge_bases,
-                *(kb for kb in self.failed_knowledge_bases if not any(c.kb_name == kb for c in chunks)),
+                name
+                for name in (*self.skipped_knowledge_bases, *self.failed_knowledge_bases)
+                if not any(chunk.kb_name == name for chunk in chunks)
             ],
+            whole_bases=inputs.whole_bases,
             page_notes=materials.page_notes,
             skimmed=materials.skimmed,
         )
@@ -266,6 +272,7 @@ class SourceExplorer(BaseAgent):
         *,
         proposal: BookProposal,
         inputs: BookInputs,
+        knowledge_bases: list[str],
     ) -> list[str]:
         system_prompt = self.get_prompt("queries_system") or _FALLBACK_QUERIES_SYSTEM
         # Deliberately no language directive here. These strings are matched
@@ -276,7 +283,7 @@ class SourceExplorer(BaseAgent):
         user_template = self.get_prompt("queries_user") or _FALLBACK_QUERIES_USER
 
         intent = (inputs.user_intent or proposal.description or "").strip() or "(empty)"
-        kb_list = ", ".join(inputs.knowledge_bases) or "(none)"
+        kb_list = ", ".join(knowledge_bases) or "(none)"
         proposal_block = (
             f"title: {proposal.title}\n"
             f"description: {proposal.description}\n"
@@ -688,10 +695,26 @@ def _each_once(chunks: list[SourceChunk]) -> list[SourceChunk]:
     return list(found.values())
 
 
+def _not_read_yet(found: list[SourceChunk], inputs: BookInputs) -> list[SourceChunk]:
+    """*found* without the passages of the documents that the book has whole."""
+    whole = [
+        (row["metadata"]["kb_name"], f"/{row['metadata']['path']}")
+        for row in inputs.source_refs
+        if is_from_base(row) and not row["metadata"].get("partial")
+    ]
+
+    def known(chunk: SourceChunk) -> bool:
+        place = "/" + chunk.ref.replace("\\", "/")
+        return any(chunk.kb_name == base and place.endswith(path) for base, path in whole)
+
+    return [chunk for chunk in found if not known(chunk)]
+
+
 def _pictured(chunk: SourceChunk, visuals: Any) -> bool:
     """Whether the model gets a picture of this page."""
     return any(
-        item["path"] == chunk.ref and item["locator"] == chunk.metadata.get("locator")
+        item["document_sha256"] == chunk.metadata.get("document_sha256")
+        and item["locator"] == chunk.metadata.get("locator")
         for item in visuals.manifest
     )
 

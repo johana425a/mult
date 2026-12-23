@@ -62,6 +62,7 @@ from .chapter_map import after_edits
 from .compiler import BookCompiler, CompilerOptions, keep_version, systemic_failure_reason
 from .errors import BookPausedError
 from .event_hub import close_book_bus, get_book_bus
+from .evidence import PICTURE_ONLY, source_text
 from .inputs import IdeationContext, build_book_inputs
 from .language import resolve_book_language
 from .materials import BookMaterials
@@ -89,8 +90,10 @@ from .models import (
     Progress,
     Spine,
     by_material,
+    is_from_base,
 )
 from .overview_copy import overview_copy
+from .source_files import read_again
 from .storage import BookStorage, get_book_storage
 from .streaming import (
     STAGE_COMPILATION,
@@ -117,6 +120,11 @@ logger = logging.getLogger(__name__)
 # half-generated pages. Ungenerated pages are an asset; half-generated ones are
 # debris the user has to clean up.
 CONSECUTIVE_PAGE_FAILURE_LIMIT = 2
+
+#: How long the notes on a changed knowledge base hold up a page that is written once more.
+_NOTES_SECONDS = 40.0
+#: Enough to see which documents a book has not read through.
+_MOST_NAMES = 8
 
 
 # Statuses that mean "this page still has work owed to it". PARTIAL is
@@ -166,7 +174,7 @@ def _source_quality_summary(
         {
             chunk.kb_name
             for chunk in (exploration.chunks if exploration else [])
-            if chunk.source == "kb" and chunk.kb_name
+            if chunk.kb_name
         }
     )
     missing_kbs = [name for name in requested_kbs if name not in covered_kbs]
@@ -177,7 +185,7 @@ def _source_quality_summary(
     }
     for source in inputs.source_refs:
         kind = source.get("kind", "")
-        if kind not in {"knowledge_base", "file", "goal"}:
+        if kind not in {"knowledge_base", "file", "goal"} and not is_from_base(source):
             requested_non_kb[kind] = requested_non_kb.get(kind, 0) + 1
     coverage = dict(exploration.coverage) if exploration else {}
     warnings: list[str] = []
@@ -210,7 +218,7 @@ def _source_limits(
     """What the reader has to know about the materials behind the book."""
     partly, unread = [], []
     for source in inputs.source_refs if inputs else []:
-        if source.get("kind") != "workspace_file":
+        if source.get("kind") != "workspace_file" or is_from_base(source):
             continue
         name = f"**{source.get('label') or source.get('source_id')}**"
         metadata = source.get("metadata") or {}
@@ -220,6 +228,7 @@ def _source_limits(
             partly.append(name)
     for name in exploration.unread_knowledge_bases if exploration else []:
         unread.append(f"**{library_name(name)}**")
+    beside = [f"**{name}**" for base in (inputs.bases if inputs else []) for name in base.others]
     skimmed = [f"**{name}**" for name in (exploration.skimmed if exploration else [])]
     unused = by_material((row.place for row in left_out), copy["comma"])
     pages = [f"**{name}** {there}" for name, there in unused.items()]
@@ -233,6 +242,9 @@ def _source_limits(
         )
         if names
     ]
+    if beside:
+        names = copy["comma"].join(beside[:_MOST_NAMES]) + "…" * (len(beside) > _MOST_NAMES)
+        lines.append(copy["sources_beside"].format(count=len(beside), names=names))
     if exploration and exploration.unseen_pictures:
         lines.append(copy["sources_pictures"].format(count=exploration.unseen_pictures))
     return lines
@@ -317,6 +329,8 @@ class _BookRuntime:
     in_flight_started_at: dict[str, float] = field(default_factory=dict)
     worker: asyncio.Task[None] | None = None
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    #: Held while the knowledge bases are looked at again: two pages need that once.
+    reading: asyncio.Lock = field(default_factory=asyncio.Lock)
     consecutive_page_failures: int = 0
 
 
@@ -1409,6 +1423,8 @@ class BookEngine:
         if (book.metadata or {}).get("exploration_failed"):
             await self._explore_sources_again(book_id=book_id)
             book = self.storage.load_book(book_id) or book
+        else:
+            await self._read_bases_again(book_id=book_id)
 
         for page in self.storage.list_pages(book_id):
             self.storage.delete_page(book_id, page.id)
@@ -1433,6 +1449,40 @@ class BookEngine:
             stream=stream,
             auto_compile=auto_compile,
         )
+
+    @_with_book_sources
+    async def _read_bases_again(self, *, book_id: str) -> None:
+        """Have what is new in the knowledge bases for the pages that are written next.
+
+        The book keeps their documents as it has read them. Whoever asks for a
+        page once more has often changed one of these.
+        """
+        runtime = await self._get_or_create_runtime(book_id)
+        async with runtime.reading:
+            book, spine = self.storage.load_book(book_id), self.storage.load_spine(book_id)
+            inputs = await asyncio.to_thread(self.storage.load_inputs, book_id)
+            report = await asyncio.to_thread(self.storage.load_exploration, book_id)
+            if book is None or spine is None or inputs is None or report is None:
+                return
+            taught = {place.name for chapter in spine.chapters for place in chapter.places}
+            fresh = await read_again(inputs, taught=taught)
+            if fresh is None:
+                return
+            materials = await asyncio.to_thread(BookMaterials, fresh, language=book.language)
+            await materials.begin()
+            await materials.wait(seconds=_NOTES_SECONDS)
+            looked_at = {chunk.chunk_id for chunk in report.chunks}
+            pages = [
+                chunk
+                for chunk in materials.chunks
+                if source_text(chunk) != PICTURE_ONLY or chunk.chunk_id in looked_at
+            ]
+            report.chunks = [*(chunk for chunk in report.chunks if chunk.source == "kb"), *pages]
+            report.page_notes, report.skimmed = materials.page_notes, materials.skimmed
+            report.whole_bases = fresh.whole_bases
+            await asyncio.to_thread(self.storage.save_inputs, book_id, fresh)
+            await asyncio.to_thread(self.storage.save_exploration, book_id, report)
+            self.storage.append_log(book_id, "read its knowledge bases again", op="sources")
 
     # ── Stage 3-4: compile a single page (current page) ──────────────────
 
@@ -1540,6 +1590,7 @@ class BookEngine:
         if force:
             self._reset_page_for_force_compile(page)
             self.storage.save_page(page)
+            await self._read_bases_again(book_id=book_id)
 
         chapter = spine.chapter_by_id(page.chapter_id)
         if chapter is None:
@@ -1856,6 +1907,7 @@ class BookEngine:
             self.storage.save_page(page)
             return block
 
+        await self._read_bases_again(book_id=book_id)
         async with BookStream(stream or get_book_bus(book_id)).stage(STAGE_COMPILATION):
             await self.compiler.write_block(book=book, chapter=chapter, page=page, block=block)
             await self._maybe_finalize_book(book_id)

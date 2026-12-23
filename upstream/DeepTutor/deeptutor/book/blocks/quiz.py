@@ -85,7 +85,7 @@ class QuizGenerator(BlockGenerator):
             from ..event_hub import get_book_bus
 
             found = await optional_rag_lookup(query=ctx.about, ctx=ctx)
-            libraries = list(ctx.knowledge_bases) if ctx.rag_enabled else []
+            libraries = ctx.searched_bases
             pipeline = QuestionPipeline(language=ctx.language, knowledge_bases=libraries)
             result = await pipeline.run(
                 context=UnifiedContext(

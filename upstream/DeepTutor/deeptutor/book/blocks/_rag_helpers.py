@@ -1,9 +1,9 @@
 """What the sources of a book say, for the block that is being written.
 
 First what the book has already read: the materials with their pages, and what
-was found in its knowledge bases when it was planned. The knowledge bases are
-asked again when that says little about the block. A failure is swallowed: a
-block can be written without its sources, and its metadata says so.
+was found in its knowledge bases when it was planned. Those that have more than
+that are asked again when it says little about the block. A failure is swallowed:
+a block can be written without its sources, and its metadata says so.
 """
 
 from __future__ import annotations
@@ -76,12 +76,16 @@ async def optional_rag_lookup(
         passages = await asyncio.to_thread(ctx.sources.passages, query, room=room)
     searched = RagLookup()
     left = room - sum(tokens_in(passage.text) for passage in passages)
-    if left * 2 > room and ctx.rag_enabled and ctx.knowledge_bases:
-        searched = await _search(query, ctx.knowledge_bases, left)
+    if left * 2 > room and (bases := ctx.searched_bases):
+        searched = await _search(query, bases, left)
         # It was asked for this very thing. What the plan of the book had found
         # in the same knowledge bases says the same once more, or less.
         asked = {anchor.kb_name for anchor in searched.anchors}
-        passages = [passage for passage in passages if passage.chunk.kb_name[:120] not in asked]
+        passages = [
+            passage
+            for passage in passages
+            if passage.chunk.source != "kb" or passage.chunk.kb_name[:120] not in asked
+        ]
     text = "\n\n".join(filter(None, [*(passage.text for passage in passages), searched.text]))
     return RagLookup(text=text, passages=passages, anchors=searched.anchors, used=bool(text))
 

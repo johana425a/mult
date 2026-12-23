@@ -29,7 +29,7 @@ from deeptutor.book import engine as engine_module, evidence  # noqa: E402
 from deeptutor.book.agents import ideation_agent  # noqa: E402
 from deeptutor.book.agents.source_explorer import SourceExplorer  # noqa: E402
 from deeptutor.book.agents.spine_synthesizer import SpineSynthesizer  # noqa: E402
-from deeptutor.book.blocks import _llm_writer, _rag_helpers, base, quiz  # noqa: E402
+from deeptutor.book.blocks import _llm_writer, _rag_helpers, base  # noqa: E402
 from deeptutor.book.blocks._rag_helpers import RagLookup, optional_rag_lookup  # noqa: E402
 from deeptutor.book.context import build_book_context  # noqa: E402
 from deeptutor.book.evidence import PICTURE_ONLY, ChapterSources  # noqa: E402
@@ -304,16 +304,13 @@ class ThePlanOfTheChapters(TakesNotes, unittest.TestCase):
         self.assertIn('第一页', render(report))
 
 
-class TheWholeWay(TakesNotes, ABook):
-    """From the request to the written page, with the real engine."""
+class AnEngine(TakesNotes, ABook):
+    """The real engine. Its model proposes a book of two chapters and names the pages of each."""
+
+    source_pages = (['A1-30'], ['A31-40'])
 
     def setUp(self):
         super().setUp()
-        self.inputs = BookInputs(source_refs=[file_of(60)], source_mode='materials', texts=[], language='zh',
-                                 user_intent='学会酶动力学')
-
-        async def inputs(**_kwargs):
-            return self.inputs, IdeationContext()
 
         async def propose(_self, **_kwargs):
             return BookProposal(title='生化', estimated_chapters=2)
@@ -321,11 +318,11 @@ class TheWholeWay(TakesNotes, ABook):
         async def ask(_self, *, read, stage='', **_kwargs):
             if 'critique' in stage:
                 return {'verdict': 'ok', 'issues': []}
+            first, second = self.source_pages
             return read(json.dumps({'chapters': [
-                {'title': '动力学', 'source_pages': ['A1-30']}, {'title': '应用', 'source_pages': ['A31-40']}]}))
+                {'title': '动力学', 'source_pages': first}, {'title': '应用', 'source_pages': second}]}))
 
-        self.patched(mock.patch.object(engine_module, 'build_book_inputs', inputs),
-                     mock.patch.object(engine_module, 'apply_book_model_snapshot'),
+        self.patched(mock.patch.object(engine_module, 'apply_book_model_snapshot'),
                      mock.patch.object(ideation_agent.IdeationAgent, '__init__', lambda *_a, **_k: None),
                      mock.patch.object(ideation_agent.IdeationAgent, 'process', propose),
                      mock.patch.object(SourceExplorer, '__init__', self.explorer),
@@ -335,7 +332,7 @@ class TheWholeWay(TakesNotes, ABook):
 
     @staticmethod
     def explorer(agent, *, language):
-        agent.language, agent.binding = language, 'openai'
+        agent.language, agent.binding, agent.max_queries = language, 'openai', 4
         agent.skipped_knowledge_bases, agent.failed_knowledge_bases = [], {}
 
     @staticmethod
@@ -345,6 +342,20 @@ class TheWholeWay(TakesNotes, ABook):
         agent.language, agent.max_rounds, agent.critique_enabled = language, 2, True
         agent.prompts = load_book_prompts('spine_synthesizer', 'zh')
         agent.get_prompt = agent.prompts.get
+
+
+class TheWholeWay(AnEngine):
+    """From the request to the written page."""
+
+    def setUp(self):
+        super().setUp()
+        self.inputs = BookInputs(source_refs=[file_of(60)], source_mode='materials', texts=[], language='zh',
+                                 user_intent='学会酶动力学')
+
+        async def inputs(**_kwargs):
+            return self.inputs, IdeationContext()
+
+        self.patched(mock.patch.object(engine_module, 'build_book_inputs', inputs))
 
     async def created(self):
         book, _ = await self.engine.create_book(user_intent='学会酶动力学', source_refs=[{}], language='zh')
@@ -579,9 +590,10 @@ class TheKnowledgeBasesAreAskedAgain(unittest.TestCase):
             asked.append((query, left))
             return RagLookup(text='知识库的新答案', anchors=[SourceAnchor(kind='kb', kb_name='生化', ref='d1')], used=True)
 
-        chapter = Chapter(title='酶', places=[pages(1, 60)])
-        context = SimpleNamespace(knowledge_bases=['生化'], rag_enabled=True,
-                                  sources=ChapterSources(report, chapter, language='zh'))
+        chapter, block = Chapter(title='酶', places=[pages(1, 60)]), Block(type=BlockType.TEXT)
+        context = base.BlockContext(
+            book_id='b1', chapter=chapter, page=Page(book_id='b1', blocks=[block]), block=block, language='zh',
+            knowledge_bases=['生化'], sources=ChapterSources(report, chapter, language='zh'))
         with mock.patch.object(_rag_helpers, '_search', search):
             return asyncio.run(optional_rag_lookup(query='米氏常数', ctx=context, room=room)), asked
 

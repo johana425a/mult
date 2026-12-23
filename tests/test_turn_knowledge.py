@@ -14,9 +14,10 @@ from deeptutor.agents._shared.turn_knowledge import library_name, turn_knowledge
 from deeptutor.agents.research import pipeline as research
 from deeptutor.agents.research.utils.citation_manager import CitationManager
 from deeptutor.book.blocks._rag_helpers import optional_rag_lookup
+from deeptutor.book.blocks.base import BlockContext
 from deeptutor.book.engine import _source_limits
 from deeptutor.book.export import render_book_markdown
-from deeptutor.book.models import Book, ExplorationReport
+from deeptutor.book.models import Block, BlockType, Book, Chapter, ExplorationReport, Page
 from deeptutor.book.overview_copy import overview_copy
 from deeptutor.capabilities.audio_overview import pipeline as overview
 from deeptutor.capabilities.audio_overview.request_config import AudioOverviewRequestConfig
@@ -213,7 +214,8 @@ async def test_a_page_of_a_book_asks_every_library(monkeypatch):
         return {'answer': texts[kb_name], 'sources': [{'id': f'{kb_name}-{n}', 'text': texts[kb_name]} for n in (1, 2)]}
     monkeypatch.setattr('deeptutor.tools.rag_tool.rag_search', search)
     names = ['旧资料', '生化', '断线', '历史', '细胞', '手册']
-    ctx = NS(knowledge_bases=names, rag_enabled=True, sources=None)
+    ctx = BlockContext(book_id='b', chapter=Chapter(title='酶'), page=Page(book_id='b'), block=Block(type=BlockType.TEXT),
+                       language='zh', knowledge_bases=names)
     with shelf(生化='llamaindex', 细胞='llamaindex', 历史='llamaindex', 断线='llamaindex', 手册='pageindex'):
         found = await optional_rag_lookup(query='酶的活性中心与活性', ctx=ctx)
         assert found.used and texts['生化'] in found.text and texts['细胞'] in found.text

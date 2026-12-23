@@ -69,6 +69,7 @@ def an_epub(file: Path, chapters: dict[str, str]) -> None:
 
 class Bases(unittest.TestCase):
     def setUp(self):
+        super().setUp()
         (ROOT / 'runtime').mkdir(exist_ok=True)
         temporary = tempfile.TemporaryDirectory(prefix='base-material-', dir=ROOT / 'runtime')
         self.addCleanup(temporary.cleanup)

@@ -149,6 +149,8 @@ class ChapterSources:
         self._subject = " ".join([chapter.title, chapter.summary, *chapter.learning_objectives])
         #: What the plan of the book said about all of its sources.
         self.summary = report.summary if report else ""
+        #: The knowledge bases that have nothing more than what is here.
+        self.whole_bases = report.whole_bases if report else []
         self._everything = report.chunks if report else []
         self._chunks = [
             chunk for chunk in self._everything if source_text(chunk) not in ("", PICTURE_ONLY)

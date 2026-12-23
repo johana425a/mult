@@ -187,6 +187,26 @@ class SelectedText(BaseModel):
     text: str = ""
 
 
+class ReadBase(BaseModel):
+    """What a book has of a knowledge base: its documents, read like the chosen files."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    ref: str
+    #: How many of them it has from their first page to their last.
+    read: int = 0
+    #: The rest, which only a search reaches: pictures, unread scans, too many documents.
+    others: list[str] = Field(default_factory=list)
+
+
+def is_from_base(row: dict[str, Any]) -> bool:
+    """Whether a row of ``source_refs`` is a document out of a knowledge base.
+
+    Nobody chose it by itself: the base was chosen, or a row that is there too.
+    """
+    return row.get("kind") == "workspace_file" and bool((row.get("metadata") or {}).get("kb_name"))
+
+
 class BookInputs(BaseModel):
     """Four-source input snapshot captured when the book is created."""
 
@@ -207,10 +227,17 @@ class BookInputs(BaseModel):
     chat_history: list[ChatMessageSnapshot] = Field(default_factory=list)
     notebook_refs: list[NotebookRef] = Field(default_factory=list)
     knowledge_bases: list[str] = Field(default_factory=list)
+    # Empty in books made before ADR 0098: those only searched their knowledge bases.
+    bases: list[ReadBase] = Field(default_factory=list)
     question_categories: list[int] = Field(default_factory=list)
     question_entries: list[int] = Field(default_factory=list)
     language: str = "en"
     captured_at: float = Field(default_factory=_now)
+
+    @property
+    def whole_bases(self) -> list[str]:
+        """The knowledge bases that a search has nothing to add to."""
+        return [base.ref for base in self.bases if base.read and not base.others]
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -451,6 +478,8 @@ class ExplorationReport(BaseModel):
     notes: list[str] = Field(default_factory=list)
     unseen_pictures: int = 0  # in the sources, and no model has looked at them
     unread_knowledge_bases: list[str] = Field(default_factory=list)
+    #: Read from their first document to their last: no block has to search them.
+    whole_bases: list[str] = Field(default_factory=list)
     #: The materials from their first page to their last (ADR 0098).
     page_notes: list[PageNote] = Field(default_factory=list)
     #: The pages that the chapters were planned from by their headings alone.
