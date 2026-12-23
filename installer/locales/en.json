@@ -29,6 +29,7 @@
   "err.driveNotReady": "The install drive is not ready.",
   "err.needNtfs": "Choose an NTFS drive. The app uses folder junctions, and model packages can be larger than 4 GB.",
   "err.diskSpace": "There is not enough space on the install drive. At least {0} GB must be free.",
+  "err.fileHeld": "Another program keeps a new file open, so the install cannot go on: {0}. This is usually a virus scanner, a backup or a search tool. Pause it, then resume the install.",
   "err.fileLinkInLocation": "The install location contains a file link. Choose a new, ordinary folder.",
   "err.pathOutsideFolder": "A file path in the installer goes outside the chosen folder.",
   "err.extractLength": "An extracted file's size does not match the file list. Download the installer again.",

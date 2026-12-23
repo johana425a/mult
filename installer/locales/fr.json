@@ -29,6 +29,7 @@
   "err.driveNotReady": "Le lecteur d’installation n’est pas prêt.",
   "err.needNtfs": "Choisissez un lecteur NTFS. L’application utilise des jonctions de dossiers, et les paquets de modèles peuvent dépasser 4 GB.",
   "err.diskSpace": "L’espace libre sur le lecteur d’installation est insuffisant. Au moins {0} GB doivent être disponibles.",
+  "err.fileHeld": "Un autre programme garde un nouveau fichier ouvert, l’installation ne peut donc pas continuer : {0}. Il s’agit le plus souvent d’un antivirus, d’une sauvegarde ou d’un outil de recherche. Suspendez-le, puis reprenez l’installation.",
   "err.fileLinkInLocation": "L’emplacement d’installation contient un lien de fichier. Choisissez un nouveau dossier ordinaire.",
   "err.pathOutsideFolder": "Un chemin de fichier du programme d’installation sort du dossier choisi.",
   "err.extractLength": "La taille d’un fichier extrait ne correspond pas à la liste des fichiers. Téléchargez à nouveau le programme d’installation.",

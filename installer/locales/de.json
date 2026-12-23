@@ -29,6 +29,7 @@
   "err.driveNotReady": "Das Installationslaufwerk ist nicht bereit.",
   "err.needNtfs": "Wähle ein NTFS-Laufwerk. Die App verwendet Verzeichnisverbindungen, und Modellpakete können größer als 4 GB sein.",
   "err.diskSpace": "Auf dem Installationslaufwerk ist nicht genug Speicherplatz frei. Mindestens {0} GB müssen frei sein.",
+  "err.fileHeld": "Ein anderes Programm hält eine neue Datei geöffnet, deshalb kann die Installation nicht weitergehen: {0}. Meist ist es ein Virenscanner, eine Datensicherung oder ein Suchprogramm. Halte es an und setze die Installation dann fort.",
   "err.fileLinkInLocation": "Der Installationsort enthält einen Dateilink. Wähle einen neuen, normalen Ordner.",
   "err.pathOutsideFolder": "Ein Dateipfad im Installationsprogramm führt aus dem gewählten Ordner heraus.",
   "err.extractLength": "Die Größe einer entpackten Datei stimmt nicht mit der Dateiliste überein. Lade das Installationsprogramm erneut herunter.",
