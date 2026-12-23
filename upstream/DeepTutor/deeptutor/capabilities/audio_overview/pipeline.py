@@ -153,6 +153,7 @@ def _render_audio(parts: list[tuple[bytes, str]], output_dir: Path, stem: str) -
     output = output_dir / f"{stem}.mp3"
     with tempfile.TemporaryDirectory(prefix="audio-overview-") as directory:
         raw_path = Path(directory) / "joined.pcm"
+        encoded_path = Path(directory) / "joined.mp3"
         try:
             with raw_path.open("wb") as raw:
                 for audio, _ in parts:
@@ -202,15 +203,22 @@ def _render_audio(parts: list[tuple[bytes, str]], output_dir: Path, stem: str) -
                     "-q:a",
                     "4",
                     "-y",
-                    str(output),
+                    str(encoded_path),
                 ],
                 capture_output=True,
                 check=False,
             )
         except FileNotFoundError as exc:
             raise AudioOverviewError("ffmpeg is required to join this speech format.") from exc
-        if encoded.returncode != 0 or not output.is_file() or output.stat().st_size == 0:
+        if (
+            encoded.returncode != 0
+            or not encoded_path.is_file()
+            or encoded_path.stat().st_size == 0
+        ):
             raise AudioOverviewError("Could not encode the audio overview.")
+        # Unlike this process, ffmpeg cannot write to a path of 260 characters on an
+        # ordinary Windows computer, and the output folder can be that long.
+        shutil.move(encoded_path, output)
     return output
 
 
@@ -505,7 +513,7 @@ class AudioOverviewPipeline:
             raise AudioOverviewError("No writable runtime workspace is available.", "missing_workspace")
 
         # The folder already names the conversation and the turn. With the turn once more
-        # in its name the file had too long a path for ffmpeg and players on Windows.
+        # in its name the file had too long a path for the players of a Windows computer.
         stem = "audio-overview"
         transcript_path = self.workspace_output_dir / f"{stem}.md"
         transcript = _transcript(script, context.citations, self.language)
