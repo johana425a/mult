@@ -6,8 +6,12 @@ const webRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "..",
 );
-/** Named in lib/figure-kit.ts and in OpenMAIC's lib/utils/iframe.ts, which point interactive pages here. */
+/** Named in lib/figure-kit.ts and in OpenMAIC's lib/utils/app-libraries.ts, which point interactive pages here. */
 const targetDir = path.join(webRoot, "public", "figure-kit");
+
+const THREE_ADDONS = JSON.parse(
+  readFileSync(path.join(webRoot, "lib", "three-addons.json"), "utf8"),
+);
 
 const FILES = {
   "katex.min.js": "katex/dist/katex.min.js",
@@ -15,6 +19,11 @@ const FILES = {
   "auto-render.min.js": "katex/dist/contrib/auto-render.min.js",
   "chart.min.js": "chart.js/dist/chart.umd.min.js",
   "d3.min.js": "d3/dist/d3.min.js",
+  "three/LICENSE": "three/LICENSE",
+  "three/three.module.min.js": "three/build/three.module.min.js",
+  ...Object.fromEntries(
+    THREE_ADDONS.map((name) => [`three/addons/${name}`, `three/examples/jsm/${name}`]),
+  ),
 };
 
 function source(name) {
@@ -45,11 +54,12 @@ function katexSheet() {
 /** Put the libraries that figures use into Next's public asset tree. */
 export function copyFigureAssets() {
   rmSync(targetDir, { recursive: true, force: true });
-  mkdirSync(targetDir, { recursive: true });
   for (const [name, from] of Object.entries(FILES)) {
     // The source maps stay behind, so the pointers to them go too.
     const code = source(from).toString("utf8").replace(/\n?\/\/# sourceMappingURL=.*\s*$/, "\n");
-    writeFileSync(path.join(targetDir, name), code);
+    const target = path.join(targetDir, name);
+    mkdirSync(path.dirname(target), { recursive: true });
+    writeFileSync(target, code);
   }
   writeFileSync(path.join(targetDir, "katex.min.css"), katexSheet());
 }

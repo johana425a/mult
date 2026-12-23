@@ -21,20 +21,22 @@ import assert from 'node:assert/strict';
 import { register } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 register(new URL('./web-ts-hooks.mjs', import.meta.url));
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const web = (relative) => path.join(root, 'upstream/DeepTutor/web', relative);
-const failure = await import(web('lib/learner-failure.ts'));
-const policy = await import(web('lib/turn-recovery-policy.ts'));
-const guard = await import(web('lib/chat-send-guard.ts'));
-const resend = await import(web('lib/chat-resend.ts'));
-const idle = await import(web('lib/chat-idle-recovery.ts'));
-const markdown = await import(web('lib/markdown-display.ts'));
-const reconnect = await import(web('features/chat/transport/reconnect-policy.ts'));
-const transport = await import(web('features/chat/transport/UnifiedTurnClient.ts'));
+// A dynamic import takes a URL; Node refuses a bare Windows path (D:\...).
+const webModule = (relative) => pathToFileURL(web(relative)).href;
+const failure = await import(webModule('lib/learner-failure.ts'));
+const policy = await import(webModule('lib/turn-recovery-policy.ts'));
+const guard = await import(webModule('lib/chat-send-guard.ts'));
+const resend = await import(webModule('lib/chat-resend.ts'));
+const idle = await import(webModule('lib/chat-idle-recovery.ts'));
+const markdown = await import(webModule('lib/markdown-display.ts'));
+const reconnect = await import(webModule('features/chat/transport/reconnect-policy.ts'));
+const transport = await import(webModule('features/chat/transport/UnifiedTurnClient.ts'));
 
 const hasVisible = markdown.hasVisibleMarkdownContent;
 

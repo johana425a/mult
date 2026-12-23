@@ -27,6 +27,7 @@ flowchart TD
 | タスクの状態遷移とエラー情報の構造化 | [`execution_tasks.mjs`](../integration/harness/execution_tasks.mjs)、[`execution_errors.mjs`](../integration/harness/execution_errors.mjs) |
 | 学習支援ツールとの接続 | [`surface_tools.mjs`](../integration/harness/surface_tools.mjs) |
 | 許可のいらない計算 | [`calculator.mjs`](../integration/harness/calculator.mjs) |
+| 学習者の質問を最後に置く順番 | [`question_last.mjs`](../integration/harness/question_last.mjs) |
 | OpenMAIC のイベント変換 | [`harness-agent.ts`](../upstream/OpenMAIC/lib/agent/runtime/harness-agent.ts) |
 | 作業画面と授業の進行管理 | [`runner.ts`](../upstream/OpenMAIC/lib/server/agent-runtime/runner.ts)、[`director-loop.ts`](../upstream/OpenMAIC/lib/chat/pi/director-loop.ts) |
 | Harness の再起動と状態ファイルの保護 | [`harness_recovery.py`](../integration/harness_recovery.py)、[`state_files.mjs`](../integration/harness/state_files.mjs) |
@@ -204,3 +205,4 @@ Partner が回答を保存する際には、公開形式の結果辞書と正式
 | 0089 | [出題と調査レポートは資料を一度通して読み、各手順には必要なページだけを渡す。添付のスキャンは会話の裏で読む](adr-0089-only-the-pages-a-step-needs.md) |
 | 0091 | [キーは Windows のアカウントで保護して保存する](adr-0091-keys-sealed-for-the-windows-account.md) |
 | 0092 | [資料の多い依頼では、一覧を名前で渡し、指示を途中で変えず、読んだ結果を短く返す](adr-0092-a-task-with-many-files.md) |
+| 0093 | [質問をよく読んでから答えさせる](adr-0093-a-question-is-read-before-it-is-answered.md) |

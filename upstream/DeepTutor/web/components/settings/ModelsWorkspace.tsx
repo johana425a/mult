@@ -54,6 +54,7 @@ import {
 
 import { randomUuid } from "@/lib/random-uuid";
 import {
+  readsQuestionsAtMedium,
   reasoningEffortOptions,
   reasoningEffortOptionsFromSupportedLevels,
 } from "@/lib/reasoning-effort";
@@ -965,6 +966,17 @@ function ModelParameters({
                     </option>
                   ))}
               </select>
+              {readsQuestionsAtMedium(
+                model.provider_ref?.binding || binding,
+                model.model,
+                model.reasoning_effort,
+              ) && (
+                <p className="text-[13px] leading-relaxed text-[var(--muted-foreground)]">
+                  {t(
+                    "At Low this model does not think at all while it has tools. DeepSteam therefore reads each of your questions at Medium. The steps after a tool stay at Low.",
+                  )}
+                </p>
+              )}
               {!efforts.length && (
                 <p className="text-[13px] leading-relaxed text-[var(--muted-foreground)]">
                   {t(

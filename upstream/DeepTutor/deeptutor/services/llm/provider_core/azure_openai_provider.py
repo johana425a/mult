@@ -13,6 +13,7 @@ from openai import AsyncOpenAI
 
 from deeptutor.services.llm.openai_http_client import openai_client_kwargs
 from deeptutor.services.llm.openai_models import (
+    effort_with_tools,
     is_openai_reasoning_model,
     openai_output_limit,
     openai_reasoning_body,
@@ -148,6 +149,7 @@ class AzureOpenAIProvider(LLMProvider):
     ) -> dict[str, Any]:
         deployment = model or self.default_model
         instructions, input_items = convert_messages(self._sanitize_empty_content(messages))
+        reasoning_effort = effort_with_tools(deployment, reasoning_effort, messages, tools, tool_choice)
 
         body: dict[str, Any] = {
             "model": deployment,

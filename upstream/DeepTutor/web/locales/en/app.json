@@ -4401,6 +4401,7 @@
   "Mastery goal names": "Learning goal names",
   "Maximum results": "Maximum results",
   "Model capabilities": "Model capabilities",
+  "At Low this model does not think at all while it has tools. DeepSteam therefore reads each of your questions at Medium. The steps after a tool stay at Low.": "At Low this model does not think at all while it has tools. DeepSteam therefore reads each of your questions at Medium. The steps after a tool stay at Low.",
   "DeepSteam knows no strengths for this model. If its provider lists some, set Reasoning to Supported under Model capabilities.": "DeepSteam knows no strengths for this model. If its provider lists some, set Reasoning to Supported under Model capabilities.",
   "Model settings": "Model settings",
   "Model type": "Model type",

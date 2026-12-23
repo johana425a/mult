@@ -3,6 +3,7 @@ import test from "node:test";
 
 import zh from "../locales/zh/app.json";
 import {
+  readsQuestionsAtMedium,
   reasoningEffortLabel,
   reasoningEffortOptions,
   reasoningEffortOptionsFromSupportedLevels,
@@ -253,4 +254,18 @@ test("every level a model page offers has a Chinese name", () => {
   for (const level of ["none", "minimal", "low", "medium", "high", "xhigh", "max"])
     assert.match((zh as Record<string, string>)[reasoningEffortLabel(level)] ?? "", /[\u4e00-\u9fff]/, level);
   assert.equal(reasoningEffortLabel("ultra"), "ultra");
+});
+
+test("the settings say when a question is read at a higher strength than chosen", () => {
+  for (const model of ["gpt-6-luna", "gpt-6.2-sol", "openai/gpt-6.1-terra"]) {
+    assert.equal(readsQuestionsAtMedium("openai", model, "low"), true);
+  }
+  assert.equal(readsQuestionsAtMedium("azure", "gpt-6-luna", "low"), true);
+  assert.equal(readsQuestionsAtMedium("openai_codex", "gpt-6.1-sol", "low"), true);
+  // Every other choice is sent as it is, and so is "low" to the other models.
+  for (const effort of ["", undefined, "none", "medium", "high"]) {
+    assert.equal(readsQuestionsAtMedium("openai", "gpt-6-luna", effort), false);
+  }
+  assert.equal(readsQuestionsAtMedium("openai", "gpt-5.4", "low"), false);
+  assert.equal(readsQuestionsAtMedium("deepseek", "deepseek-flash", "low"), false);
 });

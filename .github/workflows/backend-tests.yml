@@ -112,11 +112,13 @@ jobs:
           Pop-Location
           runtime\python\python.exe -I -B integration/harness/build_runtime.py
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      # The runner's own Chrome refuses to be driven once a test moves the user folder.
+      - name: The browser that DeepSteam ships
+        run: python .github/ci/windows_build.py browser --cache D:\ci\browser --dest runtime\chromium
       - name: Run test files
         run: >-
           python .github/ci/backend_tests.py node --python runtime\python\python.exe
           --node D:\ci\tools\node\node.exe --out D:\ci\test-results
-          --browser "C:\Program Files\Google\Chrome\Application\chrome.exe"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
