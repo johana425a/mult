@@ -12,7 +12,7 @@
     "PACKAGE-MANIFEST.json",
     "PUBLIC-SOURCE-MANIFEST.json"
   ],
-  "file_count": 12839,
+  "file_count": 12840,
   "files": [
     {
       "path": ".gitattributes",
@@ -1894,9 +1894,9 @@
     },
     {
       "path": "integration/harness/build_runtime.py",
-      "bytes": 4804,
-      "sha256": "b92810f33d295a86e1b681a9b8faa6c4c8e70fcb2389aa9692421df410ecea74",
-      "git_blob_sha": "bae7a79a07d3bc4de60276377200d281270256ca"
+      "bytes": 4925,
+      "sha256": "466feb13924eaa07bdf7b84fea23bf24ab81e2556118e99c044a2df00d03ff60",
+      "git_blob_sha": "49706968410befa142fb92119f456ffd281d3a0b"
     },
     {
       "path": "integration/harness/calculator.mjs",
@@ -8239,6 +8239,12 @@
       "bytes": 5304,
       "sha256": "e076c65cda7b250d03d332f9e566dd2815cb921a284694f67504f9b1cc68d0e8",
       "git_blob_sha": "c4f88e7de109596f727d5633651d7fc5955f7359"
+    },
+    {
+      "path": "tests/test_harness_shipped_files.py",
+      "bytes": 2022,
+      "sha256": "bfbe62d6689cdddfa834beb4c162f983e8140922e31bce9183d37e43f19fd698",
+      "git_blob_sha": "ed4dfa46fa8e5e76630a7bf473d9c666e5db1855"
     },
     {
       "path": "tests/test_harness_turn_controls.py",
