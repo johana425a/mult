@@ -511,6 +511,10 @@ class ABookTakenOut(unittest.TestCase):
     def test_a_figure_is_a_picture_and_a_program_is_folded(self):
         svg = self.of(BlockType.FIGURE, {'code': {'language': 'svg', 'content': '<svg>酶</svg>'}})
         self.assertTrue(svg.startswith('![图](data:image/svg+xml;base64,'))
+        code = {'language': 'mermaid', 'content': 'graph LR'}
+        told = self.of(BlockType.FIGURE, {'code': code, 'description': '让学习者看出……', 'caption': '酶的循环。'})
+        self.assertEqual(told, '酶的循环。\n\n```mermaid\ngraph LR\n```')
+        self.assertTrue(self.of(BlockType.FIGURE, {'code': code, 'description': '旧书的说明'}).startswith('旧书的说明'))
         widget = self.of(BlockType.INTERACTIVE, {'code': {'language': 'html', 'content': '<p>1</p>'}})
         self.assertIn('（此处有互动图，只能在应用里打开。）', widget)
         self.assertIn('<details><summary>互动图的源代码</summary>\n\n```html', widget)

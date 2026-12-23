@@ -70,6 +70,12 @@ class VisualizationAnalysis(BaseModel):
         default="",
         description="High-level description of what the visualization should show.",
     )
+    # DeepSteam: the description is the brief for the model that draws. A book
+    # printed it below the figure: "let the learner see at a glance that …".
+    caption: str = Field(
+        default="",
+        description="What the learner reads below the figure.",
+    )
     data_description: str = Field(
         default="",
         description="Description of the data or elements to be visualized.",
@@ -136,7 +142,7 @@ class VisualizationAnalysis(BaseModel):
             elements = passage(elements, 2000).splitlines()
         texts = {
             name: passage(data.get(name), 4000)
-            for name in ("description", "data_description", "chart_type", "rationale")
+            for name in ("description", "caption", "data_description", "chart_type", "rationale")
         }
         return {
             **data,

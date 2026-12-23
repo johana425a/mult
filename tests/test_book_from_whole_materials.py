@@ -552,11 +552,13 @@ class WhatTheWriterSees(unittest.TestCase):
                 self.assertIn('第 12', labels(block.source_anchors)[0])
 
     def test_a_drawing_has_the_text_and_not_only_the_title(self):
+        from deeptutor.agents.visualize.models import VisualizationAnalysis
+
         drawn = []
 
         async def draw(_self, *, user_input, history_context, render_mode):
             drawn.append(history_context)
-            return (SimpleNamespace(render_type='svg', description='', chart_type=''),
+            return (VisualizationAnalysis(render_type='svg', description='让学习者看出……', caption='半最大速率处即 Km。'),
                     SimpleNamespace(optimized_code='<svg/>', changed=False, review_notes=''))
 
         config = SimpleNamespace(api_key='', base_url='', api_version='', model='m', max_tokens=None, context_window=None)
@@ -567,6 +569,8 @@ class WhatTheWriterSees(unittest.TestCase):
                 block = self.written(kind, focus='米氏常数')
                 self.assertEqual(block.status, BlockStatus.READY, block.error)
                 self.assertTrue(block.metadata['used_rag'])
+                # The brief for the drawing is not what stands below it.
+                self.assertEqual(block.payload['caption'], '半最大速率处即 Km。')
         self.assertEqual(len(drawn), 2)
         for context in drawn:
             self.assertIn(SUBJECTS[12], context)
@@ -635,6 +639,43 @@ class WhatTheWriterSees(unittest.TestCase):
         # A book from a knowledge base alone has the summary of what was found there.
         asyncio.run(planned(ExplorationReport(summary='讲酶的三章')))
         self.assertIn('讲酶的三章', self.asked[1][1])
+
+    def planned(self, blocks: list[dict], allowed: set[BlockType] | None = None) -> list[Block]:
+        from deeptutor.book.agents.page_planner import SectionArchitect
+
+        self.replies = [json.dumps({'blocks': blocks}, ensure_ascii=False)]
+        return asyncio.run(SectionArchitect().plan_blocks_async(self.chapter, language='zh', allowed=allowed))
+
+    def test_the_brief_of_a_block_reaches_its_writer_whole(self):
+        covers = '竞争性、反竞争性、混合型抑制各改变什么；' * 20 + '最后说明不可逆失活。'
+        section, figure = self.planned([
+            {'type': 'section', 'title': '可逆与不可逆抑制', 'focus': covers},
+            {'type': 'figure', 'title': '能垒与平衡', 'focus': '对照两条路径', 'params': {'focus': '只有峰高不同'}},
+        ])
+        self.assertEqual((section.title, section.params['focus']), ('可逆与不可逆抑制', covers))
+        self.assertEqual(figure.params['focus'], '对照两条路径\n只有峰高不同')
+        self.assertIn('"title"', self.asked[0][0])
+
+    def test_a_kind_that_the_reader_left_out_is_not_offered(self):
+        chosen = {BlockType.SECTION, BlockType.QUIZ}
+        plan = [{'type': 'section', 'focus': '米氏常数'}, {'type': 'text', 'title': '不可逆抑制', 'focus': '持续失活'},
+                {'type': 'figure', 'focus': '能垒'}, {'type': 'quiz', 'focus': '自测'}]
+        # What a short text was to explain is explained in a section, not dropped.
+        kinds = [(block.type, block.params['focus']) for block in self.planned(plan, chosen)]
+        self.assertEqual(kinds, [(BlockType.SECTION, '米氏常数'), (BlockType.SECTION, '持续失活'),
+                                 (BlockType.QUIZ, '自测')])
+        told = self.asked[0][0]
+        self.assertTrue('- **quiz**' in told and '- **section**' in told and '别的类型都不要用' in told)
+        self.assertFalse('- **text**' in told or '- **figure**' in told or 'mindmap / class' in told)
+        self.assertEqual([block.type.value for block in self.planned(plan)], ['section', 'text', 'figure', 'quiz'])
+        self.assertTrue('- **text**' in self.asked[1][0] and '别的类型都不要用' not in self.asked[1][0])
+
+    def test_a_short_text_is_among_what_a_chapter_may_contain(self):
+        from deeptutor.api.routers.book import block_types
+
+        offered = asyncio.run(block_types())['block_types']
+        self.assertEqual({row['value'] for row in offered if not row['planner_default']}, set())
+        self.assertIn('text', {row['value'] for row in offered})
 
     def test_a_small_model_gets_less(self):
         with mock.patch.object(evidence, 'current_context_window', lambda: 8_000):

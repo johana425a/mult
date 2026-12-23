@@ -255,8 +255,9 @@ def _render_visual(payload: dict[str, Any], kind: str, labels: dict[str, str]) -
         if content:
             summary = labels["source_code"].format(kind=kind)
             shown.append(_details(summary, _fenced_code(content, language)))
-    description = _payload_text(payload, "description", "summary")
-    return "\n\n".join(part for part in (description, *shown) if part)
+    # In a book from before there were captions the brief for the drawing stands in.
+    told = ("caption",) if "caption" in payload else ("description", "summary")
+    return "\n\n".join(part for part in (_payload_text(payload, *told), *shown) if part)
 
 
 def _render_deep_dive(payload: dict[str, Any]) -> str:

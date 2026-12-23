@@ -31,10 +31,11 @@ every importer in the codebase.
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
 
 from deeptutor.agents.math_animator.availability import manim_available
-from deeptutor.utils.model_replies import first_value, whole_number, words
+from deeptutor.utils.model_replies import first_value, passage, whole_number, words
 
 from ..blocks._llm_writer import llm_json
 from ..blocks._prompts import get_book_prompt, load_book_prompts
@@ -54,6 +55,13 @@ logger = logging.getLogger(__name__)
 
 #: What the notes on the pages of a chapter may take of the request.
 _NOTES_TOKENS = 6_000
+
+#: The plan of a dozen blocks, each with its title and all that it covers.
+_PLAN_TOKENS = 4_000
+
+#: What a block covers reaches its writer whole. Cut off after 240 characters, the
+#: last concepts of a brief were never explained.
+_FOCUS_CHARS = 1_200
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -200,6 +208,7 @@ def _build_block(
     chapter: Chapter,
     *,
     depth: str | None = None,
+    title: str = "",
 ) -> Block:
     block_type, params = runnable_block(block_type, params)
     transition_in = params.pop("transition_in", "")
@@ -222,6 +231,7 @@ def _build_block(
     return Block(
         type=block_type,
         status=BlockStatus.PENDING,
+        title=title,
         params=full_params,
         metadata=metadata,
     )
@@ -273,26 +283,46 @@ PLANNABLE_BLOCK_TYPES = frozenset(
 )
 
 
+#: What a chapter may contain unless the reader leaves something out. The templates
+#: have no short text, but the model plans one where it fits: without it here, the
+#: page offered every kind but that one and what the text was to explain was lost.
 PLANNER_DEFAULT_BLOCK_TYPES = frozenset(
     block_type for template in _TEMPLATES_V2.values() for block_type, _params in template
-)
+) | {BlockType.TEXT}
 
 
 _ALLOWED_LLM_TYPES = PLANNABLE_BLOCK_TYPES
 
+#: A section that stands in for a short text.
+_SHORT_SECTION_WORDS = 350
 
-def _architect_prompts(language: str) -> tuple[str, str]:
+
+def _architect_prompts(language: str, allowed: set[BlockType] | None = None) -> tuple[str, str]:
     """Return (system_prompt, user_template) for the SectionArchitect.
 
     The catalog block list and design principles live in
     ``deeptutor/book/prompts/{en,zh}/page_planner.yaml`` so they can be
-    iterated on without touching python.
+    iterated on without touching python. Kinds that the reader left out are not
+    offered: a plan that uses them would lose what it put there.
     """
     bundle = load_book_prompts("page_planner", language)
     catalog = get_book_prompt(bundle, "block_catalog")
-    system_prompt = get_book_prompt(bundle, "architect_system").replace("{block_catalog}", catalog)
+    offered = _offered(catalog, allowed)
+    if offered != catalog:
+        offered += get_book_prompt(bundle, "only_these")
+    system_prompt = get_book_prompt(bundle, "architect_system").replace("{block_catalog}", offered)
     user_template = get_book_prompt(bundle, "architect_user")
     return system_prompt, user_template
+
+
+_CATALOG_ENTRY = re.compile(r"^- \*\*(\w+)\*\*.*\n(?:[ \t]+\S.*\n)*", re.MULTILINE)
+
+
+def _offered(catalog: str, allowed: set[BlockType] | None) -> str:
+    """*catalog* without the kinds of blocks that the reader left out."""
+    return _CATALOG_ENTRY.sub(
+        lambda entry: entry[0] if _is_allowed(BlockType(entry[1]), allowed) else "", catalog
+    )
 
 
 def _architect_user_prompt(*, chapter: Chapter, language: str, user_template: str) -> str:
@@ -351,7 +381,7 @@ class SectionArchitect:
             return self.plan_blocks(chapter, depth=depth, allowed=allowed)
 
         try:
-            system_prompt, user_template = _architect_prompts(language)
+            system_prompt, user_template = _architect_prompts(language, allowed)
             notes = await noted(sources, room=_NOTES_TOKENS, language=language)
             # ``llm_json`` rather than ``llm_text`` + a parse: it retries once
             # with thinking turned down when the first response is all hidden
@@ -363,7 +393,7 @@ class SectionArchitect:
                     chapter=chapter, language=language, user_template=user_template
                 ),
                 system_prompt=system_prompt,
-                max_tokens=1200,
+                max_tokens=_PLAN_TOKENS,
                 temperature=0.6,
                 language=language,
                 expected_key="blocks",
@@ -389,15 +419,20 @@ class SectionArchitect:
             )
             if block_type is None or block_type not in _ALLOWED_LLM_TYPES:
                 continue
+            params = _safe_dict(raw_item.get("params"))
+            if block_type == BlockType.TEXT and not _is_allowed(block_type, allowed):
+                # Prose is always welcome, and nothing else explains this part.
+                block_type = BlockType.SECTION
+                params.setdefault("target_words", _SHORT_SECTION_WORDS)
             if not _is_allowed(block_type, allowed):
                 continue
 
-            params = _safe_dict(raw_item.get("params"))
-            if raw_item.get("transition_in"):
-                params["transition_in"] = str(raw_item["transition_in"])[:240]
-            if raw_item.get("focus"):
-                params["focus"] = str(raw_item["focus"])[:240]
-            blocks.append(_build_block(block_type, params, chapter, depth=depth))
+            if transition := passage(raw_item.get("transition_in"), 400):
+                params["transition_in"] = transition
+            if focus := _whole_focus(raw_item.get("focus"), params.get("focus")):
+                params["focus"] = focus
+            title = words(first_value(raw_item, ("title", "heading", "标题")), 80)
+            blocks.append(_build_block(block_type, params, chapter, depth=depth, title=title))
 
         if not blocks:
             if allowed is not None:
@@ -425,6 +460,14 @@ class SectionArchitect:
             )
 
         return blocks
+
+
+def _whole_focus(focus: Any, highlight: Any) -> str:
+    """What a block covers, with what a picture is to bring out if that is said apart."""
+    focus, highlight = passage(focus, _FOCUS_CHARS), passage(highlight, _FOCUS_CHARS)
+    if not focus or not highlight or highlight in focus:
+        return focus or highlight
+    return f"{focus}\n{highlight}"
 
 
 _BLOCK_TYPE_NAMES = {
