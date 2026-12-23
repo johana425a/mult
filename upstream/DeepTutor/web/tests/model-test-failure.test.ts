@@ -19,6 +19,7 @@ test("a failed model test says what to check, in the learner's language", () => 
   assert.match(said("provider_rejected", "Error code: 400"), /拒绝/);
   assert.match(said("model_tools_unsupported", "does not support tools"), /支持工具调用/);
   assert.match(said("model_address_wrong", "[custom] Error calling LLM: Connection error."), /\/v1/);
+  assert.match(said("model_access_blocked", "HTTP 403: Your request was blocked."), /和 API 密钥无关/);
   assert.match(said("model_window_too_small", "MODEL_WINDOW_TOO_SMALL: 4096"), /32K/);
   assert.match(said("internal_error", "LLM returned an empty response."), /测试详情/);
   assert.match(said(undefined, "something else"), /测试详情/);

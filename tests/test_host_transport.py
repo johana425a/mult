@@ -170,6 +170,27 @@ def test_the_provider_cannot_tell_the_way(provider, relay, monkeypatch, name, mo
     assert provider.asked[0][2]['x-extra'] == 'mine'
 
 
+@pytest.mark.parametrize('name,model,reply', [('custom', 'some-model', CHAT), ('anthropic', 'claude-sonnet-5-6', CLAUDE)])
+def test_a_relay_that_refuses_the_sdks_by_name(provider, relay, name, model, reply):
+    """Its website protection answered 403 to books, quizzes and the connection test, while questions went through."""
+    def protected(request):
+        if any(sdk in request.headers['User-Agent'] for sdk in ('OpenAI/', 'Anthropic/')):
+            return request.answer(403, b'Your request was blocked.')
+        request.answer(200, reply, {'Content-Type': 'text/event-stream'} if reply is CLAUDE else {})
+    provider.reply = protected
+
+    async def ask(**more):
+        client = build_isolated_provider(config(provider, name, model, **more))
+        try:
+            return await client.chat([{'role': 'user', 'content': '什么是细胞膜？'}])
+        finally:
+            await client.aclose()
+    assert run(ask()).content == '细胞膜'
+    # The name that a provider asks for in its extra headers stays.
+    assert run(ask(extra_headers={'User-Agent': 'KimiCLI/1.0'})).content == '细胞膜'
+    assert [headers['user-agent'] for _, _, headers, _ in provider.asked] == ['DeepSteam', 'KimiCLI/1.0']
+
+
 def test_embeddings_speech_and_pictures_take_the_same_way(provider, relay):
     async def ask():
         async with host_transport.model_http_client(timeout=20, verify=True) as client:

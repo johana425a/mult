@@ -69,6 +69,8 @@ export type LearnerFailureKind =
   | "window_small"
   | "no_tools"
   | "address_wrong"
+  /** The service takes nothing from this network, or its website protection stopped the request. */
+  | "blocked"
   /** The selected model reads text only and the message has a picture. */
   | "image_unsupported"
   /** The certificate of the model service was refused (clock, proxy, security software). */
@@ -223,6 +225,7 @@ const CODE_KINDS: Record<string, LearnerFailureKind> = {
   model_vision_unsupported: "image_unsupported",
   model_not_found: "model_missing",
   model_address_wrong: "address_wrong",
+  model_access_blocked: "blocked",
   model_selection_required: "model_needed",
   model_selection_unavailable: "model_needed",
   model_not_allowed: "model_needed",
@@ -293,6 +296,7 @@ const SELF_EXPLAINED_KINDS = new Set<LearnerFailureKind>([
   "setup_needed",
   "model_missing",
   "address_wrong",
+  "blocked",
   "model_needed",
   "too_long",
   "window_small",
@@ -321,6 +325,7 @@ const SPECIFIC_SUBMISSION_KINDS = new Set<LearnerFailureKind>([
   "setup_needed",
   "model_missing",
   "address_wrong",
+  "blocked",
   "model_needed",
   "too_long",
   "window_small",
@@ -387,6 +392,7 @@ function kindFromProse(text: string): [string, LearnerFailureKind] | null {
   if (lower.includes("certificate could not be verified")) return ["model_tls_failed", "unverified"];
   if (lower.includes("model service could not be reached")) return ["model_unreachable", "unreachable"];
   if (lower.includes("safety check declined")) return ["model_declined", "declined"];
+  if (lower.includes("model_access_blocked")) return ["model_access_blocked", "blocked"];
   if (lower.includes("model_address_wrong")) return ["model_address_wrong", "address_wrong"];
   if (lower.includes("model_tools_unsupported")) return ["model_tools_unsupported", "no_tools"];
   if (lower.includes("model_window_too_small")) return ["model_window_too_small", "window_small"];
@@ -579,6 +585,10 @@ const LEAD: Record<LearnerFailureKind, Pair> = {
   address_wrong: {
     zh: "这个连接的接口地址上没有模型服务，它打开的可能是服务商的网页。在「设置」里填服务商文档写的 base URL（通常以 /v1 结尾）后再继续就好，你的问题已经保留。",
     en: "There is no model service at the address of this connection; it may lead to the provider's website. Enter the base URL from the provider's documentation in Settings, which usually ends in /v1, then continue; your question is kept.",
+  },
+  blocked: {
+    zh: "模型服务不接受从当前网络位置发来的请求，或者它的网站防护拦下了这一次，和 API 密钥无关。看看代理或 VPN 是不是连到了服务商不提供服务的地区，或者换一个服务商的模型，再继续就好，你的问题已经保留。",
+    en: "The model service takes no requests from this network location, or the protection of its website stopped this one; the API key is not the reason. Check whether your proxy or VPN leads to a place the service does not serve, or pick a model of another provider, then continue; your question is kept.",
   },
   model_needed: {
     zh: "这个对话还没有可用的模型。先选择一个模型，或者在「设置」里连接一个，再重新发送就好，你的消息已经保留。",

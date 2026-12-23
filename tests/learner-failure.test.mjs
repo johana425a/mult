@@ -78,6 +78,7 @@ test('backend codes and DeepSteam prefixes map to the documented kinds', () => {
     [{ code: 'model_vision_unsupported' }, 'image_unsupported', false],
     [{ code: 'model_tools_unsupported', retryable: true }, 'no_tools', false],
     [{ code: 'model_address_wrong', retryable: true }, 'address_wrong', false],
+    [{ code: 'model_access_blocked', retryable: true }, 'blocked', false],
   ];
   for (const [input, kind, autoRetry] of cases) {
     const result = classifyTurnFailure(input);

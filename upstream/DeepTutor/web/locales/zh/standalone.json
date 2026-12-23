@@ -1188,5 +1188,6 @@
   "Tika server rejected the request (401/403).": "Tika 服务器拒绝了这次请求。",
   "Tika server rate limit hit (429). Try again later.": "Tika 服务器现在请求太多。请过一会儿再试。",
   "Tika server returned HTTP {{count}}.": "Tika 服务器返回了错误 {{count}}。请检查地址，以及服务器是不是在运行。",
-  "{{title}}. DeepSteam recommends Apache Tika >= {{detail}}; update the remote server to enable the current parser and format set.": "{{title}} 太旧了。DeepSteam 建议用 Apache Tika {{detail}} 或更新的版本，请更新那台服务器。"
+  "{{title}}. DeepSteam recommends Apache Tika >= {{detail}}; update the remote server to enable the current parser and format set.": "{{title}} 太旧了。DeepSteam 建议用 Apache Tika {{detail}} 或更新的版本，请更新那台服务器。",
+  "The model service takes no requests from this network, or the protection of its website stopped this one; the API key is not the reason. Check where your proxy or VPN leads, or choose a model of another provider.": "模型服务不接受从当前网络位置发来的请求，或者它的网站防护拦下了这一次，和 API 密钥无关。看看代理或 VPN 连到了哪里，或者换一个服务商的模型。"
 }

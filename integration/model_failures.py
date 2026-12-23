@@ -27,6 +27,8 @@ _WRONG_KEY = ('login expired','sign in','sign-in','authentication required','rep
 SMALL_WINDOW=16_000
 #: The address of the website of a service, or one with a part too much.
 WRONG_ADDRESS='MODEL_ADDRESS_WRONG: There is no model service at the address of this connection. In model settings, enter the base URL from the documentation of the provider; it usually ends in /v1.'
+#: The service or the protection of its website turned the request away before anybody looked at the key.
+ACCESS_BLOCKED='MODEL_ACCESS_BLOCKED: The model service takes no requests from this network, or the protection of its website stopped this one. The API key is not the reason. Check where the proxy or VPN leads, or choose a model of another service.'
 #: Ollama, LM Studio and llama.cpp, where the learner sets the size. The same as in integration/harness/model_failures.mjs.
 SET_BY_THE_LEARNER=('larger context length','try increasing it','model_window_too_small')
 
@@ -70,7 +72,7 @@ def refusal_status(answer):
 def failure_details(exc):
     from fastapi import HTTPException
     from deeptutor.services.llm.provider_core.base import LLMProvider
-    from deeptutor.services.llm.turn_recovery import MODEL_ADDRESS_WRONG, calls_no_tools, is_missing_model, is_oversized_request, is_used_up, reads_no_pictures, names_used_up_account, no_service_there, stated_context_limit, stated_wait
+    from deeptutor.services.llm.turn_recovery import MODEL_ADDRESS_WRONG, calls_no_tools, is_access_blocked, is_missing_model, is_oversized_request, is_used_up, reads_no_pictures, names_used_up_account, no_service_there, stated_context_limit, stated_wait
     if isinstance(exc, ModelExecutionFailure):
         return dict(exc.details)
     chain=[]; current=exc
@@ -87,6 +89,9 @@ def failure_details(exc):
         # The learner's own limit (services/llm/spending_limit.py): nothing was asked.
         status=402;code='spending_limit_reached';phase='configuration'
         message="SPENDING_LIMIT_REACHED: The month's model cost has reached the limit in the settings."
+    elif is_access_blocked(status, words) and not names_used_up_account(words) and not is_declined(words):
+        status=status or 403;code='model_access_blocked';phase='connection'
+        message=ACCESS_BLOCKED
     elif not names_used_up_account(words) and not is_declined(words) and (status in (401,403) or any(x in words for x in _WRONG_KEY)):
         # Many services answer an empty account with 403 too, and xAI and OpenRouter
         # a declined question; those have other words.
@@ -161,7 +166,7 @@ def failure_details(exc):
 
 #: The same tables as in integration/harness/model_failures.mjs.
 AGAIN={'model_connection_interrupted':'soon','model_unreachable':'soon'}
-SCOPE={'model_authentication_required':'connection','model_tls_failed':'connection','model_rate_or_quota_limit':'connection',
+SCOPE={'model_authentication_required':'connection','model_access_blocked':'connection','model_tls_failed':'connection','model_rate_or_quota_limit':'connection',
        'spending_limit_reached':'connection',
        'model_connection_interrupted':'connection','model_unreachable':'connection','model_address_wrong':'connection','model_not_found':'model','model_overloaded':'model'}
 

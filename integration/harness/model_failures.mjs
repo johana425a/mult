@@ -84,6 +84,19 @@ export const WITHOUT_SIGHT = 'MODEL_VISION_UNSUPPORTED: The selected model does 
 const NO_SERVICE = /invalid url \(|404 page not found|404 not_found|cannot post \/|<!doctype html|<html/;
 export const WRONG_ADDRESS = 'MODEL_ADDRESS_WRONG: There is no model service at the address of this connection. In model settings, enter the base URL from the documentation of the provider; it usually ends in /v1.';
 const noServiceThere = (status, text) => text.includes('model_address_wrong') || status === 405 || status === 404 && NO_SERVICE.test(text);
+/** Refusals because of the place that a request comes from, with a key that is in order: OpenAI, Claude, Gemini, Groq,
+ * OpenRouter, Cloudflare, relays that tie a key to addresses; and the protection of a website, in the words of Cloudflare,
+ * Alibaba Cloud and BaoTa. The same as in deeptutor/services/llm/turn_recovery.py. */
+const ACCESS_BLOCKED = new RegExp('model_access_blocked|unsupported_country|country, region, or territory not supported|user location is not supported|unsupported_location'
+  + '|not (?:currently )?(?:available|supported) in your (?:country|region|location)|unavailable in this region'
+  + '|check your network settings|denied by security policy|request not allowed(?! (?:for|by|with|in|on)\\b)|不在令牌允许访问'
+  + '|your request was blocked(?! (?:by|due|because|for)\\b)|you have been blocked|just a moment\\.\\.\\.|error code: 10(?:0[6-9]|1[0-2]|20)\\b'
+  + '|访问被阻断|网站管理员设置拦截');
+export const BLOCKED = 'MODEL_ACCESS_BLOCKED: The model service takes no requests from this network, or the protection of its website stopped this one. The API key is not the reason. Check where the proxy or VPN leads, or choose a model of another service.';
+/** Whoever checks a key answers in JSON. A web page comes from what stands before the service; the bare page of nginx does
+ * not say what for. */
+const accessBlocked = (status, text) => status === 451 || ACCESS_BLOCKED.test(text)
+  || status === 403 && /<!doctype html|<html/.test(text) && !/<center>(?:nginx|openresty)/.test(text);
 /** MiniMax's own numbers, and the status that others give the same refusal. */
 const MINIMAX = { 1000: 500, 1001: 504, 1002: 429, 1004: 401, 1008: 402, 1013: 500, 1024: 500, 1033: 500, 1039: 429, 1041: 429, 1045: 429,
   2022: 404, 2045: 429, 2046: 429, 2047: 429, 2049: 401, 2053: 402, 2064: 503, 2066: 504 };
@@ -174,7 +187,7 @@ export const UNREACHABLE = 'MODEL_UNREACHABLE: The model service could not be re
 /** Whether the same request can succeed: at once, after a while, or not before something changes. */
 const AGAIN = { model_connection_interrupted: 'soon', model_unreachable: 'soon', model_overloaded: 'later' };
 /** What the failure says about other work: nothing on this connection, on this model, or only this request. */
-const SCOPE = { model_authentication_required: 'connection', model_tls_failed: 'connection', model_rate_or_quota_limit: 'connection',
+const SCOPE = { model_authentication_required: 'connection', model_access_blocked: 'connection', model_tls_failed: 'connection', model_rate_or_quota_limit: 'connection',
   model_connection_interrupted: 'connection', model_unreachable: 'connection', model_address_wrong: 'connection', model_not_found: 'model', model_overloaded: 'model' };
 
 export function failureDetails(error) {
@@ -187,6 +200,7 @@ export function failureDetails(error) {
   const details = (code, phase, number, message, retryable = false, asked = wait ?? (retryable ? statedWait(words) : null)) => ({ code, status: number, phase, retryable, message,
     again: retryable && code === 'model_rate_or_quota_limit' ? 'later' : AGAIN[code] ?? 'never', scope: SCOPE[code] ?? 'request', ...(asked != null ? { retry_after_ms: Math.round(asked * 1000) } : {}) });
   const empty = USED_UP.test(words);
+  if (!empty && !isDeclined(words) && accessBlocked(status, words)) return details('model_access_blocked', 'connection', status || 403, BLOCKED);
   // Many services answer an empty account with 403 too, and xAI and OpenRouter a declined question; those have other words.
   if (!empty && !isDeclined(words) && ([401, 403].includes(status) || any(words, WRONG_KEY)))
     return details('model_authentication_required', 'authentication', status === 403 ? 403 : 401,
