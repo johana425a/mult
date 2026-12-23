@@ -7,6 +7,8 @@ from integration.embedding_route_guard import install_embedding_guard
 install_embedding_guard()
 from initialize_deepsteam import initialize as initialize_deepsteam
 initialize_deepsteam()
+from storage_paths import follow_windows_proxy
+follow_windows_proxy()
 
 from fastapi import Depends, HTTPException, Request
 from pydantic import BaseModel, Field

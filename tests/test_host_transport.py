@@ -8,11 +8,14 @@ import json
 import os
 from pathlib import Path
 import shutil
+import socket
+import socketserver
 import ssl
 import subprocess
 import threading
 import time
 from types import SimpleNamespace
+from urllib import request as urlrequest
 
 import httpx
 import pytest
@@ -21,6 +24,7 @@ from deeptutor.services.llm.config import LLMConfig
 from deeptutor.services.llm.provider_factory import build_isolated_provider
 from integration import host_transport, model_connection
 from integration.model_failures import failure_details
+from scripts.storage_paths import PROXY_FROM_WINDOWS
 
 ROOT = Path(__file__).resolve().parents[1]
 NODE = os.environ.get('DEEPSTEAM_TEST_NODE') or shutil.which('node')
@@ -339,6 +343,64 @@ def test_the_proxy_of_the_computer_is_used(provider, relay, monkeypatch):
     # By a tunnel or by asking the proxy for the page: never past it.
     assert tunnels == ['models.example.test:80'] or [path for _, path, *_ in provider.asked] == ['http://models.example.test/v1/models']
     assert host_transport.HostWay.direct == []
+
+
+@pytest.fixture
+def windows(monkeypatch):
+    """The proxy that the settings of Windows name, changed by the test while the Host runs."""
+    routes = {}
+    monkeypatch.setattr(urlrequest, 'getproxies_registry', lambda: dict(routes), raising=False)
+    monkeypatch.setattr(urlrequest, 'proxy_bypass_registry', lambda host: False, raising=False)
+    monkeypatch.setenv(PROXY_FROM_WINDOWS, '1')
+    return routes
+
+
+async def models_of_a_far_service():
+    async with host_transport.model_http_client(timeout=10) as client:
+        return (await client.get('http://models.example.test/v1/models')).json()
+
+
+def test_a_proxy_switched_on_after_the_start_is_used_at_once(provider, relay, windows, monkeypatch):
+    def tunnel(request):
+        request.send_response(200)
+        request.end_headers()
+    monkeypatch.setattr(Provider, 'do_CONNECT', tunnel, raising=False)
+    with pytest.raises(httpx.HTTPError):
+        run(models_of_a_far_service())
+    windows['http'] = provider.url
+    assert run(models_of_a_far_service()) == {'ok': True}
+    windows.clear()
+    with pytest.raises(httpx.HTTPError):
+        run(models_of_a_far_service())
+    assert host_transport.HostWay.direct == []
+
+
+def test_the_socks_proxy_of_windows_is_used(provider, relay, windows):
+    asked = []
+
+    class Socks(socketserver.StreamRequestHandler):
+        def handle(self):
+            self.rfile.read(self.rfile.read(2)[1])
+            self.wfile.write(b'\x05\x00')
+            assert self.rfile.read(4) == b'\x05\x01\x00\x03'
+            asked.append((self.rfile.read(self.rfile.read(1)[0]), self.rfile.read(2)))
+            self.wfile.write(b'\x05\x00\x00\x01' + bytes(6))
+            with socket.create_connection(('127.0.0.1', provider.server_port)) as way:
+                threading.Thread(target=self.back, args=(way,), daemon=True).start()
+                while data := self.connection.recv(65536):
+                    way.sendall(data)
+
+        def back(self, way):
+            while data := way.recv(65536):
+                self.connection.sendall(data)
+
+    with socketserver.ThreadingTCPServer(('127.0.0.1', 0), Socks) as server:
+        server.daemon_threads = True
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        windows['http'] = f'socks4://127.0.0.1:{server.server_address[1]}'
+        assert run(models_of_a_far_service()) == {'ok': True}
+        server.shutdown()
+    assert asked == [(b'models.example.test', (80).to_bytes(2, 'big'))]
 
 
 @pytest.mark.parametrize('trouble', ['gone', 'refuses', 'no token'])

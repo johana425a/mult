@@ -28,8 +28,10 @@ export function wayOut({ proxy = null, verify = true, ca_file = null }) {
   if (!ways.has(key)) {
     const tls = { rejectUnauthorized: verify, ...(ca_file ? { ca: [...rootCertificates, readFileSync(ca_file, 'utf8')] } : {}) };
     const limits = { headersTimeout: 0, bodyTimeout: 0 };
+    // undici speaks TLS to a SOCKS proxy as soon as it is given settings for that, and no such proxy understands it.
+    const toProxy = proxy?.startsWith('socks') ? {} : { proxyTls: tls };
     ways.set(key, proxy
-      ? new ProxyAgent({ ...limits, uri: proxy.replace(/^socks5h:/, 'socks5:'), requestTls: { ...tls, timeout: CONNECT_MS }, proxyTls: tls, connectTimeout: CONNECT_MS })
+      ? new ProxyAgent({ ...limits, uri: proxy.replace(/^socks5h:/, 'socks5:'), requestTls: { ...tls, timeout: CONNECT_MS }, ...toProxy, connectTimeout: CONNECT_MS })
       : new Agent({ ...limits, connect: { ...tls, timeout: CONNECT_MS } }));
   }
   return ways.get(key);

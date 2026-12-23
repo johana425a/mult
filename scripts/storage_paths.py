@@ -12,10 +12,16 @@ import json
 import os
 from pathlib import Path
 import stat
+import threading
+import time
 from urllib import request as urlrequest
+from urllib.parse import urlsplit
 
 CONFIG_NAME = "deepsteam-storage.json"
 REPARSE_POINT = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+#: Tells our own programs that their proxy is the one in the settings of Windows.
+PROXY_FROM_WINDOWS = "DEEPSTEAM_PROXY_FROM_WINDOWS"
+LOOPBACK = ("127.0.0.1", "localhost", "::1")
 
 
 def assert_plain_path(path: Path) -> Path:
@@ -104,20 +110,16 @@ class StoragePaths:
         # local service-to-service requests must always remain on loopback.
         # Preserve existing bypass entries and all external API proxy choices.
         # A NO_PROXY-only environment prevents Windows urllib from falling
-        # back to the registry. Capture effective routing first and carry only
-        # otherwise-lost routes into this application's child environment.
+        # back to the registry. Where Windows decides, carry its present routes
+        # into this application's child environment and say whose they are.
         # These transient values are never logged, saved or applied globally.
-        effective_proxies = urlrequest.getproxies()
-        inherited_proxies = urlrequest.getproxies_environment()
         proxy_routes = {}
-        for scheme in ("http", "https", "all"):
-            route = effective_proxies.get(scheme)
-            if route and scheme not in inherited_proxies:
-                proxy_routes[scheme.upper() + "_PROXY"] = route
+        if _windows_decides():
+            proxy_routes = {PROXY_FROM_WINDOWS: "1", **_windows_proxy_variables()}
         bypass_entries = []
         seen = set()
         for raw in (os.environ.get("NO_PROXY", ""), os.environ.get("no_proxy", ""),
-                    "127.0.0.1,localhost,::1"):
+                    ",".join(LOOPBACK)):
             for entry in raw.split(","):
                 entry = entry.strip()
                 if entry and entry.casefold() not in seen:
@@ -136,6 +138,71 @@ class StoragePaths:
             "MPLCONFIGDIR": str(self.cache / "matplotlib"),
             "TEMP": str(self.temporary), "TMP": str(self.temporary),
         }
+
+
+def proxy_from_windows() -> bool:
+    """Whether this process was told that Windows' settings name its proxy, not the environment."""
+    return os.environ.get(PROXY_FROM_WINDOWS) == "1"
+
+
+def _windows_decides() -> bool:
+    """Whether the environment leaves the proxy for web addresses to Windows.
+
+    A variable such as npm_config_proxy says nothing about them, but Python counts it.
+    """
+    return hasattr(urlrequest, "getproxies_registry") and (
+        proxy_from_windows()
+        or not {"http", "https", "all", "no"} & set(urlrequest.getproxies_environment()))
+
+
+def _windows_proxy_variables() -> dict[str, str]:
+    """The proxy that is set in Windows at this moment, ``""`` where there is none.
+
+    Python also offers a SOCKS proxy for web addresses. No library of ours can use one, and
+    httpx makes no client at all when it finds one here.
+    """
+    routes = urlrequest.getproxies_registry()
+    return {scheme.upper() + "_PROXY": _whole(routes.get(scheme, ""), "http", "https")
+            for scheme in ("http", "https", "all")}
+
+
+def _whole(route: str, *kinds: str) -> str:
+    """*route* if it is one of these kinds of proxy and has an address, else ``""``."""
+    try:
+        parts = urlsplit(route)
+        return route if parts.scheme in kinds and parts.hostname else ""
+    except ValueError:
+        return ""
+
+
+def windows_way_out(scheme: str, host: str) -> str | None:
+    """The proxy for one address by the settings of Windows at this moment, ``None`` for none."""
+    if host in LOOPBACK or urlrequest.proxy_bypass_registry(host):
+        return None
+    # Windows calls every SOCKS proxy version 4. The programs that set one serve version 5
+    # at the same address, and only that one is known to the Host.
+    route = urlrequest.getproxies_registry().get(scheme, "").replace("socks4://", "socks5://")
+    return _whole(route, "http", "https", "socks5") or None
+
+
+def follow_windows_proxy(every: float = 2) -> None:
+    """Keep the environment of this process at the proxy that is set in Windows.
+
+    The programs that set it are switched on, off and to another port while DeepSteam runs.
+    Web search, imports and downloads read the variables for each connection.
+    """
+    if proxy_from_windows():
+        threading.Thread(target=_follow, args=(every,), name="deepsteam-proxy", daemon=True).start()
+
+
+def _follow(every: float) -> None:
+    while proxy_from_windows():
+        routes = _windows_proxy_variables()
+        if any(os.environ.get(name, "") != route for name, route in routes.items()):
+            os.environ.update(routes)
+            # urlopen goes on with the proxy of its first call otherwise.
+            urlrequest.install_opener(None)
+        time.sleep(every)
 
 
 def select_storage(program_root: Path) -> StoragePaths:
