@@ -1102,9 +1102,9 @@
     },
     {
       "path": "docs/adr-0100-the-host-calls-the-model.md",
-      "bytes": 9256,
-      "sha256": "cc60ca407f7be187fe6395040ee982f2743c8d3f9c2533c2df63cd825d7bfd30",
-      "git_blob_sha": "baa733eb7e777f07743be07873a0e9718c691d71"
+      "bytes": 10681,
+      "sha256": "c28d7c7e3c9a631c0816037b598a25a2fca3cfdaa2f19e68993726624e133ec8",
+      "git_blob_sha": "601cc92d703c04877437f7fb8e83a5e9a7aa6a45"
     },
     {
       "path": "docs/adr-0101-one-name-for-a-failure-and-one-record-of-use.md",
@@ -1126,9 +1126,9 @@
     },
     {
       "path": "docs/adr-0104-one-scheduler-for-background-work.md",
-      "bytes": 40272,
-      "sha256": "e2708a426398a429f97d95ddd572f39c5d4fbde3b16fdfe2018efec101706703",
-      "git_blob_sha": "92b1fcd85fe54ea578e2895ba7135dc2a49a7d6c"
+      "bytes": 41574,
+      "sha256": "e61bd7d8c0a15450e5af5d46ad9941e0ce03c2951a8bd49971e1f8df41bcc6f4",
+      "git_blob_sha": "c4a9aa93cd6825cb2ec3e1d7596ed18930541beb"
     },
     {
       "path": "docs/adr-0105-verdicts-and-steps-said-as-they-were.md",
@@ -1984,9 +1984,9 @@
     },
     {
       "path": "integration/harness/background_seats.mjs",
-      "bytes": 14314,
-      "sha256": "ed38058bdcdd48bb17ec211ddc106737899f1b30739fe70598cb22391581b0b6",
-      "git_blob_sha": "41227a2d85fa321cfd3e2ad4062df839a964a88a"
+      "bytes": 15480,
+      "sha256": "1228a65c36044b87f418dce03720b2308c50c2cfc6a5c33ae4f37a7e847f66bd",
+      "git_blob_sha": "056e5e5edf57c079dd08595b2014d674b43a6967"
     },
     {
       "path": "integration/harness/background_windows.mjs",
@@ -2176,9 +2176,9 @@
     },
     {
       "path": "integration/harness/model_network.mjs",
-      "bytes": 2484,
-      "sha256": "49b3eb6f616047232fdf990f5f9060e21be1e301453a8d10e7061941106bc99f",
-      "git_blob_sha": "dcebc2a12fb5c4df42afee386ba8d730032726b4"
+      "bytes": 3232,
+      "sha256": "ccf1a824b16007c52e688a366f22d320dda33feb23a3292cfa29763a8765be37",
+      "git_blob_sha": "e0c04925790db6a02d96b08a14f2235390379d14"
     },
     {
       "path": "integration/harness/model_relay.mjs",
@@ -2194,9 +2194,9 @@
     },
     {
       "path": "integration/harness/model_seats.mjs",
-      "bytes": 4287,
-      "sha256": "750129e870fa2ec76f86371b30467429ea32fcb630e10f38b739a91faadf096a",
-      "git_blob_sha": "3179215097d8a54e4e4a6bb103a103d744457b4f"
+      "bytes": 4296,
+      "sha256": "f246eab9d386032e86c15d056f2f6148b711f390194016c41eca2a986a4e35cc",
+      "git_blob_sha": "59a6d6eadc8965d3e33d5141be977f8330f8661c"
     },
     {
       "path": "integration/harness/operation_receipts.mjs",
@@ -2398,9 +2398,9 @@
     },
     {
       "path": "integration/harness/test/model_connections.test.mjs",
-      "bytes": 17318,
-      "sha256": "7ac66c31e6ac374419f9b05569210a4386ccc549e119ea4d68a4e5402d08696c",
-      "git_blob_sha": "150fb6b9084ef15295c4517dc25c8796f42d4905"
+      "bytes": 17878,
+      "sha256": "43b2c936feae6813e1fd5693e340476c74a8c65cf13883cfc281974423cd0a4c",
+      "git_blob_sha": "bbabb688edbc56a635120b1b90596102dda195e3"
     },
     {
       "path": "integration/harness/test/model_failures.test.mjs",
@@ -2410,9 +2410,9 @@
     },
     {
       "path": "integration/harness/test/model_seats.test.mjs",
-      "bytes": 11111,
-      "sha256": "07ce62375fa67689e6e7a507f10926cde6d0acd67c5b23f51c8a46024f65d6f9",
-      "git_blob_sha": "54b18735c423ce98515391d7c485e80ba0543d46"
+      "bytes": 15210,
+      "sha256": "c2a617b4f71fc2d25fc508e214918bb2135cb36dec89780f65195586318f1910",
+      "git_blob_sha": "169306eefebe298c385edaa2194620eae3ce55ac"
     },
     {
       "path": "integration/harness/test/page_owned_turns.test.mjs",
