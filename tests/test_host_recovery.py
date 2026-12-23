@@ -11,6 +11,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -37,9 +38,9 @@ GONE = HarnessError('host_unavailable', 'offline', 503)
 
 
 class SlowStartTests(unittest.TestCase):
-    """An old disk and a virus scanner: the first start takes longer than a minute."""
+    """An old computer: the first start takes minutes. One that hangs is still ended soon."""
 
-    def start(self, ready_after):
+    def start(self, ready_after, works=True, models=None):
         clock = [0.0]
         process = Mock(**{'poll.return_value': None})
         storage = StoragePaths(ROOT, Path(self.folder.name).resolve(), True)
@@ -49,32 +50,47 @@ class SlowStartTests(unittest.TestCase):
             port = sock.getsockname()[1]
         with patch.multiple(harness_runtime, STORAGE=storage, STATE=state, TOKEN=state / 'control-token',
                             PROFILE=state / 'profile', RECORD=state / 'runtime.json', PORT=port,
-                            status=lambda: {'running': clock[0] >= ready_after}, http=Mock(), record_child=Mock(),
-                            private_directory=Mock(), node_executable=lambda: Path(sys.executable),
+                            status=lambda: {'running': clock[0] >= ready_after}, http=Mock(side_effect=models),
+                            record_child=Mock(), private_directory=Mock(), node_executable=lambda: Path(sys.executable),
+                            Activity=lambda pid: NS(idle_seconds=lambda: 0 if works else clock[0]),
                             time=NS(monotonic=lambda: clock[0], time=lambda: 0.0,
                                     sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds))), \
                 patch.object(harness_runtime.subprocess, 'Popen', return_value=process), \
                 patch.object(Path, 'is_dir', return_value=True):
             try:
-                return harness_runtime._start(), process
+                answer = harness_runtime._start()
             except RuntimeError as error:
-                return error, process
+                answer = str(error)
+            return answer, clock[0], process.terminate.call_count
 
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()
         self.addCleanup(self.folder.cleanup)
 
-    def test_a_host_that_needs_two_minutes_is_not_ended(self):
-        answer, process = self.start(ready_after=120)
-        self.assertEqual(answer, {'running': True})
-        process.terminate.assert_not_called()
+    def test_a_host_that_still_works_is_waited_for(self):
+        self.assertEqual(self.start(ready_after=400), ({'running': True}, 400, 0))
 
-    def test_a_host_that_never_answers_is_ended_before_the_portal_gives_up(self):
-        answer, process = self.start(ready_after=10_000)
-        self.assertIn('timed out', str(answer))
-        process.terminate.assert_called_once()
-        self.assertLess(harness_runtime.STARTUP_SECONDS, portal_runtime.STARTUP_TIMEOUT)
+    def test_a_host_that_stands_still_is_ended_after_a_minute(self):
+        self.assertEqual(self.start(ready_after=400, works=False), ('Harness startup timed out', 60, 1))
+
+    def test_a_host_that_works_without_end_is_ended(self):
+        self.assertEqual(self.start(ready_after=10_000), ('Harness startup timed out', 600, 1))
         self.assertGreater(harness_recovery.START_SECONDS, harness_runtime.STARTUP_SECONDS)
+
+    def test_a_ready_host_that_is_still_busy_is_asked_again(self):
+        self.assertEqual(self.start(ready_after=5, models=[TimeoutError(), TimeoutError(), {}]), ({'running': True}, 6, 0))
+
+    def test_what_a_process_does_is_seen(self):
+        for work, idle in (('sum(iter(int, 1))', False), ('import time; time.sleep(60)', True)):
+            with subprocess.Popen([sys.executable, '-c', 'print(1, flush=True); ' + work], stdout=subprocess.PIPE) as child:
+                try:
+                    child.stdout.readline()
+                    activity = runtime_lifecycle.Activity(child.pid)
+                    activity.idle_seconds()
+                    time.sleep(1.5)
+                    self.assertEqual(activity.idle_seconds() > 1, idle, work)
+                finally:
+                    child.kill()
 
 
 class RecoveryTests(unittest.IsolatedAsyncioTestCase):

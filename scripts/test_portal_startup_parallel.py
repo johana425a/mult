@@ -215,6 +215,14 @@ class StartupTimingTests(unittest.TestCase):
         # One startup budget: readiness gets what the launchers (8s) and the
         # portal launch (2s) left of it, not a fresh full timeout.
         wait.assert_called_once_with(27, None)
+        # A slow computer: the Harness launcher waited longer than the whole budget.
+        with patch.object(runtime.time, 'monotonic', side_effect=lambda: clock[0]), \
+             patch.object(runtime, 'upstream', side_effect=upstream), \
+             patch.object(runtime, 'start_portal', side_effect=portal), \
+             patch.object(runtime, 'wait_for_startup', side_effect=readiness) as late, \
+             patch.object(runtime, '_write_startup_timings'):
+            runtime.start_services(timeout=9)
+        late.assert_called_once_with(3, None)
         self.assertEqual([item['elapsed_seconds'] for item in report['timings']], [2, 1, 11])
         self.assertEqual([item['started_after_seconds'] for item in report['timings']], [8, 10, 0])
         write.assert_called_once_with(report['timings'])
