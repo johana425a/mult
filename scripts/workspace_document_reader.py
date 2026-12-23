@@ -464,12 +464,16 @@ class WordOutline:
         level = self._property(paragraph, "outlineLvl")
         return int(level) + 1 if level and level.isdigit() and int(level) < 9 else 0
 
+    def list_level(self, paragraph: Any) -> int:
+        """How deep this paragraph stands in its list, from 0."""
+        level = self._property(paragraph, "numPr/ilvl")
+        return int(level) if level and level.isdigit() else 0
+
     def list_label(self, paragraph: Any) -> str:
         """Count this paragraph in its list and return the number Word shows."""
         number_id = self._property(paragraph, "numPr/numId")
         abstract_id, levels, restarts = self.numbers.get(number_id or "", ("", {}, {}))
-        level = self._property(paragraph, "numPr/ilvl")
-        level = int(level) if level and level.isdigit() else 0
+        level = self.list_level(paragraph)
         if level not in levels:
             return ""
         counters = self.counters.setdefault(abstract_id, {})

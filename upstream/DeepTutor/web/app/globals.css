@@ -749,13 +749,18 @@
 }
 
 /* ─── Subscript / Superscript ─── */
+.prose sub,
+.prose sup {
+  font-size: 0.75em;
+  /* The reset moves them too, and both together tore "10⁻⁶" apart. */
+  position: static;
+}
+
 .prose sub {
-  @apply text-[0.75em];
   vertical-align: sub;
 }
 
 .prose sup {
-  @apply text-[0.75em];
   vertical-align: super;
 }
 

@@ -9,7 +9,7 @@ from deeptutor.learning.models import KnowledgePoint, KnowledgeType, LearningMod
 from deeptutor.services import chat_hints, mastery_hints, reading_hints
 from deeptutor.services.session._turn_runtime_shared import _sanitize_session_title
 from deeptutor.services.suggestions import _sanitize as read_suggestions
-from deeptutor.utils.plain_math import plain_math
+from deeptutor.utils.plain_math import plain_math, written_formula
 
 
 @pytest.mark.parametrize(
@@ -31,12 +31,36 @@ from deeptutor.utils.plain_math import plain_math
         (r"$\frac{1}{v}$ 对 $\frac{1}{[S]}$ 作图", "1/v 对 1/[S] 作图"),
         (r"$v=\frac{V_{\max}[S]}{K_m+[S]}$", "v=Vmax[S]/(Km+[S])"),
         (r"\[E+S \rightleftharpoons ES\]", "E+S ⇌ ES"),
-        (r"$\text{A} \xrightarrow{\text{酶}} \text{B}$", "A → B"),
+        (r"$\text{A} \xrightarrow{\text{酶}} \text{B}$", "A —酶→ B"),
         (r"$\sqrt{x^2+1}$，$\tfrac12$", "√(x²+1)，1/2"),
         (r"斜率 $\frac{K_m}{V_{\max}[S]}$，$\frac{zF}{2.303RT}$", "斜率 Km/(Vmax[S])，zF/(2.303RT)"),
         (r"$e^{-kt}$，$x_{n+1}$，$[S]_0$", "e^(-kt)，xₙ₊₁，[S]₀"),
         (r"$\overline{x}$，$\hat{y}$，$\{a, b\}$", "x̄，ŷ，{a, b}"),
         (r"$$K_m$$", "Km"),
+        # The groups that Word's own formulas are read into.
+        (r"$v=\frac{{V}_{max}[S]}{{K}_{m}+[S]}$", "v=Vmax[S]/(Km+[S])"),
+        (r"${K}_{m}=\frac{{k}_{-1}+{k}_{2}}{{k}_{1}}$", "Km=(k₋₁+k₂)/k₁"),
+        # Factors stay factors: 0.15 before 1/[S] is not 0.151/[S].
+        (r"$\frac1v=0.15\frac1{[S]}+0.010$", "1/v=0.15·1/[S]+0.010"),
+        (r"$\frac{K_m}{V_{\max}} \frac{1}{[S]}+\frac{1}{V_{\max}}$", "Km/Vmax·1/[S]+1/Vmax"),
+        (r"$\frac{1}{V_{\max}}\left(1+\frac{[I]}{K_i}\right)$", "1/Vmax·(1+[I]/Ki)"),
+        (r"$[S]\frac{v}{V_{\max}}$，$2\frac{1}{2}$，$\tfrac12\mathrm{O_2}$", "[S]·v/Vmax，2 1/2，1/2 O₂"),
+        (r"$\frac{d}{dt}[P]$，$\frac{d[P]}{dt}=k_2[ES]$", "d/dt [P]，d[P]/dt=k₂[ES]"),
+        # The logarithm of a fraction holds all of it.
+        (r"$RT\ln\frac{[C][D]}{[A][B]}$", "RT ln([C][D]/([A][B]))"),
+        (r"$-RT\ln K_{eq}$，$\log_{10}\frac{a}{b}$，$\ln{x}$", "-RT ln Keq，log₁₀(a/b)，ln x"),
+        (r"$\lim_{x \to 0}\frac{\sin x}{x}$", "lim(x→0) (sin x)/x"),
+        # A mechanism with its constants, a result in its frame, a unit without braces.
+        (
+            r"$E+S \underset{k_{-1}}{\overset{k_1}{\rightleftharpoons}} ES \xrightarrow{k_{cat}} E+P$",
+            "E+S ⇌(k₁, k₋₁) ES —kcat→ E+P",
+        ),
+        (r"$\ce{A ->[己糖激酶][Mg^2+] B}$", "A —己糖激酶, Mg²⁺→ B"),
+        (r"$\boxed{-52.7\ \mathrm{kJ/mol}}$，$1.00\ \mathrm L$", "-52.7 kJ/mol，1.00 L"),
+        (r"$8.314\,\mathrm{J\,mol^{-1}}$，$10\,000$", "8.314 J mol⁻¹，10000"),
+        (r"$\Delta G^{\ddagger}$，$\sqrt[3]{x+1}$，$\binom{n}{k}$", "ΔG‡，³√(x+1)，C(n,k)"),
+        (r"$\underbrace{\frac{K_m}{V}}_{\text{斜率}}$", "Km/V (斜率)"),
+        (r"$\textcolor{red}{a} \ne \color{blue} b$", "a ≠ b"),
     ],
 )
 def test_a_formula_is_written_the_way_a_person_types_it(source: str, plain: str) -> None:
@@ -57,6 +81,15 @@ def test_a_formula_is_written_the_way_a_person_types_it(source: str, plain: str)
 )
 def test_text_without_a_formula_stays_as_it_is(text: str) -> None:
     assert plain_math(text) == text
+
+
+@pytest.mark.parametrize(
+    "tex",
+    [r"\frac{a", "x_", "^", "\\", r"\ce{H2", "}}{{", r"\sqrt", r"\left", r"\xrightarrow[a", r"\ln_"]
+    + [r"\begin{array}{c", "{" * 500 + "a", r"\frac{" * 300 + "a", r"\underset", r"\overset{a}"],
+)
+def test_an_unfinished_formula_never_fails(tex: str) -> None:
+    assert "\\" not in written_formula(tex)
 
 
 def test_the_plain_form_does_not_change_again() -> None:

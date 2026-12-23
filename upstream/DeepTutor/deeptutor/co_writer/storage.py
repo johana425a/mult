@@ -83,11 +83,9 @@ def _derive_title(content: str, fallback: str = "Untitled draft") -> str:
     return fallback
 
 
-def _build_preview(content: str, limit: int = 160) -> str:
-    if not content:
-        return ""
+def _build_preview(content: str, limit: int = 400) -> str:
+    """The first lines as they are written: the page needs the breaks to take the marks away."""
     cleaned = "\n".join(line.strip() for line in content.splitlines() if line.strip())
-    cleaned = cleaned.replace("\n", "  ")
     if len(cleaned) <= limit:
         return cleaned
     return cleaned[:limit].rstrip() + "…"

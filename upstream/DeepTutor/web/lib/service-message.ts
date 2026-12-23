@@ -79,6 +79,12 @@ export const SERVICE_MESSAGE_TEMPLATES = [
   // Files that are too large or empty (co_writer.py, partners.py)
   '"{{title}}" is empty.',
   '"{{title}}" exceeds the {{size}} MB limit.',
+  // Word files opened as a draft (deeptutor/co_writer/docx_converter.py)
+  '{{title}} is not a valid Word document. Please open it in Word and save it as a new .docx file.',
+  '{{title}} could not be read. Please open it in Word and save it as a new .docx file.',
+  '{{title}} is too large to unpack here. Split it in Word and import the parts one by one.',
+  '{{title}} exceeds the Co-Writer character limit ({{detail}} characters).',
+  '{{title}} has no extractable text.',
   'Attachment too large: {{title}}',
   // Workspaces and moving their data (deeptutor/services/workspace)
   'Unknown or inaccessible {{title}} resource.',

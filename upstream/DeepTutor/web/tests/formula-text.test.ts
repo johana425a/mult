@@ -29,6 +29,24 @@ test("a formula reads like a label written by hand", () => {
     ["\\ln x \\leq 5\\%", "ln x ≤ 5%"],
     ["\\begin{aligned} a &= b \\\\ c &= d \\end{aligned}", "a = b c = d"],
     ["f'(x)", "f′(x)"],
+    // Factors stay factors: 0.15 before 1/[S] is not 0.151/[S].
+    ["\\frac1v=0.15\\frac1{[S]}+0.010", "1/v=0.15·1/[S]+0.010"],
+    ["\\frac{K_m}{V_{\\max}} \\frac{1}{[S]}+\\frac{1}{V_{\\max}}", "Km/Vmax·1/[S]+1/Vmax"],
+    ["\\frac{1}{V}\\left(1+\\frac{[I]}{K_i}\\right)", "1/V·(1+[I]/Ki)"],
+    ["\\frac{K_m}{V_{\\max}[S]}", "Km/(Vmax[S])"],
+    ["2\\frac{1}{2}", "2 1/2"],
+    ["\\frac{d}{dt}[P]", "d/dt [P]"],
+    // A name keeps its word, and the logarithm of a fraction holds all of it.
+    ["\\ln{x} + \\alpha + \\beta", "ln x + α + β"],
+    ["-RT\\ln\\frac{[A]}{[B]}", "-RT ln([A]/[B])"],
+    ["\\log_{10}\\frac{a}{b}", "log₁₀(a/b)"],
+    ["\\lim_{x \\to 0} f", "lim(x→0) f"],
+    ["K_m^{\\mathrm{app}} = 1.00\\ \\mathrm L", "Km(app) = 1.00 L"],
+    ["\\boxed{x=1}", "x=1"],
+    ["\\frac{RTs}\n{D(1-\\bar v\\rho)}", "RTs/(D(1-v̄ρ))"],
+    ["\\Delta G_{\\mathrm{H^+}}", "ΔG_(H⁺)"],
+    ["E+S \\underset{k_{-1}}{\\overset{k_1}{\\rightleftharpoons}} ES", "E+S ⇌(k₁, k₋₁) ES"],
+    ["v=\\frac{{V}_{max}[S]}{{K}_{m}+[S]}", "v=Vmax[S]/(Km+[S])"],
   ];
   for (const [latex, text] of written) assert.equal(formulaText(latex), text);
 });

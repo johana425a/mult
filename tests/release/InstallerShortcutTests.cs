@@ -33,7 +33,15 @@ namespace DeepSteamInstaller {
     Check(!Directory.Exists(menu),"Empty owned menu retained");
     Check(File.Exists(other),"Another installation shortcut removed");
     Check(File.Exists(wrong),"Unrelated user action removed");
-    Console.WriteLine("PASS "+(owned.Length+4)+" assertions ("+owned.Length+" owned names, every display language); actual COM shortcuts in isolated folders; no desktop operations"); return 0;
+    // The folder of the installation in scripts that no single code page holds together.
+    string named=Path.Combine(root,"\u5b66\u4e60 \u30d7\u30ed\u30b0\u30e9\u30e0 Jos\u00e9 \ud55c\uae00"), number=Guid.NewGuid().ToString("N");
+    string menus=Path.Combine(named,"programs"); Directory.CreateDirectory(menus);
+    File.WriteAllText(Path.Combine(named,UninstallRegistration.IdName),number);
+    for(int time=0;time<2;time++) UninstallRegistration.CreateUninstallShortcut(named,menus);
+    string target,arguments;
+    ShellLink.Read(Path.Combine(menus,"DeepSteam-"+number.Substring(0,8),"Uninstall DeepSteam.lnk"),out target,out arguments);
+    Check(target==Path.Combine(named,"Uninstall-DeepSteam.exe")&&arguments=="","The uninstall entry does not lead to its program: "+target);
+    Console.WriteLine("PASS "+(owned.Length+5)+" assertions ("+owned.Length+" owned names, every display language); actual COM shortcuts in isolated folders; no desktop operations"); return 0;
    } catch(Exception error) { Console.Error.WriteLine(error); return 1; }
   }
  }

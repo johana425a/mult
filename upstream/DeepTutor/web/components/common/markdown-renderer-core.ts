@@ -1,4 +1,20 @@
 import React from "react";
+import type { Options } from "react-markdown";
+import remarkCjkFriendly from "remark-cjk-friendly";
+import remarkGfm from "remark-gfm";
+
+/**
+ * How every answer, note and draft is read as Markdown.
+ *
+ * Only two tildes cross out: with one, "37~42 ℃，pH 5~9" became "3742 ℃，pH 59"
+ * with a line through its middle. Without the second plugin `**重点：**内容` shows
+ * its asterisks: the marker stands between a full-width mark and a letter, which
+ * plain Markdown does not accept as an end of emphasis.
+ */
+export const MARKDOWN_READING: NonNullable<Options["remarkPlugins"]> = [
+  [remarkGfm, { singleTilde: false }],
+  remarkCjkFriendly,
+];
 
 export function extractMarkdownText(children: React.ReactNode): string {
   return React.Children.toArray(children)

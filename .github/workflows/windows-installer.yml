@@ -226,11 +226,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python .github/ci/installer_artifact.py --run ${{ inputs.reuse_run || github.run_id }} --out D:\ci\setup
+      # GitHub's computers take file paths of 260 characters and more, an ordinary computer does not.
+      - name: No long paths, as on an ordinary computer
+        shell: powershell
+        run: Set-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name LongPathsEnabled -Value 0
       - name: Smoke test
         shell: powershell
         run: |
           $setup = Get-ChildItem D:\ci\setup -Filter *.exe | Select-Object -First 1
-          & .\.github\ci\windows_smoke.ps1 -Setup $setup.FullName -Work D:\ci\smoke
+          # The folder that the setup chooses on a computer without a second drive, the longest usual one.
+          & .\.github\ci\windows_smoke.ps1 -Setup $setup.FullName -Work D:\ci\smoke `
+            -InstallRoot (Join-Path $env:LOCALAPPDATA 'Programs\DeepSteam')
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@v4
         if: always()
@@ -343,6 +349,10 @@ jobs:
           $target.Close()
           $hash = (Get-FileHash "D:\ci\old\$env:OLD_NAME" -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($hash -ne $env:OLD_SHA256) { throw "older installer hash $hash does not match the release notes" }
+      # GitHub's computers take file paths of 260 characters and more, an ordinary computer does not.
+      - name: No long paths, as on an ordinary computer
+        shell: powershell
+        run: Set-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name LongPathsEnabled -Value 0
       - name: Upgrade test
         shell: powershell
         run: |
@@ -376,6 +386,10 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python .github/ci/installer_artifact.py --run ${{ inputs.older_run }} --out D:\ci\old
           exit $LASTEXITCODE
+      # GitHub's computers take file paths of 260 characters and more, an ordinary computer does not.
+      - name: No long paths, as on an ordinary computer
+        shell: powershell
+        run: Set-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name LongPathsEnabled -Value 0
       - name: Upgrade test
         shell: powershell
         run: |
