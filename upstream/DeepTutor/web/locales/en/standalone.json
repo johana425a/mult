@@ -878,5 +878,14 @@
   "The request exceeds the context window of the selected model. Its maximum context length is {{count}} tokens.": "The request is too long for the selected model, which reads at most {{count}} tokens at a time. Choose a smaller part of the material, or a model with a larger context.",
   "First choose a file above and press “Use the current reading range”.": "First choose a file above and press “Use the current reading range”.",
   "First choose a material.": "First choose a material.",
-  "Now write what you want to learn.": "Now write what you want to learn."
+  "Now write what you want to learn.": "Now write what you want to learn.",
+  "\"{{title}}\" is too large to unpack here. Unpack it and upload its files in several parts.": "\"{{title}}\" is too large to unpack here. Unpack it and upload its files in several parts.",
+  "\"{{title}}\" is not a ZIP archive, or it is damaged.": "\"{{title}}\" is not a ZIP archive, or it is damaged.",
+  "\"{{title}}\" is protected by a password. Unpack it and upload its files.": "\"{{title}}\" is protected by a password. Unpack it and upload its files.",
+  "\"{{title}}\" holds no file that a knowledge base can read.": "\"{{title}}\" holds no file that a knowledge base can read.",
+  "Knowledge base '{{title}}' already exists": "Knowledge base '{{title}}' already exists",
+  "The names of these files are too long for this computer. Shorten them, then try again.": "The names of these files are too long for this computer. Shorten them, then try again.",
+  "The disk is full. Free some space, then try again.": "The disk is full. Free some space, then try again.",
+  "The files of the knowledge base could not be written. Close programs that use them, then try again.": "The files of the knowledge base could not be written. Close programs that use them, then try again.",
+  "The knowledge base could not be prepared. Try again; if it fails again, restart DeepSteam.": "The knowledge base could not be prepared. Try again; if it fails again, restart DeepSteam."
 }

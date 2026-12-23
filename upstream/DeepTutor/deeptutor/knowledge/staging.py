@@ -1,45 +1,91 @@
 #!/usr/bin/env python
 """Shared staging rule for putting source documents into a KB's ``raw/`` tree.
 
-Both ways of filling a knowledge base — creating one from a docs directory, and
-adding documents to an existing one — flatten sources to their basename, so two
-documents that share a name want the same path. Only one place should answer
-what happens then, or the two entry points drift apart: the incremental path
-kept both files while the create path copied straight onto the taken name and
-indexed only the last one, silently losing the rest (#2041).
+A docs directory, an added file, an upload and an archive can all bring a
+document under a name that is taken. Only one place should answer what happens
+then, or the entry points drift apart: the incremental path kept both files
+while the create path copied straight onto the taken name and indexed only the
+last one, silently losing the rest (#2041), and an upload replaced the file and
+left its old text in the index.
 """
 
 from __future__ import annotations
 
+from collections.abc import Container
 import hashlib
 import itertools
 from pathlib import Path
 import shutil
+from typing import BinaryIO
+
+# What Windows allows for one name.
+_LONGEST_NAME = 255
+
+
+def _hash(handle: BinaryIO) -> str:
+    sha256_hash = hashlib.sha256()
+    handle.seek(0)
+    for block in iter(lambda: handle.read(65536), b""):
+        sha256_hash.update(block)
+    return sha256_hash.hexdigest()
 
 
 def content_hash(file_path: Path) -> str:
     """SHA-256 of a file, streamed in blocks so large documents stay off memory."""
-    sha256_hash = hashlib.sha256()
     with open(file_path, "rb") as handle:
-        for block in iter(lambda: handle.read(65536), b""):
-            sha256_hash.update(block)
-    return sha256_hash.hexdigest()
+        return _hash(handle)
 
 
-def non_colliding(dest_path: Path) -> Path:
-    """A free sibling name for a *different* document that wants a taken one.
+def _sibling(path: Path, number: int) -> Path:
+    """``Slides.pdf`` → ``Slides (2).pdf``."""
+    ending = f" ({number}){path.suffix}"
+    return path.with_name(path.stem[: _LONGEST_NAME - len(ending)] + ending)
 
-    Two files can legitimately share a name and hold different content — a
-    docs tree with a README.md per folder is the ordinary case, and a book
-    series saved with one ``full.md`` per volume is the same shape. Dropping
-    the later one loses a document the user asked to index, silently.
+
+def _write_new(source: BinaryIO, path: Path) -> None:
+    """Write a file that must not exist yet; leave nothing behind on failure."""
+    sink = open(path, "xb")
+    try:
+        with sink:
+            source.seek(0)
+            shutil.copyfileobj(source, sink, 1 << 20)
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+
+
+def store_document(
+    source: BinaryIO,
+    wanted: Path,
+    *,
+    source_hash: str | None = None,
+    taken_names: Container[str] = (),
+) -> tuple[Path, bool]:
+    """Write *source* to *wanted* without replacing a different document.
+
+    Two files can share a name and hold different content: a docs tree with a
+    README.md per folder, or the slides of last year and of this one. The one
+    that is there stays, and the newcomer takes the next free name, so both get
+    indexed. A name that holds the same content is used again.
+
+    ``taken_names`` lists names (case-folded) that documents elsewhere in the KB
+    have, for an engine that knows a document by its name alone.
+
+    Returns where the document is, and whether it was written.
     """
-    if not dest_path.exists():
-        return dest_path
-    for index in itertools.count(2):
-        candidate = dest_path.with_name(f"{dest_path.stem} ({index}){dest_path.suffix}")
-        if not candidate.exists():
-            return candidate
+    for number in itertools.count(1):
+        path = wanted if number == 1 else _sibling(wanted, number)
+        if path.is_file():
+            source_hash = source_hash or _hash(source)
+            if source_hash == content_hash(path):
+                return path, False
+        elif not path.exists() and path.name.casefold() not in taken_names:
+            try:
+                _write_new(source, path)
+            except FileExistsError:
+                # Another upload took the name just now.
+                continue
+            return path, True
     raise AssertionError("unreachable")  # pragma: no cover
 
 
@@ -49,21 +95,13 @@ def stage_source(
     *,
     source_hash: str | None = None,
 ) -> tuple[Path, bool]:
-    """Copy *source_path* to *dest_path* without replacing a different document.
-
-    Returns the path the document actually landed on, and whether a copy was
-    made. A name already holding the *same* content is reused rather than
-    written twice; a name holding a different document is left alone and the
-    newcomer takes a free sibling name, so both get indexed.
-    """
-    if dest_path.exists():
-        current = source_hash or content_hash(source_path)
-        if current == content_hash(dest_path):
-            return dest_path, False
-    staged = non_colliding(dest_path)
-    staged.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(source_path, staged)
-    return staged, True
+    """:func:`store_document` for a file on disk, which keeps its dates."""
+    dest_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(source_path, "rb") as source:
+        staged, written = store_document(source, dest_path, source_hash=source_hash)
+    if written:
+        shutil.copystat(source_path, staged)
+    return staged, written
 
 
-__all__ = ["content_hash", "non_colliding", "stage_source"]
+__all__ = ["content_hash", "stage_source", "store_document"]

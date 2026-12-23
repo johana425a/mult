@@ -878,5 +878,14 @@
   "The request exceeds the context window of the selected model. Its maximum context length is {{count}} tokens.": "这次的内容对所选模型来说太长，它一次最多读 {{count}} 个 token。请缩小阅读范围，或者换一个上下文更大的模型。",
   "First choose a file above and press “Use the current reading range”.": "请先在上面选一个文件，再点“使用当前阅读范围”。",
   "First choose a material.": "请先选择一份资料。",
-  "Now write what you want to learn.": "再写下你想学到什么，就能生成。"
+  "Now write what you want to learn.": "再写下你想学到什么，就能生成。",
+  "\"{{title}}\" is too large to unpack here. Unpack it and upload its files in several parts.": "“{{title}}”太大，这里解不开。请先解压，再分几次上传里面的文件。",
+  "\"{{title}}\" is not a ZIP archive, or it is damaged.": "“{{title}}”不是 ZIP 压缩包，或者已经损坏。",
+  "\"{{title}}\" is protected by a password. Unpack it and upload its files.": "“{{title}}”有密码。请先解压，再上传里面的文件。",
+  "\"{{title}}\" holds no file that a knowledge base can read.": "“{{title}}”里没有知识库能读的文件。",
+  "Knowledge base '{{title}}' already exists": "已经有叫“{{title}}”的知识库了，请换个名字。",
+  "The names of these files are too long for this computer. Shorten them, then try again.": "这些文件的名字太长，这台电脑存不下。请改短一些再试。",
+  "The disk is full. Free some space, then try again.": "磁盘已满。请腾出一些空间，再试一次。",
+  "The files of the knowledge base could not be written. Close programs that use them, then try again.": "知识库的文件写不进去。请关闭正在使用这些文件的程序，再试一次。",
+  "The knowledge base could not be prepared. Try again; if it fails again, restart DeepSteam.": "知识库没有处理成功。请再试一次；如果仍然失败，请重新启动 DeepSteam。"
 }

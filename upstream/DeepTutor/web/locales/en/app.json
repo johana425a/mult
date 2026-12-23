@@ -5978,6 +5978,7 @@
   "indexingReason.invalid_output": "no readable text",
   "indexingReason.unsupported_input": "this file type cannot be read",
   "The embedding model of this knowledge base is missing or not set up. Choose one in Settings, then re-index this knowledge base.": "The embedding model of this knowledge base is missing or not set up. Choose one in Settings, then re-index this knowledge base.",
+  "This is a packed archive. Unpack it and add the files in it, or pack them as .zip.": "This is a packed archive. Unpack it and add the files in it, or pack them as .zip.",
   "This is an old Office format. Save it as .docx, .xlsx or .pptx and add it again.": "This is an old Office format. Save it as .docx, .xlsx or .pptx and add it again.",
   "This kind of file cannot be read here.": "This kind of file cannot be read here.",
   "This file is protected with a password. Save a copy without it and add that.": "This file is protected with a password. Save a copy without it and add that.",
@@ -6196,5 +6197,14 @@
   "None of its documents could be read in full. Only a search finds passages in them.": "None of its documents could be read in full. Only a search finds passages in them.",
   "This chapter could not be written.": "This chapter could not be written.",
   "Write the missing parts": "Write the missing parts",
-  "Everything written so far is saved. Once this is solved, choose Resume generation. The missing parts are written first, then the other chapters.": "Everything written so far is saved. Once this is solved, choose Resume generation. The missing parts are written first, then the other chapters."
+  "Everything written so far is saved. Once this is solved, choose Resume generation. The missing parts are written first, then the other chapters.": "Everything written so far is saved. Once this is solved, choose Resume generation. The missing parts are written first, then the other chapters.",
+  "There was a different file with the same name. Both are kept, and the new one has a number.": "There was a different file with the same name. Both are kept, and the new one has a number.",
+  "These files could not be added.": "These files could not be added.",
+  "{{count}} files were here already with the same content, so they were not stored again.": "{{count}} files were here already with the same content, so they were not stored again.",
+  "and {{count}} more files": "and {{count}} more files",
+  "An archive inside the archive. Unpack it and upload its files.": "An archive inside the archive. Unpack it and upload its files.",
+  "It is protected by a password.": "It is protected by a password.",
+  "It is damaged.": "It is damaged.",
+  "Its name is too long for this computer.": "Its name is too long for this computer.",
+  "Its place in the archive is not valid.": "Its place in the archive is not valid."
 }

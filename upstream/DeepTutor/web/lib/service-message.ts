@@ -35,6 +35,12 @@ export const SERVICE_MESSAGE_TEMPLATES = [
   // Files attached to a question (deeptutor/utils/document_extractor.py)
   'Only the first {{kept}} of {{total}} characters were read. Attach only the part you need.',
   'Configured parser failed; using local PDF text: {{detail}}',
+  // Files added to a knowledge base (deeptutor/knowledge/uploads.py)
+  '"{{title}}" is too large to unpack here. Unpack it and upload its files in several parts.',
+  '"{{title}}" is not a ZIP archive, or it is damaged.',
+  '"{{title}}" is protected by a password. Unpack it and upload its files.',
+  '"{{title}}" holds no file that a knowledge base can read.',
+  "Knowledge base '{{title}}' already exists",
   // Document reading
   'Local scan OCR stopped after {{pages}} page(s) in this request so one read stays bounded and responsive. Continue with the cursor for the next pages; every original page image stays viewable.',
   'Unit {{number}} changed length since the previous page of results, so it is returned again from its beginning.',

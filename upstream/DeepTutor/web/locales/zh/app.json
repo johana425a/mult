@@ -5978,6 +5978,7 @@
   "indexingReason.invalid_output": "没有可读的文字",
   "indexingReason.unsupported_input": "不支持这种文件",
   "The embedding model of this knowledge base is missing or not set up. Choose one in Settings, then re-index this knowledge base.": "这个知识库的向量模型不存在或没有设置好。请在设置里选择一个，再重建这个知识库的索引。",
+  "This is a packed archive. Unpack it and add the files in it, or pack them as .zip.": "这是压缩包。请先解压，再添加里面的文件；也可以重新打包成 .zip。",
   "This is an old Office format. Save it as .docx, .xlsx or .pptx and add it again.": "这是旧版 Office 格式。请用 Word、Excel 或 PowerPoint 另存为 .docx、.xlsx 或 .pptx，再添加一次。",
   "This kind of file cannot be read here.": "这里读不了这种文件。",
   "This file is protected with a password. Save a copy without it and add that.": "这个文件设了密码。请另存一份不带密码的，再添加。",
@@ -6196,5 +6197,14 @@
   "None of its documents could be read in full. Only a search finds passages in them.": "里面的文件都没能整份读出来，只能靠搜索找到其中的片段。",
   "This chapter could not be written.": "本章没有写成。",
   "Write the missing parts": "补上缺的部分",
-  "Everything written so far is saved. Once this is solved, choose Resume generation. The missing parts are written first, then the other chapters.": "已写好的内容都已保存。问题解决后点“继续生成”，会先补上缺的部分，再写后面的章节。"
+  "Everything written so far is saved. Once this is solved, choose Resume generation. The missing parts are written first, then the other chapters.": "已写好的内容都已保存。问题解决后点“继续生成”，会先补上缺的部分，再写后面的章节。",
+  "There was a different file with the same name. Both are kept, and the new one has a number.": "已经有同名但内容不同的文件。两份都留着，新的加了编号。",
+  "These files could not be added.": "这些文件没有加进来。",
+  "{{count}} files were here already with the same content, so they were not stored again.": "有 {{count}} 个文件和知识库里的内容完全一样，没有重复存。",
+  "and {{count}} more files": "还有 {{count}} 个文件",
+  "An archive inside the archive. Unpack it and upload its files.": "压缩包里的压缩包。请先解压，再上传里面的文件。",
+  "It is protected by a password.": "它有密码。",
+  "It is damaged.": "文件已损坏。",
+  "Its name is too long for this computer.": "名字或路径太长，这台电脑存不下。",
+  "Its place in the archive is not valid.": "它在压缩包里的位置无效。"
 }

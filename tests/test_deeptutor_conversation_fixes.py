@@ -232,19 +232,21 @@ class SavedDataTests(unittest.TestCase):
         self.assertEqual(path.read_bytes(), broken)
 
     def test_a_failed_import_leaves_existing_files_alone(self):
-        from deeptutor.utils.archive_extractor import safe_extract_zip
+        from deeptutor.knowledge.uploads import UploadBatch
 
         archive = self.folder / "a.zip"
         with zipfile.ZipFile(archive, "w") as handle:
             handle.writestr("new.txt", "new")
             handle.writestr("existing.txt", "replacement")
-        target = self.folder / "out"
-        target.mkdir()
-        (target / "existing.txt").write_text("original", "utf-8")
-        with self.assertRaises(OSError):
-            safe_extract_zip(archive, target, allowed_extensions={".txt"})
-        self.assertEqual((target / "existing.txt").read_text("utf-8"), "original")
-        self.assertFalse((target / "new.txt").exists())
+        raw = self.folder / "raw"
+        raw.mkdir()
+        (raw / "existing.txt").write_text("original", "utf-8")
+        batch = UploadBatch(raw, "llamaindex")
+        with archive.open("rb") as content:
+            batch.add_archive(content, "a.zip", "", {".txt"})
+        self.assertEqual((raw / "existing.txt").read_text("utf-8"), "original")
+        batch.undo()
+        self.assertEqual([path.name for path in raw.iterdir()], ["existing.txt"])
 
 
 class RunningTurnTests(unittest.TestCase):

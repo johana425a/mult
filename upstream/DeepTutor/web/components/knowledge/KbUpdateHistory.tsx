@@ -18,6 +18,15 @@ import {
 import type { HistoryEntry } from "@/hooks/useKnowledgeHistory";
 import { interfaceLocale } from "@/lib/datetime";
 
+/** What was done. The stored label holds the internal name of the knowledge base. */
+const TITLES: Record<HistoryEntry["kind"], string> = {
+  create: "Create knowledge base",
+  upload: "Upload documents",
+  sync: "Sync linked folder",
+  reindex: "Re-index",
+  retry: "Retry indexing",
+};
+
 interface KbUpdateHistoryProps {
   entries: HistoryEntry[];
   onClear: () => void;
@@ -93,7 +102,7 @@ export default function KbUpdateHistory({
                 <span className="min-w-0 flex-1">
                   <span className="flex items-center gap-1.5 text-[12.5px] font-medium text-[var(--foreground)]">
                     <Icon className="h-3 w-3 text-[var(--muted-foreground)]" />
-                    {entry.label}
+                    {TITLES[entry.kind] ? t(TITLES[entry.kind]) : entry.label}
                   </span>
                   <span className="mt-0.5 block text-[11px] text-[var(--muted-foreground)]">
                     {new Date(entry.completedAt).toLocaleString(interfaceLocale())}
