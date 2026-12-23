@@ -39,6 +39,7 @@ flowchart TD
 | OpenMAIC のイベント変換 | [`harness-agent.ts`](../upstream/OpenMAIC/lib/agent/runtime/harness-agent.ts) |
 | 作業画面と授業の進行管理 | [`runner.ts`](../upstream/OpenMAIC/lib/server/agent-runtime/runner.ts)、[`director-loop.ts`](../upstream/OpenMAIC/lib/chat/pi/director-loop.ts) |
 | Harness の再起動と状態ファイルの保護 | [`harness_recovery.py`](../integration/harness_recovery.py)、[`state_files.mjs`](../integration/harness/state_files.mjs) |
+| 保存した会話を正しいフォルダーに置くこと | [`session_folders.mjs`](../integration/harness/session_folders.mjs) |
 | ウィンドウを開いている間に終わったサービスの再起動 | [`service-watch.cjs`](../desktop/service-watch.cjs) |
 | 回答の根拠の検査と未確認の注記 | [`evidence_guard.py`](../integration/evidence_guard.py)、[`learner_record.py`](../integration/learner_record.py)（学習者の記録についての判定） |
 | 学習者の指示の抽出と照合 | [`learner_requirements.py`](../integration/learner_requirements.py) |
@@ -234,3 +235,4 @@ Partner が回答を保存する際には、公開形式の結果辞書と正式
 | 0105 | [判定と途中の表示を、起きたとおりに書く](adr-0105-verdicts-and-steps-said-as-they-were.md) |
 | 0106 | [消した授業は何も残さず、教室のホームの資料はアプリの中で読む](adr-0106-nothing-left-of-a-deleted-lesson.md) |
 | 0107 | [新しい OpenAI のモデルには、決まりを会話の先頭で渡す](adr-0107-rules-in-front-of-the-conversation.md) |
+| 0108 | [保存した会話は、Host が起動のたびに正しいフォルダーへ戻す](adr-0108-stored-conversations-in-their-folders.md) |
