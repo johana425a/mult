@@ -36,10 +36,11 @@
 - ファイルの中のスクリプトは動かしません。PDF の表示には Chromium の閲覧機能がスクリプトを使うため、ウィンドウの設定では止めず、PDF 以外の応答に `Content-Security-Policy: sandbox` を付けます。
 - 表示できない種類のファイルは、空のウィンドウを出さずに保存します。
 - 保存するときの名前は、学習者が付けた名前です。
+- 送ったばかりのファイルは、会話を開き直すまでページの中だけにあり、アドレスを持ちません。以前は「新しいウィンドウで開く」を押しても何も起きませんでした。アドレスがないあいだは、このボタンを出しません。プレビューと保存は使えます。
 
 ## 確認方法
 
-- `desktop/file-window.test.cjs`、`desktop/workspace-directory.test.cjs`、`tests/test_stored_attachments.py`。
+- `desktop/file-window.test.cjs`、`desktop/workspace-directory.test.cjs`、`tests/test_stored_attachments.py`、`tests/file-tab-actions.spec.tsx`。
 - Electron 44.7.0 の実際のウィンドウ（Linux）で、画像、PDF、HTML、SVG、テキスト、Word のファイルを開きました。会話は残り、続けて質問できました。HTML と SVG のスクリプトは動かず、PDF はページの一覧とともに表示されました。
 
 - `tests/file-links-in-answers.spec.tsx`。アプリのアドレスの一覧が `app/` のフォルダーと一致することも確認します。
