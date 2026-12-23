@@ -42,6 +42,7 @@ import { releaseFeatureAvailable } from "@/lib/competition-profile";
 import { optionalPart } from "@/lib/optional-part";
 
 import { CoursePill } from "@/components/chat/home/CoursePill";
+import ReadingFilesLine from "@/components/chat/home/ReadingFilesLine";
 import { WorkspacePill } from "@/components/workspaces/WorkspacePill";
 import type { StudyCourse } from "@/lib/courses-api";
 import type { ChatWorkspaceRegistration } from "@/lib/workspaces-api";
@@ -224,6 +225,7 @@ export default memo(function ChatComposer({
   hasMessages,
   attachments,
   attachmentError,
+  readingFiles = false,
   attachmentProcessing = [],
   activeCap,
   knowledgeBases,
@@ -340,6 +342,8 @@ export default memo(function ChatComposer({
   hasMessages: boolean;
   attachments: PendingAttachment[];
   attachmentError: string | null;
+  /** A file is still being read; the question waits for it. */
+  readingFiles?: boolean;
   attachmentProcessing?: AttachmentProcessingItem[];
   activeCap: CapabilityDef;
   knowledgeBases: KnowledgeBase[];
@@ -622,9 +626,10 @@ export default memo(function ChatComposer({
     draftChanged();
   }, [draftChanged]);
 
+  const sendBlocked = submissionBlocked || readingFiles;
   const doSend = useCallback(
     (content: string) => {
-      if (submissionBlocked) return;
+      if (sendBlocked) return;
       onSend(content);
       setHasContent(false);
       inputHandleRef.current?.clear();
@@ -634,7 +639,7 @@ export default memo(function ChatComposer({
       // so the user can keep typing, including after switching back to the tab.
       focusTextarea();
     },
-    [draftSent, focusTextarea, onSend, submissionBlocked],
+    [draftSent, focusTextarea, onSend, sendBlocked],
   );
 
   const { board: taskBoard } = useTaskBoard();
@@ -669,11 +674,11 @@ export default memo(function ChatComposer({
   // learner with no way out at all if the card failed to render. With nothing
   // typed, the button stops the turn: a question must not be a dead end either.
   const streamingBlocksSend = awaitingUserReply ? !hasIntent : isStreaming;
-  const canSend = hasIntent && !streamingBlocksSend && !submissionBlocked;
+  const canSend = hasIntent && !streamingBlocksSend && !sendBlocked;
 
   const sendState: SendState = streamingBlocksSend
     ? "streaming"
-    : !hasIntent || submissionBlocked
+    : !hasIntent || sendBlocked
       ? "idle"
       : "ready";
 
@@ -1031,7 +1036,7 @@ export default memo(function ChatComposer({
             textareaRef={textareaRef}
             isVisualizeMode={isVisualizeMode}
             isStreaming={streamingBlocksSend}
-            submissionBlocked={submissionBlocked}
+            submissionBlocked={sendBlocked}
             canSendEmpty={hasReferences}
             onSend={doSend}
             onInputChange={handleInputChange}
@@ -1069,10 +1074,11 @@ export default memo(function ChatComposer({
           />
 
           {attachmentError && (
-            <div className="px-4 pb-2 text-[11px] text-red-600">
+            <div role="alert" className="px-4 pb-2 text-[11px] text-red-600">
               {attachmentError}
             </div>
           )}
+          {readingFiles && <ReadingFilesLine className="px-4" />}
 
           {recorder.error && (
             <div role="alert" className="px-4 pb-2 text-[11px] text-red-600">

@@ -5,6 +5,7 @@ import { Check, Pencil, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useEffect, useRef, useState } from "react";
 import { shouldSubmitOnEnter } from "@/lib/composer-keyboard";
+import { doneOrTold } from "@/lib/done-or-told";
 import Tooltip from "@/shared/ui/Tooltip";
 
 import type { Translate } from "./format";
@@ -67,15 +68,9 @@ export function PathTitle({
       return;
     }
     setSaving(true);
-    try {
-      await onRename(next);
-      setEditing(false);
-    } catch {
-      // Keep the editor open with the text still in it — the alternative is
-      // silently discarding what they typed.
-    } finally {
-      setSaving(false);
-    }
+    // If it fails the editor stays open with the text still in it.
+    if (await doneOrTold(() => onRename(next), "save")) setEditing(false);
+    setSaving(false);
   };
 
   const cancel = () => {

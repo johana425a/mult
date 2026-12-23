@@ -20,10 +20,13 @@ from fastapi.testclient import TestClient  # noqa: E402
 import test_book_generation as books  # noqa: E402
 
 from deeptutor.api.routers import book as book_router  # noqa: E402
+from deeptutor.book import engine as engine_module  # noqa: E402
 from deeptutor.book.agents import page_planner  # noqa: E402
 from deeptutor.book.blocks import base  # noqa: E402
 from deeptutor.book.failures import model_failure  # noqa: E402
-from deeptutor.book.models import Block, BookStatus, Chapter, Page, PageStatus, Spine  # noqa: E402
+from deeptutor.book.models import (  # noqa: E402
+    Block, BookProposal, BookStatus, Chapter, Page, PageStatus, Spine)
+from deeptutor.multi_user.book_access import ResolvedBook  # noqa: E402
 from deeptutor.services.llm.exceptions import (  # noqa: E402
     LLMAPIError, LLMAuthenticationError, LLMConfigError, LLMRateLimitError)
 
@@ -201,15 +204,73 @@ class AnEmptyAccount(AThreeChapterBook):
         self.assertIn('只讲活化能', [block.params.get('focus') for block in written])
 
 
+def the_app() -> FastAPI:
+    app = FastAPI()
+    app.include_router(book_router.router, prefix='/api')
+    app.include_router(book_router.ws_router, prefix='/ws')
+    return app
+
+
+class AStepThatFailedCanBeTakenAgain(books.ABook):
+    """The page takes the steps of a new book over its socket, and knows only the revision it saw last."""
+
+    def setUp(self):
+        super().setUp()
+        draft = self.storage.load_book('b1')
+        draft.proposal, draft.revision = BookProposal(title='酶学', estimated_chapters=6), 4
+        self.storage.save_book(draft)
+        resolved = ResolvedBook(
+            engine=self.engine, source='own', permission='edit', can_edit=True, can_delete=True, learning=self.storage)
+        self.enterContext(mock.patch.object(book_router, '_resolve_book_or_404', lambda _id, **_: resolved))
+        self.enterContext(mock.patch.object(
+            self.engine, '_explore_sources', mock.AsyncMock(return_value=(None, None))))
+        self.client = self.enterContext(TestClient(the_app()))
+
+    def told(self, **command) -> dict:
+        with self.client.websocket_connect('/ws/books') as page:
+            page.send_json({'book_id': 'b1', 'expected_revision': 4, **command})
+            while (answer := page.receive_json())['type'] not in ('error', f"{command['type']}_result"):
+                pass
+        return answer
+
+    def test_the_outline_after_the_account_was_paid(self):
+        mine = {'title': '我改过的书名', 'scope': '只到竞争性抑制', 'estimated_chapters': 3}
+        outline = Spine(book_id='b1', chapters=[Chapter(id='c1', title='酶')])
+        planner = SimpleNamespace(synthesize=mock.AsyncMock(side_effect=[no_balance(), outline]))
+        with mock.patch.object(engine_module, 'SpineSynthesizer', return_value=planner):
+            refused = self.told(type='confirm_proposal', proposal=mine)
+            self.assertEqual((EMPTY_ACCOUNT, 502), (refused['content'], refused['status']))
+            kept = self.storage.load_book('b1')
+            # What the learner wrote is there also after a visit to the settings.
+            self.assertEqual((4, '我改过的书名', 3), (kept.revision, kept.title, kept.proposal.estimated_chapters))
+            done = self.told(type='confirm_proposal', proposal=mine)
+        self.assertEqual(('confirm_proposal_result', 5), (done['type'], done.get('book_revision')), done)
+        self.assertEqual(BookStatus.SPINE_READY, self.storage.load_book('b1').status)
+
+    def test_every_step_of_the_socket(self):
+        for command, step in (
+            ({'type': 'confirm_spine', 'auto_compile': False}, 'confirm_spine'),
+            ({'type': 'regenerate_block', 'page_id': 'p1', 'block_id': 'x'}, 'regenerate_block'),
+        ):
+            with self.subTest(step), mock.patch.object(self.engine, step, mock.AsyncMock(side_effect=OSError('locked'))):
+                self.assertEqual('error', self.told(**command)['type'])
+                self.assertEqual(4, self.storage.load_book('b1').revision)
+
+    def test_what_cannot_be_read_changes_nothing(self):
+        self.assertEqual('error', self.told(type='confirm_proposal', proposal={'estimated_chapters': 'viele'})['type'])
+        self.assertEqual('error', self.told(type='confirm_spine', spine={'chapters': 'keine'})['type'])
+        for step, body in (('proposal', {'estimated_chapters': 'viele'}), ('spine', {'chapters': 'keine'})):
+            answer = self.client.post(f'/api/books/confirm-{step}', json={'book_id': 'b1', step: body})
+            self.assertEqual(400, answer.status_code, answer.text)
+        self.assertEqual(4, self.storage.load_book('b1').revision)
+
+
 class WhatThePageHears(unittest.TestCase):
     def test_a_book_that_could_not_be_planned(self):
-        app = FastAPI()
-        app.include_router(book_router.router, prefix='/api')
-        app.include_router(book_router.ws_router, prefix='/ws')
         engine = SimpleNamespace(create_book=mock.AsyncMock(side_effect=no_balance()))
         with mock.patch.object(book_router, 'get_book_engine', return_value=engine), \
                 mock.patch.object(book_router, 'can_create_book', return_value=True), \
-                TestClient(app) as client:
+                TestClient(the_app()) as client:
             answer = client.post('/api/books', json={'user_intent': '酶学入门'})
             with client.websocket_connect('/ws/books') as page:
                 page.send_json({'type': 'create', 'user_intent': '酶学入门'})

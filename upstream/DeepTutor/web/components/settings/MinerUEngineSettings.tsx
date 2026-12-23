@@ -15,6 +15,7 @@ import {
 } from "@/components/settings/shared";
 import { Toggle } from "@/components/settings/Toggle";
 import { apiFetch, apiUrl } from "@/lib/api";
+import { calmActionError } from "@/lib/learner-copy";
 
 type MinerUMode = "local" | "cloud";
 type MinerUModelVersion = "pipeline" | "vlm";
@@ -248,6 +249,8 @@ export function MinerUEngineSettings() {
       }
       downloadCursor.current = 0;
       setDownload({ state: "running", lines: [], message: "" });
+    } catch (err) {
+      setDownload({ state: "failed", lines: [], message: calmActionError(err) });
     } finally {
       setStartingDownload(false);
     }

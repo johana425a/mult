@@ -1812,8 +1812,8 @@ interface ChatContextValue {
   /** Re-send a user message under a new branch (sibling of the original).
    *  Uses the composer's current capability / refs 鈥?only the text is
    *  taken from ``newContent``. Re-runs the turn from the original's
-   *  parent context. */
-  /** Resolves to false when the new version could not be sent: the words are still the learner's. */
+   *  parent context. Resolves to false when the new version could not be
+   *  sent: the words are still the learner's. */
   editMessage: (messageId: number, newContent: string) => Promise<boolean>;
   /** Switch which sibling is currently visible at a branch point. */
   switchBranch: (parentMessageId: number | null, childId: number) => void;

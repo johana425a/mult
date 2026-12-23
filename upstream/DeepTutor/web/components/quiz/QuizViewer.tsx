@@ -49,6 +49,7 @@ import {
   startQuizJudge,
   type QuizJudgeHandle,
 } from "@/lib/quiz-judge";
+import { attachmentRejectionText } from "@/features/chat/controllers/pending-attachments";
 import { classifyFile, unsupportedFileText } from "@/lib/doc-attachments";
 import { calmActionError } from "@/lib/learner-copy";
 import { notify } from "@/lib/notifications";
@@ -684,7 +685,10 @@ export default function QuizViewer({
             previewUrl: URL.createObjectURL(file),
           });
         } catch {
-          /* skip this file — user can retry */
+          const { name, type } = file;
+          notify(attachmentRejectionText([{ name, type, reason: "unreadable" }], t), {
+            tone: "error",
+          });
         }
       }
       if (newImages.length === 0) return;
@@ -692,7 +696,7 @@ export default function QuizViewer({
       const prev = answers[idx] ?? EMPTY_ANSWER;
       updateAnswer({ images: [...prev.images, ...newImages] });
     },
-    [answers, idx, updateAnswer],
+    [answers, idx, t, updateAnswer],
   );
 
   const handleRemoveImage = useCallback(

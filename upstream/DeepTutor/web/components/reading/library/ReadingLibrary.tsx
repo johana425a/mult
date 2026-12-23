@@ -1,5 +1,6 @@
 "use client";
 
+import { doneOrTold } from "@/lib/done-or-told";
 import { calmActionError } from "@/lib/learner-copy";
 import { learningLibrary, libraryItemKey } from "@/lib/learning-library";
 import { activeWorkspaceId } from "@/lib/workspace-scope";
@@ -509,10 +510,10 @@ function UnsettledRow({
           disabled={retrying}
           onClick={() => {
             setRetrying(true);
-            void retryReadingMaterial(material.material_id, material.content_workspace_id ?? "")
-              .then(onRetried)
-              .catch(() => undefined)
-              .finally(() => setRetrying(false));
+            void doneOrTold(async () => {
+              await retryReadingMaterial(material.material_id, material.content_workspace_id ?? "");
+              onRetried();
+            }).then(() => setRetrying(false));
           }}
           className="shrink-0 text-[11px] font-semibold text-[var(--primary)] disabled:opacity-50"
         >

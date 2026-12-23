@@ -24,6 +24,7 @@ import ImportWizard from "@/components/space/ImportWizard";
 import ScopeEditorModal from "@/components/space/ScopeEditorModal";
 import { useAppShell } from "@/context/AppShellContext";
 import { askConfirm } from "@/lib/ask-confirm";
+import { doneOrTold } from "@/lib/done-or-told";
 import { formatRelativeTime } from "@/lib/relative-time";
 import { scopedUrl } from "@/lib/workspace-scope";
 import {
@@ -247,11 +248,13 @@ export default function MyAgentsSection() {
 
   const commitRename = useCallback(
     async (agent: ImportAgent, name: string) => {
-      setRenamingId(null);
       const trimmed = name.trim();
-      if (!trimmed || trimmed === agent.name) return;
-      await saveAgent({ ...agent, name: trimmed });
-      await load(true);
+      if (trimmed && trimmed !== agent.name) {
+        // If it fails the field stays open with what was typed.
+        if (!(await doneOrTold(() => saveAgent({ ...agent, name: trimmed }), "save"))) return;
+        await load(true);
+      }
+      setRenamingId(null);
     },
     [load],
   );
@@ -266,10 +269,15 @@ export default function MyAgentsSection() {
           )
         : t("Delete “{{name}}”?", { name: agent.name });
       if (!(await askConfirm(message))) return;
-      await deleteAgent(agent.id);
-      await Promise.allSettled(
-        owned.map((s) => deleteSession(s.session_id || s.id)),
-      );
+      await doneOrTold(async () => {
+        const deletions = await Promise.allSettled(
+          owned.map((s) => deleteSession(s.session_id || s.id)),
+        );
+        const refused = deletions.find((one) => one.status === "rejected");
+        // The card stays with the conversations that are left in it.
+        if (refused) throw refused.reason;
+        await deleteAgent(agent.id);
+      }, "delete");
       await load(true);
     },
     [byCard, load, t],

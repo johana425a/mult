@@ -1,5 +1,6 @@
 "use client";
 
+import { doneOrTold } from "@/lib/done-or-told";
 import { calmActionError } from "@/lib/learner-copy";
 import {
   LearningEmptyState,
@@ -491,9 +492,10 @@ function MaterialRow({
             <button
               type="button"
               onClick={() => {
-                void retryReadingMaterial(material.material_id, material.content_workspace_id ?? "")
-                  .then(onRetried)
-                  .catch(() => undefined);
+                void doneOrTold(async () => {
+                  await retryReadingMaterial(material.material_id, material.content_workspace_id ?? "");
+                  onRetried();
+                });
               }}
               className="font-semibold text-[var(--primary)]"
             >

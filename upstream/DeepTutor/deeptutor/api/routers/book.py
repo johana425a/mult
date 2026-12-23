@@ -1015,18 +1015,18 @@ async def confirm_proposal(req: ConfirmProposalRequest) -> dict[str, Any]:
     """Stage 2: user confirms (and possibly edits) the proposal → SpineAgent."""
     resolved = _resolve_book_or_404(req.book_id, edit=True)
     engine = resolved.engine
-    revision = _claim_content_mutation(
-        resolved,
-        req.book_id,
-        req.expected_revision,
-        "confirm_proposal",
-    )
     edited: BookProposal | None = None
     if req.proposal:
         try:
             edited = BookProposal.model_validate(req.proposal)
         except Exception as exc:
             raise HTTPException(status_code=400, detail=f"Invalid proposal: {exc}")
+    revision = _claim_content_mutation(
+        resolved,
+        req.book_id,
+        req.expected_revision,
+        "confirm_proposal",
+    )
     try:
         with _claim_returned_on_failure(resolved, req.book_id, revision):
             book, spine = await engine.confirm_proposal(book_id=req.book_id, edited_proposal=edited)
@@ -1046,18 +1046,18 @@ async def confirm_spine(req: ConfirmSpineRequest) -> dict[str, Any]:
     """Stage 3: user confirms the spine → create pending page shells."""
     resolved = _resolve_book_or_404(req.book_id, edit=True)
     engine = resolved.engine
-    revision = _claim_content_mutation(
-        resolved,
-        req.book_id,
-        req.expected_revision,
-        "confirm_spine",
-    )
     edited: Spine | None = None
     if req.spine:
         try:
             edited = Spine.model_validate(req.spine)
         except Exception as exc:
             raise HTTPException(status_code=400, detail=f"Invalid spine: {exc}")
+    revision = _claim_content_mutation(
+        resolved,
+        req.book_id,
+        req.expected_revision,
+        "confirm_spine",
+    )
     _persist_requested_block_types(resolved, req.book_id, req.block_types)
     try:
         with _claim_returned_on_failure(resolved, req.book_id, revision):
@@ -1862,19 +1862,20 @@ async def book_websocket(ws: WebSocket) -> None:
                     engine = resolved.engine
                     action_bus = get_book_bus(book_id)
                     fanout.attach(action_bus, after_seq=action_bus.latest_seq)
+                    edited: BookProposal | None = None
+                    if data.get("proposal"):
+                        edited = BookProposal.model_validate(data["proposal"])
                     revision = _claim_content_mutation(
                         resolved,
                         book_id,
                         data.get("expected_revision"),
                         "confirm_proposal",
                     )
-                    edited: BookProposal | None = None
-                    if data.get("proposal"):
-                        edited = BookProposal.model_validate(data["proposal"])
-                    book, spine = await engine.confirm_proposal(
-                        book_id=book_id,
-                        edited_proposal=edited,
-                    )
+                    with _claim_returned_on_failure(resolved, book_id, revision):
+                        book, spine = await engine.confirm_proposal(
+                            book_id=book_id,
+                            edited_proposal=edited,
+                        )
                     await send(
                         {
                             "type": "confirm_proposal_result",
@@ -1890,20 +1891,21 @@ async def book_websocket(ws: WebSocket) -> None:
                     engine = resolved.engine
                     action_bus = get_book_bus(book_id)
                     fanout.attach(action_bus, after_seq=action_bus.latest_seq)
+                    edited_spine: Spine | None = None
+                    if data.get("spine"):
+                        edited_spine = Spine.model_validate(data["spine"])
                     revision = _claim_content_mutation(
                         resolved,
                         book_id,
                         data.get("expected_revision"),
                         "confirm_spine",
                     )
-                    edited_spine: Spine | None = None
-                    if data.get("spine"):
-                        edited_spine = Spine.model_validate(data["spine"])
-                    pages = await engine.confirm_spine(
-                        book_id=book_id,
-                        edited_spine=edited_spine,
-                        auto_compile=bool(data.get("auto_compile", True)),
-                    )
+                    with _claim_returned_on_failure(resolved, book_id, revision):
+                        pages = await engine.confirm_spine(
+                            book_id=book_id,
+                            edited_spine=edited_spine,
+                            auto_compile=bool(data.get("auto_compile", True)),
+                        )
                     await send(
                         {
                             "type": "confirm_spine_result",
@@ -1955,12 +1957,13 @@ async def book_websocket(ws: WebSocket) -> None:
                             "block_id": str(data.get("block_id") or ""),
                         },
                     )
-                    block = await engine.regenerate_block(
-                        book_id=book_id,
-                        page_id=str(data.get("page_id") or ""),
-                        block_id=str(data.get("block_id") or ""),
-                        params_override=data.get("params_override"),
-                    )
+                    with _claim_returned_on_failure(resolved, book_id, revision):
+                        block = await engine.regenerate_block(
+                            book_id=book_id,
+                            page_id=str(data.get("page_id") or ""),
+                            block_id=str(data.get("block_id") or ""),
+                            params_override=data.get("params_override"),
+                        )
                     await send(
                         {
                             "type": "regenerate_block_result",

@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   attachmentRejectionText,
+  readAttachmentFiles,
   selectAttachmentFiles,
 } from "../features/chat/controllers/pending-attachments";
 
@@ -44,6 +45,36 @@ test("an iPhone photo is refused with a way out, whatever Windows calls its type
       limits,
     );
     assert.deepEqual(accepted.map((item) => item.name), ["scan.tiff"]);
-    assert.match(attachmentRejectionText(rejected[0], t), /HEIC.*IMG_1\.HEIC.*JPG/);
+    assert.match(attachmentRejectionText(rejected, t), /HEIC.*IMG_1\.HEIC.*JPG/);
   }
+});
+
+test("one file that cannot be read takes none of the others with it", async () => {
+  const { attachments, rejected } = await readAttachmentFiles(
+    [file("a.txt", 1, "text/plain"), file("gone.pdf", 1, "application/pdf"), file("b.txt", 1, "text/plain")],
+    async ({ name }) => {
+      if (name === "gone.pdf") throw new Error("NotFoundError");
+      return name;
+    },
+  );
+  assert.deepEqual(attachments, ["a.txt", "b.txt"]);
+  assert.deepEqual(rejected, [{ name: "gone.pdf", type: "application/pdf", reason: "unreadable" }]);
+});
+
+test("the refused files are named together, at most three for each reason", () => {
+  const t = (key: string, values?: Record<string, string>) =>
+    key === "source list separator" ? ", " : key.replace("{{name}}", values?.name ?? "");
+  const refused = (name: string, reason: "too_large" | "unreadable") => ({ name, type: "text/plain", reason });
+  assert.equal(
+    attachmentRejectionText([refused("a.pdf", "too_large"), refused("b.pdf", "too_large")], t),
+    "File too large: a.pdf, b.pdf",
+  );
+  const many = attachmentRejectionText(
+    [
+      ...["1.pdf", "2.pdf", "3.pdf", "4.pdf"].map((name) => refused(name, "too_large")),
+      refused("gone.pdf", "unreadable"),
+    ],
+    t,
+  );
+  assert.match(many, /^File too large: 1\.pdf, 2\.pdf, 3\.pdf… gone\.pdf could not be read/);
 });

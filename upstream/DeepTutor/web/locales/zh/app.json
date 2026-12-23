@@ -6209,5 +6209,7 @@
   "Quiz me on \"{{name}}\". Start with one multiple-choice question.": "考我「{{name}}」，先出一道选择题。",
   "An answer is still being written. Wait for it or press Stop, then start the research. Your outline is kept.": "上一条回答还在写。等它写完，或者先点「停止」，再开始研究。大纲已经保留。",
   "An answer is still being written. Wait for it or press Stop, then delete.": "还有回答正在写。等它写完，或者先点「停止」，再删除。",
-  "An answer is still being written. Wait for it or press Stop, then send your change.": "还有回答正在写。等它写完，或者先点「停止」，再发送。你改的内容还在。"
+  "An answer is still being written. Wait for it or press Stop, then send your change.": "还有回答正在写。等它写完，或者先点「停止」，再发送。你改的内容还在。",
+  "{{name}} could not be read, so it was not attached. It may have been moved, be locked by another program, or exist only in the cloud.": "“{{name}}”读不出来，没有附上。它可能被移走了、正被别的程序占用，或者只存在网盘里、还没下载到电脑。",
+  "Reading the added files. You can send the question when they are here.": "正在读取刚添加的文件，读完就能发送。"
 }

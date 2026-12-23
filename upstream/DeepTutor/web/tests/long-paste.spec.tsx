@@ -44,7 +44,7 @@ describe("a paste the input box cannot hold", () => {
     const box = screen.getByRole("textbox");
     fireEvent.paste(box, clipboard("线粒体".repeat(COMPOSER_MAX_CHARS)));
     await waitFor(() => expect(notify).toHaveBeenCalledTimes(1));
-    expect(screen.getByText(/Pasted text\.txt/)).toBeTruthy();
+    expect(await screen.findByText(/Pasted text\.txt/)).toBeTruthy();
     expect((box as HTMLTextAreaElement).value).toBe("");
   });
 });

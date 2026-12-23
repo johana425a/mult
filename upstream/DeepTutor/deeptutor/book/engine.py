@@ -778,6 +778,9 @@ class BookEngine:
             book.proposal = edited_proposal
             book.title = edited_proposal.title or book.title
             book.description = edited_proposal.description or book.description
+            # Before the model is asked: when it does not answer, what the learner
+            # wrote is still there, also after a visit to the settings.
+            self.storage.save_book(book)
 
         bus = stream or get_book_bus(book_id)
         bstream = BookStream(bus)

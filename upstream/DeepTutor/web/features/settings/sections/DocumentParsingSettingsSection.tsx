@@ -17,6 +17,7 @@ import {
 import { MinerUEngineSettings } from "@/components/settings/MinerUEngineSettings";
 import { Toggle } from "@/components/settings/Toggle";
 import { apiFetch, apiUrl } from "@/lib/api";
+import { calmActionError } from "@/lib/learner-copy";
 import { ImageDescriptionModelSetting } from "./ImageDescriptionModelSetting";
 
 type EngineMeta = {
@@ -1133,6 +1134,8 @@ function useBackgroundJob(
       }
       cursor.current = 0;
       setJob({ state: "running", kind, lines: [], message: "" });
+    } catch (err) {
+      setJob({ state: "failed", kind, lines: [], message: calmActionError(err) });
     } finally {
       setStarting(false);
     }
