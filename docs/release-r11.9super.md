@@ -61,11 +61,13 @@ r11.9 Super 是 r11.7 之后第一个公开的版本。r11.8 和 r11.8.1 没有�
 - Windows 账号名里有带重音的字母（比如 José），或者在英文、日文的 Windows 上装进中文名字的文件夹，以前会装不好或者打不开。现在都可以了。
 - 因为端口被占用而打不开时，提示会说对原因，让你退出另一个版本的 DeepSteam，或者重启电脑。以前会错怪“python.exe”，或者说文件夹没有权限。
 
-**OpenAI 和 DeepSeek**
+**OpenAI、DeepSeek 和其他模型服务**
 
 - 用 OpenAI 的密钥时，写书、阅读中的小测验、翻译、生词和图解不再失败，GPT-6 可以正常使用。
 - 给 DeepSeek 选的思考强度真的会生效。
 - 上课用你选的那个模型，不再总是用默认的模型。
+- 设置里能选的服务，有 24 种以前连接测试能通过，一提问却说“还没有可用的模型”，例如 AiHubMix、阶跃星辰、小米 MiMo、火山引擎 Coding Plan、NVIDIA NIM，以及在自己电脑上运行的 Ollama 和 LM Studio。现在能正常提问了。
+- 选的模型不支持工具调用时，会直接告诉你换一个模型，不再让你“换个说法”。
 
 **新面貌**
 
@@ -95,6 +97,7 @@ r11.9 Super 是 r11.7 之后第一个公开的版本。r11.8 和 r11.8.1 没有�
 - 模型公司限制使用次数时，聊天里还看不到什么时候恢复。
 - 做互动课时说好要几页幻灯片，内容放不下的那一页会分成两页，所以可能多出一页。
 - 正在等模型回答的那一刻软件被强行关掉，这一次提问可能会多收一次费。
+- 用 Ollama 时，它默认只给模型 4K 的上下文，装不下 DeepSteam 的一次提问。请先在 Ollama 的设置里把 Context length 调到 32K 以上。
 - 智能写作导出 Word 时，公式是普通文字，不是 Word 里能修改的公式。
 - 互动课里的编程练习页要联网才能运行。
 - 回答里做出来的文件放在很深的文件夹里。在软件里看和下载都没问题；自己在资源管理器里找到它再打开时，文件名太长的可能打不开。
@@ -117,6 +120,7 @@ r11.7 の公開後に `main` へ入った変更をすべて含む版です。r11
 - **頼んだとおりの本**　学習者の言葉、章の長さ、言語が、書くすべての段階に届きます（[ADR 0109](https://github.com/johana425a/mult/blob/main/docs/adr-0109-a-book-in-the-words-of-whoever-asked.md)）。
 - **長い会話と授業を軽く**　置き換わった古い状態を送り直さず、授業の操作の定義を最初から渡します（[ADR 0110](https://github.com/johana425a/mult/blob/main/docs/adr-0110-what-every-request-carries.md)）。
 - **一つの実行基盤**　モデルへの接続とバックグラウンドの作業を Host がまとめて受け持ち、資料の読み取りも入口を一つにしました。アプリを閉じた後も、続きから進めます（[ADR 0100](https://github.com/johana425a/mult/blob/main/docs/adr-0100-the-host-calls-the-model.md)、[ADR 0104](https://github.com/johana425a/mult/blob/main/docs/adr-0104-one-scheduler-for-background-work.md)）。
+- **選べるサービスのどれでも質問できる**　設定で選べるサービスのうち 24 種類（AiHubMix、StepFun、Xiaomi MiMo、Ollama など）は、接続の確認に合格しても質問できませんでした。どれでも質問できるようにしました（[ADR 0101](https://github.com/johana425a/mult/blob/main/docs/adr-0101-one-name-for-a-failure-and-one-record-of-use.md)）。
 - **旧版からの引き継ぎ**　引き継いだ会話が開かない問題を直し、API キーと ChatGPT のサインインも引き継ぎます。入力し直すのは、MCP サーバーの設定に書いたトークンだけです（[ADR 0108](https://github.com/johana425a/mult/blob/main/docs/adr-0108-stored-conversations-in-their-folders.md)、[ADR 0091](https://github.com/johana425a/mult/blob/main/docs/adr-0091-keys-sealed-for-the-windows-account.md)）。
 
 r11.8 と r11.8.1 の下書きは使わないでください。旧版から引き継いだ会話が開けなくなります。
@@ -125,4 +129,4 @@ r11.8 と r11.8.1 の下書きは使わないでください。旧版から引�
 
 ## English summary
 
-Pre-release of DeepSteam r11.9 Super for Windows 10/11 x64, the first public version after r11.7. It fixes three causes of wrong explanations that the same model did not give when asked directly, reads every material once and to its end, writes books in the length, language and form that was asked for, no longer sends outdated state with every question, and goes on with reading, books, uploads and memory updates after the app was closed or killed. One part of the app now makes every connection to a model. Learning records, chats, workspaces, settings, API keys and the ChatGPT sign-in come over from r11.6.8, r11.7 or r11.8.1 on first launch; the older installation stays unchanged. Tokens in MCP server settings must be entered again. Do not install the drafts of r11.8 and r11.8.1. Not yet checked on a home computer, nor with Claude, Gemini, Azure or a ChatGPT account.
+Pre-release of DeepSteam r11.9 Super for Windows 10/11 x64, the first public version after r11.7. It fixes three causes of wrong explanations that the same model did not give when asked directly, reads every material once and to its end, writes books in the length, language and form that was asked for, no longer sends outdated state with every question, and goes on with reading, books, uploads and memory updates after the app was closed or killed. One part of the app now makes every connection to a model, and 24 services of the settings list that never took a question, such as AiHubMix, StepFun and Ollama, now do. Learning records, chats, workspaces, settings, API keys and the ChatGPT sign-in come over from r11.6.8, r11.7 or r11.8.1 on first launch; the older installation stays unchanged. Tokens in MCP server settings must be entered again. Do not install the drafts of r11.8 and r11.8.1. Not yet checked on a home computer, nor with Claude, Gemini, Azure or a ChatGPT account.
