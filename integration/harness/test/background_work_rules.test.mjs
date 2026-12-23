@@ -273,8 +273,9 @@ test('rule 3: "next" goes before "background" in the queue, and a raised one mov
 test('rule 3: work the learner now waits for passes the others, for data and for the model', async () => {
   const h = await host({ describe: () => ({ limit: 2 }), slots: { next: 4, background: 9 } }), order = [];
   let letGo, held = new Promise(resolve => { letGo = resolve; });
-  h.model.reply = async () => { await held; };
-  defineWork(h.ledger, 'plain', { steps: () => [{ key: 'a' }], product: ({ result }) => result('a'), run: async (one, { input, ask }) => { await ask('q', input, { connection: 'cloud' }); order.push(input.n); return 1; } });
+  // The order in which the model is asked. Which answer is on the disk first is up to the disk.
+  h.model.reply = async ({ n }) => { order.push(n); await held; };
+  defineWork(h.ledger, 'plain', { steps: () => [{ key: 'a' }], product: ({ result }) => result('a'), run: async (one, { input, ask }) => { await ask('q', input, { connection: 'cloud' }); return 1; } });
   const ask = (n, more) => h.ledger.request({ workspace: 'home', key: 'k' + n, kind: 'plain', input: { n }, wanted_by: 'x', ...more });
   // For the model: three want one free seat, the last one gets a reader.
   const works = [await ask(1), await ask(2), await ask(3)];
