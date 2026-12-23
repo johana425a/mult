@@ -674,6 +674,16 @@ class ABookTakenOut(unittest.TestCase):
     def test_a_book_without_materials_names_none(self):
         self.assertNotIn('来源', self.exported())
 
+    def test_a_chapter_that_no_material_is_about_says_so(self):
+        remark = '你的资料里没有讲到这一章'
+        book, page = Book(id='b1', title='生化', language='zh'), Page(book_id='b1', title='应用')
+        said = lambda *blocks: remark in render_book_markdown(book, None, [page.model_copy(update={'blocks': blocks})])
+        general = Block(type=BlockType.TEXT, metadata={'had_sources': True, 'used_rag': False})
+        found = Block(type=BlockType.TEXT, metadata={'had_sources': True}, source_anchors=[SourceAnchor(ref='c1')])
+        self.assertTrue(said(general))
+        self.assertFalse(said(general, found))
+        self.assertFalse(said(Block(type=BlockType.TEXT, metadata={'had_sources': False})))
+
 
 class AModelThatThinksForMinutes(unittest.IsolatedAsyncioTestCase):
     """The page takes a silent connection for a broken one, and gave up on a good outline."""

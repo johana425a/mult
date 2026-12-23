@@ -57,7 +57,7 @@ it('opens a material at the first of these pages', async () => {
 
 it('shows a PDF from the page that was asked for', () => {
   const { rerender } = render(<PdfPreview url="/files/a.pdf" filename="a.pdf" page={12} />)
-  expect(screen.getByTitle('a.pdf')).toHaveAttribute('src', '/files/a.pdf#page=12')
+  expect(screen.getByTitle('a.pdf')).toHaveAttribute('src', '/files/a.pdf#page=12&navpanes=0')
   rerender(<PdfPreview url="/files/a.pdf" filename="a.pdf" />)
-  expect(screen.getByTitle('a.pdf')).toHaveAttribute('src', '/files/a.pdf')
+  expect(screen.getByTitle('a.pdf')).toHaveAttribute('src', '/files/a.pdf#navpanes=0')
 })

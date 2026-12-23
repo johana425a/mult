@@ -2,9 +2,9 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { beforeEach, expect, it, vi } from 'vitest'
 
 import SpineEditor from '@/app/(workspace)/learning/books/components/SpineEditor'
-import { BlockOrigin, WrittenFrom } from '@/app/(workspace)/learning/books/components/WrittenFrom'
+import { BlockOrigin, ChapterOrigin, WrittenFrom } from '@/app/(workspace)/learning/books/components/WrittenFrom'
 import { initI18n } from '@/i18n/init'
-import type { Block, Chapter, SourceAnchor, SourcePlace, Spine } from '@/lib/book-types'
+import type { Block, Chapter, Page, SourceAnchor, SourcePlace, Spine } from '@/lib/book-types'
 
 initI18n('en')
 
@@ -87,6 +87,28 @@ it('says so where the materials had nothing, and only there', () => {
   expect(said({ used_rag: false })).toBe('')
   expect(said({ had_sources: true, used_rag: false, edited_by_user: true })).toBe('')
   expect(said({ had_sources: true, used_rag: false }, 'quiz')).toBe('')
+})
+
+it('says it once for a chapter that the materials say nothing about', () => {
+  const said = (blocks: Block[], places: SourcePlace[] = [], status = 'ready') => {
+    const page = { status, blocks } as Page
+    const { container, unmount } = render(<ChapterOrigin bookId="b1" page={page} places={places} />)
+    const text = container.textContent
+    unmount()
+    return text
+  }
+  const general = block({ had_sources: true, used_rag: false })
+  const quiz = block({ had_sources: true, used_rag: false }, [], 'quiz')
+  const found = block({ had_sources: true, used_rag: true }, [at(pages(12, 14))])
+  expect(said([general, quiz])).toBe(
+    'Your materials say nothing about this chapter. It is general knowledge of the model.',
+  )
+  // One text of it has a source: the others say it themselves.
+  expect(said([general, found])).toBe('')
+  // The next text may still find one.
+  expect(said([general], [], 'generating')).toBe('')
+  expect(said([general], [pages(12, 30)])).toBe('Written fromBiochemistry.pdfPages 12–30')
+  expect(said([])).toBe('')
 })
 
 function chapter(id: string, title: string, places: SourcePlace[] = []): Chapter {

@@ -6095,5 +6095,6 @@
   "Not in the book": "没有放进书里的内容",
   "These pages of your materials are in no chapter. A cover, a table of contents or an index can stay here. If a topic is missing, make a chapter of its pages.": "资料里的这些页没有放进任何一章。封面、目录、索引可以不管；如果漏了要学的内容，可以把那几页加成一章。",
   "Make it a chapter": "加成一章",
-  "Put it back": "放回去"
+  "Put it back": "放回去",
+  "Your materials say nothing about this chapter. It is general knowledge of the model.": "你的资料里没有讲到这一章，内容来自模型的通用知识。"
 }

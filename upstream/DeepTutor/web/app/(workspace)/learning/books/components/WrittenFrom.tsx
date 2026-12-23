@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 
 import { PlaceChips } from '@/components/learning/PlaceChips'
 import { useOpenMaterial } from '@/components/learning/useOpenMaterial'
-import type { Block, SourceAnchor, SourcePlace } from '@/lib/book-types'
+import type { Block, Page, SourceAnchor, SourcePlace } from '@/lib/book-types'
 import { knowledgeBaseName } from '@/lib/knowledge-helpers'
 import { placeOfBookSource } from '@/lib/material-places'
 import { pageOf } from '@/lib/reading-place'
@@ -46,20 +46,41 @@ export function WrittenFrom(props: PlacesProps) {
   )
 }
 
+/** Whether *block* was written although the materials of the book say nothing about it. */
+function isGeneralKnowledge({ type, metadata }: Block): boolean {
+  const { had_sources, used_rag, edited_by_user } = metadata
+  // The questions of a quiz are about the page.
+  return !!had_sources && used_rag === false && !edited_by_user && type !== 'quiz'
+}
+
+/** Whether the materials say nothing about a whole finished page. Its head says so, once. */
+export function isGeneralPage({ status, blocks }: Page): boolean {
+  return (
+    (status === 'ready' || status === 'partial') &&
+    blocks.some(isGeneralKnowledge) &&
+    blocks.every(block => !block.source_anchors.length)
+  )
+}
+
+/** Where a chapter comes from, as far as it can be said for all of it at once. */
+export function ChapterOrigin({ page, ...from }: { page: Page } & PlacesProps) {
+  const { t } = useTranslation()
+  if (from.places.length) return <WrittenFrom {...from} />
+  if (!isGeneralPage(page)) return null
+  return <Remark>{t('Your materials say nothing about this chapter. It is general knowledge of the model.')}</Remark>
+}
+
 /** Where the text of a block comes from, or that the materials of the book say nothing about it. */
 export function BlockOrigin({ block, ...book }: { block: Block } & Omit<PlacesProps, 'places'>) {
   const { t } = useTranslation()
   const places = placesOf(block.source_anchors, name => t('{{name}} (knowledge base)', { name }))
   if (places.length) return <WrittenFrom {...book} places={places} />
+  if (!isGeneralKnowledge(block)) return null
+  return <Remark>{t('Your materials say nothing about this. It is general knowledge of the model.')}</Remark>
+}
 
-  const { had_sources, used_rag, edited_by_user } = block.metadata
-  // The questions of a quiz are about the page.
-  if (!had_sources || used_rag !== false || edited_by_user || block.type === 'quiz') return null
-  return (
-    <p className="text-xs text-[var(--muted-foreground)]">
-      {t('Your materials say nothing about this. It is general knowledge of the model.')}
-    </p>
-  )
+function Remark({ children }: { children: string }) {
+  return <p className="text-xs text-[var(--muted-foreground)]">{children}</p>
 }
 
 /** The pages of *anchors*, and each knowledge base once: it has no pages to open. */

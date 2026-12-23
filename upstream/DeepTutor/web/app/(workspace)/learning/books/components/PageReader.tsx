@@ -35,7 +35,7 @@ import BlockRenderer from "./blocks/BlockRenderer";
 import type { QuizAttemptArgs } from "./blocks/QuizBlock";
 import PageOutlineNav from "./PageOutlineNav";
 import SelectionCapture from "./SelectionCapture";
-import { WrittenFrom } from "./WrittenFrom";
+import { ChapterOrigin, isGeneralPage } from "./WrittenFrom";
 
 const INSERTABLE_TYPES: BlockType[] = [
   "text",
@@ -50,6 +50,7 @@ const INSERTABLE_TYPES: BlockType[] = [
   "deep_dive",
   "user_note",
 ];
+const NOWHERE: SourcePlace[] = [];
 const PENDING_CHAPTER_END_KEY = "deeptutor.book.pendingChapterEnd";
 const PENDING_CHAPTER_END_TTL_MS = 30_000;
 
@@ -148,7 +149,7 @@ export default function PageReader({
   bookId,
   bookLanguage,
   shared = false,
-  writtenFrom,
+  writtenFrom = NOWHERE,
   previousPage,
   nextPage,
   onNavigate,
@@ -459,6 +460,7 @@ export default function PageReader({
    */
   const hydrating =
     !writing && !queued && page.blocks.length === 0 && (page.block_count ?? 0) > 0;
+  const originSaid = !writtenFrom.length && isGeneralPage(page);
   const hasFailedBlocks = failedBlocks.length > 0;
   const canCaptureSelection =
     !!onCaptureSelection && !loading && page.blocks.length > 0;
@@ -492,9 +494,9 @@ export default function PageReader({
                 ))}
               </ul>
             )}
-            {!headerCollapsed && bookId && !!writtenFrom?.length && (
-              <div className="mt-3">
-                <WrittenFrom bookId={bookId} places={writtenFrom} shared={shared} />
+            {!headerCollapsed && bookId && (
+              <div className="mt-3 empty:hidden">
+                <ChapterOrigin page={page} bookId={bookId} places={writtenFrom} shared={shared} />
               </div>
             )}
           </div>
@@ -679,6 +681,7 @@ export default function PageReader({
                   pendingDeepDiveTopic={pendingDeepDiveTopic}
                   bookId={bookId}
                   shared={shared}
+                  originSaid={originSaid}
                   currentPageId={page.id}
                   bookLanguage={bookLanguage}
                 />

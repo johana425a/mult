@@ -46,6 +46,7 @@ _LABELS: dict[str, dict[str, str]] = {
         "front": "Front",
         "back": "Back",
         "sources": "Sources",
+        "general": "Your materials say nothing about this chapter. It is general knowledge of the model.",
         "comma": ", ",
         "chapters": "Chapters",
         "note": "Note",
@@ -67,6 +68,7 @@ _LABELS: dict[str, dict[str, str]] = {
         "front": "正面",
         "back": "背面",
         "sources": "来源",
+        "general": "你的资料里没有讲到这一章，内容来自模型的通用知识。",
         "comma": "、",
         "chapters": "章节",
         "note": "提示",
@@ -328,6 +330,12 @@ def render_block(block: Block, language: str = "en") -> str:
     return "\n\n".join(parts)
 
 
+def _is_general(page: Page) -> bool:
+    """Whether the book has materials, and none of them says anything about *page*."""
+    looked = any(block.metadata.get("had_sources") for block in page.blocks)
+    return looked and not any(block.source_anchors for block in page.blocks)
+
+
 def render_book_markdown(book: Book, spine: Spine | None, pages: list[Page]) -> str:
     """The whole book as one Markdown document."""
     labels = _labels(book.language)
@@ -364,6 +372,8 @@ def render_book_markdown(book: Book, spine: Spine | None, pages: list[Page]) -> 
             there = by_material(chapter.places, labels["comma"])
             named = " · ".join(f"{name} {at}".rstrip() for name, at in there.items())
             out.append(f"**{labels['sources']}**{labels['separator']}{named}")
+        elif _is_general(page):
+            out.append(f"_{labels['general']}_")
 
         rendered = [render_block(block, book.language) for block in page.blocks]
         body = [chunk for chunk in rendered if chunk]
