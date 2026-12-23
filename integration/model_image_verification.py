@@ -19,11 +19,17 @@ from pathlib import Path
 import secrets
 import sqlite3
 import threading
+import time
 
 
 IMAGE_UNVERIFIED_EN = ("Image input has not been tested with this connection. "
     "Models declaring image support may be used directly; verification is optional.")
 IMAGE_UNVERIFIED_ZH = "此连接尚未实测图片输入；声明支持图片的模型可以直接使用，也可以选择验证。"
+
+
+#: Many services do not say in advance which of their models read pictures. A refusal counts
+#: this long and is not saved: the learner may change the model behind the same name.
+_REFUSED_SECONDS = 600
 
 
 def image_unverified_message(language="en"):
@@ -56,6 +62,11 @@ class ImageVerificationRegistry:
         self.root = Path(root)
         self.path = self.root / "image-verification.sqlite3"
         self._lock = threading.RLock()
+        self._refused = {}
+
+    def refused(self, config, snapshot):
+        """The service of this connection has just refused a picture."""
+        self._refused[self.identity(config, snapshot)] = time.monotonic()
 
     def _key(self):
         with self._lock:
@@ -89,8 +100,10 @@ class ImageVerificationRegistry:
         return db
 
     def status(self, config, snapshot, language="en"):
-        supported = snapshot.get("capabilities", {}).get("vision") is True
         identity = self.identity(config, snapshot)
+        refused = self._refused.get(identity)
+        supported = (snapshot.get("capabilities", {}).get("vision") is True
+                     and (refused is None or time.monotonic() - refused > _REFUSED_SECONDS))
         with self._lock, closing(self._connect()) as db:
             row = db.execute("SELECT verified,checked_at,source,status FROM image_verifications WHERE identity=?", (identity,)).fetchone()
         verified = bool(row and row[0])
@@ -106,6 +119,8 @@ class ImageVerificationRegistry:
     def record(self, config, snapshot, verified, *, source="synthetic_probe", status=None, language="en"):
         identity = self.identity(config, snapshot)
         checked_at = datetime.now(timezone.utc).isoformat()
+        if verified:
+            self._refused.pop(identity, None)
         with self._lock, closing(self._connect()) as db:
             with db:
                 db.execute("INSERT OR REPLACE INTO image_verifications VALUES (?,?,?,?,?)", (
@@ -132,6 +147,15 @@ def verification_status(config, snapshot, language="en"):
     except Exception:
         return {"verified": False, "supported": snapshot.get("capabilities", {}).get("vision") is True,
                 "status": "verification_storage_unavailable", "message": image_unverified_message(language)}
+
+
+def note_refused_picture():
+    """The model of the running turn refused a picture that its settings promise it can read."""
+    from deeptutor.services.llm.config import get_scoped_llm_config
+    from deeptutor.services.model_selection.runtime import resolved_model_snapshot
+    config = get_scoped_llm_config()
+    if config is not None:
+        default_registry().refused(config, resolved_model_snapshot(config))
 
 
 def require_verified_image_config(config, language="en"):

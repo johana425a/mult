@@ -179,7 +179,8 @@ class ClassificationTests(unittest.TestCase):
             ("model_not_found", recovery.MODEL_NOT_FOUND, True),
             ("model_selection_unavailable", recovery.MODEL_REQUIRED, True),
             ("model_not_allowed", recovery.MODEL_REQUIRED, True),
-            ("model_tools_unsupported", recovery.MODEL_REQUIRED, True),
+            ("model_tools_unsupported", recovery.TOOLS_UNSUPPORTED, True),
+            ("model_vision_unsupported", recovery.IMAGE_UNSUPPORTED_CODE, True),
         ):
             cause = recovery.cause_of(code=code)
             self.assertEqual(cause, expected)
@@ -587,6 +588,45 @@ class OrchestratorRecoveryTests(unittest.IsolatedAsyncioTestCase):
             self._round("c", "Km is the constant."))
         _, events = await self._run(capability)
         self.assertEqual(self._shown(events), "Km is the constant.")
+
+    async def test_an_earlier_picture_does_not_stop_a_model_that_cannot_see_it(self):
+        from deeptutor.core.context import Attachment, TurnRuntimeContext
+
+        refused = _host_failure("MODEL_VISION_UNSUPPORTED: The selected model does not read pictures.", code="PI_AI_ERROR")
+        for own in (False, True):
+            with self.subTest(own=own):
+                seen = []
+
+                async def answer(context, bus):
+                    seen.append([item.id for item in context.attachments])
+                    await _say("Hello")(context, bus)
+
+                capability = _Capability(refused, answer)
+                with patch("integration.model_image_verification.note_refused_picture") as noted:
+                    _, events = await self._run(
+                        capability,
+                        language="zh",
+                        attachments=[Attachment(type="image", id="photo"), Attachment(type="file", id="notes")],
+                        runtime=TurnRuntimeContext(asks_about_picture=own),
+                    )
+                noted.assert_called_once_with()
+                if own:
+                    # The learner asks about this very picture: say what is wrong.
+                    self.assertEqual((capability.calls, seen), (1, []))
+                    error = self._of(events, "error")[-1]
+                    self.assertEqual(error.metadata["error_code"], "image_input_unsupported")
+                    self.assertIn("图片", error.content)
+                else:
+                    self.assertEqual(seen, [["notes"]])
+                    self.assertEqual(self._of(events, "error"), [])
+
+    async def test_a_model_that_calls_no_tools_is_named(self):
+        capability = _Capability(_host_failure("MODEL_TOOLS_UNSUPPORTED: The selected model cannot call tools.", code="PI_AI_ERROR"))
+        _, events = await self._run(capability, language="zh")
+        self.assertEqual(capability.calls, 1)
+        error = self._of(events, "error")[-1]
+        self.assertEqual(error.metadata["error_code"], "model_tools_unsupported")
+        self.assertIn("工具", error.content)
 
     async def test_partial_native_answer_is_kept_not_duplicated(self):
         class Interrupted(Exception):

@@ -109,6 +109,47 @@ test('a refusal that comes inside a stream is answered with another request, too
   assert.deepEqual(asked, [{ type: 'function', function: { name: 'look' } }, 'required']);
 });
 
+test('a model without sight answers about everything but the picture of the question itself', async t => {
+  const asked = [], picture = name => ({ type: 'image_url', image_url: { url: `data:image/png;base64,${name}` } });
+  let refusal = 'The model does not support image input', sees = false;
+  const provider = await serve(t, (body, res) => {
+    const text = JSON.stringify(body.messages);
+    asked.push([...text.matchAll(/base64,(\w+)/g)].map(match => match[1]).join(' '));
+    if (asked.at(-1) && !sees) { res.writeHead(400).end(JSON.stringify({ error: { message: refusal } })); return; }
+    assert.equal(text.includes('A picture was here'), !sees);
+    stream(res, piece({ content: 'ok' }), piece({}, 'stop')); res.end();
+  });
+  const user = (...content) => ({ role: 'user', content }), words = text => ({ type: 'text', text });
+  const earlier = [user(words('What is this?'), picture('earlier')), { role: 'assistant', content: 'A cell.' }];
+  const connections = new ModelConnections({ retry: { delays: [] } });
+  const ask = (...messages) => { asked.length = 0; return connections.ask(plan(provider.url), { messages }); };
+
+  await ask(...earlier, user(words('And the membrane?')));
+  assert.deepEqual(asked, ['earlier', '']);
+  // It is remembered, also for a picture that a tool opened.
+  const call = { id: 'c', type: 'function', function: { name: 'read_image', arguments: '{}' } };
+  await ask(user(words('Look at the file')), { role: 'assistant', content: null, tool_calls: [call] },
+    { role: 'tool', tool_call_id: 'c', content: '(see attached image)' }, user(words('Attached image(s) from tool result:'), picture('tool')));
+  assert.deepEqual(asked, ['']);
+  await assert.rejects(ask(...earlier, user(words('And this?'), picture('own'))), { code: 'model_vision_unsupported' });
+  assert.deepEqual(asked, ['own']);
+  // The learner may put another model behind the same name.
+  sees = true;
+  await ask(user(words('And this?'), picture('own')));
+  await ask(...earlier, user(words('And the membrane?')));
+  assert.deepEqual(asked, ['earlier']);
+
+  // A service that knows text as its only form says so in other words; other refusals change nothing.
+  sees = false;
+  for (const [words_, requests] of [['messages[0].content: invalid type: sequence, expected a string', ['earlier', '']], ['Invalid image format', ['earlier']]]) {
+    refusal = words_;
+    asked.length = 0;
+    const answer = new ModelConnections({ retry: { delays: [] } }).ask(plan(provider.url), { messages: [...earlier, user(words('And the membrane?'))] });
+    await (requests.length > 1 ? answer : assert.rejects(answer, { code: 'model_request_rejected' }));
+    assert.deepEqual(asked, requests);
+  }
+});
+
 test('stopping an answer ends the request to the provider', async t => {
   const closed = Promise.withResolvers(), begun = Promise.withResolvers();
   const provider = await serve(t, (_, res) => { res.on('close', closed.resolve); stream(res, piece({ content: 'half' })); });

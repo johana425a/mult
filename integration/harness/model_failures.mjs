@@ -63,6 +63,22 @@ const tooLong = text => TOO_LONG.test(text) || any(text, ['context length', 'con
 const SMALL_WINDOW = 16_000;
 /** Ollama, LM Studio and llama.cpp, where the learner sets the size. The same as in integration/model_failures.py. */
 const SET_BY_THE_LEARNER = ['larger context length', 'try increasing it', 'model_window_too_small'];
+/** A model that calls no tools: Ollama, OpenRouter, Groq, Gemma, SiliconFlow, and vLLM and llama.cpp where it is switched off.
+ * The same as in deeptutor/services/llm/turn_recovery.py. */
+const NO_TOOLS = new RegExp('model_tools_unsupported|(?:does not|doesn\'t) support (?:native )?(?:tools?\\b|tool[ -]?(?:use|call)|function[ -]?call)'
+  + '|(?<!parallel )(?:tools|tool use|tool calls?|tool calling|function[ -]?call(?:s|ing)?)[\'"`]? (?:is|are) not (?:supported|enabled)'
+  + '|no endpoints found that support tool use|--enable-auto-tool-choice|tools param requires --jinja'
+  + '|(?:unknown|unsupported|unrecognized) (?:request )?(?:parameter|argument|field)s?(?: supplied)?:? ?[\'"`]?tools\\b(?![.[])'
+  + '|不支持 ?(?:工具|函数调用|function|tools?\\b)');
+/** A model that reads no pictures: Ollama, DeepSeek, OpenRouter, vLLM, xAI, OpenAI, SiliconFlow, GLM. */
+const NO_PICTURES = new RegExp('model_vision_unsupported|(?:does not|doesn\'t) support (?:the )?(?:vision|images?\\b(?! (?:larger|bigger|above|over|in|of|with))|image[ _-]?(?:input|content|url)|multi-?modal)'
+  + '|image(?:_url|s| inputs?| content)?[\'"`]? (?:is |are )?not (?:supported|enabled)'
+  + '|no endpoints found that support image input|image_url is only supported by|unknown variant [\'"`]image_url'
+  + '|missing data required for image input|at most 0 image|not a (?:multi-?modal|vision) model|not a vlm\\b'
+  + '|content(?:\\[\\d+\\])?\\.type[^\\n]*取值范围\\W*text\\W*\\]|不支持 ?(?:图片|图像|视觉|多模态)');
+export const readsNoPictures = text => NO_PICTURES.test(String(text ?? '').toLowerCase());
+/** What the learner's agent gets; the name in front is how every later layer knows it. */
+export const WITHOUT_SIGHT = 'MODEL_VISION_UNSUPPORTED: The selected model does not read pictures. Choose one that does, or ask without the picture.';
 /** What the learner's agent gets; it contains 'safety check declined', which names this failure in every text. */
 export const DECLINED = "MODEL_DECLINED: The model's safety check declined this content. Word the question differently or choose another model.";
 /** A provider's safety check, not a fault of the request, stopped the answer: DeepSeek, Alibaba Cloud, OpenAI (the second
@@ -164,6 +180,10 @@ export function failureDetails(error) {
       : 'The selected provider reports a usage limit for this account. Check that account quota.', passing);
   }
   if (isDeclined(words)) return details('model_declined', 'request', 400, DECLINED);
+  if (NO_TOOLS.test(words))
+    return details('model_tools_unsupported', 'configuration', status || 400,
+      'MODEL_TOOLS_UNSUPPORTED: The selected model cannot call tools. Choose one that can, or turn on tool calling in the program that runs it.');
+  if (NO_PICTURES.test(words)) return details('model_vision_unsupported', 'request', status || 400, WITHOUT_SIGHT);
   if (status === 404 || [400, 422].includes(status) && missingModel(words))
     return details('model_not_found', 'configuration', status,
       'MODEL_NOT_FOUND: The provider does not offer the selected model. Check its name and address in model settings.');

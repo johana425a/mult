@@ -1538,6 +1538,7 @@ class TurnExecutor:
                     subagent_consult_budget=payload.get("subagent_consult_budget"),
                     consult_partner_id=payload.get("consult_partner_id"),
                     partner_discussion_group_id=payload.get("partner_discussion_group_id"),
+                    asks_about_picture=any(item.type == "image" and item.id in sent_ids for item in attachments),
                     workspace=get_content_workspace_service().create_runtime_context(
                         capability=capability_name,
                         session_id=session_id,

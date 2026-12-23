@@ -7,7 +7,7 @@
  * way back is one setting. Plans hold keys: they stay in memory.
  */
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { DECLINED, failureDetails, ProviderError, withRecovery } from './model_failures.mjs';
+import { DECLINED, failureDetails, ProviderError, readsNoPictures, withRecovery, WITHOUT_SIGHT } from './model_failures.mjs';
 import { AnswerReader, readChat, readResponses } from './model_answers.mjs';
 import { KeptThoughts, countOn } from './kept_thoughts.mjs';
 import { RequestLimits } from './model_limits.mjs';
@@ -56,6 +56,20 @@ const namedToolRefused = error => refusedWith(error, [400, 422], text => /tool[_
 const responsesRefused = error => refusedWith(error, [400, 404, 422], text => NO_RESPONSES.some(word => text.includes(word))
   || /reasoning_(?:text|content)/.test(text) && text.includes('thinking mode') && text.includes('passed back'));
 
+const isPicture = part => part?.type === 'image_url';
+const hasPictures = message => Array.isArray(message.content) && message.content.some(isPicture);
+/** How the agent's library begins the message that brings the pictures of a tool. */
+const FROM_A_TOOL = 'Attached image(s) from tool result:';
+const UNSEEN = { type: 'text', text: '[A picture was here, but the selected model does not read pictures. Do not guess what it shows. '
+  + 'If the learner needs it, say that a model that reads pictures can answer this.]' };
+
+/** The pictures of the question itself stay: the learner has to know that this model cannot see them. */
+function withoutOtherPictures(messages) {
+  const question = messages.findLastIndex(message => message.role === 'user' && message.content?.[0]?.text !== FROM_A_TOOL);
+  return messages.map((message, index) => index === question || !hasPictures(message) ? message
+    : { ...message, content: message.content.map(part => isPicture(part) ? UNSEEN : part) });
+}
+
 /** The place of the message whose `status` a compatible service does not know. */
 function refusedStatus(error) {
   if (![400, 422].includes(error?.status)) return null;
@@ -72,7 +86,7 @@ const withoutStatus = request => ({ ...request, input: request.input.map(item =>
 
 export class ModelConnections {
   #seatOf = new WeakMap(); #open = new Map(); #keys = new Map(); #limits = new RequestLimits(); #thoughts = new KeptThoughts();
-  #noFormat = new Set(); #noNamedTool = new Set(); #noStatus = new Set(); #responses = new Map();
+  #noFormat = new Set(); #noNamedTool = new Set(); #noStatus = new Set(); #noPictures = new Set(); #responses = new Map();
   /** Whether a model's service marks the end of its answers. */
   #marksEnd = new Map();
 
@@ -166,7 +180,9 @@ export class ModelConnections {
       const stalled = new AbortController();
       const both = signal ? AbortSignal.any([signal, stalled.signal]) : stalled.signal;
       const asked = { ...body, ...(this.#noFormat.has(model) ? { response_format: undefined } : {}),
-        ...(this.#noNamedTool.has(model) && typeof body.tool_choice === 'object' ? { tool_choice: 'required' } : {}) };
+        ...(this.#noNamedTool.has(model) && typeof body.tool_choice === 'object' ? { tool_choice: 'required' } : {}),
+        ...(this.#noPictures.has(model) ? { messages: withoutOtherPictures(body.messages) } : {}) };
+      const pictures = asked.messages.filter(hasPictures).length;
       const { path, extras, request } = providerRequest(shape, asked, longest, kept);
       const ready = path === '/responses' && this.#noStatus.has(model) ? withoutStatus(request) : request;
       try {
@@ -177,6 +193,7 @@ export class ModelConnections {
           if (this.#brokeOff(model, ended)) throw new ProviderError('The stream ended before the answer was complete', { network: true });
           if (answer.finish === 'content_filter') throw new ProviderError(DECLINED, { status: 400 });
           seat.release('answered');
+          if (pictures) this.#noPictures.delete(model);
           return answer;
         } catch (error) { seat.release(signal?.aborted ? undefined : error); throw error; }
       } catch (error) {
@@ -185,7 +202,11 @@ export class ModelConnections {
         if (asked.response_format && formatRefused(error)) this.#noFormat.add(model);
         else if (typeof asked.tool_choice === 'object' && asked.tool_choice && namedToolRefused(error)) this.#noNamedTool.add(model);
         else if (path === '/responses' && !this.#noStatus.has(model) && 'status' in (ready.input[refusedStatus(error)] ?? {})) this.#noStatus.add(model);
-        else throw error;
+        else if (pictures && (readsNoPictures(error?.text) || refusedWith(error, [400, 422], text => text.includes('content') && /must be a string|expected a? ?string/.test(text)))) {
+          if (this.#noPictures.has(model) || !withoutOtherPictures(asked.messages).some((message, index) => message !== asked.messages[index]))
+            throw new ProviderError(WITHOUT_SIGHT, { status: 400 });
+          this.#noPictures.add(model);
+        } else throw error;
       }
     }
   }
