@@ -2,8 +2,6 @@
 
 import React, { useMemo } from "react";
 import ReactMarkdown from "react-markdown";
-import remarkCjkFriendly from "remark-cjk-friendly";
-import remarkGfm from "remark-gfm";
 import { findCitationAnchor } from "@/lib/markdown-anchors";
 import {
   citationAnchorIdFor,
@@ -26,6 +24,7 @@ import {
   FORM_CONTROLS,
   hasRenderableDetailsBody,
   hasRenderableMarkdownChildren as hasRenderableChildren,
+  MARKDOWN_READING,
   markdownHeadingId as headingId,
   stripLeadingMarkdownHashes as stripLeadingHashes,
 } from "./markdown-renderer-core";
@@ -460,9 +459,7 @@ export default function SimpleMarkdownRenderer({
     [fileCtx?.files],
   );
   const remarkPlugins = useMemo(
-    () => (fileLinkPlugin
-        ? [remarkGfm, remarkCjkFriendly, fileLinkPlugin]
-        : [remarkGfm, remarkCjkFriendly]),
+    () => (fileLinkPlugin ? [...MARKDOWN_READING, fileLinkPlugin] : MARKDOWN_READING),
     [fileLinkPlugin],
   );
 

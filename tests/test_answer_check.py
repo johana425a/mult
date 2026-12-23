@@ -94,6 +94,21 @@ async def test_the_reader_sees_what_the_answer_rests_on_and_no_code():
     assert about.count('这里没有给出') >= 2 and len(about) < 45_000
 
 
+@pytest.mark.parametrize('language, first, second, mark, rule', [
+    ('zh', DOUBT, WRONG, '（更早的对话还有 1003 个字，这里没有给出）', '看不到不等于没有说过'),
+    ('en', '[Doubts] 1. "+30.5" should be -30.5.', '[Wrong] 1\n[Correction] It is -30.5 kJ/mol.',
+     '(1008 more characters of the conversation came before this, not given here)', 'may well have been said'),
+])
+async def test_the_reader_knows_that_it_sees_only_the_end_of_a_long_conversation(language, first, second, mark, rule):
+    """It once told a learner that they had never named the date of their exam."""
+    _, seen = await read(first, second, language=language, earlier=[('assistant', '讲' * 7_000)])
+    assert [about.splitlines()[2] for _, about in seen] == [mark] * 2
+    assert all(rule in instructions and '讲' * 6_000 in about and '讲' * 6_001 not in about for instructions, about in seen)
+    # One that is given whole carries no such word.
+    _, seen = await read(first, second, language=language, earlier=[('assistant', '讲' * 5_000)])
+    assert all('讲' * 5_000 in about.splitlines()[2] for _, about in seen)
+
+
 async def test_english_answers_are_read_in_english():
     text, seen = await read(
         '[Conclusion] It is negative.\n[Doubts]\n1. "+30.5" should be -30.5.',

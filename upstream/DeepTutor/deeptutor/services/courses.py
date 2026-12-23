@@ -26,7 +26,7 @@ import threading
 import time
 import uuid
 
-from deeptutor.services.file_io import atomic_write_json
+from deeptutor.services.file_io import atomic_write_json, read_text
 from deeptutor.services.path_service import get_path_service
 
 COURSE_COLORS: tuple[str, ...] = (
@@ -274,7 +274,7 @@ class CourseService:
 
     def _load(self) -> list[StudyCourse]:
         try:
-            raw = json.loads(self.index_file.read_text(encoding="utf-8"))
+            raw = json.loads(read_text(self.index_file))
         except FileNotFoundError:
             return []
         except (OSError, json.JSONDecodeError):

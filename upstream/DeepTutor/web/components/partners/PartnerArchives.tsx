@@ -21,6 +21,7 @@ import {
   type PartnerSessionInfo,
 } from "@/lib/partners-api";
 import type { ExportableMessage } from "@/lib/chat-export";
+import { plainLine } from "@/lib/message-content";
 import { displaySessionTitle } from "@/lib/session-title";
 import Tooltip from "@/shared/ui/Tooltip";
 import { interfaceLocale } from "@/lib/datetime";
@@ -264,7 +265,7 @@ export default function PartnerArchives({
               </div>
               {session.last_message ? (
                 <p className="mt-1 line-clamp-2 text-[11.5px] leading-snug text-[var(--muted-foreground)]">
-                  {session.last_message}
+                  {plainLine(session.last_message, 200)}
                 </p>
               ) : null}
               <div className="mt-1 flex items-center gap-2 text-[10.5px] text-[var(--muted-foreground)]">

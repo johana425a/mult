@@ -291,7 +291,7 @@ _TEMPLATES = {
 
 
 @router.get("/import/template")
-async def import_template(
+def import_template(
     format: Literal["csv", "xlsx"] = "csv", language: Literal["en", "zh"] = "en"
 ):
     rows = _TEMPLATES[language]

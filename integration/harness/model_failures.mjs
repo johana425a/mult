@@ -29,7 +29,7 @@ export const isCertificateCode = code => CERTIFICATE.test(code ?? '');
 const CONTEXT_LIMITS = [
   /maximum context length(?: of| is)?\s*\(?([\d,]+)/i,
   /\bn_ctx\W{1,5}([\d,]+)/i,
-  /(?:maximum (?:prompt|model|allowed input) length|maximum number of tokens allowed|context (?:length|window|size)|token limit|exceeds the limit)(?: of| is|:)?\s*\(?([\d,]+)/i,
+  /(?:maximum (?:prompt|model|allowed input) length|maximum number of tokens allowed|configured limit|context (?:length|window|size)|token limit|exceeds the limit)(?: of| is|:)?\s*\(?([\d,]+)/i,
   /input length should be \[\d+,\s*([\d,]+)\]/i,
   /([\d,]+)(?: tokens?)? maximum\b/i,
   /_tokens\b.{0,60}max_seq_len\s*\(?([\d,]+)/i,
@@ -53,7 +53,7 @@ const missingModel = text => /\bmodel\b[^\n]{0,160}?\b(?:not exist|not found|not
 const TOO_LONG = new RegExp('prompt (?:exceeds max length|超长)|(?:prompt_|total_|input)token\\w*\\W.{0,60}max_(?:model_)?seq_len'
   + '|(?:prompt |input )token count.{0,40}exceeds|(?:model token|token length exceed model) limit'
   + '|maximum (?:prompt|model|allowed input) length|range of input length|max message tokens'
-  + '|reduce the length of (?:the|your) (?:messages|prompt|input)|context (?:size|limit)'
+  + '|reduce the length of (?:the|your) (?:messages|prompt|input)|context (?:size|limit)|max input characters'
   + '|(?:输入|提示词|内容)(?:超长|过长)|上下文(?:长度|窗口)?.{0,6}(?:超|过长)|超[过出].{0,12}上下文', 'i');
 const tooLong = text => TOO_LONG.test(text) || any(text, ['context length', 'context_length', 'context window', 'maximum context', 'too many tokens',
   'prompt is too long', 'too large', 'too long', '413'])

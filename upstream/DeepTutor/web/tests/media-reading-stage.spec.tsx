@@ -134,6 +134,9 @@ describe("MediaReadingStage", () => {
 
     fireEvent.click(screen.getByTestId("media-caption-next"));
     expect(mock.seeks).toContain(30);
+    // A film has passages, not questions: "Previous" alone reads 上一题 in Chinese.
+    expect(screen.getByRole("button", { name: "Previous section" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Next section" })).toBeVisible();
   });
 
   it("searches the transcript and advances wrapping matches", () => {

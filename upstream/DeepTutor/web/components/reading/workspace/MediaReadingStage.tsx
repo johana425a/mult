@@ -757,7 +757,7 @@ export function MediaReadingStage({
                 disabled={activeLocator <= 1}
                 className="rounded-lg px-2 py-1 text-[10.5px] text-[var(--muted-foreground)] hover:bg-[var(--muted)] disabled:opacity-30"
               >
-                {t("Previous")}
+                {t("Previous section")}
               </button>
               <button
                 type="button"
@@ -768,7 +768,7 @@ export function MediaReadingStage({
                 disabled={activeLocator >= refs.length}
                 className="rounded-lg px-2 py-1 text-[10.5px] text-[var(--muted-foreground)] hover:bg-[var(--muted)] disabled:opacity-30"
               >
-                {t("Next")}
+                {t("Next section")}
               </button>
             </div>
           </div>

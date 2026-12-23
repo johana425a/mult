@@ -70,6 +70,8 @@ build frontend
 | Time two installers on one runner | `reuse_run` と `compare_run` の両方に実行 ID を指定したときだけ、このジョブを動かします。2 つのインストーラーを同じランナーに交互に入れ、導入、起動、停止の時間を `.github/ci/windows_compare.ps1` で測ります。ランナーでは止まっている Windows Defender の監視を有効にした場合も、家庭の PC に近い条件として測ります。このときは、Defender が時間をかけたファイルの一覧も記録します。ランナーの速さは実行ごとに 2 倍ほど違うため、別々の実行の時間どうしは比べません。 |
 | Upgrade from the installer of run … keeps learner data | `older_run` に実行 ID を指定したときだけ動きます。公開していない版（例：r11.8.1）のインストーラーを、その版を作った実行から受け取り、同じアップグレード検査を行います。`reuse_run` も指定すると、作り直さずに既存の候補を検査します。このときは、公開版からのアップグレード検査と導入の検査は行いません。 |
 
+導入とアップグレードの検査は、家庭の PC と同じ条件にします。GitHub のランナーは 260 文字以上のファイルの場所を受け付けますが、設定を変えていない Windows は受け付けません。そこで、検査の前に `LongPathsEnabled` を無効にします。導入の検査では、D ドライブのない PC でセットアップが選ぶ `%LOCALAPPDATA%\Programs\DeepSteam` に入れます（[ADR 0034](adr-0034-deeptutor-upstream-fixes.md)）。
+
 ビルドしたインストーラーを使うジョブは、すべて `.github/ci/installer_artifact.py` で受け取ります。GitHub が記録した SHA-256 と照合し、途中で切れていれば 3 回まで受け取り直し、それでもそろわなければ、その場で失敗します。壊れたダウンロードを、インストーラーの不具合と取り違えないためです。
 
 取得する依存物はすべて固定した公式の配布元から入手し、ハッシュを照合します。

@@ -8,7 +8,6 @@ from dataclasses import dataclass, replace
 import io
 from pathlib import Path
 import logging
-import re
 import shutil
 import subprocess
 import tempfile
@@ -154,6 +153,7 @@ def _render_audio(parts: list[tuple[bytes, str]], output_dir: Path, stem: str) -
     output = output_dir / f"{stem}.mp3"
     with tempfile.TemporaryDirectory(prefix="audio-overview-") as directory:
         raw_path = Path(directory) / "joined.pcm"
+        encoded_path = Path(directory) / "joined.mp3"
         try:
             with raw_path.open("wb") as raw:
                 for audio, _ in parts:
@@ -203,15 +203,22 @@ def _render_audio(parts: list[tuple[bytes, str]], output_dir: Path, stem: str) -
                     "-q:a",
                     "4",
                     "-y",
-                    str(output),
+                    str(encoded_path),
                 ],
                 capture_output=True,
                 check=False,
             )
         except FileNotFoundError as exc:
             raise AudioOverviewError("ffmpeg is required to join this speech format.") from exc
-        if encoded.returncode != 0 or not output.is_file() or output.stat().st_size == 0:
+        if (
+            encoded.returncode != 0
+            or not encoded_path.is_file()
+            or encoded_path.stat().st_size == 0
+        ):
             raise AudioOverviewError("Could not encode the audio overview.")
+        # Unlike this process, ffmpeg cannot write to a path of 260 characters on an
+        # ordinary Windows computer, and the output folder can be that long.
+        shutil.move(encoded_path, output)
     return output
 
 
@@ -345,11 +352,6 @@ def join_contexts(found: Mapping[str, RetrievedContext], failed: Sequence[str] =
         ],
         failed=tuple(failed),
     )
-
-
-def _safe_stem(value: str, fallback: str) -> str:
-    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "-", value).strip("-.")
-    return (cleaned[:100] or fallback).lower()
 
 
 def _transcript(script: AudioOverviewScript, citations: list[SourceCitation], language: str) -> str:
@@ -503,7 +505,6 @@ class AudioOverviewPipeline:
     async def publish(
         self,
         *,
-        turn_id: str,
         script: AudioOverviewScript,
         context: RetrievedContext,
         request_config: AudioOverviewRequestConfig,
@@ -511,7 +512,9 @@ class AudioOverviewPipeline:
         if self.workspace_output_dir is None:
             raise AudioOverviewError("No writable runtime workspace is available.", "missing_workspace")
 
-        stem = _safe_stem(f"{turn_id}-audio-overview", "audio-overview")
+        # The folder already names the conversation and the turn. With the turn once more
+        # in its name the file had too long a path for the players of a Windows computer.
+        stem = "audio-overview"
         transcript_path = self.workspace_output_dir / f"{stem}.md"
         transcript = _transcript(script, context.citations, self.language)
         try:

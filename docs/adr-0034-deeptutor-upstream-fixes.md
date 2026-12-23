@@ -161,6 +161,27 @@ DeepSteam の起動スクリプト（`scripts/deeptutor_backend.py`）は、Deep
 - 画面では、HTML の書き方に合うものだけをタグとして扱い、比べる記号は文字のまま表示します（`web/lib/markdown-display.ts`、`web/lib/latex-normalize.ts`）。
 - 読み上げでも同じ書き方で見分け、文を最後まで読みます。「$500」のような金額は、数式の始まりとして扱いません（`services/voice/base.py`、`services/voice/speech_text.py`）。
 
+## 260 文字以上のファイルの場所
+
+Windows は、260 文字以上のファイルの場所を、プログラムが対応を宣言し、パソコンの設定（`LongPathsEnabled`）も有効なときだけ受け付けます。一般のパソコンでは設定が無効で、変えるには管理者の権限が必要です。GitHub の検査用のパソコンでは有効なので、これまでの検査では見つかりませんでした。
+
+一回の回答のためのフォルダーは、`D:\DeepSteam` に入れた場合で 214 文字あります。その中に結果を保存する処理が「ファイルがありません」で終わり、レポートと出題のウェブ検索、試験問題の PDF からの出題、音声解説が失敗していました。
+
+D ドライブのないパソコンでは、セットアップが `C:\Users\<名前>\AppData\Local\Programs\DeepSteam` を選びます。ここでは出題用のフォルダーが 267 文字、レポート用のフォルダーが 250 文字になります。Windows はフォルダーを 247 文字までしか作れないので、出題とレポートは始めることもできませんでした。
+
+- `scripts/sitecustomize.py` が、同梱の Python が起動するたびに、長い場所を使えるようにします。Windows は二つの条件の結果をプロセス内の 1 ビットに置き、その後はそのビットだけを見ます。Go の標準ライブラリと同じ方法でこのビットを立てます。サービス、文書の読み取り、モデルが書いた Python のすべてに効きます。
+- ウェブ検索は、結果の控えを保存できなくても、見つけた内容で回答を続けます（`services/search/__init__.py`）。
+- ffmpeg は別のプログラムなので、このビットは効きません。音声解説は短い一時フォルダーで作り、できたファイルを同梱の Python が保存先へ移します（`capabilities/audio_overview/pipeline.py`）。ファイル名からは、フォルダー名と重なる番号を外しました。
+
+## 名前の文字がコードページにないアカウントとフォルダー
+
+Windows のプログラムどうしは、文字をコードページで受け渡します。名前にその中にない文字があると、または書く側と読む側のコードページが違うと、インストールか起動が止まっていました。GitHub の検査用のパソコンは英字の名前だけを使うので、これまでの検査では見つかりませんでした。
+
+- アカウント名にアクセント記号がある場合（例：José）、起動できませんでした。`whoami` はコンソールのコードページで書き、Python はパソコンのコードページで読みます。ヨーロッパの多くの Windows ではこの二つが違います。存在しない名前になり、Harness のフォルダーを本人だけのものにする `icacls` が失敗していました。アカウントを名前ではなく番号（SID）で指定します（`scripts/harness_runtime.py`）。
+- 英語や日本語の Windows で中国語の名前のフォルダーに入れると、インストールの最後の手順が失敗し、その後も起動できませんでした。アカウント名が中国語の場合も同じです。フォルダーを確かめる手順が、フォルダーの名前を表示しようとして `UnicodeEncodeError` で終わっていました。`scripts/sitecustomize.py` が、同梱の Python のすべての起動で、表示できない文字を `\u5b66` の形で書くようにします。
+- サインインの情報を保護する処理（`integration/harness/credential_store.py`）は、Host が UTF-8 で書いた依頼を、パソコンのコードページで読んでいました。中国語の Windows でも「张三」のフォルダーが「寮犱笁」という別のフォルダーになります。UTF-8 として読みます。
+- 同じフォルダーでは、スタートメニューのアンインストールの項目も作れませんでした。`WScript.Shell` は場所をコードページで扱います。ほかのショートカットと同じ `IShellLinkW` で書き、確認のときも同じ方法で読みます（`installer/DeepSteamSetup.cs`）。
+
 ## 取り込まなかった修正
 
 - `3ce2937c8`、`2de95b69c`、`aa6f1dfc0`：復習、知識ベース、出題カードについて DeepSteam の設計と合わないため戻しました。
@@ -181,6 +202,10 @@ DeepSteam の起動スクリプト（`scripts/deeptutor_backend.py`）は、Deep
 `tests/test_capability_availability.py` が、使えない機能の表示、音声解説、同梱の ffmpeg を確認します。
 
 `tests/test_deeptutor_attached_files.py` が、添付したファイルの渡し方、読み方、失敗の理由、起動の設定を確認します。
+
+`tests/test_long_windows_paths.py` が、長い場所の扱いを確認します。GitHub の Windows では、設定を無効にしてから、利用者のパソコンと同じ長さの場所で、変更前に失敗し、変更後に動くことを確かめます。
+
+`tests/test_harness_private_folder.py`、`tests/test_harness_credential_store.py`、`tests/test_folder_named_in_any_script.py`、`tests/release/InstallerShortcutTests.cs` が、名前の扱いを確認します。GitHub の Windows では、アクセント記号のあるアカウントを実際に作って起動の処理を動かし、中国語の名前のフォルダーで起動の最初の手順を動かします。
 
 `tests/test_conversation_summary.py`、`tests/test_model_latex.py`、`tests/test_model_text_protocols.py`、`tests/test_question_sheet_import.py`、`tests/test_quiz_lookups.py`、`tests/test_mcp_replies.py`、`web/tests/mastery-study-start.spec.tsx`、`web/tests/goal-without-outline.spec.tsx` が、`dev` から取り込んだ上の修正を確認します。
 

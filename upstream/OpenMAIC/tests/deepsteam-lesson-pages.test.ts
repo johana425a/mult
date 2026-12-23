@@ -99,3 +99,45 @@ describe('the number of pages', { timeout: 30_000 }, () => {
     expect(JSON.stringify(scenes[1].content)).toContain('改过的一段');
   });
 });
+
+describe('the closing quiz', { timeout: 30_000 }, () => {
+  const written = (step: string, more: object, questions: unknown[] = quiz) => step === 'outline'
+    ? { languageDirective: '中文', courseTitle: '血红蛋白', outlines: [outline('s1', '亚基')], ...more }
+    : step === 'page' ? slide('亚基', 1) : step === 'quiz' ? questions : step === 'narration' ? [{ type: 'text', content: '看这一页。' }] : nothing;
+  const types = (scenes: Awaited<ReturnType<typeof lesson>>['scenes']) => scenes.map(scene => scene.type);
+
+  it('is not put into a lesson whose learner wants none', async () => {
+    model.answer = step => written(step, { closingQuiz: 'refused' });
+    const { scenes } = await lesson('用一页讲清血红蛋白的亚基，不要小测');
+    expect(asked('outline')[0]).toContain('`closingQuiz`');
+    expect(types(scenes)).toEqual(['slide']);
+    expect(asked('quiz')).toHaveLength(0);
+  });
+
+  it('has the number of questions the learner asked for', async () => {
+    model.answer = step => written(step, { closingQuiz: 'asked', outlines: [outline('s1', '亚基'),
+      outline('q', '小测', { type: 'quiz', quizConfig: { questionCount: 7, difficulty: 'easy', questionTypes: ['single'] } })] });
+    const { scenes } = await lesson('讲清血红蛋白的亚基，最后出 7 道单选题');
+    expect(types(scenes)).toEqual(['slide', 'quiz']);
+    expect(asked('quiz')[0]).toMatch(/7/);
+    expect(asked('quiz')[0]).toContain('write exactly these and no others');
+  });
+
+  it('never stands in a lesson without a question, and the other pages stay', async () => {
+    model.answer = step => written(step, {}, []);
+    const { scenes } = await lesson('讲清血红蛋白的亚基');
+    expect(asked('quiz')).toHaveLength(3);
+    expect(asked('quiz')[1]).toContain('The quiz holds no question.');
+    expect(types(scenes)).toEqual(['slide']);
+  });
+
+  it('keeps its questions when the second reader strikes all of them out', async () => {
+    model.answer = step => step === 'review' && asked('review').length === 1
+      ? { ...nothing, problems: [{ id: 'p2.1', kind: 'question', why: '不要这道题', fix: '' }] }
+      : written(step, {}, asked('quiz').length === 1 ? quiz : []);
+    const { scenes } = await lesson('讲清血红蛋白的亚基');
+    expect(asked('quiz').length).toBeGreaterThan(1);
+    expect(types(scenes)).toEqual(['slide', 'quiz']);
+    expect((scenes[1].content as { questions: unknown[] }).questions).toHaveLength(3);
+  });
+});

@@ -165,6 +165,21 @@ test("preview flattens markdown to one readable line", () => {
   );
 });
 
+test("preview keeps comparisons, exponents and escaped signs", () => {
+  const compared = "当 [S] < Km 且 a<b and c>d 时，若 x<y 且 y>z。";
+  assert.equal(plainTextPreview(compared), compared);
+  assert.equal(
+    plainTextPreview(
+      'K<sub>m</sub> 为 2.0×10<sup>-6</sup> mol/L<sup>[1]</sup>。<br><a href="x">注</a> \\[S\\]',
+    ),
+    "Km 为 2.0×10^-6 mol/L[1]。 注 [S]",
+  );
+  assert.equal(
+    plainTextPreview('<input type="checkbox" checked> 做完了 <https://example.com/a>'),
+    "做完了",
+  );
+});
+
 test("preview survives an unterminated code fence mid-stream", () => {
   assert.equal(plainTextPreview("Here:\n```py\nprint('x')"), "Here:");
 });

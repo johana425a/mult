@@ -327,6 +327,14 @@ export function EducationStudio() {
   const [notice, setNotice] = useState('')
   const [loading, setLoading] = useState(true)
   const [showVideo, setShowVideo] = useState(false)
+  const [exampleVideo, setExampleVideo] = useState(false)
+  useEffect(() => {
+    let alive = true
+    void request<{ example_video?: boolean }>('/status')
+      .then(value => { if (alive) setExampleVideo(value.example_video === true) })
+      .catch(() => undefined)
+    return () => { alive = false }
+  }, [])
   const [objectiveLink, setObjectiveLink] = useState<ObjectiveLink | null>(() =>
     typeof window === 'undefined' ? null : objectiveLinkFromUrl(window.location.search)
   )
@@ -1012,14 +1020,16 @@ export function EducationStudio() {
                   )}
                   {standaloneCopy("Open example classroom")}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setShowVideo(current => !current)}
-                  className="inline-flex items-center gap-2 text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
-                >
-                  <Film size={15} />
-                  {showVideo ? standaloneCopy("Hide example video") : standaloneCopy("Watch a teaching video")}
-                </button>
+                {exampleVideo && (
+                  <button
+                    type="button"
+                    onClick={() => setShowVideo(current => !current)}
+                    className="inline-flex items-center gap-2 text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
+                  >
+                    <Film size={15} />
+                    {showVideo ? standaloneCopy("Hide example video") : standaloneCopy("Watch a teaching video")}
+                  </button>
+                )}
                 <span className="text-[11px] text-[var(--muted-foreground)]">
                   {standaloneCopy("Prebuilt example · No model calls")}
                 </span>

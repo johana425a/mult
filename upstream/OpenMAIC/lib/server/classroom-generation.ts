@@ -608,9 +608,9 @@ export async function generateClassroom(
     throw new Error(outlinesResult.error || 'Failed to generate scene outlines');
   }
 
-  const { languageDirective, courseTitle } = outlinesResult.data;
-  // DeepSteam (ADR 0021): every classroom closes with a 3-5 question quiz.
-  const outlines = ensureLessonCheck(outlinesResult.data.outlines, languageDirective, nanoid);
+  const { languageDirective, courseTitle, closingQuiz } = outlinesResult.data;
+  // DeepSteam (ADR 0021): a classroom closes with a quiz, unless the learner wants none.
+  const outlines = ensureLessonCheck(outlinesResult.data.outlines, languageDirective, nanoid, closingQuiz);
   log.info(
     `Generated ${outlines.length} scene outlines (languageDirective: ${languageDirective}, courseTitle: ${courseTitle ?? 'n/a'})`,
   );
@@ -735,6 +735,10 @@ export async function generateClassroom(
             { label: `${page.label} content`, signal: page.signal, onRetry: (event) => page.report?.('content', event) },
           );
           if (content && type === 'quiz') content = await resolveQuizSourceImages(content, everyImage, stageId, CLASSROOMS_DIR);
+          if (content && 'questions' in content && !content.questions.length) {
+            reasons.push('The quiz holds no question.');
+            content = null;
+          }
           const empty = content && type === 'slide' ? findOrnamentOnlyPages(content) : [];
           if (empty.length) {
             reasons.push(`Page ${empty.join(', ')} holds only a title and decoration. Put the teaching content on every page.`);
@@ -821,10 +825,18 @@ export async function generateClassroom(
         totalScenes: scenes.length + outlines.length - index,
       });
     };
+    /** The other pages are worth keeping: a lesson does without a quiz that could not be written. */
+    const orWithoutQuiz = (outline: SceneOutline) => (error: unknown) => {
+      if (outline.type !== 'quiz' || !(error instanceof SceneContentGenerationError)) throw error;
+      log.warn(`The lesson goes on without a quiz: ${error.message}`);
+      return { outline, content: null };
+    };
     for await (const { index, value } of orderedPrefetch(outlines, (outline, index, signal) =>
-      timings.measure('content', { scene: index + 1 }, () => writeContent(outline, { label: `scene ${index + 1}`, signal, report: reportFor(index) })),
+      timings.measure('content', { scene: index + 1 }, () => writeContent(outline, { label: `scene ${index + 1}`, signal, report: reportFor(index) })
+        .catch(orWithoutQuiz(outline))),
     { windowSize: contentWindow, signal: options.signal })) {
       const { outline, content } = value;
+      if (!content) continue;
       const following = outlines.slice(index + 1).map(item => item.title);
       const made = await finishPages(outline, content, scenes, following, `scene ${index + 1}`, reportFor(index), async (page, count) => {
         // The outline count is not a final page count: readable layout may split it.

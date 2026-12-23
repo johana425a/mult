@@ -59,7 +59,7 @@ from deeptutor.reading.models import (
     TextSelector,
     UnitReference,
 )
-from deeptutor.services.file_io import atomic_write_text as _atomic_write
+from deeptutor.services.file_io import atomic_write_text as _atomic_write, read_text
 from deeptutor.services.path_service import get_path_service
 from deeptutor.reading.directory_commit import (
     publication_lock,
@@ -152,7 +152,7 @@ def _find_all_quote_spans(text: str, selector: TextQuoteSelector) -> list[tuple[
 
 def _read_json(path: Path) -> Any:
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(read_text(path))
     except FileNotFoundError:
         return None
     except (OSError, json.JSONDecodeError):

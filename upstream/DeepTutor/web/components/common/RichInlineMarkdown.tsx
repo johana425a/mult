@@ -3,10 +3,9 @@
 import "katex/dist/katex.min.css";
 import React, { useEffect, useState } from "react";
 import ReactMarkdown from "react-markdown";
-import remarkCjkFriendly from "remark-cjk-friendly";
-import remarkGfm from "remark-gfm";
 import { processLatexContent } from "@/lib/latex";
 import { loadMathPlugins } from "@/lib/markdown-math";
+import { MARKDOWN_READING } from "./markdown-renderer-core";
 
 type Plugins = {
   remarkMath?: unknown;
@@ -61,7 +60,7 @@ export default function RichInlineMarkdown({ content }: { content: string }) {
     };
   }, []);
 
-  const remarkPlugins: any[] = [remarkGfm, remarkCjkFriendly];
+  const remarkPlugins: any[] = [...MARKDOWN_READING];
   if (plugins.remarkMath) remarkPlugins.push(plugins.remarkMath);
   const rehypePlugins: any[] = plugins.rehypeKatex ? [plugins.rehypeKatex] : [];
 

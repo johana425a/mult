@@ -12,7 +12,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from deeptutor.services.file_io import atomic_write_text
+from deeptutor.services.file_io import atomic_write_text, read_text
 from deeptutor.services.path_service import PathService
 
 from .models import LearningCapture, LearningCaptureStatus, Progress
@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 
 def _read_json(path: Path) -> Any | None:
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(read_text(path))
     except (OSError, json.JSONDecodeError):
         return None
 
