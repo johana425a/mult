@@ -1414,9 +1414,10 @@ class SecondReadingTests(JourneyCase):
         await self.assertNextSendWorks()
 
     async def test_a_message_sent_during_the_reading_goes_out_at_once(self):
-        stopped = asyncio.Event()
+        begun, stopped = asyncio.Event(), asyncio.Event()
 
         async def reading():
+            begun.set()
             try:
                 await asyncio.Event().wait()
             finally:
@@ -1425,6 +1426,9 @@ class SecondReadingTests(JourneyCase):
         self.answers(reading)
         turn = await self.app.send("米氏常数是什么？")
         await self.ended(turn["id"])
+        # The answer is saved a moment before its reading begins. A message in that moment cancels a
+        # reading that never ran, and there is nothing to see of it.
+        await asyncio.wait_for(begun.wait(), PATIENCE)
         await self.assertNextSendWorks()
         self.assertTrue(stopped.is_set())
         self.assertEqual([self.ANSWER, "下一条回答。"], await self.saved())
