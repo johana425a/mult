@@ -16,6 +16,8 @@ from typing import Any
 
 from loguru import logger
 
+from integration.answers_in_one_piece import IN_ONE_PIECE
+
 from .effort_levels import LEVELS, nearest_effort
 from .request_compat import error_text
 from .turn_recovery import stated_context_limit
@@ -27,6 +29,8 @@ _REFUSAL = (*_UNKNOWN, "only the default", "is allowed", "not allowed", "conflic
 #: DeepSeek and Kimi want a thought with every earlier answer. Other services do not know the field.
 _THOUGHT_MISSING = ("passed back", "must be passed", "is missing")
 _THOUGHT_UNKNOWN = (*_UNKNOWN, "unknown name", "unexpected")
+#: OpenAI streams its newer models only to accounts that have proved who they are.
+_NOT_STREAMED = re.compile(r"verified to stream|stream(?:ing|ed)? (?:responses? )?(?:is|are) not (?:supported|available|allowed)|not support stream(?:ing)?\b")
 _EFFORT_REFUSED = re.compile("reasoning_effort|invalid reasoning|not support (?:thinking|reasoning)")
 #: DeepSeek V4 Pro refuses an empty one.
 _NO_THOUGHT = " "
@@ -42,6 +46,8 @@ _LONGEST = re.compile(
 _INPUT = re.compile(
     r"([\d,]+) (?:input tokens|(?:tokens )?(?:in|from) the (?:messages|input|prompt))|context limit: ([\d,]+) \+"
 )
+#: The counts of tokens in a refusal; the number of a request has more digits.
+_SIZES = re.compile(r"(?<![\w.-])\d[\d,]{3,8}(?![\w-])")
 #: A shorter answer than this is not worth it: the conversation is shortened instead.
 _LEAST_ROOM = 4096
 #: Any service that takes DeepSteam at all takes an answer of this length.
@@ -78,6 +84,8 @@ def _longest_answer(text: str, asked: int) -> int | None:
 def _room(text: str, asked: int, window: int) -> int | None:
     """What is left of the window for the answer, for a service that counts the
     answer in. Without the size of the text nobody knows that."""
+    if max((int(size.replace(",", "")) for size in _SIZES.findall(text)), default=0) - asked >= window:
+        return None  # The text alone is too long, whether that number has the answer in it or not.
     used = _INPUT.search(text)
     room = window - int((used[1] or used[2]).replace(",", "")) if used else _MODEST if window > 2 * _MODEST else 0
     return room if _LEAST_ROOM <= room < asked else None
@@ -122,6 +130,8 @@ def refused_setting(exc: Exception, request: dict[str, Any]) -> tuple[str, int |
     if (status := _status(exc)) not in {400, 422}:
         return _less_reserved(status, text, int(request[length])) if length else None
     message = _message(exc)
+    if request.get("stream") and _NOT_STREAMED.search(message):
+        return "stream", None
     refused = any(marker in text for marker in _REFUSAL)
     if refused and "max_tokens" in request and "max_completion_tokens" in text and not _LONGEST.search(message):
         return "max_tokens", None
@@ -210,6 +220,9 @@ def _without(
         request.pop("temperature", None)
     if "stream_options" in refused:
         request.pop("stream_options", None)
+    if "stream" in refused and request.get("stream"):
+        # The caller still reads a stream; the transport makes one of the whole answer.
+        request["extra_headers"] = {**(request.get("extra_headers") or {}), IN_ONE_PIECE: "1"}
     if "max_tokens" in refused and "max_tokens" in request:
         request["max_completion_tokens"] = request.pop("max_tokens")
     if longest := min(filter(None, (refused.get("length"), refused.get("room"))), default=None):

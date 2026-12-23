@@ -25,6 +25,7 @@ from deeptutor.services.llm.capabilities import (
     disable_response_format_at_runtime,
     is_forced_tool_choice_disabled_at_runtime,
 )
+from deeptutor.services.llm.config import uses_max_completion_tokens
 from deeptutor.services.llm.exceptions import LLMConfigError
 from deeptutor.services.llm.openai_http_client import openai_sdk_client_kwargs
 from deeptutor.services.llm.openai_models import (
@@ -48,7 +49,6 @@ from deeptutor.services.llm.provider_core.openai_responses import (
     conversation_body,
     convert_tool_choice,
     convert_tools,
-    parse_response_output,
     provider_fields,
     without_answer_format,
 )
@@ -534,7 +534,7 @@ class OpenAICompatProvider(LLMProvider):
         if self._supports_temperature(model_name, reasoning_effort):
             kwargs["temperature"] = temperature
 
-        if spec and getattr(spec, "supports_max_completion_tokens", False):
+        if getattr(spec, "supports_max_completion_tokens", False) or uses_max_completion_tokens(model_name):
             kwargs["max_completion_tokens"] = max(1, max_tokens)
         else:
             kwargs["max_tokens"] = max(1, max_tokens)
@@ -910,66 +910,6 @@ class OpenAICompatProvider(LLMProvider):
             usage_obj = getattr(response, "usage", None)
         return usage_breakdown(usage_obj)
 
-    def _parse(self, response: Any) -> LLMResponse:
-        if isinstance(response, str):
-            return LLMResponse(content=response, finish_reason="stop")
-
-        if not response.choices:
-            return LLMResponse(content="Error: API returned empty choices.", finish_reason="error")
-
-        choice = response.choices[0]
-        msg = choice.message
-        content = self._extract_text_content(msg.content)
-        finish_reason = choice.finish_reason
-
-        raw_tool_calls: list[Any] = []
-        for ch in response.choices:
-            m = ch.message
-            if hasattr(m, "tool_calls") and m.tool_calls:
-                raw_tool_calls.extend(m.tool_calls)
-                if ch.finish_reason in ("tool_calls", "stop"):
-                    finish_reason = ch.finish_reason
-            if not content and m.content:
-                content = self._extract_text_content(m.content)
-
-        tool_calls = []
-        for tc in raw_tool_calls:
-            args = tc.function.arguments
-            if isinstance(args, str):
-                args = load_tool_arguments(args)
-            tool_calls.append(
-                ToolCallRequest(
-                    id=getattr(tc, "id", None) or _short_tool_id(),
-                    name=tc.function.name,
-                    arguments=args if isinstance(args, dict) else {},
-                    provider_specific_fields=getattr(tc, "provider_specific_fields", None) or None,
-                    function_provider_specific_fields=(
-                        getattr(tc.function, "provider_specific_fields", None) or None
-                    ),
-                    extra_content=_coerce_dict(getattr(tc, "extra_content", None)),
-                )
-            )
-
-        reasoning_content = getattr(msg, "reasoning_content", None) or None
-        if not reasoning_content and getattr(msg, "reasoning", None):
-            reasoning_content = msg.reasoning
-
-        # ``reasoning`` is a private trace on gateways such as OpenRouter.  It
-        # must never be promoted to visible content when the provider omits a
-        # final answer (the old fallback here leaked untagged scratchpads).
-        if content and reasoning_content and content == reasoning_content:
-            content = None
-
-        usage = self._extract_usage(response)
-
-        return LLMResponse(
-            content=content,
-            tool_calls=tool_calls,
-            finish_reason=finish_reason or "stop",
-            usage=usage,
-            reasoning_content=reasoning_content,
-        )
-
     @classmethod
     def _parse_chunks(cls, chunks: list[Any]) -> LLMResponse:
         content_parts: list[str] = []
@@ -1037,23 +977,6 @@ class OpenAICompatProvider(LLMProvider):
     # Public API
     # ------------------------------------------------------------------
 
-    @staticmethod
-    def _is_tool_format_error(e: Exception) -> bool:
-        """Detect errors caused by strict tool-argument JSON validation.
-
-        Some endpoints (e.g. DashScope Coding Plan) reject non-streaming
-        tool calls with 400 when the model produces malformed arguments.
-        Streaming avoids this because the SDK accumulates tokens into a
-        well-formed response.
-        """
-        text = str(getattr(e, "body", None) or getattr(e, "message", None) or e).lower()
-        return (
-            any(kw in text for kw in ("function.arguments", "must be in json format"))
-            # Regex marker — must be searched, not membership-tested, or the
-            # ``.*`` is taken literally and the marker never matches.
-            or re.search(r"invalid.*parameter.*function", text) is not None
-        )
-
     async def chat(
         self,
         messages: list[dict[str, Any]],
@@ -1065,89 +988,18 @@ class OpenAICompatProvider(LLMProvider):
         tool_choice: str | dict[str, Any] | None = None,
         **extra_kwargs: Any,
     ) -> LLMResponse:
-        try:
-            if self._should_use_responses_api(model, reasoning_effort, tools):
-                try:
-                    body = self._build_responses_body(
-                        messages,
-                        tools,
-                        model,
-                        max_tokens,
-                        temperature,
-                        reasoning_effort,
-                        tool_choice,
-                    )
-                    add_chat_settings(body, extra_kwargs)
-                    result = parse_response_output(
-                        await self._create_responses_with_status_retry(body)
-                    )
-                    self._record_responses_success(model, reasoning_effort)
-                    return result
-                except Exception as responses_error:
-                    if self._spec and self._spec.name == "github_copilot":
-                        raise
-                    if self._wire_api == "responses":
-                        raise
-                    if not self._should_fallback_from_responses_error(responses_error):
-                        raise
-                    self._record_responses_failure(model, reasoning_effort)
-
-            request_kwargs = self._build_kwargs(
-                messages,
-                tools,
-                model,
-                max_tokens,
-                temperature,
-                reasoning_effort,
-                tool_choice,
-            )
-            request_kwargs.update({k: v for k, v in extra_kwargs.items() if v is not None})
-            try:
-                return self._parse(
-                    await self._create_with_key_rotation(
-                        self._client.chat.completions.create, request_kwargs
-                    )
-                )
-            except Exception as exc:
-                if request_kwargs.get(
-                    "response_format"
-                ) is not None and self._is_response_format_error(exc):
-                    binding = self._provider_name or (self._spec.name if self._spec else "openai")
-                    disable_response_format_at_runtime(binding, request_kwargs.get("model"))
-                    retry_kwargs = dict(request_kwargs)
-                    retry_kwargs.pop("response_format", None)
-                    return self._parse(
-                        await self._create_with_key_rotation(
-                            self._client.chat.completions.create, retry_kwargs
-                        )
-                    )
-                raise
-        except Exception as e:
-            if self._note_forced_tool_choice_rejected(e, tool_choice, model):
-                # ``"required"`` cannot be refused for the same reason, so this
-                # retries at most once.
-                return await self.chat(
-                    messages,
-                    tools,
-                    model,
-                    max_tokens,
-                    temperature,
-                    reasoning_effort,
-                    "required",
-                    **extra_kwargs,
-                )
-            if tools and self._is_tool_format_error(e):
-                return await self.chat_stream(
-                    messages,
-                    tools,
-                    model,
-                    max_tokens,
-                    temperature,
-                    reasoning_effort,
-                    tool_choice,
-                    **extra_kwargs,
-                )
-            return self._handle_error(e)
+        # DeepSteam: the web servers in front of many services close a request on
+        # which nothing was sent for 60 to 100 seconds. A stream keeps it open.
+        return await self.chat_stream(
+            messages,
+            tools,
+            model,
+            max_tokens,
+            temperature,
+            reasoning_effort,
+            tool_choice,
+            **extra_kwargs,
+        )
 
     async def chat_stream(
         self,

@@ -204,6 +204,22 @@ export async function readChat(response, out, limits) {
   return { calls, finish, ended, usage, items: [] };
 }
 
+/** The events that a whole answer of the Responses API would have been. */
+function* asResponseEvents(answer) {
+  for (const item of answer.output ?? []) {
+    for (const part of item.summary ?? []) yield { type: 'response.reasoning_summary_text.delta', delta: part.text };
+    for (const part of item.content ?? []) if (part.text) yield { type: part.type === 'reasoning_text' ? 'response.reasoning_text.delta' : 'response.output_text.delta', delta: part.text };
+    yield { type: 'response.output_item.done', item };
+  }
+  yield { type: answer.status === 'failed' ? 'response.failed' : 'response.completed', response: answer };
+}
+
+async function* responseEvents(response) {
+  for await (const event of eventsOf(response.body)) {
+    if (!event.type && event.object === 'response') yield* asResponseEvents(event); else yield event;
+  }
+}
+
 const shortId = () => randomBytes(5).toString('hex').slice(0, 9);
 const FINISH = { completed: 'stop', incomplete: 'length', failed: 'error', cancelled: 'error' };
 
@@ -212,7 +228,7 @@ export async function readResponses(response, out, limits) {
   let finish = null, usage = null;
   // Services differ in which of the two ids they put on a piece.
   const find = event => open.get(event.call_id) ?? open.get(event.item_id);
-  for await (const event of untilSilent(eventsOf(response.body), event => String(event.type ?? '').includes('delta'), limits)) {
+  for await (const event of untilSilent(responseEvents(response), event => String(event.type ?? '').includes('delta'), limits)) {
     const item = event.item ?? {};
     switch (event.type) {
       case 'response.output_item.added':

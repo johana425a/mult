@@ -14,6 +14,7 @@ from pydantic import BaseModel
 
 from deeptutor.agents.notebook import NotebookSummarizeAgent
 from deeptutor.services.llm import clean_thinking_tags
+from deeptutor.services.llm.patience import while_it_writes
 from deeptutor.services.notebook import notebook_manager
 from deeptutor.services.notebook.record_text import plain_summary
 from deeptutor.services.notebook.service import NotebookCorruptedError
@@ -120,7 +121,7 @@ class MoveRecordRequest(BaseModel):
 # === API Endpoints ===
 
 
-#: The model's summary is a help for the list. Nothing waits for it longer.
+#: The model's summary is a help for the list. It is given up after this long without a sign of life.
 _SUMMARY_TIMEOUT_SECONDS = 90.0
 _SUMMARY_CHARS = 1_000
 #: The event loop only keeps weak references to its tasks.
@@ -162,7 +163,7 @@ async def _write_summary(request: AddRecordRequest, saved: dict) -> str:
     """Replace the plain summary of a stored record with the model's."""
     plain = saved["summary"]
     try:
-        async with asyncio.timeout(_SUMMARY_TIMEOUT_SECONDS):
+        async with while_it_writes(_SUMMARY_TIMEOUT_SECONDS):
             agent = NotebookSummarizeAgent(language=str(request.metadata.get("ui_language", "en")))
             parts = [
                 chunk

@@ -18,7 +18,9 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
+from deeptutor.services.llm import request_limits
 from deeptutor.services.llm.config import LLMConfig
+from deeptutor.services.llm.factory import complete
 from deeptutor.services.llm.provider_factory import build_isolated_provider
 from integration import host_transport, model_connection
 from integration.model_failures import failure_details
@@ -139,6 +141,10 @@ def config(provider, name, model='some-model', **more):
 
 
 CHAT = b'{"id":"c","object":"chat.completion","created":1,"model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"\xe7\xbb\x86\xe8\x83\x9e\xe8\x86\x9c"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}}'
+STREAMED = ''.join(f'data: {json.dumps({"id": "c", "object": "chat.completion.chunk", "created": 1, "model": "m", "choices": choices, **more})}\n\n' for choices, more in (
+    ([{'index': 0, 'delta': {'role': 'assistant', 'content': '细胞'}}], {}), ([{'index': 0, 'delta': {'content': '膜'}}], {}),
+    ([{'index': 0, 'delta': {}, 'finish_reason': 'stop'}], {}), ([], {'usage': {'prompt_tokens': 3, 'completion_tokens': 2, 'total_tokens': 5}})))
+STREAMED = (STREAMED + 'data: [DONE]\n\n').encode()
 CLAUDE = ''.join(f'event: {event["type"]}\ndata: {json.dumps(event)}\n\n' for event in (
     {'type': 'message_start', 'message': {'id': 'm', 'type': 'message', 'role': 'assistant', 'model': 'm', 'content': [],
         'stop_reason': None, 'stop_sequence': None, 'usage': {'input_tokens': 3, 'output_tokens': 1}}},
@@ -149,11 +155,11 @@ CLAUDE = ''.join(f'event: {event["type"]}\ndata: {json.dumps(event)}\n\n' for ev
     {'type': 'message_stop'})).encode()
 
 
-@pytest.mark.parametrize('name,model,reply', [('custom', 'some-model', CHAT), ('openrouter', 'a/b', CHAT), ('mistral', 'mistral-large-latest', CHAT),
+@pytest.mark.parametrize('name,model,reply', [('custom', 'some-model', STREAMED), ('openrouter', 'a/b', STREAMED), ('mistral', 'mistral-large-latest', STREAMED),
                                               ('anthropic', 'claude-sonnet-5-6', CLAUDE)])
 def test_the_provider_cannot_tell_the_way(provider, relay, monkeypatch, name, model, reply):
     provider.reply = lambda request: request.answer(200, gzip.compress(reply),
-        {'Content-Encoding': 'gzip', **({'Content-Type': 'text/event-stream'} if reply is CLAUDE else {})})
+        {'Content-Encoding': 'gzip', 'Content-Type': 'text/event-stream'})
 
     async def ask():
         client = build_isolated_provider(config(provider, name, model, extra_headers={'X-Extra': 'mine'}))
@@ -189,6 +195,73 @@ def test_a_relay_that_refuses_the_sdks_by_name(provider, relay, name, model, rep
     # The name that a provider asks for in its extra headers stays.
     assert run(ask(extra_headers={'User-Agent': 'KimiCLI/1.0'})).content == '细胞膜'
     assert [headers['user-agent'] for _, _, headers, _ in provider.asked] == ['DeepSteam', 'KimiCLI/1.0']
+
+
+CALL = {'id': 'call_1', 'type': 'function', 'function': {'name': 'look', 'arguments': '{"at": 1}'}}
+WHOLE = json.dumps({**json.loads(CHAT), 'choices': [{'index': 0, 'finish_reason': 'tool_calls', 'message': {
+    'role': 'assistant', 'content': '细胞膜', 'reasoning_content': '想', 'tool_calls': [CALL]}}]}).encode()
+RESPONSE = json.dumps({'id': 'r', 'object': 'response', 'status': 'completed', 'model': 'm', 'error': None, 'output': [
+    {'type': 'reasoning', 'id': 'rs_1', 'summary': [{'type': 'summary_text', 'text': '想'}]},
+    {'type': 'message', 'id': 'msg_1', 'role': 'assistant', 'status': 'completed', 'content': [{'type': 'output_text', 'text': '细胞膜', 'annotations': []}]},
+    {'type': 'function_call', 'id': 'fc_1', 'call_id': 'call_1', 'name': 'look', 'arguments': '{"at": 1}', 'status': 'completed'}],
+    'usage': {'input_tokens': 3, 'output_tokens': 2, 'total_tokens': 5}}).encode()
+UNVERIFIED = json.dumps({'error': {'message': 'Your organization must be verified to stream this model.', 'type': 'invalid_request_error',
+                                   'param': 'stream', 'code': 'unsupported_value'}}).encode()
+
+
+async def answers(provider, times=1, **more):
+    client, shown, given = build_isolated_provider(config(provider, 'custom', **more)), [], []
+
+    async def show(text):
+        shown.append(text)
+    try:
+        for _ in range(times):
+            given.append(await client.chat_stream([{'role': 'user', 'content': 'He wrote {"stream": true}.'}], max_tokens=500, on_content_delta=show))
+    finally:
+        await client.aclose()
+    return given, ''.join(shown)
+
+
+@pytest.mark.parametrize('wire,reply', [('chat', WHOLE), ('responses', RESPONSE)])
+@pytest.mark.parametrize('refuses', [True, False])
+def test_a_service_that_gives_only_the_whole_answer(provider, relay, monkeypatch, wire, reply, refuses):
+    """OpenAI does not stream its newer models to an account without proof of identity; some relays ignore the wish."""
+    monkeypatch.setattr(request_limits, '_REFUSED', {})
+    provider.reply = lambda request: request.answer(*((400, UNVERIFIED) if refuses and json.loads(request.body).get('stream') else (200, reply)))
+    given, shown = run(answers(provider, 2, wire_api=wire))
+    for answer in given:
+        assert (answer.content, answer.reasoning_content, answer.finish_reason) == ('细胞膜', '想', 'tool_calls' if wire == 'chat' else 'stop')
+        assert [(call.name, call.arguments) for call in answer.tool_calls] == [('look', {'at': 1})]
+        assert answer.usage['total_tokens'] == 5
+    assert shown == '细胞膜' * 2
+    # The refusal is remembered, and nobody but this computer sees how.
+    assert [json.loads(body).get('stream') for *_, body in provider.asked] == ([True, False, False] if refuses else [True, True])
+    assert not any(name.startswith('x-deepsteam') for _, _, headers, _ in provider.asked for name in headers)
+    assert all('stream_options' not in json.loads(body) for *_, body in provider.asked[1:] if refuses)
+
+
+@pytest.mark.parametrize('size', [100_000, 7])
+@pytest.mark.parametrize('end', ['\n', '\r\n'])
+def test_a_stream_without_empty_lines_between_its_events(provider, relay, size, end):
+    text = STREAMED.decode().replace('\n\n', end)
+
+    def reply(request):
+        request.begin()
+        for start in range(0, len(text), size):
+            request.part(text[start:start + size])
+        request.part('')
+    provider.reply = reply
+    given, shown = run(answers(provider))
+    assert (given[0].content, given[0].finish_reason, shown) == ('细胞膜', 'stop', '细胞膜') and given[0].usage['total_tokens'] == 5
+
+
+def test_short_tasks_ask_for_a_stream_too(provider, relay):
+    """The web server of a relay gives up on a request on which nothing was sent for a minute."""
+    provider.reply = lambda request: request.answer(200, STREAMED, {'Content-Type': 'text/event-stream'})
+
+    async def ask():
+        return await complete('什么是细胞膜？', model='m', api_key='k', base_url=provider.url + '/v1', binding='custom', max_retries=0)
+    assert run(ask()) == '细胞膜' and json.loads(provider.asked[0][3])['stream'] is True
 
 
 def test_embeddings_speech_and_pictures_take_the_same_way(provider, relay):

@@ -10,6 +10,8 @@ import pytest
 from deeptutor.runtime.agentic.client import _sanitize_chat_client
 from deeptutor.services.llm import room_to_think
 from deeptutor.services.llm.factory import complete, stream
+from deeptutor.services.llm.patience import while_it_writes
+from deeptutor.services.llm.provider_core.base import until_silent
 from deeptutor.services.llm.room_to_think import ROOM
 
 THOUGHTS, ANSWER = 5_000, '{"questions": [1]}'
@@ -25,7 +27,7 @@ def nothing_known():
 @pytest.fixture
 def thinker():
     """A service whose model writes 5,000 tokens of thoughts before each answer."""
-    asked = []
+    asked, names = [], []
 
     class Service(http.server.BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -33,8 +35,10 @@ def thinker():
 
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-            asked.append(body['max_tokens'])
-            enough = body['max_tokens'] > THOUGHTS
+            longest, = lengths = [body[name] for name in ('max_tokens', 'max_completion_tokens') if name in body]
+            asked.extend(lengths)
+            names.append('max_completion_tokens' if 'max_completion_tokens' in body else 'max_tokens')
+            enough = longest > THOUGHTS
             text, end = (ANSWER, 'stop') if enough else ('', 'length')
             if body.get('stream'):
                 rows = [{'delta': {'reasoning_content': 'Hm.'}}, {'delta': {'content': text}}, {'delta': {}, 'finish_reason': end}]
@@ -49,7 +53,7 @@ def thinker():
 
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Service)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    yield NS(asked=asked, way={'model': 'm', 'api_key': 'k', 'binding': 'custom', 'base_url': f'http://127.0.0.1:{server.server_port}/v1'})
+    yield NS(asked=asked, names=names, way={'model': 'm', 'api_key': 'k', 'binding': 'custom', 'base_url': f'http://127.0.0.1:{server.server_port}/v1'})
     server.shutdown()
     server.server_close()
 
@@ -68,6 +72,14 @@ def test_a_streamed_task_gets_its_answer(thinker):
 
     assert asyncio.run(task()).endswith('</think>' + ANSWER)
     assert thinker.asked == [3_000, 3_000 + ROOM]
+
+
+@pytest.mark.parametrize('model, name', [('gpt-6-mini', 'max_completion_tokens'), ('other', 'max_tokens')])
+def test_a_request_has_one_length_under_the_name_that_the_model_takes(thinker, model, name):
+    for asked in ('max_tokens', 'max_completion_tokens'):
+        way = {**thinker.way, 'model': model, asked: 12_000}
+        assert asyncio.run(complete('Write a page', max_retries=0, **way)) == ANSWER
+    assert thinker.asked == [12_000, 12_000] and thinker.names == [name, name]
 
 
 def test_the_question_whether_a_service_answers_stays_short(thinker):
@@ -149,3 +161,23 @@ def test_everything_else_is_asked_once(request_, reply):
     client, asked = client_of(reply)
     asyncio.run(read(client, **request_))
     assert len(asked) == 1 and not room_to_think._THINK_LONG
+
+
+async def _writes(pieces, pause):
+    async def rows():
+        for piece in range(pieces):
+            await asyncio.sleep(pause)
+            yield piece
+    return [row async for row in until_silent(rows(), lambda _: True)]
+
+
+def test_a_model_that_writes_is_not_given_up():
+    async def ask(pieces, pause, inner=9):
+        async with while_it_writes(.2):
+            async with while_it_writes(inner):
+                return len(await _writes(pieces, pause))
+
+    assert asyncio.run(ask(12, .05)) == 12
+    for silent in ((1, 5), (12, .05, .01)):
+        with pytest.raises(TimeoutError):
+            asyncio.run(ask(*silent))
