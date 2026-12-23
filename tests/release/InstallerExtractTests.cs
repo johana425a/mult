@@ -3,11 +3,13 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
+using System.Threading;
 namespace DeepSteamInstaller {
  // Unpacks a small package the way the installer does.
  //   all     <package> <folder> <source>: every file is in place, checked and listed in the receipt
  //   damaged <package> <folder> -: contents that differ from the manifest are refused
  //   blocked <package> <folder> -: a file that cannot be moved into place stops the installation
+ //   held    <package> <folder> -: a file that a virus scanner has open for a moment does not
  //   cancel  <package> <folder> -: cancelling halfway leaves no unfinished file
  //   cut     <package> <folder> <text key>: a download that broke off is named as such
  //   copy    <package> <folder> <source>: the same as "all", through the small copy in the package
@@ -76,6 +78,29 @@ namespace DeepSteamInstaller {
      Directory.CreateDirectory(Path.Combine(root, "many", "200.txt"));
      Fails<IOException>(() => Package.Extract(root, line => { }, progress, () => false));
      Check(!File.Exists(Path.Combine(root, Package.ExtractReceipt)), "no receipt after a failure");
+    } else if (mode == "held") {
+     string written = Path.Combine(root, "new.part"), placed = Path.Combine(root, "placed.txt");
+     File.WriteAllText(written, "new");
+     // As a scanner opens it: others may read and write, but not move or delete.
+     Action<string, Action> whileScanned = (file, action) => {
+      using (var opened = new ManualResetEvent(false)) {
+       var scanner = new Thread(() => {
+        using (new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)) { opened.Set(); Thread.Sleep(400); }
+       });
+       scanner.Start(); opened.WaitOne();
+       Fails<IOException>(action);
+       Package.WhenFree(action);
+       scanner.Join();
+      }
+     };
+     whileScanned(written, () => File.Move(written, placed));
+     Check(File.ReadAllText(placed) == "new" && !File.Exists(written), "the file is moved when it is free");
+     whileScanned(placed, () => File.Delete(placed));
+     Check(!File.Exists(placed), "the file is deleted when it is free");
+     File.WriteAllText(written, "new"); File.WriteAllText(placed, "old");
+     var clock = System.Diagnostics.Stopwatch.StartNew();
+     Fails<IOException>(() => Package.WhenFree(() => File.Move(written, placed)));
+     Check(clock.ElapsedMilliseconds < 5000 && File.ReadAllText(placed) == "old", "what waiting cannot change is reported at once");
     } else {
      Fails<OperationCanceledException>(() => Package.Extract(root, line => { }, progress, () => Files(root).Length > 150));
      Check(!File.Exists(Path.Combine(root, Package.ExtractReceipt)), "no receipt after cancelling");

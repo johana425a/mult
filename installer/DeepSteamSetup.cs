@@ -155,7 +155,7 @@ namespace DeepSteamInstaller
                         Package.WriteBootstrap(Application.ExecutablePath, installedExe);
                     RunHeadlessScript(root, "Install-DeepSteam.ps1", true);
                     File.WriteAllText(Path.Combine(root, InstalledMarker), "DeepSteam " + Version + "\r\n" + DateTime.UtcNow.ToString("o"), new UTF8Encoding(false));
-                    File.Delete(Path.Combine(root, InstallingMarker));
+                    Package.WhenFree(delegate { File.Delete(Path.Combine(root, InstallingMarker)); });
                     UninstallRegistration.Register(root);
                     if (Array.IndexOf(args, "--shortcuts") >= 0) InstallerForm.CreateShortcuts(root);
                     Console.WriteLine("PASS DeepSteam installation: " + root);
@@ -597,6 +597,19 @@ namespace DeepSteamInstaller
             }
         }
 
+        // A virus scanner, a search index or a backup opens a file that was just written, for some
+        // hundredths of a second up to a few seconds, and Windows refuses to move or delete it
+        // meanwhile. One such file among 50,000 must not end the installation (ADR 0034).
+        internal static void WhenFree(Action act)
+        {
+            for (int waited = 0; ; waited += 50)
+            {
+                try { act(); return; }
+                catch (IOException error) { if (waited >= 10000 || !UninstallRetryQueue.SharingViolation(error)) throw; }
+                Thread.Sleep(50);
+            }
+        }
+
         // Exact-path removal of an earlier run's receipt; never a folder or a link.
         private static void RemoveExtractReceipt(string root)
         {
@@ -604,7 +617,7 @@ namespace DeepSteamInstaller
             if (!File.Exists(path)) return;
             if ((File.GetAttributes(path) & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0)
                 throw new IOException(SetupText.T("err.fileLinkInLocation"));
-            File.Delete(path);
+            WhenFree(delegate { File.Delete(path); });
         }
 
         // Extracts through a small copy of this program when this one carries the package (see
@@ -745,7 +758,7 @@ namespace DeepSteamInstaller
                                     {
                                         finished.Dispose();
                                         if (!keep) return;
-                                        File.Move(temporary, extendedTarget);
+                                        WhenFree(delegate { File.Move(temporary, extendedTarget); });
                                         placed = true;
                                         if (hashing)
                                         {
@@ -789,7 +802,7 @@ namespace DeepSteamInstaller
                 try
                 {
                     File.WriteAllBytes(temporaryReceipt, new UTF8Encoding(false).GetBytes(receipt.ToString()));
-                    File.Move(temporaryReceipt, Extended(receiptPath));
+                    WhenFree(delegate { File.Move(temporaryReceipt, Extended(receiptPath)); });
                 }
                 finally { if (File.Exists(temporaryReceipt)) File.Delete(temporaryReceipt); }
             }
@@ -2392,7 +2405,7 @@ namespace DeepSteamInstaller
                 if (cancelled) throw new OperationCanceledException();
                 UI(delegate { phaseLabel.Text = SetupText.T("phase.registering"); progressValue.Text = SetupText.T("progress.lastStep"); progress.Style = ProgressBarStyle.Continuous; SetOverall(4, 0); });
                 File.WriteAllText(Path.Combine(op.Root, Program.InstalledMarker), "DeepSteam " + Program.Version + "\r\n" + DateTime.UtcNow.ToString("o"), new UTF8Encoding(false));
-                if (File.Exists(Path.Combine(op.Root, Program.InstallingMarker))) File.Delete(Path.Combine(op.Root, Program.InstallingMarker));
+                if (File.Exists(Path.Combine(op.Root, Program.InstallingMarker))) Package.WhenFree(delegate { File.Delete(Path.Combine(op.Root, Program.InstallingMarker)); });
                 UninstallRegistration.Register(op.Root);
                 if (op.Shortcuts)
                 {
