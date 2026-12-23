@@ -116,6 +116,13 @@ from deeptutor.agents.question.quiz_tools import (
 logger = logging.getLogger(__name__)
 
 
+def _evidence_guard() -> Any:
+    # Imported on use, as in ``agents/loop/agent_loop.py``.
+    from integration import evidence_guard
+
+    return evidence_guard
+
+
 SOURCE = "deep_question"
 FEATURE = "deep_question"
 #: A template that follows one question of a paper, as the prompts have it written.
@@ -447,6 +454,8 @@ class QuizPair:
     #: Text of the learner's material and of lookups that the question was written
     #: from: for the second look at it, not for the page.
     written_from: str = field(default="", repr=False)
+    #: Whether a material or a web page was opened while it was written.
+    opened: bool = field(default=False, repr=False)
 
 
 # ---------------------------------------------------------------------------
@@ -477,6 +486,10 @@ class QuestionPipeline:
 
     #: What the tools found while the quiz was explored.
     _looked_up: Sequence[str] = ()
+    #: Whether the quiz has anything to go by; None when only the conversation can tell.
+    _has_material: bool | None = True
+    #: Whether its preface names a book or a page although it has nothing (ADR 0024).
+    _invents_a_source = False
 
     def __init__(
         self,
@@ -729,6 +742,8 @@ class QuestionPipeline:
             notes.append(
                 self._t("notices.paper_longer", count=plan.questions_in_paper, made=num_questions)
             )
+        if self._invents_a_source:
+            notes.append(self._t("notices.source_not_opened"))
         notes = [note for note in (*notes, self._sources.notice()) if note]
 
         async def show(number: int, qa_pair: QuizPair | None) -> None:
@@ -744,6 +759,7 @@ class QuestionPipeline:
                     metadata={"trace_kind": "warning", "code": "quiz_question_skipped"},
                 )
                 return
+            qa_pair = await self._without_unopened_book(qa_pair, context, user_message)
             if not qa_pairs:
                 # With the first question and not before: words on screen
                 # end the quiet repetition of a call that failed.
@@ -903,7 +919,14 @@ class QuestionPipeline:
             for message in explored
             for call in message.get("tool_calls") or ()
         }
-        exploration_trace = self._render_exploration_trace(explored, finish_text=finish_text)
+        self._has_material = bool(material or grounding or attachments or host.found) or None
+        self._invents_a_source = _evidence_guard().names_a_source(
+            finish_text
+        ) and not await self._has_a_source(context, user_message)
+        # The questions would repeat a source that the preface made up.
+        exploration_trace = self._render_exploration_trace(
+            explored, finish_text="" if self._invents_a_source else finish_text
+        )
         self._looked_up = [*([grounding.seed] if grounding else []), *_tool_results(explored)]
         if grounding:
             # Original source evidence must reach planning, writing and repair,
@@ -1219,7 +1242,26 @@ class QuestionPipeline:
         return replace(
             self._payload_to_qa_pair(template, normalized, issues=issues),
             written_from="\n\n".join(filter(None, written_from)),
+            opened=host.found,
         )
+
+    async def _has_a_source(self, context: UnifiedContext, user_message: str) -> bool:
+        if self._has_material is None:
+            self._has_material = await _evidence_guard().has_a_source(context, user_message)
+        return self._has_material
+
+    async def _without_unopened_book(
+        self, qa_pair: QuizPair, context: UnifiedContext, user_message: str
+    ) -> QuizPair:
+        """The question; its explanation refers to no book that nobody opened (ADR 0024)."""
+        explanation = _evidence_guard().without_sources(qa_pair.explanation)
+        if (
+            explanation == qa_pair.explanation
+            or qa_pair.opened
+            or await self._has_a_source(context, user_message)
+        ):
+            return qa_pair
+        return replace(qa_pair, explanation=explanation)
 
     async def _read_again(
         self,
@@ -1305,9 +1347,10 @@ class QuestionPipeline:
         )
         if look.disputed:
             return None
-        return self._payload_to_qa_pair(
+        read = self._payload_to_qa_pair(
             template, payload, issues=list(qa_pair.metadata.get("issues", []))
         )
+        return replace(read, opened=qa_pair.opened)
 
     async def _repair_quiz_payload(
         self,
@@ -2462,6 +2505,8 @@ class _BaseLoopHost:
         self._stream = stream
         self._context = context
         self._client = client
+        #: Whether a tool opened a material or a web page.
+        self.found = False
 
     async def guard_context_window(self, messages: list[dict[str, Any]]) -> None:
         # v1 doesn't run an in-loop trimmer for the quiz pipeline. Per-phase
@@ -2502,6 +2547,13 @@ class _BaseLoopHost:
             too_many_tool_calls_message=too_many,
             tool_error_message_factory=tool_error_message_factory(self._pipeline._t),
             trace_id_prefix=self._trace_id_prefix,
+        )
+        # A question runs code to work out its answer, which opens no source.
+        computes = "exec" if self._stage == STAGE_QUIZZING else ""
+        self.found = self.found or any(
+            _evidence_guard().opens_a_source(call.get("name"))
+            for call in tool_calls
+            if call.get("id") not in outcome.empty_call_ids and call.get("name") != computes
         )
         pageindex_sources = [
             source for source in outcome.sources if source.get("type") == "pageindex"

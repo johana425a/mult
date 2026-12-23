@@ -109,7 +109,7 @@ def a_model_that_calls_tools(monkeypatch):
 
 
 async def make(monkeypatch, tmp_path, *replies, reading=False, workspace=True, kbs=(), allowed=None, sources=None, results=None, count=2, imitate=False,
-               pictures=(), window=0, **more):
+               pictures=(), window=0, before=(), request='酶', **more):
     model, stream = Model(*replies), StreamBus()
 
     async def client(_config):
@@ -120,6 +120,10 @@ async def make(monkeypatch, tmp_path, *replies, reading=False, workspace=True, k
     monkeypatch.setattr(quiz, 'build_openai_client_async', client)
     monkeypatch.setattr('deeptutor.agents.question.reading_grounding.prepare_reading_grounding', grounding)
     monkeypatch.setattr(ReadingQuizGrounding, 'check', lambda self, context: None)
+
+    async def get_messages(_session_id):
+        return list(before)
+    monkeypatch.setattr('deeptutor.services.session.get_session_store', lambda: NS(get_messages=get_messages))
     pipeline = quiz.QuestionPipeline(language='zh', knowledge_bases=kbs, enabled_tools=TOGGLES)
     if results is not None:
         async def execute(name, /, **kwargs):
@@ -130,7 +134,7 @@ async def make(monkeypatch, tmp_path, *replies, reading=False, workspace=True, k
     context = UnifiedContext(session_id='s', user_message='酶', language='zh', runtime=runtime, allowed_builtin_tools=allowed)
     sources = TurnSources([TurnSource(name, '讲义.pdf', text, note='' if text else 'could not be read: password') for name, text in (sources or {}).items()],
                           request='酶', language='zh', window=window)
-    result = await pipeline.run(context=context, stream=stream, user_message='酶', num_questions=count, sources=sources, imitate=imitate,
+    result = await pipeline.run(context=context, stream=stream, user_message=request, num_questions=count, sources=sources, imitate=imitate,
                                 attachments=list(pictures), **more)
     return model, stream, result
 
@@ -261,6 +265,52 @@ async def test_a_question_that_was_left_out_is_mentioned(monkeypatch, tmp_path):
     model, stream, result = await make(monkeypatch, tmp_path, FOUND, PLAN, question(1), *['``FINISH``\n写不出来。'] * 6)
     assert result['summary']['completed'] == 1
     assert '有 1 道题没能正确生成' in shown(stream) and '有 1 道题没能正确生成' in result['response']
+
+
+BOOK = '本轮练习以《莱宁格生物化学原理》第 6 章为参考。下面是 2 道题。'
+REFERENCE = '参考：《莱宁格生物化学原理》第 6 章。'
+
+
+def with_reference(number):
+    return question(number).replace('多数酶是蛋白质。', '多数酶是蛋白质。' + REFERENCE)
+
+
+def failed(name, **_kwargs):
+    return ToolResult(content='42') if name == 'exec' else ToolResult(content='Search failed.', success=False)
+
+
+SEARCHED = {'type': 'tool_result', 'content': '第 6 章讲酶。', 'metadata': {'tool_name': 'web_search'}}
+
+
+@pytest.mark.parametrize('case', ['first message', 'later message', 'book in the request'])
+async def test_a_quiz_names_no_book_that_nobody_opened(monkeypatch, tmp_path, case):
+    looks = [('web_search', {'query': '酶'})]
+    model, stream, result = await make(
+        monkeypatch, tmp_path, looks, '``FINISH``\n' + BOOK, PLAN, [('exec', {'code': 'print(6 * 7)'})], with_reference(1), with_reference(2), results=failed,
+        request='按《莱宁格生物化学原理（第八版）》第 6 章出 2 道题' if case == 'book in the request' else '酶',
+        before=[{'events': []}, {'events': [{**SEARCHED, 'metadata': {'tool_name': 'reason'}}]}] if case == 'later message' else ())
+    assert '只写你在本轮**真正打开过**的资料' in model.system(0)
+    # The learner reads the preface while it is written, so it gets a note.
+    assert shown(stream).count('这次没有核对过') == 1 == result['response'].count('这次没有核对过')
+    # Neither the plan nor the questions take the preface over.
+    assert not any('为参考' in json.dumps(request, ensure_ascii=False) for request in model.requests[2:])
+    pairs = [row['qa_pair'] for row in result['summary']['results']]
+    assert [pair['explanation'] for pair in pairs] == ['多数酶是蛋白质。'] * 2
+
+
+@pytest.mark.parametrize('case', ['found', 'given', 'pasted', 'read before', 'honest'])
+async def test_a_source_that_was_opened_keeps_its_name(monkeypatch, tmp_path, case):
+    looks = [[('web_search', {'query': '酶'})]] if case == 'found' else []
+    preface = '``FINISH``\n' + (BOOK if case != 'honest' else '这些题没有查资料，由模型凭自己的知识出，围绕《红楼梦》。')
+    _, stream, result = await make(
+        monkeypatch, tmp_path, *looks, preface, PLAN, with_reference(1), with_reference(2),
+        results=lambda _name, **_kwargs: ToolResult(content='第 6 章讲酶。', sources=[{'type': 'web', 'title': '第 6 章'}]),
+        sources={'at-1': '第 6 章 酶是蛋白质。'} if case == 'given' else None,
+        request='根据这段出 2 道题：' + '第 6 章 酶是蛋白质，能加快反应。' * 4 if case == 'pasted' else '酶',
+        before=[{'events': [SEARCHED]}] if case == 'read before' else ())
+    assert '这次没有核对过' not in shown(stream) + result['response']
+    kept = REFERENCE in result['summary']['results'][0]['qa_pair']['explanation']
+    assert kept == (case != 'honest')
 
 
 async def test_a_model_without_tool_calls_is_not_told_about_tools(monkeypatch, tmp_path):
