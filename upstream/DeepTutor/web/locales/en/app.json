@@ -546,7 +546,6 @@
   "Query:": "Query:",
   "Delete knowledge base \"{{name}}\"?": "Delete knowledge base \"{{name}}\"?",
   "This knowledge base is in legacy index format and needs reindex before upload.": "This knowledge base is in legacy index format and needs reindex before upload.",
-  "This knowledge base is currently {{status}} and cannot accept uploads yet.": "This knowledge base is currently {{status}} and cannot accept uploads yet.",
   "Skip tour": "Skip tour",
   "Got it": "Got it",
   "Passed": "Passed",

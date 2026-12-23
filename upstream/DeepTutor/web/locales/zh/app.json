@@ -541,7 +541,6 @@
   "Query:": "问题：",
   "Delete knowledge base \"{{name}}\"?": "确定删除知识库「{{name}}」吗？",
   "This knowledge base is in legacy index format and needs reindex before upload.": "该知识库使用旧版索引格式，需要重新索引后才能上传。",
-  "This knowledge base is currently {{status}} and cannot accept uploads yet.": "该知识库当前处于{{status}}状态，暂时无法上传。",
   "Skip tour": "跳过引导",
   "Got it": "知道了",
   "Passed": "通过",

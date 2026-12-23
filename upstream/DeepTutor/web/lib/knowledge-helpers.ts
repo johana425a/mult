@@ -598,8 +598,24 @@ export const kbCanReindex = (kb: KnowledgeBase): boolean => {
   );
 };
 
+const EMBEDDING_PROBLEMS: Record<string, string> = {
+  missing:
+    "The bound embedding model was deleted. Your documents and indexes are preserved. Select another model to re-index this knowledge base.",
+  changed:
+    "The bound embedding model does not match the index. Choose an embedding model to re-index this knowledge base.",
+  unconfigured:
+    "The bound embedding model is not configured. Check its provider settings.",
+};
+
+export const kbEmbeddingProblem = (kb: KnowledgeBase): string | undefined =>
+  EMBEDDING_PROBLEMS[kb.metadata?.embedding_status || ""];
+
 export const kbEmbeddingUnavailable = (kb: KnowledgeBase): boolean =>
-  ["missing", "changed", "unconfigured"].includes(kb.metadata?.embedding_status || "");
+  Boolean(kbEmbeddingProblem(kb));
+
+/** Its first index is being made, even if no progress has arrived yet. */
+export const kbIsBeingPrepared = (kb: KnowledgeBase): boolean =>
+  ["initializing", "processing"].includes(resolveKbStatus(kb));
 
 const LIVE_PROGRESS_STAGES = new Set([
   "initializing",
