@@ -76,6 +76,8 @@ export interface SceneOutline {
   teachingObjective?: string;
   estimatedDuration?: number;
   order: number;
+  /** The learner asked for a number of pages: this topic gets one page and no second one. */
+  onePage?: boolean;
   languageNote?: string;
   suggestedImageIds?: string[];
   mediaGenerations?: MediaGenerationRequest[];

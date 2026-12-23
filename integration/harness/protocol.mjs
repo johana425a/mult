@@ -5,6 +5,7 @@ import Ajv from 'ajv';
 import Ajv2020 from 'ajv/dist/2020.js';
 import Ajv2019 from 'ajv/dist/2019.js';
 import addFormats from 'ajv-formats';
+import { libraryFailure } from './model_failures.mjs';
 
 function invalid(message) { return Object.assign(new Error(message), { status: 400, code: 'INVALID_REQUEST' }); }
 function responseValidation(format) {
@@ -95,7 +96,8 @@ export function failureInfo(failure) {
     MISSING_CREDENTIAL: 'Provide your API key through the secure input field.',
     INVALID_TOOL_ARGUMENTS: 'The model returned invalid tool arguments. No tool was run for this call.',
   };
-  return { code, status: failure?.status ?? 502, message: messages[code] ?? 'The model request did not complete. Check the connection and account status, then retry.' };
+  const { status, message } = libraryFailure(failure);
+  return { code, status, message: messages[code] ?? message };
 }
 
 /** Compatibility with DeepSeek Harness 7de67a6 and 1966a5e2 at the stream boundary.

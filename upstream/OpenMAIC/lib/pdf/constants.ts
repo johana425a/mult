@@ -63,6 +63,25 @@ export function isDisabledRemotePdfProvider(providerId: string | undefined | nul
   return !!providerId && DISABLED_REMOTE_PDF_PROVIDERS.has(providerId as PDFProviderId);
 }
 
+/** The reader that is part of DeepSteam. It reads Word, PowerPoint, pictures and scans too, and no file leaves the computer. */
+export const LOCAL_DOCUMENT_READER: PDFProviderId = 'deepsteam-local';
+
+/** Whether this reader can work here: it is offered, and it needs no credentials or has them. */
+export function isDocumentReaderReady(
+  providerId: PDFProviderId,
+  config?: { apiKey?: string; accessKeyId?: string; accessKeySecret?: string; isServerConfigured?: boolean },
+): boolean {
+  const provider = PDF_PROVIDERS[providerId];
+  if (!provider || isDisabledRemotePdfProvider(providerId)) return false;
+  // AliDocMind authenticates with an AK/SK pair rather than a single apiKey.
+  return !provider.requiresApiKey || !!config?.isServerConfigured || !!config?.apiKey || (!!config?.accessKeyId && !!config?.accessKeySecret);
+}
+
+/** Services keep their own names; the reader of the app is named in the language of the page. */
+export function documentReaderName(providerId: PDFProviderId, t: (key: string) => string): string {
+  return providerId === LOCAL_DOCUMENT_READER ? t('deepsteam.localReader') : (PDF_PROVIDERS[providerId]?.name ?? providerId);
+}
+
 /** PDF providers that may be shown and selected in DeepSteam. */
 export function selectablePdfProviders(): PDFProviderConfig[] {
   return Object.values(PDF_PROVIDERS).filter((provider) => !isDisabledRemotePdfProvider(provider.id));

@@ -81,8 +81,8 @@ def _open(path):
 
 
 def _row(doc, index):
-    page = doc[index]
-    text = page.get_text()
+    from scripts.workspace_document_reader import page_text
+    text = page_text(doc[index], sort=False)
     locator = {'page': index + 1, 'page_kind': 'pdf_physical'}
     return {'kind': 'page', 'unit_index': index + 1, 'locator': locator,
             'text': text, 'char_start': 0, 'char_end': len(text), 'total_chars': len(text),

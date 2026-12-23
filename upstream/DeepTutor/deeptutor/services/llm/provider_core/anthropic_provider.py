@@ -95,6 +95,13 @@ class AnthropicProvider(LLMProvider):
             client_kw["base_url"] = base
         if extra_headers:
             client_kw["default_headers"] = extra_headers
+        # DeepSteam: Claude is reached through the Harness Host like the others.
+        import anthropic
+
+        from integration.host_transport import sdk_http_client
+
+        if http_client := sdk_http_client(anthropic):
+            client_kw["http_client"] = http_client
         self._client = AsyncAnthropic(**client_kw)
 
     @staticmethod

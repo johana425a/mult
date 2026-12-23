@@ -115,6 +115,26 @@ class SavedDataTests(TemporaryFolderCase):
         )
 
 
+class SearchInADocumentTests(unittest.TestCase):
+    def test_a_word_next_to_chinese_stays_whole(self):
+        from deeptutor.reading.search import terms_of
+
+        self.assertEqual(terms_of('ChatGPT如何训练'), ('chatgpt', 't如', '如何', '何训', '训练'))
+        self.assertEqual(terms_of('用Python和Java'), ('python', 'java', '用p', 'n和', '和j'))
+        # Digits belong to the label around them, and a lone letter is no word.
+        self.assertEqual(terms_of('第12章'), ('第1', '12', '2章'))
+        self.assertEqual(terms_of('维生素C缺乏'), ('维生', '生素', '素c', 'c缺', '缺乏'))
+
+    def test_the_page_about_the_question_comes_first(self):
+        from deeptutor.reading.search import search_units
+
+        units = [(1, 'The chapter that might catch the path at the top, what a match.'),
+                 (2, '训练模型需要大量数据，并且要反复验证。')]
+        self.assertEqual([hit.locator for hit in search_units(units, 'ChatGPT如何训练模型').hits], [2])
+        units = [(1, 'a photograph of the lab'), (5, '溶液的pH值为7')]
+        self.assertEqual([hit.locator for hit in search_units(units, 'pH值是多少').hits], [5, 1])
+
+
 class ReadingAndBookTests(TemporaryFolderCase):
     def test_cutting_a_long_section_keeps_its_code_as_code(self):
         from deeptutor.reading.extract import SECTION_HARD_CHARS, split_into_sections

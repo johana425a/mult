@@ -11,6 +11,7 @@ test("a number of questions in the request is understood", () => {
     ["根据讲义出十二道判断题", 12],
     ["生成 20 题", 20],
     ["出三道关于唐朝的题", 3],
+    ["出三道关于各种酶的题", 3],
     ["考我三道", 3],
     ["来五道吧", 5],
     ["两道选择题和一道填空题", 3],
@@ -39,6 +40,40 @@ test("a whole and its parts are not added together", () => {
     ["先来两道题热身，再出三道计算题", 5],
     ["出两道题和一道选择题", 3],
     ["两道选择题、两道关于抑制剂的题", 4],
+    ["出两道关于糖酵解的题和三道关于三羧酸循环的题", 5],
+    ["出一道选择题：四个选项，再出两道计算题", 3],
+    ["出两道选择题（带解析）和一道判断题", 3],
+  ] as const) {
+    assert.equal(requestedQuestionCount(message), count, message);
+  }
+});
+
+test("a number whose parts follow it is their whole, also when it names a topic", () => {
+  for (const [message, count] of [
+    // Seen with a real model: this one brought six questions.
+    ["出 3 道关于糖酵解调节的题：一道选择题、一道判断题、一道计算题（用 ΔG=ΔG°′+RT lnQ）。", 3],
+    ["出 3 道关于糖酵解调节的题，一道选择题、一道判断题、一道计算题", 3],
+    ["出 5 道关于酶的题：两道选择题，其余计算题", 5],
+    ["出 5 道关于酶的题，其中两道选择题", 5],
+    ["出 6 道关于酶的选择题：2 道简单题、4 道难题", 6],
+    ["出 4 道题（两道选择题、两道判断题）", 4],
+    ["出 4 道题：两道选择题，再来两道计算题", 4],
+    ["3 questions about glycolysis: one multiple-choice question, one true/false question and one calculation question", 3],
+  ] as const) {
+    assert.equal(requestedQuestionCount(message), count, message);
+  }
+});
+
+test("a number for each of several things is counted for each of them", () => {
+  for (const [message, count] of [
+    ["选择题和判断题各 2 道", 4],
+    ["根据讲义出题，单选、多选、判断各三道", 9],
+    ["单选，多选，判断各 3 道", 9],
+    ["给第一讲和第二讲各出两道题", 4],
+    ["前、中、后三部分各出两道", 6],
+    ["三个部分各两道题", 6],
+    ["选择题和判断题各 2 道，再来 1 道计算题", 5],
+    ["两道选择，两道判断", 4],
   ] as const) {
     assert.equal(requestedQuestionCount(message), count, message);
   }

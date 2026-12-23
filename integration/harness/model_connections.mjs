@@ -1,0 +1,216 @@
+/** Every call to a model provider that the Host makes itself (ADR 0100).
+ *
+ * The backend says how to reach a model (integration/model_connection.py). The
+ * Host opens that connection for one execution, writes the request, chooses the
+ * key, repeats what may be repeated, and reads the answer. The agent asks over
+ * the same Chat Completions endpoint that the backend offered before, so the
+ * way back is one setting. Plans hold keys: they stay in memory.
+ */
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { failureDetails, ProviderError, withRecovery } from './model_failures.mjs';
+import { AnswerReader, readChat, readResponses } from './model_answers.mjs';
+import { KeptThoughts } from './kept_thoughts.mjs';
+import { RequestLimits } from './model_limits.mjs';
+import { postJson } from './model_network.mjs';
+import { providerRequest } from './model_requests.mjs';
+
+export const PLAN_VERSION = 1;
+const LIFETIME_MS = 86_400_000, MOST_OPEN = 1024;
+const SIGN_OF_LIFE_MS = 15_000, WANTED_TOKENS = 131_072;
+const COOLING_MS = 60_000, RESPONSES_PAUSE_MS = 300_000;
+const NO_RESPONSES = ['responses', 'response api', 'max_output_tokens', 'instructions', 'previous_response',
+  'unknown parameter', 'unrecognized request argument', 'unsupported', 'not supported'];
+
+/** Takes turns between the keys of a connection. A key that is refused twice for its rate rests for a minute. */
+class Keys {
+  #next = 0; #strikes = new Map(); #until = new Map();
+  constructor(keys) { this.keys = keys; }
+  next() {
+    const now = Date.now();
+    for (let offset = 0; offset < this.keys.length; offset += 1) {
+      const index = (this.#next + offset) % this.keys.length, key = this.keys[index];
+      if ((this.#until.get(key) ?? 0) > now) continue;
+      if (this.#until.delete(key)) this.#strikes.delete(key);
+      this.#next = (index + 1) % this.keys.length;
+      return key;
+    }
+    return this.keys.reduce((a, b) => this.#until.get(b) < this.#until.get(a) ? b : a);
+  }
+  limited(key) {
+    const strikes = (this.#strikes.get(key) ?? 0) + 1; this.#strikes.set(key, strikes);
+    if (strikes >= 2) this.#until.set(key, Date.now() + COOLING_MS);
+  }
+}
+
+const refusedWith = (error, statuses, words) => error instanceof ProviderError && statuses.includes(error.status)
+  && words(error.text.toLowerCase());
+const formatRefused = error => refusedWith(error, [400, 422], text => text.includes('json_object') || text.includes('json_schema')
+  || /response[_ ]format/.test(text) && /not supported|unsupported|not valid/.test(text));
+const namedToolRefused = error => refusedWith(error, [400, 422], text => /tool[_ ]choice/.test(text)
+  && !/missing field|failed to deserialize/.test(text) && /does not support|not supported|unsupported|not allowed|cannot be used/.test(text));
+const responsesRefused = error => refusedWith(error, [400, 404, 422], text => NO_RESPONSES.some(word => text.includes(word))
+  || /reasoning_(?:text|content)/.test(text) && text.includes('thinking mode') && text.includes('passed back'));
+
+/** The place of the message whose `status` a compatible service does not know. */
+function refusedStatus(error) {
+  if (![400, 422].includes(error?.status)) return null;
+  try {
+    const body = JSON.parse(error.text), fields = body.error ?? body;
+    const place = fields.code === 'unknown_parameter' ? /^input\[(\d+)\]\.status$/.exec(fields.param)?.[1] : undefined;
+    return place === undefined ? null : Number(place);
+  } catch { return null; }
+}
+const withoutStatus = request => ({ ...request, input: request.input.map(item => {
+  if (item.type !== 'message') return item;
+  const { status, ...rest } = item; return rest;
+}) });
+
+export class ModelConnections {
+  #open = new Map(); #keys = new Map(); #limits = new RequestLimits(); #thoughts = new KeptThoughts();
+  #noFormat = new Set(); #noNamedTool = new Set(); #noStatus = new Set(); #responses = new Map();
+
+  /** `readCalls` asks the backend, the one place that reads and repairs tool calls. */
+  constructor({ readCalls, post = postJson, limits, retry } = {}) { Object.assign(this, { readCalls, post, times: limits, retry }); }
+
+  /** Keep the plan of one execution. */
+  open(id, guard, plan) {
+    if (plan?.version !== PLAN_VERSION) throw Object.assign(new Error('Unknown model connection plan'), { code: 'MODEL_CONNECTION_INVALID' });
+    const now = Date.now();
+    for (const [key, item] of this.#open) if (now - item.created > LIFETIME_MS) this.#open.delete(key);
+    while (this.#open.size >= MOST_OPEN) this.#open.delete(this.#open.keys().next().value);
+    this.#open.set(id, { plan, guard, created: now });
+  }
+
+  /** The plan behind a request to the Host's endpoint, or null when the guard is wrong. */
+  authorized(id, guard) {
+    const item = this.#open.get(id), given = Buffer.from(guard ?? ''), expected = Buffer.from(item?.guard ?? '');
+    return item && expected.length && given.length === expected.length && timingSafeEqual(given, expected) ? item.plan : null;
+  }
+
+  /** One answer: `{ calls, finish, usage }`. Text and thoughts go to `onContent` and `onReasoning`. */
+  async ask(plan, body, { signal, onContent = () => {}, onReasoning = () => {} } = {}) {
+    const reader = new AnswerReader(body.tools, { content: onContent, reasoning: onReasoning });
+    const answer = await withRecovery(delivered => this.#withThoughts(plan, body, signal, {
+      content: text => { delivered.any = true; reader.feed(text); },
+      reasoning: text => { delivered.any = true; onReasoning(text); },
+    }), { signal, ...this.retry });
+    const text = reader.finish();
+    if (!text && !answer.calls.length) return answer;
+    const read = await this.#read(text, body.tools, answer.calls, signal);
+    if (read.text) onContent(read.text);
+    // The thoughts were kept under these ids; the backend changes names and arguments only.
+    const calls = answer.calls.length ? read.calls.map((call, index) => ({ ...call, id: answer.calls[index].id }))
+      : read.calls.map(call => ({ ...call, id: 'call_' + randomBytes(12).toString('hex') }));
+    return { ...answer, calls, finish: !answer.calls.length && calls.length ? 'tool_calls' : answer.finish };
+  }
+
+  async #read(text, tools, calls, signal) {
+    try { return await this.readCalls({ text, tools: tools ?? [], calls: calls.map(({ name, arguments: value }) => ({ name, arguments: value })) }, signal); }
+    catch (error) {
+      signal?.throwIfAborted();
+      console.warn('Tool calls were used as the model wrote them:', error?.code ?? error?.name);
+      return { text, calls: calls.map(call => { try { JSON.parse(call.arguments || '{}'); return { ...call, arguments: call.arguments || '{}' }; }
+        catch { return { ...call, arguments: JSON.stringify({ raw: call.arguments }) }; } }) };
+    }
+  }
+
+  /** Nothing has been answered when a thought is refused, so the request goes out once more without. */
+  async #withThoughts(plan, body, signal, out) {
+    const model = `${plan.base_url}\n${plan.shape.model}`;
+    let used = false;
+    const kept = messages => { const history = this.#thoughts.giveBack(model, messages); used ||= history.some((item, index) => item !== messages[index]); return history; };
+    let answer;
+    try {
+      answer = await this.#step(plan, body, signal, out, kept);
+      if (used) this.#thoughts.accepted(model);
+    } catch (error) {
+      if (!used || signal?.aborted || failureDetails(error).code !== 'model_request_rejected') throw error;
+      answer = await this.#step(plan, body, signal, out);
+      this.#thoughts.refused(model);
+    }
+    this.#thoughts.keep(model, answer);
+    return answer;
+  }
+
+  /** Responses first where the plan says so, and Chat Completions when the service does not know it. */
+  async #step(plan, body, signal, out, kept) {
+    if (plan.fallback) {
+      const key = JSON.stringify([plan.base_url, plan.shape.model, plan.shape.steps.tools.body.reasoning ?? null]);
+      const state = this.#responses.get(key) ?? { failures: 0, at: 0 };
+      if (state.failures < 2 || Date.now() - state.at >= RESPONSES_PAUSE_MS) {
+        try { const answer = await this.#call(plan, plan.shape, body, signal, out, kept); this.#responses.delete(key); return answer; }
+        catch (error) {
+          if (!responsesRefused(error)) throw error;
+          this.#responses.set(key, { failures: state.failures + 1, at: Date.now() });
+        }
+      }
+      return this.#call(plan, plan.fallback, body, signal, out, kept);
+    }
+    return this.#call(plan, plan.shape, body, signal, out, kept);
+  }
+
+  async #call(plan, shape, body, signal, out, kept) {
+    const model = `${plan.base_url}\n${shape.model}`;
+    const wanted = body.max_completion_tokens ?? body.max_tokens ?? WANTED_TOKENS;
+    const longest = Math.min(wanted, plan.longest_answer ?? Infinity);
+    const stalled = new AbortController();
+    const both = signal ? AbortSignal.any([signal, stalled.signal]) : stalled.signal;
+    const read = shape.protocol === 'responses' ? readResponses : readChat;
+    while (true) {
+      const asked = { ...body, ...(this.#noFormat.has(model) ? { response_format: undefined } : {}),
+        ...(this.#noNamedTool.has(model) && typeof body.tool_choice === 'object' ? { tool_choice: 'required' } : {}) };
+      const { path, extras, request } = providerRequest(shape, asked, longest, kept);
+      const ready = path === '/responses' && this.#noStatus.has(model) ? withoutStatus(request) : request;
+      try {
+        const response = await this.#limits.send(plan.base_url, ready, extras, sent => this.#post(plan, path, sent, both));
+        return await read(response, out, { ...this.times, abort: () => stalled.abort() });
+      } catch (error) {
+        signal?.throwIfAborted();
+        // Each of these is learned once, so none can repeat.
+        if (asked.response_format && formatRefused(error)) this.#noFormat.add(model);
+        else if (typeof asked.tool_choice === 'object' && asked.tool_choice && namedToolRefused(error)) this.#noNamedTool.add(model);
+        else if (path === '/responses' && !this.#noStatus.has(model) && 'status' in (ready.input[refusedStatus(error)] ?? {})) this.#noStatus.add(model);
+        else throw error;
+      }
+    }
+  }
+
+  async #post(plan, path, body, signal) {
+    const id = JSON.stringify([plan.base_url, plan.keys]);
+    if (!this.#keys.has(id)) this.#keys.set(id, new Keys(plan.keys));
+    const keys = this.#keys.get(id);
+    for (let left = Math.max(2, plan.keys.length); ; left -= 1) {
+      const key = keys.next();
+      try { return await this.post(plan.base_url + path, { headers: { ...plan.headers, Authorization: `Bearer ${key}` }, body, network: plan.network, signal }); }
+      catch (error) {
+        if (error?.status !== 429) throw error;
+        keys.limited(key);
+        if (left <= 1) throw error;
+      }
+    }
+  }
+}
+
+/** Answer one Chat Completions request of the agent, as the backend's endpoint did. */
+export async function answerModelRequest(connections, plan, body, res, signal) {
+  const base = { id: 'chatcmpl-' + randomBytes(12).toString('hex'), object: 'chat.completion.chunk', created: Math.floor(Date.now() / 1000), model: plan.shape.model };
+  const send = value => { if (!res.writableEnded && !res.destroyed) res.write(value); };
+  const frame = (delta, finish_reason = null, usage) => send(`data: ${JSON.stringify({ ...base, choices: [{ index: 0, delta, finish_reason }], ...(usage ? { usage } : {}) })}\n\n`);
+  res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' });
+  // A model may think for minutes. The agent must not take that for a dead connection.
+  const alive = setInterval(() => send(': thinking\n\n'), SIGN_OF_LIFE_MS);
+  try {
+    frame({ role: 'assistant' });
+    const answer = await connections.ask(plan, body, { signal,
+      onContent: content => frame({ content }), onReasoning: reasoning_content => frame({ reasoning_content }) });
+    if (answer.calls.length) frame({ tool_calls: answer.calls.map((call, index) => ({ index, id: call.id, type: 'function',
+      function: { name: call.name, arguments: call.arguments } })) });
+    frame({}, answer.finish, answer.usage);
+  } catch (error) {
+    if (!signal?.aborted) send(`data: ${JSON.stringify({ error: failureDetails(error) })}\n\n`);
+  } finally {
+    clearInterval(alive);
+    send('data: [DONE]\n\n');
+    if (!res.writableEnded) res.end();
+  }
+}

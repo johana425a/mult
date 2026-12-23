@@ -22,7 +22,7 @@ from deeptutor.reading.store import ReadingStore
 from deeptutor.reading.study_guidance import StudyGuidanceExtension
 from deeptutor.reading.translation import TranslationExtension
 from deeptutor.reading.vocabulary import VocabularyExtension
-from deeptutor.services.llm.exceptions import LLMTimeoutError
+from deeptutor.services.llm.exceptions import LLMAPIError, LLMTimeoutError
 
 PASSAGE = "**酶** 是生物催化剂。Km 是半最大速度时的底物浓度；\nVmax 是最大速度。"
 
@@ -244,6 +244,15 @@ class OnThePage(unittest.TestCase):
         response = self.post("\n[图片 1: original-page-1.png]", "read_aloud", "read")
         self.assertEqual(response.status_code, 422)
         self.assertEqual(response.json()["detail"]["code"], "reading_page_without_text")
+
+    def test_an_empty_account_is_named(self):
+        async def refused(**_call):
+            raise LLMAPIError("Error: HTTP 402: {'message': 'Insufficient Balance'}", status_code=402)
+
+        with patch("deeptutor.reading.vocabulary.complete", refused):
+            response = self.post(PASSAGE, "vocabulary", "explain", selection="Km")
+        self.assertEqual((503, "reading_action_model"), (response.status_code, response.json()["detail"]["code"]))
+        self.assertIn("usage limit for this account", response.json()["detail"]["message"])
 
     def test_the_server_goes_on_while_a_page_is_read(self):
         """The first look at a page of a PDF reads it, which takes seconds."""

@@ -15,6 +15,7 @@ import {
 import { isFailedReviewDraft } from '@/lib/source-material';
 import { inspectWindowsPcmWav } from '@/lib/server/windows-system-tts';
 import type { ContestProviderOptions } from '@/lib/server/contest-provider';
+import { withClassroomOperation, withClassroomWrite } from '@/lib/server/classroom-lifecycle';
 
 export const NARRATED_EXPORT_VERSION = 1;
 export const EXPORT_PAUSE_MS = 5_000;
@@ -153,7 +154,7 @@ export interface NarratedExportDeps {
 async function checkedAudioDirectory(courseId: string): Promise<string> {
   const root = path.resolve(CLASSROOMS_DIR);
   const directory = path.join(root, courseId, 'audio');
-  await fs.mkdir(directory, { recursive: true });
+  await withClassroomWrite(courseId, () => fs.mkdir(directory, { recursive: true }));
   const real = await fs.realpath(directory);
   if (!real.startsWith(path.join(root, courseId) + path.sep)) {
     throw new NarratedExportError('unsafe_audio_path', '课堂音频目录不在受管课程目录内。');
@@ -195,7 +196,8 @@ const defaultDeps: NarratedExportDeps = {
     catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error; }
   },
   async writeCache(courseId, key, result) {
-    await writeJsonFileAtomic(path.join(await checkedAudioDirectory(courseId), `narrated-${key}.json`), result);
+    const file = path.join(await checkedAudioDirectory(courseId), `narrated-${key}.json`);
+    await withClassroomWrite(courseId, () => writeJsonFileAtomic(file, result));
   },
   async saveAudio(courseId, id, audio, format) {
     if (!['wav', 'mp3', 'ogg', 'aac'].includes(format) || !audio.length) {
@@ -204,9 +206,9 @@ const defaultDeps: NarratedExportDeps = {
     const durationSeconds = format === 'wav' ? inspectWindowsPcmWav(audio).durationSeconds : undefined;
     const filename = `${id}.${format}`;
     const file = path.join(await checkedAudioDirectory(courseId), filename);
-    await fs.writeFile(file, audio, { flag: 'wx' }).catch((error: NodeJS.ErrnoException) => {
+    await withClassroomWrite(courseId, () => fs.writeFile(file, audio, { flag: 'wx' }).catch((error: NodeJS.ErrnoException) => {
       if (error.code !== 'EEXIST') throw error;
-    });
+    }));
     const audioUrl = `/api/classroom-media/${courseId}/audio/${filename}`;
     return { audioId: audioUrl, audioUrl, ...(durationSeconds ? { durationSeconds } : {}) };
   },
@@ -229,7 +231,8 @@ export async function prepareFullNarratedExport(
     model: input.ttsConfig?.modelId, endpoint: input.ttsConfig?.baseUrl }));
   let pending = preparing.get(key);
   if (!pending) {
-    pending = prepareFullNarratedExportOnce(input, deps, course);
+    pending = withClassroomOperation(input.courseId, input.signal,
+      signal => prepareFullNarratedExportOnce({ ...input, signal }, deps, course));
     preparing.set(key, pending);
     const release = () => { if (preparing.get(key) === pending) preparing.delete(key); };
     pending.then(release, release);

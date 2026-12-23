@@ -25,6 +25,7 @@ from deeptutor.services.voice.base import (
 )
 from deeptutor.services.voice.config import STTConfig, TTSConfig
 from deeptutor.services.voice.options import is_qwen_audio_tts
+from integration.host_transport import model_http_client
 
 _TTS_PATH = "services/aigc/multimodal-generation/generation"
 _QWEN_AUDIO_TTS_PATH = "services/audio/tts/SpeechSynthesizer"
@@ -160,7 +161,7 @@ class DashScopeTTSAdapter(BaseTTSAdapter):
         }
 
         try:
-            async with httpx.AsyncClient(timeout=config.request_timeout) as client:
+            async with model_http_client(timeout=config.request_timeout) as client:
                 resp = await client.post(url, headers=headers, json=payload)
                 _provider_error(resp, "DashScope TTS")
                 data = self._json_object(resp)

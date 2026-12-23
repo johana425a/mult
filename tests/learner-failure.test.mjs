@@ -20,7 +20,8 @@ const {
 
 const KINDS = ['connection', 'busy', 'incomplete', 'rejected', 'source_changed',
   'setup_changed', 'topic_changed', 'tool_unavailable', 'input_required', 'usage_limit',
-  'setup_needed', 'model_missing', 'model_needed', 'too_long', 'image_unsupported', 'unsent'];
+  'setup_needed', 'model_missing', 'model_needed', 'too_long', 'image_unsupported',
+  'unverified', 'limit_reached', 'unsent'];
 
 test('every TurnFailureCode of the turn protocol has a learner kind', () => {
   const protocol = read('upstream/DeepTutor/web/contracts/generated/turn-protocol.ts');
@@ -471,4 +472,13 @@ test('a pending start keeps reconnecting through a backend restart', async () =>
   assert.equal(shouldReconnect({ attempt: 0, activeTurnId: null, pageVisible: false, pendingCommands: 1 }), true);
   assert.equal(shouldReconnect({ attempt: 0, activeTurnId: null, pageVisible: false }), false);
   assert.equal(shouldReconnect({ attempt: 99, activeTurnId: 't1', pageVisible: false }), true);
+});
+
+test('the names of a provider failure reach the page (tests/fixtures/model_failures.json)', () => {
+  const examples = JSON.parse(fs.readFileSync(new URL('./fixtures/model_failures.json', import.meta.url), 'utf8'));
+  for (const { code, again, page } of examples.cases)
+    assert.equal(classifyTurnFailure({ code, retryable: again !== 'never' }).kind, page, code);
+  for (const { code, page } of examples.library) assert.equal(classifyTurnFailure({ code }).kind, page, code);
+  assert.equal(classifyTurnFailure({ cause: 'spending_limit_reached', retryable: true }).kind, 'limit_reached');
+  assert.equal(classifyTurnFailure({ cause: 'spending_limit_reached', retryable: true }).autoRetry, false);
 });

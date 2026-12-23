@@ -1,5 +1,7 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure, getConfig } from "@testing-library/react";
+// @ts-expect-error -- react-dom's own scheduler, which ships without types
+import { unstable_IdlePriority, unstable_scheduleCallback } from "scheduler";
 import { afterEach, beforeEach, vi } from "vitest";
 
 import { registerLanguageCatalogs } from "@/i18n/init";
@@ -17,6 +19,24 @@ Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", {
   configurable: true,
   value: true,
   writable: true,
+});
+
+/**
+ * `waitFor` and `findBy…` answer as soon as the page looks right. On a slow
+ * computer React has not run the effects of that page yet: a click then finds
+ * no listener, and what the effects set later counts as an update outside
+ * `act`. So the answer waits until React has nothing left to do.
+ */
+const waitForPage = getConfig().asyncWrapper;
+configure({
+  asyncWrapper: (wait) =>
+    waitForPage(async () => {
+      const found = await wait();
+      await new Promise<void>((resolve) => {
+        unstable_scheduleCallback(unstable_IdlePriority, () => resolve());
+      });
+      return found;
+    }),
 });
 
 class MemoryStorage implements Storage {

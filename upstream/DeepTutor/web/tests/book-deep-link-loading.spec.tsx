@@ -119,8 +119,8 @@ vi.mock("@/app/(workspace)/learning/books/components/LearningCapturePanel", () =
   default: () => null,
 }));
 vi.mock("@/app/(workspace)/learning/books/components/PageReader", () => ({
-  default: ({ page, bookId }: { page?: { id: string } | null; bookId?: string }) => (
-    <div data-testid="page-reader" data-book-id={bookId}>{page?.id || "no-page"}</div>
+  default: ({ page, bookId }: { page?: { id: string; status: string } | null; bookId?: string }) => (
+    <div data-testid="page-reader" data-book-id={bookId} data-status={page?.status}>{page?.id || "no-page"}</div>
   ),
 }));
 
@@ -148,6 +148,7 @@ function readyDetail() {
         book_id: "book-1",
         title: "Chapter one",
         status: "ready",
+        updated_at: 100,
         blocks: [],
         block_count: 0,
       },
@@ -212,6 +213,39 @@ describe("book deep-link loading", () => {
     expect(screen.getByRole("status")).toBeInTheDocument();
     expect(await screen.findByTestId("page-reader")).toHaveTextContent("page-1");
     expect(screen.queryByTestId("book-library")).not.toBeInTheDocument();
+  });
+
+  it("keeps a chapter as it ended when an earlier answer arrives last", async () => {
+    fixture.params = { bookId: "book-1" };
+    const detail = readyDetail();
+    const page = { ...detail.pages[0], status: "generating" };
+    const blocks = [{ status: "ready" }, { status: "generating" }];
+    const generation = { started_at: 90, working: true, interrupted: false };
+    fixture.get.mockResolvedValue({ ...detail, pages: [{ ...page, block_count: 2 }], generation });
+    let answerFirst!: () => void;
+    fixture.getPage
+      .mockReturnValueOnce(new Promise((resolve) => {
+        answerFirst = () => resolve({ page: { ...page, blocks }, generation });
+      }))
+      .mockResolvedValueOnce({
+        page: { ...page, status: "partial", updated_at: 110, blocks: [blocks[0], { status: "error" }] },
+        generation: { ...generation, working: false },
+      });
+
+    render(<BookPage />);
+    await waitFor(() => expect(fixture.getPage).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      fixture.listen.mock.lastCall?.[1]?.({
+        type: "progress",
+        metadata: { kind: "page_compiled", page_id: page.id },
+      });
+    });
+    const reader = screen.getByTestId("page-reader");
+    await waitFor(() => expect(reader).toHaveAttribute("data-status", "partial"));
+
+    await act(async () => answerFirst());
+    expect(reader).toHaveAttribute("data-status", "partial");
+    expect(screen.getByTestId("book-generation")).toHaveAttribute("data-working", "false");
   });
 
   it("uses the current chapter clock after a stream event and a reload", async () => {

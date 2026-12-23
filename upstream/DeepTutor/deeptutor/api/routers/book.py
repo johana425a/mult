@@ -23,6 +23,7 @@ from deeptutor.api.utils.http_headers import content_disposition
 from deeptutor.book import progress as progress_ops
 from deeptutor.book.errors import BookPausedError
 from deeptutor.book.export import export_filename, render_book_markdown
+from deeptutor.book.failures import model_failure
 from deeptutor.book.models import (
     BlockType,
     BookProposal,
@@ -66,6 +67,20 @@ def _book_paused_http(exc: BookPausedError) -> HTTPException:
         status_code=409,
         detail={"code": "book_paused", "message": str(exc)},
     )
+
+
+def _action_failed(action: str, exc: Exception) -> HTTPException:
+    """The answer to a request that could not be carried out.
+
+    A failed model call is told by its name, with a sentence the page translates.
+    """
+    logger.error(f"{action} failed: {exc}", exc_info=True)
+    if failure := model_failure(exc):
+        # Always 502: the page reads a 401 as its own session having ended.
+        return HTTPException(
+            status_code=502, detail={"code": failure.code, "message": failure.message}
+        )
+    return HTTPException(status_code=500, detail=str(exc))
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -971,8 +986,7 @@ async def create_book(req: CreateBookRequest) -> dict[str, Any]:
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:  # noqa: BLE001
-        logger.error(f"create_book failed: {exc}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(exc))
+        raise _action_failed("create_book", exc) from exc
     return {
         "book": book.model_dump(mode="json"),
         "proposal": proposal.model_dump(mode="json"),
@@ -1019,8 +1033,7 @@ async def confirm_proposal(req: ConfirmProposalRequest) -> dict[str, Any]:
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     except Exception as exc:  # noqa: BLE001
-        logger.error(f"confirm_proposal failed: {exc}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(exc))
+        raise _action_failed("confirm_proposal", exc) from exc
     return {
         "book": book.model_dump(mode="json"),
         "spine": spine.model_dump(mode="json"),
@@ -1056,8 +1069,7 @@ async def confirm_spine(req: ConfirmSpineRequest) -> dict[str, Any]:
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     except Exception as exc:  # noqa: BLE001
-        logger.error(f"confirm_spine failed: {exc}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(exc))
+        raise _action_failed("confirm_spine", exc) from exc
     return {"pages": [p.model_dump(mode="json") for p in pages], "book_revision": revision}
 
 
@@ -1082,8 +1094,7 @@ async def compile_page(req: CompilePageRequest) -> dict[str, Any]:
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     except Exception as exc:  # noqa: BLE001
-        logger.error(f"compile_page failed: {exc}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(exc))
+        raise _action_failed("compile_page", exc) from exc
     return {"page": page.model_dump(mode="json"), "book_revision": revision}
 
 
@@ -1109,8 +1120,7 @@ async def regenerate_block(req: RegenerateBlockRequest) -> dict[str, Any]:
     except BookPausedError as exc:
         raise _book_paused_http(exc)
     except Exception as exc:  # noqa: BLE001
-        logger.error(f"regenerate_block failed: {exc}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(exc))
+        raise _action_failed("regenerate_block", exc) from exc
     if block is None:
         raise HTTPException(status_code=404, detail="Block not found")
     return {"block": block.model_dump(mode="json"), "book_revision": revision}
@@ -1155,8 +1165,7 @@ async def insert_block(req: InsertBlockRequest) -> dict[str, Any]:
     except BookPausedError as exc:
         raise _book_paused_http(exc)
     except Exception as exc:  # noqa: BLE001
-        logger.error(f"insert_block failed: {exc}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(exc))
+        raise _action_failed("insert_block", exc) from exc
     if block is None:
         raise HTTPException(status_code=404, detail="Page or chapter not found")
     return {"block": block.model_dump(mode="json"), "book_revision": revision}
@@ -1225,8 +1234,7 @@ async def change_block_type(req: ChangeBlockTypeRequest) -> dict[str, Any]:
     except BookPausedError as exc:
         raise _book_paused_http(exc)
     except Exception as exc:  # noqa: BLE001
-        logger.error(f"change_block_type failed: {exc}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(exc))
+        raise _action_failed("change_block_type", exc) from exc
     if block is None:
         raise HTTPException(status_code=404, detail="Block not found")
     return {"block": block.model_dump(mode="json"), "book_revision": revision}
@@ -1256,8 +1264,7 @@ async def deep_dive(req: DeepDiveRequest) -> dict[str, Any]:
     except BookPausedError as exc:
         raise _book_paused_http(exc)
     except Exception as exc:  # noqa: BLE001
-        logger.error(f"deep_dive failed: {exc}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(exc))
+        raise _action_failed("deep_dive", exc) from exc
     if page is None:
         raise HTTPException(status_code=404, detail="Parent page not found")
     return {"page": page.model_dump(mode="json"), "book_revision": revision}
@@ -1539,8 +1546,7 @@ async def supplement(req: SupplementRequest) -> dict[str, Any]:
     except BookPausedError as exc:
         raise _book_paused_http(exc)
     except Exception as exc:  # noqa: BLE001
-        logger.error(f"supplement failed: {exc}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(exc))
+        raise _action_failed("supplement", exc) from exc
     if block is None:
         raise HTTPException(status_code=404, detail="Page not found")
     return {"block": block.model_dump(mode="json"), "book_revision": revision}
@@ -1587,8 +1593,7 @@ async def resume_book(req: ResumeBookRequest) -> dict[str, Any]:
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     except Exception as exc:  # noqa: BLE001
-        logger.error(f"resume_book failed: {exc}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(exc))
+        raise _action_failed("resume_book", exc) from exc
     return {"pages": [p.model_dump(mode="json") for p in pages], "book_revision": revision}
 
 
@@ -1609,8 +1614,7 @@ async def pause_book(req: PauseBookRequest) -> dict[str, Any]:
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     except Exception as exc:  # noqa: BLE001
-        logger.error(f"pause_book failed: {exc}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(exc))
+        raise _action_failed("pause_book", exc) from exc
     return {"pages": [p.model_dump(mode="json") for p in pages], "book_revision": revision}
 
 
@@ -1631,8 +1635,7 @@ async def rebuild_book(req: RebuildBookRequest) -> dict[str, Any]:
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     except Exception as exc:  # noqa: BLE001
-        logger.error(f"rebuild_book failed: {exc}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(exc))
+        raise _action_failed("rebuild_book", exc) from exc
     return {"pages": [p.model_dump(mode="json") for p in pages], "book_revision": revision}
 
 
@@ -2004,7 +2007,17 @@ async def book_websocket(ws: WebSocket) -> None:
                 )
             except Exception as exc:
                 logger.error(f"book ws action {msg_type} failed: {exc}", exc_info=True)
-                await send({"type": "error", "content": str(exc)})
+                failure = model_failure(exc)
+                await send(
+                    {
+                        "type": "error",
+                        "content": failure.message,
+                        "status": 502,
+                        "code": failure.code,
+                    }
+                    if failure
+                    else {"type": "error", "content": str(exc)}
+                )
             finally:
                 alive.cancel()
                 if activity is not None:

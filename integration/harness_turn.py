@@ -1106,7 +1106,9 @@ def _record_usage(pipeline, event, model, call_id, totals, *, seen=None, key=Non
         collector.calls.append({**usage, 'call_id': call_id, 'model': model_id, 'provider': provider,
             'requested_model_id': model_id, 'resolved_model_id': model_id, 'resolved_provider_id': provider,
             'model_identity_source': 'dispatch' if model_id else 'unknown', 'status': 'completed',
-            'estimated': False, 'usage_source': 'reported'})
+            'estimated': False, 'usage_source': 'reported',
+            # The Host has written it to the usage record itself (ADR 0101).
+            **({'recorded_by': 'host'} if event.get('usage_recorded') is True else {})})
 
 
 async def run_pipeline(pipeline, context, stream):

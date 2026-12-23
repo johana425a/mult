@@ -26,36 +26,6 @@ from datetime import datetime
 import logging
 from typing import Any, Optional
 
-# Model pricing per 1K tokens (USD)
-MODEL_PRICING = {
-    "gpt-4o": {"input": 0.0025, "output": 0.010},
-    "gpt-4o-mini": {"input": 0.00015, "output": 0.0006},
-    "gpt-4-turbo": {"input": 0.01, "output": 0.03},
-    "gpt-4": {"input": 0.03, "output": 0.06},
-    "gpt-3.5-turbo": {"input": 0.0005, "output": 0.0015},
-    "deepseek-chat": {"input": 0.00014, "output": 0.00028},
-    "claude-3-5-sonnet": {"input": 0.003, "output": 0.015},
-    "claude-3-opus": {"input": 0.015, "output": 0.075},
-    "claude-3-haiku": {"input": 0.00025, "output": 0.00125},
-}
-
-
-def get_pricing(model: str) -> dict[str, float]:
-    """Get pricing for a model, preferring the most specific match."""
-    model_lower = model.lower()
-
-    exact_match = MODEL_PRICING.get(model_lower)
-    if exact_match is not None:
-        return exact_match
-
-    fuzzy_matches = ((key, pricing) for key, pricing in MODEL_PRICING.items() if key in model_lower)
-    most_specific = max(fuzzy_matches, key=lambda item: len(item[0]), default=None)
-    if most_specific is not None:
-        return most_specific[1]
-
-    return MODEL_PRICING.get("gpt-4o-mini", {"input": 0.00015, "output": 0.0006})
-
-
 def estimate_tokens(text: str) -> int:
     """Rough estimate of tokens (1.3 tokens per word)."""
     return int(len(text.split()) * 1.3)
@@ -125,10 +95,10 @@ class LLMStats:
         completion_tokens = completion_tokens or 0
 
         # Calculate cost
-        pricing = get_pricing(model)
-        cost = (prompt_tokens / 1000.0) * pricing["input"] + (completion_tokens / 1000.0) * pricing[
-            "output"
-        ]
+        # DeepSteam: one price table for the whole app (ADR 0101).
+        from deeptutor.services.llm.model_prices import listed_cost
+
+        cost = listed_cost(model, prompt_tokens, completion_tokens)
 
         # Record call
         call = LLMCall(

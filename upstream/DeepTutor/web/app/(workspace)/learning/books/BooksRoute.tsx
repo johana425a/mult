@@ -22,7 +22,7 @@ import {
   type MadeBook,
 } from '@/lib/book-orders'
 import { bookHealthKey, isWritten } from '@/lib/book-activity'
-import { bookErrorMessage } from '@/lib/book-errors'
+import { bookErrorMessage, bookStopReason } from '@/lib/book-errors'
 import { learnerActionNotice } from '@/lib/learner-failure'
 import { learningCaptureNote } from '@/lib/learning-capture-note'
 import type {
@@ -295,6 +295,9 @@ function BookPageInner() {
       if (!current || current.book.id !== page.book_id) return current
       const index = current.pages.findIndex(p => p.id === page.id)
       if (index < 0) return current
+      // A slow answer can arrive after the one that says the chapter is done. Equal times
+      // are right: a summary gets its blocks, or a chapter being written gets another one.
+      if (page.updated_at < current.pages[index].updated_at) return current
       const pages = [...current.pages]
       pages[index] = page
       return {
@@ -1271,6 +1274,7 @@ function BookPageInner() {
                 expectedRevision={expectedRevision}
                 onRevisionChange={applyBookRevision}
                 explorationFailed={!!detail?.book.metadata?.exploration_failed}
+                failuresExplained={Boolean(bookStopReason(detail?.book))}
                 onRecompile={
                   canEditBook
                     ? pageId => {
@@ -1341,6 +1345,11 @@ function BookPageInner() {
                     onRecompile={
                       canEditBook && selectedPage
                         ? () => void compilePage(selectedPage.id, true)
+                        : undefined
+                    }
+                    onWriteMissing={
+                      canEditBook && selectedPage
+                        ? () => void compilePage(selectedPage.id)
                         : undefined
                     }
                     onCaptureSelection={payload =>

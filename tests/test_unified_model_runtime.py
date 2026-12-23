@@ -337,6 +337,23 @@ async def test_parallel_models_use_separate_scope_and_one_usage_record_each(runt
 
 
 @pytest.mark.anyio
+async def test_a_call_of_the_host_is_left_to_the_hosts_own_record(runtime, tmp_path):
+    # Its id is the one in the history of the turn. A record here had another,
+    # and every answer over such a connection counted twice (ADR 0101).
+    broker, _, _ = runtime
+    execution = broker.freeze(surface='workspace', prefer_harness=True)
+    path = tmp_path / 'fixture.sqlite'
+    from integration.model_usage import record_host_calls
+    with patch('deeptutor.services.llm.usage_ledger.ledger_path', return_value=path):
+        await broker.completion(body(execution), authorization(execution))
+        assert not path.exists()
+        call = {'call_id': 'stream', 'started_at': 1.0, 'execution_id': execution['execution_id'], 'model': 'actual-model-a'}
+        with patch('integration.execution_workspace_binding.native_execution_owner', side_effect=AssertionError('the lease names the account')):
+            assert record_host_calls([call], broker) == {'recorded': 1}
+        assert path.exists()
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize('mode', ['fail', 'cancel'])
 async def test_failure_and_cancel_record_usage_once(runtime, tmp_path, mode):
     broker, provider, _ = runtime

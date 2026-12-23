@@ -2190,7 +2190,8 @@
     "enableNarration": "启用本机旁白",
     "mediaHint": "图像／视频生成接口可在设置中单独选择。",
     "madeWithAi": "本作品由AI辅助生成 · 主要工具：Codex",
-    "localDocuments": "文档在本机读取，无需配置解析 API。扫描页使用安装包内的 OCR；图表、公式及复杂排版可能需要对照原文核验，读取说明会随结果保留。"
+    "localDocuments": "文档在本机读取，无需配置解析 API。扫描页使用安装包内的 OCR；图表、公式及复杂排版可能需要对照原文核验，读取说明会随结果保留。",
+    "localReader": "DeepSteam 本机阅读"
   },
   "playerControls": {
     "toggleSidebar": "显示或隐藏页面列表",

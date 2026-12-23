@@ -12417,6 +12417,11 @@ export interface components {
     };
     /** DailyUsage */
     readonly DailyUsage: {
+      /**
+       * Cost Usd
+       * @default 0
+       */
+      readonly cost_usd: number;
       /** Date */
       readonly date: string;
       /**
@@ -14079,6 +14084,11 @@ export interface components {
        */
       readonly completion_tokens: number;
       /**
+       * Cost Usd
+       * @default 0
+       */
+      readonly cost_usd: number;
+      /**
        * Duration Seconds
        * @default 0
        */
@@ -14093,6 +14103,11 @@ export interface components {
        * @default
        */
       readonly model: string;
+      /**
+       * Priced Calls
+       * @default 0
+       */
+      readonly priced_calls: number;
       /**
        * Prompt Tokens
        * @default 0
@@ -16789,6 +16804,13 @@ export interface components {
       readonly days: readonly components["schemas"]["DailyUsage"][];
       /** Models */
       readonly models: readonly components["schemas"]["ModelUsage"][];
+      /**
+       * Month Cost Usd
+       * @default 0
+       */
+      readonly month_cost_usd: number;
+      /** Monthly Limit Usd */
+      readonly monthly_limit_usd?: number | null;
       /** Sessions */
       readonly sessions: number;
       /** Timezone */
@@ -16833,6 +16855,11 @@ export interface components {
        */
       readonly completion_tokens: number;
       /**
+       * Cost Usd
+       * @default 0
+       */
+      readonly cost_usd: number;
+      /**
        * Duration Seconds
        * @default 0
        */
@@ -16842,6 +16869,11 @@ export interface components {
        * @default 0
        */
       readonly estimated_calls: number;
+      /**
+       * Priced Calls
+       * @default 0
+       */
+      readonly priced_calls: number;
       /**
        * Prompt Tokens
        * @default 0

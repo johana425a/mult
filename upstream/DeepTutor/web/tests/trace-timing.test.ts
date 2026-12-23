@@ -22,6 +22,12 @@ test("a settled turn freezes on its last event", () => {
   assert.equal(getTurnDurationSeconds(events, 999, false), 17);
 });
 
+test("the title written after an answer is no part of its time", () => {
+  const events = [event("stage_start", 100), event("done", 117), event("session_meta", 161)];
+
+  assert.equal(getTurnDurationSeconds(events, 999, false), 17);
+});
+
 test("a previewed turn is timed by its recorded span, not by what survived", () => {
   // What a persisted mastery turn actually looks like: it thought for 5.7s,
   // then emitted its answer and its mastery_quiz call in one burst. The

@@ -2190,7 +2190,8 @@
     "enableNarration": "이 컴퓨터의 내레이션 켜기",
     "mediaHint": "이미지 및 동영상 생성 서비스는 설정에서 따로 선택할 수 있습니다.",
     "madeWithAi": "AI의 도움으로 제작 · 주요 도구: Codex",
-    "localDocuments": "문서는 이 컴퓨터에서 읽으므로 분석 API가 필요하지 않습니다. 스캔한 페이지에는 내장 OCR을 사용합니다. 도표, 수식, 복잡한 레이아웃은 원문과 대조하세요. 읽기 안내는 결과와 함께 보관됩니다."
+    "localDocuments": "문서는 이 컴퓨터에서 읽으므로 분석 API가 필요하지 않습니다. 스캔한 페이지에는 내장 OCR을 사용합니다. 도표, 수식, 복잡한 레이아웃은 원문과 대조하세요. 읽기 안내는 결과와 함께 보관됩니다.",
+    "localReader": "DeepSteam 내장 읽기"
   },
   "playerControls": {
     "toggleSidebar": "페이지 목록 표시 또는 숨기기",

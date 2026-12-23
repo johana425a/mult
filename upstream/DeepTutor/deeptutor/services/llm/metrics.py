@@ -97,6 +97,12 @@ class CallMeasurement:
         self.model = self.identity.get("resolved_model_id", "")
         self.provider = self.identity.get("resolved_provider_id", "")
         self.identity["model_identity_source"] = "dispatch" if self.model else "unknown"
+        if self.enabled and not getattr(self.collector, "session_id", ""):
+            # Work outside a conversation begins with each call. A turn is
+            # checked once, when it starts (runtime/orchestrator.py).
+            from .spending_limit import check_spending
+
+            check_spending(self.provider, self.model)
         self.response_model_id = ""
         self.started = time.perf_counter()
         self.first: float | None = None

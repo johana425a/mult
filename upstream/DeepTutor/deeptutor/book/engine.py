@@ -31,7 +31,8 @@ racing into duplicate generations.
 
 The worker trips a breaker (``CONSECUTIVE_PAGE_FAILURE_LIMIT``) when pages fail
 for provider-level reasons, pausing the book rather than grinding the remaining
-chapters into half-generated debris.
+chapters into half-generated debris. An empty account or a refused key trips it
+at once, because only the reader can end that.
 
 Progress is published to the book's long-lived stream in :mod:`.event_hub`,
 never to a request-scoped bus — background compilation must keep streaming
@@ -59,10 +60,17 @@ from .agents.page_planner import runnable_block
 from .agents.source_explorer import SourceExplorer
 from .agents.spine_synthesizer import SpineSynthesizer
 from .chapter_map import after_edits
-from .compiler import BookCompiler, CompilerOptions, keep_version, systemic_failure_reason
+from .compiler import (
+    BookCompiler,
+    CompilerOptions,
+    keep_version,
+    systemic_failure,
+    waits_for_the_model,
+)
 from .errors import BookPausedError
 from .event_hub import close_book_bus, get_book_bus
 from .evidence import PICTURE_ONLY, source_text
+from .failures import model_failure
 from .inputs import IdeationContext, build_book_inputs
 from .language import resolve_book_language
 from .materials import BookMaterials
@@ -1319,7 +1327,8 @@ class BookEngine:
         need it and previously had only "delete everything and start over":
 
         - a process restart (per-book runtimes live in memory only),
-        - a paused book once the user has topped up their quota,
+        - a paused book once the user has topped up their quota, with the parts
+          that are missing in the chapter where it ran out,
         - a page stranded in ``PLANNING``/``GENERATING`` by a crash.
 
         Pages that are already ``READY`` are left exactly as they are, so
@@ -1340,7 +1349,9 @@ class BookEngine:
                 page.updated_at = time.time()
                 self.storage.save_page(page)
 
-        pending = [p for p in pages if p.status in _UNFINISHED_PAGE_STATUSES]
+        pending = [
+            p for p in pages if p.status in _UNFINISHED_PAGE_STATUSES or waits_for_the_model(p)
+        ]
         if not pending:
             await self._maybe_finalize_book(book_id)
             return pages
@@ -1786,7 +1797,14 @@ class BookEngine:
                     logger.warning(
                         f"Failed to append compile-error log for {book_id}", exc_info=True
                     )
-                tripped = await self._record_page_failure(runtime, book_id, str(exc))
+                failure = model_failure(exc)
+                tripped = await self._record_page_failure(
+                    runtime,
+                    book_id,
+                    str(exc),
+                    reason=failure.message if failure else "",
+                    lasting=bool(failure and failure.lasting),
+                )
             finally:
                 runtime.queued.discard(page_id)
 
@@ -1801,26 +1819,44 @@ class BookEngine:
 
         Returns ``True`` when the breaker tripped and the queue was drained.
         """
-        reason = systemic_failure_reason(page) if page.status == PageStatus.ERROR else ""
-        if not reason:
+        failure = systemic_failure(page)
+        if not failure:
             # Any page that produced *something* proves the provider is alive.
             runtime.consecutive_page_failures = 0
             return False
-        return await self._record_page_failure(runtime, book_id, reason)
+        return await self._record_page_failure(
+            runtime,
+            book_id,
+            str(failure["message"]),
+            reason=str(failure.get("reason") or ""),
+            lasting=bool(failure.get("lasting")),
+        )
 
-    async def _record_page_failure(self, runtime: _BookRuntime, book_id: str, reason: str) -> bool:
+    async def _record_page_failure(
+        self,
+        runtime: _BookRuntime,
+        book_id: str,
+        error: str,
+        *,
+        reason: str = "",
+        lasting: bool = False,
+    ) -> bool:
         runtime.consecutive_page_failures += 1
-        if runtime.consecutive_page_failures < CONSECUTIVE_PAGE_FAILURE_LIMIT:
+        # An empty account or a refused key needs no second chapter as a proof.
+        if not lasting and runtime.consecutive_page_failures < CONSECUTIVE_PAGE_FAILURE_LIMIT:
             return False
-        await self._pause_compilation(runtime, book_id, reason)
+        await self._pause_compilation(runtime, book_id, error, reason)
         return True
 
-    async def _pause_compilation(self, runtime: _BookRuntime, book_id: str, reason: str) -> None:
+    async def _pause_compilation(
+        self, runtime: _BookRuntime, book_id: str, error: str, reason: str
+    ) -> None:
         """Stop compiling this book and tell the reader why.
 
-        Whatever is already on disk is kept: pausing leaves untouched pages
-        ``PENDING`` so ``resume_book`` can pick them up verbatim once the user
-        has fixed their quota or credentials.
+        *reason* is a sentence that the page translates; *error* is what the
+        provider said, for the log. Whatever is already on disk is kept: pausing
+        leaves untouched pages ``PENDING`` so ``resume_book`` can pick them up
+        verbatim once the user has fixed their quota or credentials.
         """
         failure_count = runtime.consecutive_page_failures
         book = self.storage.load_book(book_id)
@@ -1836,7 +1872,7 @@ class BookEngine:
         await self._halt_compilation(book_id)
         self.storage.append_log(
             book_id,
-            f"compilation paused after {failure_count} consecutive provider failures: {reason}",
+            f"compilation paused after {failure_count} consecutive provider failures: {error}",
             op="paused",
         )
         await BookStream(get_book_bus(book_id)).book_event(
