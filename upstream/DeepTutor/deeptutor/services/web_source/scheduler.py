@@ -146,7 +146,7 @@ class WebSourceSyncScheduler:
     async def _synchronize_sources(self) -> None:
         from deeptutor.multi_user.paths import LOCAL_ADMIN_ID, USERS_ROOT
 
-        manager = self._manager_for_owner(LOCAL_ADMIN_ID)
+        manager = await asyncio.to_thread(self._manager_for_owner, LOCAL_ADMIN_ID)
         owner_ids = [LOCAL_ADMIN_ID, *(path.name for path in USERS_ROOT.glob("*") if path.is_dir())]
         # The first manager call above also validates the configured admin path.
         del manager
@@ -157,7 +157,7 @@ class WebSourceSyncScheduler:
             owner_sources: dict[tuple[str, str, str], dict[str, Any]] = {}
             try:
                 owner_manager = await asyncio.to_thread(self._manager_for_owner, owner_id)
-                for kb_name, source in owner_manager.get_all_web_sources():
+                for kb_name, source in await asyncio.to_thread(owner_manager.get_all_web_sources):
                     if not source.get("enabled", True) or not source.get("auto_sync_enabled", True):
                         continue
                     source_id = str(source.get("id") or "")
