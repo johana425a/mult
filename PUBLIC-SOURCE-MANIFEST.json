@@ -1054,9 +1054,9 @@
     },
     {
       "path": "docs/adr-0093-a-question-is-read-before-it-is-answered.md",
-      "bytes": 8287,
-      "sha256": "cd5076df4c888494f4ff06cd2326da48d0669e09605291fef41393e4053c76dc",
-      "git_blob_sha": "4cc1816d5fa577be9cf4adcd3bd2f216c291a909"
+      "bytes": 9730,
+      "sha256": "7d1e7ca7b918ac87b5bfb9b246958b7e2ec7284bdc0d6ffc36b525348b25cfcf",
+      "git_blob_sha": "39ce75ffab65e104132844621598b57c25a70653"
     },
     {
       "path": "docs/adr-0094-what-a-step-is-handed.md",
@@ -1138,9 +1138,9 @@
     },
     {
       "path": "docs/architecture.md",
-      "bytes": 26727,
-      "sha256": "53eab30b06f2eeae4f9fae1c99621e975b396ab36dc9c5a4b6df62527b21129e",
-      "git_blob_sha": "dc5fbdf01bbe1cdeaa759d8ea00d381dd70a5cc0"
+      "bytes": 26776,
+      "sha256": "00acb555bdd4b7e73470f3bbb614bf523933940bbf36cdb4a479a3570e90ae53",
+      "git_blob_sha": "768fd4d863df69e098fc15ea01173d24f82a7a1a"
     },
     {
       "path": "docs/change-guard.md",
@@ -1942,9 +1942,9 @@
     },
     {
       "path": "integration/harness/build_runtime.py",
-      "bytes": 5619,
-      "sha256": "40ca64496d2b80e065b95e9cba51fb57e89a92eab321d5686c0503ec9a9bd54a",
-      "git_blob_sha": "5f2a8139088947ff27e4299392dca9a2fabf6610"
+      "bytes": 5618,
+      "sha256": "70ba892894a246c98d5cd133c9ae2c4b2b47c6c79fda92b7c8bb4b4258c5775d",
+      "git_blob_sha": "9fcde751fb6ce085467f2d5e440fb525f2baf2a1"
     },
     {
       "path": "integration/harness/calculator.mjs",
@@ -2013,10 +2013,10 @@
       "git_blob_sha": "cba48bf7c5700fbe525ca5c7654cef695e44a466"
     },
     {
-      "path": "integration/harness/earlier_thoughts.mjs",
-      "bytes": 3081,
-      "sha256": "7a09f0365e434e01fc65b437b1cef7fea1cd5c7af20b0a2590f617415387b02f",
-      "git_blob_sha": "7fd4cad06d09f45d2c3e2f8bac0ea7a8f0abff71"
+      "path": "integration/harness/earlier_answers.mjs",
+      "bytes": 5418,
+      "sha256": "a1d137ce3e351e8e604718cc3c38c09d53e436df638fc0cad9304be6907c4fb1",
+      "git_blob_sha": "3fab1773d25d86c8832a3eda4c893897bc6084b4"
     },
     {
       "path": "integration/harness/execution_errors.mjs",
@@ -2068,9 +2068,9 @@
     },
     {
       "path": "integration/harness/kept_thoughts.mjs",
-      "bytes": 3423,
-      "sha256": "825516d8b26053e180ed5b0a99b8897de9d96d8e0f6da4fd6279619bfd84341f",
-      "git_blob_sha": "2432554dfab1ad2cb945f798a1d44e3ce98885f6"
+      "bytes": 4167,
+      "sha256": "694e05a171bf6d91ccb5a3c6f586cc14198d4f876ec21d708fc19e2612afea01",
+      "git_blob_sha": "723fa1007eb548985430c0f9dfad291661748e40"
     },
     {
       "path": "integration/harness/listing_commands.mjs",
@@ -2092,9 +2092,9 @@
     },
     {
       "path": "integration/harness/model_connections.mjs",
-      "bytes": 13129,
-      "sha256": "74a3f21857aff12ead8e73c404f53bbfa28a9764fc242a87113f0c02d6023707",
-      "git_blob_sha": "e39f799b614822f2db55ef8470c42ef911168498"
+      "bytes": 13211,
+      "sha256": "0dae49028e6ef29b8684b613036127bf30c46ad3c600455f96bf614c3fac1011",
+      "git_blob_sha": "3dc7ae08d0ad3d68afa0d3ea501f1088a6472e7d"
     },
     {
       "path": "integration/harness/model_failures.mjs",
@@ -2235,10 +2235,10 @@
       "git_blob_sha": "59bc222806a978acff8e612ac05a03b37d704313"
     },
     {
-      "path": "integration/harness/test/earlier_thoughts.test.mjs",
-      "bytes": 3852,
-      "sha256": "fef8e81b7155fc2568f3882b2211a224f3da2ecf999843efb30933256a0eca65",
-      "git_blob_sha": "9741e2c0f99a9d22d0354311d301b08247e16352"
+      "path": "integration/harness/test/earlier_answers.test.mjs",
+      "bytes": 6854,
+      "sha256": "5e799f094e88c2e88a55da95d3574ccedba274c547b2447834e54a3754b4422d",
+      "git_blob_sha": "d10f7616376f16fad381e4017fe60a2d8aa847a8"
     },
     {
       "path": "integration/harness/test/execution_errors.test.mjs",
@@ -2416,9 +2416,9 @@
     },
     {
       "path": "integration/harness/workspaces.mjs",
-      "bytes": 121017,
-      "sha256": "3b30371995a3da7662bb587f85ac616638da8231f88b5e7f5971180c56358f40",
-      "git_blob_sha": "eff26a7ffee8d80707ef79c09fef44d5231f7dac"
+      "bytes": 121014,
+      "sha256": "31b84198040752eba9d9d2f7bef38825e83103538f718c265c3093cc746a987c",
+      "git_blob_sha": "96fe615f7d180169852497480dd16e17a130e282"
     },
     {
       "path": "integration/harness_bridge.py",
@@ -2452,9 +2452,9 @@
     },
     {
       "path": "integration/kept_thoughts.py",
-      "bytes": 4997,
-      "sha256": "6e0d3a0a342d17a4d5119af899db1d7b68c7fe213d8870e5654df4ebc6b004fd",
-      "git_blob_sha": "a3b687f3293b9b49841862d5db087537ee9a2529"
+      "bytes": 5804,
+      "sha256": "0f50cb61e7ac3d0bbbf12904cd7ac64cd039389d8f87de110d9bd247f2997fbe",
+      "git_blob_sha": "17a14f82c2998d428f2e4070d43bd6ea7733b677"
     },
     {
       "path": "integration/learner_record.py",
@@ -8494,9 +8494,9 @@
     },
     {
       "path": "tests/test_host_models.py",
-      "bytes": 29628,
-      "sha256": "60549a04aaa49c2351d5423e2f5b79f5b52e50824b4cd4d46935693025fd9d4f",
-      "git_blob_sha": "4aa2a03767676ee09e354acac292e35a7c4980bb"
+      "bytes": 30603,
+      "sha256": "8ce63c9006ce646d8b4e2292a74cec112c8ba1344cc53be9d50dbf3d855e9091",
+      "git_blob_sha": "fd7e70de1cec5245d9d7713149d4f2923bda5408"
     },
     {
       "path": "tests/test_host_recovery.py",
