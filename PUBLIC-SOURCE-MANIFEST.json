@@ -1096,9 +1096,9 @@
     },
     {
       "path": "docs/adr-0101-one-name-for-a-failure-and-one-record-of-use.md",
-      "bytes": 5503,
-      "sha256": "0b02591f36d3548efaa7e3b0ccfed18f54fa324bcd96cb618212a27146313034",
-      "git_blob_sha": "3c773f601f704f2ddb94a2b58bd86b1bf74b9377"
+      "bytes": 6063,
+      "sha256": "1163ca30dced153377ee0c84a50d25c7b4bc3e1244550ee65b900fdb44ae1f54",
+      "git_blob_sha": "b564cba44956823983fff225ed6f95ca07d9d94c"
     },
     {
       "path": "docs/adr-0102-one-place-for-settings-and-rules.md",
@@ -2068,9 +2068,9 @@
     },
     {
       "path": "integration/harness/model_failures.mjs",
-      "bytes": 10470,
-      "sha256": "405afea4850830a070650338a5514d357981b811f8a0c3f86f31c3e2d422cc87",
-      "git_blob_sha": "dad6d35fba9b2bc83aafa8ad49df54a2d19c91e9"
+      "bytes": 11380,
+      "sha256": "ff3d47c1584597318947609b30f4f16678c8cff7a88c9a42bd3f33b91f3ab984",
+      "git_blob_sha": "b8108d9848fc6208784da00b603170e6798fb0e6"
     },
     {
       "path": "integration/harness/model_limits.mjs",
@@ -2254,9 +2254,9 @@
     },
     {
       "path": "integration/harness/test/model_failures.test.mjs",
-      "bytes": 1509,
-      "sha256": "042293d23b827bebe52483b4225913ad2d825554b5d5b6ec0e393b548d989832",
-      "git_blob_sha": "2c540b7ebee538762b3912929017ab3b310710b0"
+      "bytes": 1575,
+      "sha256": "84c46c334f06205a950c7a285492963ce8e9fd9260b5ce7cee3e872c57c51b56",
+      "git_blob_sha": "576328b46a069f8496d1efa9454d746aa9b51478"
     },
     {
       "path": "integration/harness/test/page_owned_turns.test.mjs",
@@ -2464,9 +2464,9 @@
     },
     {
       "path": "integration/model_failures.py",
-      "bytes": 9236,
-      "sha256": "3c46a8d50e387122c897d945a2515d376e67a6a8b152ca47e0f196614c95894f",
-      "git_blob_sha": "70e3bf8abe56800ea19bb59e2fe84037e99a6984"
+      "bytes": 10236,
+      "sha256": "7cd220f56267caeba57b6d2069281c63161619d34e5648fa4fd3d8fcdd22ac6a",
+      "git_blob_sha": "3fa8db927df997973b9af8beb09f067d9c9d326e"
     },
     {
       "path": "integration/model_image_verification.py",
@@ -7168,9 +7168,9 @@
     },
     {
       "path": "tests/fixtures/model_failures.json",
-      "bytes": 5021,
-      "sha256": "b038f0150a520a053953fc79046221bf4a583d686f511ce69a965649753169c2",
-      "git_blob_sha": "4a0d253aa1f584efe754e7e19ae266c4959f7fe9"
+      "bytes": 6238,
+      "sha256": "8addbf039c9b309430f7ca02b1762ad38e265b85ad60309947b3aa26d2533401",
+      "git_blob_sha": "bf9a5e003f20ca4e81673c487ca7dce9a1610645"
     },
     {
       "path": "tests/followup-deliveries.test.mjs",
@@ -8560,9 +8560,9 @@
     },
     {
       "path": "tests/test_model_failures_shared.py",
-      "bytes": 6026,
-      "sha256": "f77975f7df9a222303248bcff63098a4d59bafb8b677d0dafa5ab89cb383a458",
-      "git_blob_sha": "d6ad824f5c515d09150111384018842543ace76d"
+      "bytes": 6846,
+      "sha256": "a26e2e8f6d75a145fb08a63114f03faadf728c29b0fcbbd8dc956d6b183f700d",
+      "git_blob_sha": "ce9ec41d7da08a6f5ff197a686d320dd5efa57bf"
     },
     {
       "path": "tests/test_model_latex.py",
@@ -50809,9 +50809,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/llm/provider_core/base.py",
-      "bytes": 25793,
-      "sha256": "2f3364daf1d6047eb98f7de77cab7081b941f4dd778c9cb8fd96839e7947d116",
-      "git_blob_sha": "13435be1326840f439eef49e0e9ca36ee078a568"
+      "bytes": 26886,
+      "sha256": "7276b842b9655cb37ca56d65e02a5b15f9fea8e8046bc1489896db5cf12e876f",
+      "git_blob_sha": "e921f1653e83499c6d5d37d7cd8ea3d438d1f7eb"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/llm/provider_core/codebuddy_http_provider.py",
