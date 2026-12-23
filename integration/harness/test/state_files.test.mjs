@@ -51,6 +51,15 @@ test('a file that another program holds briefly is still replaced', async () => 
   assert.deepEqual(await readStateFile(path), { new: true });
 });
 
+test('a file that another program holds briefly is still read', async () => {
+  const path = join(await folder(), 'state.json'); await writeFile(path, '{"kept":true}');
+  const codes = ['EBUSY', 'EPERM'];
+  assert.deepEqual(await readStateFile(path, { async read(...args) {
+    if (codes.length) throw locked(codes.shift());
+    return readFile(...args);
+  } }), { kept: true });
+});
+
 test('a write that cannot succeed keeps the old content and leaves no temporary file', async () => {
   const root = await folder(), path = join(root, 'state.json'); await writeFile(path, '{"old":true}');
   await assert.rejects(writeStateFile(path, '{}', { delays: [1], async move() { throw locked('EPERM'); } }), { code: 'EPERM' });

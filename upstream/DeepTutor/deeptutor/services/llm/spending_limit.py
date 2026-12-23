@@ -13,9 +13,10 @@ from datetime import datetime
 import json
 import logging
 import math
-import os
 from pathlib import Path
 import sqlite3
+
+from deeptutor.services.file_io import _atomic_replace, read_text
 
 from .model_prices import price_of
 from .usage_ledger import ledger_path
@@ -41,7 +42,7 @@ def _limit_path(ledger: Path) -> Path:
 def monthly_limit(ledger: Path | None = None) -> float | None:
     path = _limit_path(ledger or ledger_path())
     try:
-        value = json.loads(path.read_text(encoding="utf-8")).get("monthly_usd")
+        value = json.loads(read_text(path)).get("monthly_usd")
     except FileNotFoundError:
         return None
     except (OSError, ValueError, AttributeError):
@@ -62,7 +63,7 @@ def set_monthly_limit(value: float | None, ledger: Path | None = None) -> None:
     ensure_private_directory(path.parent)
     draft = path.with_suffix(".new")
     draft.write_text(json.dumps({"monthly_usd": value}), encoding="utf-8")
-    os.replace(draft, path)
+    _atomic_replace(draft, path)
 
 
 def spent_this_month(ledger: Path | None = None) -> float:

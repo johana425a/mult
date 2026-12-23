@@ -33,6 +33,7 @@ import tempfile
 import threading
 from typing import Any
 
+from deeptutor.services.file_io import _atomic_replace, read_text
 from deeptutor.services.path_service import get_path_service
 from deeptutor.utils.secret_files import seal, unseal
 
@@ -70,7 +71,7 @@ class SettingsDraftService:
         if not self.path.exists() or self.path.stat().st_size == 0:
             return _empty_draft()
         try:
-            loaded = json.loads(self.path.read_text(encoding="utf-8"))
+            loaded = json.loads(read_text(self.path))
         except Exception:
             # A corrupt draft is not worth failing a settings page over; the
             # live configuration is unaffected either way.
@@ -103,7 +104,7 @@ class SettingsDraftService:
                     handle.write("\n")
                     handle.flush()
                     os.fsync(handle.fileno())
-                os.replace(temp_path, self.path)
+                _atomic_replace(temp_path, self.path)
             finally:
                 temp_path.unlink(missing_ok=True)
             return normalized

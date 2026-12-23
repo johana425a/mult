@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import time
 
 class Blob(ctypes.Structure):
     _fields_ = [("size", wintypes.DWORD), ("data", ctypes.POINTER(ctypes.c_byte))]
@@ -37,20 +38,29 @@ def crypt(data: bytes, decrypt: bool = False) -> bytes:
     finally:
         kernel32.LocalFree(result.data)
 
+def when_released(operation):
+    """Wait while a virus scan or a search index holds the file (ADR 0025)."""
+    for wait in (0.05, 0.1, 0.2, 0.4, 0.8, 1.6):
+        try:
+            return operation()
+        except PermissionError:
+            time.sleep(wait)
+    return operation()
+
 def main() -> None:
     value = json.load(sys.stdin)
     path = Path(value["path"])
     if not path.is_absolute() or path.name != "credentials.dpapi":
         raise ValueError("Invalid Harness credential path")
     if value["action"] == "read":
-        result = json.loads(crypt(base64.b64decode(path.read_bytes()), True)) if path.exists() else {}
+        result = json.loads(crypt(base64.b64decode(when_released(path.read_bytes)), True)) if path.exists() else {}
         print(json.dumps(result, ensure_ascii=False))
     elif value["action"] == "write":
         path.parent.mkdir(parents=True, exist_ok=True)
         encoded = base64.b64encode(crypt(json.dumps(value["value"], ensure_ascii=False).encode("utf-8")))
         temporary = path.with_suffix(".new")
         temporary.write_bytes(encoded)
-        os.replace(temporary, path)
+        when_released(lambda: os.replace(temporary, path))
         print("{}")
     else:
         raise ValueError("Unknown credential operation")

@@ -48,9 +48,9 @@ export async function writeStateFile(path, data, { mode, ...replace } = {}) {
 /** Read a JSON object. A missing file is `null`. A damaged one is kept beside
  * the original for inspection and also reads as `null`. Only use this where
  * starting empty grants nothing; permission records must fail instead. */
-export async function readStateFile(path, { onDamaged } = {}) {
+export async function readStateFile(path, { onDamaged, read = readFile } = {}) {
   let text;
-  try { text = await readFile(path, 'utf8'); }
+  try { text = await whenUnlocked(() => read(path, 'utf8')); }
   catch (cause) { if (cause.code === 'ENOENT') return null; throw cause; }
   try {
     const value = JSON.parse(text);
@@ -78,7 +78,7 @@ export async function openStateJournal(path, { former, onDamaged, room = 8 * 2 *
   const lineOf = (key, value) => JSON.stringify([key, value ?? null]) + '\n';
 
   let content = null;
-  try { content = await readFile(path); }
+  try { content = await whenUnlocked(() => readFile(path)); }
   catch (cause) { if (cause.code !== 'ENOENT') throw cause; }
   if (content) {
     size = content.length;

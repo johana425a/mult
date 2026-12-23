@@ -12,10 +12,29 @@ import json
 import os
 from pathlib import Path
 import stat
+import time
+from typing import Callable, TypeVar
 from urllib import request as urlrequest
 
 CONFIG_NAME = "deepsteam-storage.json"
 REPARSE_POINT = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+# How long another program may hold a file (ADR 0025).
+HELD_FILE_WAITS = (0.05, 0.1, 0.2, 0.4, 0.8, 1.6)
+T = TypeVar("T")
+
+
+def when_released(operation: Callable[[], T]) -> T:
+    """Read or replace a file that a virus scan or a search index may hold.
+
+    Windows refuses both while another program has the file open. That lasts
+    milliseconds to a few seconds, and is no reason to lose a finished result.
+    """
+    for wait in HELD_FILE_WAITS:
+        try:
+            return operation()
+        except PermissionError:
+            time.sleep(wait)
+    return operation()
 
 
 def assert_plain_path(path: Path) -> Path:
