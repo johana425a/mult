@@ -20,6 +20,7 @@ labels:
   report_section: "Write section"
   report_conclusion: "Write conclusion"
   report_retry: "Report section was incomplete; retrying."
+  report_shorten: "This part is longer than asked for; shortening it."
   report_failure: "Report incomplete"
   report_intro_part: "Introduction"
   report_conclusion_part: "Conclusion"
@@ -111,7 +112,7 @@ rephrase:
     - Each question should offer 2-4 distinct quick-pick options: keep each label short (1-5 words), put what picking it implies in its ``description``, and if you recommend one, place it first with " (Recommended)" appended to its label.
     - If the user's original topic is already clear, FINISH immediately without asking anything. Do not invent ambiguity to justify questions.
     - If the user skips a question (``(skipped)``), respect their preference and either ask follow-ups in a later round or FINISH.
-    - Do not paste the user's original topic verbatim into FINISH — restate it as a sharper, more specific research target.
+    - Do not paste the user's original topic verbatim into FINISH — restate it as a sharper, more specific research target. Leave out nothing the user asked of this report: its length, language, reader, form, and what to include or leave out.
     - Keep the FINISH body short (3-6 sentences). The decompose and report phases do the heavy lifting later.
 
     Original topic to refine: "{topic}"
@@ -247,6 +248,7 @@ note:
 # =======================================================================
 report:
   length: "Length: about {total} words for the whole report, about {share} for this part. This decides: what is said above about being substantial, the number of paragraphs, tables and diagrams no longer applies. Write only the conclusions that matter most and cite as usual."
+  too_long: "This part has about {said} words, and the length that was asked for leaves about {share}. Shorten it to about {share} words and write out the whole part again: keep the conclusions and figures that matter most with their citation marks, and drop lead-ins, repetition and minor examples. Keep the label on the first line and the ## heading, and do not mention the shortening."
   retry_complete: |
     The previous report part was incomplete or invalid. Regenerate the complete part from its ## heading, follow the required label protocol, and finish every sentence. Do not comment on the retry.
   outline:
@@ -273,7 +275,7 @@ report:
       - Sections should read in a coherent order (background → core → implications / comparisons).
       - Use plain text titles only. Do not include ``##``, ``[S1]``, ``1.``, or other numbering / markdown markers in ``title`` fields.
       - Aim for 3-6 sections, or 1-2 when the whole report is to be 600 words or less.
-      - ``length`` is the number of words the topic asks for the whole report, e.g. 800 for "about 800 words"; null when the topic names no length. Never choose one yourself.
+      - ``length`` is the number of words the user asked for the whole report, in the topic or in their own words about this report below, e.g. 800 for "about 800 words"; null when neither names a length. Never choose one yourself.
     user_template: |
       Topic: {topic}
 

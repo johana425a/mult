@@ -273,6 +273,8 @@ FINDINGS_SHARE = 0.4
 CONCLUSION_RECAP_CHARS = 12000
 #: A shorter report part is asked for again. In Latin letters, see ``_reading_length``.
 MIN_REPORT_PART_LENGTH = 60
+#: A part this many times longer than its share of the asked length is shortened once.
+LONG_REPORT_PART = 1.3
 
 # ---------------------------------------------------------------------------
 # Defaults — preserved from the legacy presets so refactor is config-stable.
@@ -1845,8 +1847,10 @@ class ResearchPipeline:
                     )
                 )
         sections = self._repair_report_section_coverage(sections, blocks)
+        # The topic is what the model has made of the request: a length can be gone from it.
+        asked = f"{topic}\n{self._wishes}"
         return ReportOutline(
-            title=title, sections=tuple(sections), length=_asked_length(topic, data)
+            title=title, sections=tuple(sections), length=_asked_length(asked, data)
         )
 
     def _length_note(self, outline: ReportOutline, *, section: bool = False) -> str:
@@ -1855,11 +1859,9 @@ class ResearchPipeline:
         DeepSteam: the instructions for a part ask for as much as the evidence
         allows. A summary of 800 characters came back with 7,000.
         """
-        if outline.length is None:
+        share = _length_share(outline, section=section)
+        if share is None:
             return ""
-        # A section says twice as much as the introduction or the conclusion.
-        share = outline.length * (2 if section else 1) / (2 * len(outline.sections) + 2)
-        share = max(30, 10 * round(share / 10))
         note = self._t("report.length", total=outline.length, share=share)
         return f"\n\n{note}"
 
@@ -1953,6 +1955,7 @@ class ResearchPipeline:
             label=self._t("labels.report_intro", default="Introduction"),
             call_id_root="research-report-intro",
             max_tokens=self._budgets["report_intro"]["max_tokens"],
+            share=_length_share(outline),
             expected_section_number=1,
             expected_title=self._t("labels.report_intro_part", default="Introduction"),
             extra_meta={
@@ -1998,6 +2001,7 @@ class ResearchPipeline:
             label=(f"{self._t('labels.report_section', default='Section')}: {section.title}"),
             call_id_root=f"research-report-section-{section.id}",
             max_tokens=self._budgets["report_section"]["max_tokens"],
+            share=_length_share(outline, section=True),
             expected_section_number=section_number,
             expected_title=section.title,
             extra_meta={
@@ -2046,6 +2050,7 @@ class ResearchPipeline:
             label=self._t("labels.report_conclusion", default="Conclusion"),
             call_id_root="research-report-conclusion",
             max_tokens=self._budgets["report_conclusion"]["max_tokens"],
+            share=_length_share(outline),
             expected_section_number=section_number,
             expected_title=self._t("labels.report_conclusion_part", default="Conclusion"),
             extra_meta={
@@ -2065,6 +2070,7 @@ class ResearchPipeline:
         label: str,
         call_id_root: str,
         max_tokens: int,
+        share: int | None = None,
         extra_meta: dict[str, Any] | None = None,
         expected_section_number: int | None = None,
         expected_title: str = "",
@@ -2075,6 +2081,10 @@ class ResearchPipeline:
         prevents a timed-out first attempt from leaking half a section into
         the final bubble before a retry starts. Progress / reasoning traces
         still stream live, so long report calls remain observable.
+
+        DeepSteam: *share* is how much of the asked length this part may use.
+        A part far above it goes back once with its own length. Told only what
+        to aim at, models write about twice as much.
         """
         user_prompt = "\n\n".join(filter(None, [user_prompt, self._wished()]))
         messages = self._build_system_user_messages(system_prompt, user_prompt)
@@ -2102,8 +2112,22 @@ class ResearchPipeline:
         expected_label = protocol.allowed[0]
         last_reason = "empty response"
         cut_body = ""
+        long_body = ""
         unlabelled = False
         effort: str | None = "none"
+
+        async def deliver(body: str, attempt: int) -> str:
+            await stream.content(
+                body,
+                source=SOURCE,
+                stage="reporting",
+                metadata=merge_trace_metadata(
+                    final_meta,
+                    {"trace_kind": "llm_chunk", "report_attempt": attempt},
+                ),
+            )
+            return body
+
         for attempt in range(1, DEFAULT_REPORT_STEP_MAX_ATTEMPTS + 1):
             body = ""
             step: LabeledStepResult | None = None
@@ -2145,23 +2169,24 @@ class ResearchPipeline:
                     # Asked for more and told the same: that is what it has to say.
                     short_is_enough=attempt == DEFAULT_REPORT_STEP_MAX_ATTEMPTS,
                 )
+                if long_body:
+                    # What came back short of a whole part changes nothing.
+                    whole = long_body if last_reason else min(long_body, body, key=_word_count)
+                    return await deliver(whole, attempt)
                 if not last_reason:
-                    await stream.content(
-                        body,
-                        source=SOURCE,
-                        stage="reporting",
-                        metadata=merge_trace_metadata(
-                            final_meta,
-                            {"trace_kind": "llm_chunk", "report_attempt": attempt},
-                        ),
-                    )
-                    return body
-                if resolved_label == expected_label and finish_was_truncated(step.finish_reason):
+                    said = _word_count(_below_heading(body))
+                    fits = not share or said <= LONG_REPORT_PART * share
+                    if fits or attempt == DEFAULT_REPORT_STEP_MAX_ATTEMPTS:
+                        return await deliver(body, attempt)
+                    long_body, last_reason = body, "longer than asked for"
+                elif resolved_label == expected_label and finish_was_truncated(step.finish_reason):
                     # The same request would be cut at the same place.
                     cut_body = max(cut_body, body, key=len)
                     limit = int(getattr(self.llm_config, "max_output_tokens", None) or 32000)
                     max_tokens = max(max_tokens, min(max_tokens * 2, limit))
             except Exception as exc:
+                if long_body:
+                    return await deliver(long_body, attempt)
                 last_reason = f"provider error: {type(exc).__name__}"
                 effort = None
                 if attempt >= DEFAULT_REPORT_STEP_MAX_ATTEMPTS or getattr(
@@ -2178,7 +2203,9 @@ class ResearchPipeline:
 
             if attempt < DEFAULT_REPORT_STEP_MAX_ATTEMPTS:
                 await stream.progress(
-                    self._t(
+                    self._t("labels.report_shorten")
+                    if long_body
+                    else self._t(
                         "labels.report_retry",
                         default="Report section was incomplete; retrying.",
                     ),
@@ -2202,6 +2229,12 @@ class ResearchPipeline:
                         {
                             "role": "user",
                             "content": self._t(
+                                "report.too_long",
+                                said=_word_count(_below_heading(long_body)),
+                                share=share,
+                            )
+                            if long_body
+                            else self._t(
                                 "report.retry_complete",
                                 default=(
                                     "The previous report part was incomplete or invalid. "
@@ -2682,14 +2715,29 @@ _LENGTH_RE = re.compile(
 )
 
 
-def _asked_length(topic: str, outline: Any) -> int | None:
-    """The length of the whole report as the outline read it from the topic."""
+def _asked_length(asked: str, outline: Any) -> int | None:
+    """The length of the whole report as the outline read it from what was asked."""
     said = outline.get("length") if isinstance(outline, dict) else None
     if isinstance(said, str) and said.strip().isdigit():
         said = int(said)
     if isinstance(said, bool) or not isinstance(said, int) or not 100 <= said <= 50_000:
         return None
-    return said if _LENGTH_RE.search(topic) else None
+    return said if _LENGTH_RE.search(asked) else None
+
+
+def _length_share(outline: ReportOutline, *, section: bool = False) -> int | None:
+    """How much of the asked length one part may use, if a length was asked for."""
+    if outline.length is None:
+        return None
+    # A section says twice as much as the introduction or the conclusion.
+    share = outline.length * (2 if section else 1) / (2 * len(outline.sections) + 2)
+    return max(30, 10 * round(share / 10))
+
+
+def _word_count(text: str) -> int:
+    """The length of a text as the learner counts it: characters in Chinese, words in English."""
+    words = re.sub(r"\[CIT-[^\]]*\]|https?://\S+", " ", text)
+    return len(re.findall(r"[\u3040-\u30ff\u3400-\u9fff]|[^\W_\u3040-\u30ff\u3400-\u9fff]+", words))
 
 
 def _reading_length(text: str) -> int:
