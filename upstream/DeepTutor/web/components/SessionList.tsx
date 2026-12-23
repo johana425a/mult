@@ -3,6 +3,7 @@
 import { Check, Pencil, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { tellFailure } from "@/lib/done-or-told";
 import { SESSION_TITLE_MAX, sessionWorkspaceId, type SessionSummary } from "@/lib/session-api";
 import { normalizeMessageContent, truncateText } from "@/lib/message-content";
 import {
@@ -17,8 +18,6 @@ import {
   type DayGroupKey,
 } from "@/lib/relative-time";
 import { isPlaceholderSessionTitle } from "@/lib/session-title";
-import { calmActionError } from "@/lib/learner-copy";
-import { notify } from "@/lib/notifications";
 
 interface SessionListProps {
   sessions: SessionSummary[];
@@ -94,7 +93,7 @@ export default function SessionList({
       await onRename(editingId, nextTitle);
     } catch (error) {
       // The name typed so far stays in the box.
-      notify(calmActionError(error, "save"), { tone: "error" });
+      tellFailure(error, "save");
       return;
     }
     setEditingId(null);
@@ -105,7 +104,7 @@ export default function SessionList({
     try {
       await onDelete(sessionId);
     } catch (error) {
-      notify(calmActionError(error, "delete"), { tone: "error" });
+      tellFailure(error, "delete");
     }
   };
 

@@ -15,6 +15,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Loader2, QrCode, RefreshCw } from "lucide-react";
+import { settingsErrorText } from "@/lib/learner-copy";
 import {
   pollWeixinQr,
   startWeixinQr,
@@ -54,7 +55,7 @@ export default function WeixinQrLogin({
       setSession(started);
       setSvg(started.qr_svg ?? "");
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(settingsErrorText(e));
     } finally {
       setBusy(false);
     }
@@ -73,7 +74,7 @@ export default function WeixinQrLogin({
         if (next.qr_svg) setSvg(next.qr_svg);
         if (next.status === "confirmed") onConfirmed?.();
       } catch (e) {
-        if (!cancelled) setError(e instanceof Error ? e.message : String(e));
+        if (!cancelled) setError(settingsErrorText(e));
       }
     }, POLL_INTERVAL_MS);
     return () => {

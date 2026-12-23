@@ -300,7 +300,7 @@ export function WorkspacePill({
                 catch (failure) { setCreateError(calmActionError(failure, "open")); }
                 finally { setSaving(false); }
               }}>{t("Choose folder")}</button>}
-              <p className="break-all text-[10px] leading-relaxed text-[var(--muted-foreground)]">{folderPath || "The workspace uses the selected folder directly. Files stay where they are."}</p>
+              <p className="break-all text-[10px] leading-relaxed text-[var(--muted-foreground)]">{folderPath || t("The workspace uses the selected folder directly. Files stay where they are.")}</p>
               <div className="flex gap-3 text-xs">
                 <button type="submit" disabled={saving || !name.trim() || !folderPath.trim()} className="rounded bg-[var(--primary)] px-2 py-1 text-[var(--primary-foreground)] disabled:opacity-50">{t("Create workspace")}</button>
                 <button type="button" disabled={saving} onClick={() => setCreating(false)}>{t("Cancel")}</button>

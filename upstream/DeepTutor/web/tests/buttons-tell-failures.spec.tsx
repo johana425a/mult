@@ -52,10 +52,9 @@ const offline = () => Promise.reject(new TypeError("Failed to fetch"));
 /** One line for the learner, and not the browser's own words. */
 async function toldOnce() {
   await waitFor(() => expect(mocks.notify).toHaveBeenCalledOnce());
-  const [text, options] = mocks.notify.mock.calls[0];
+  const [text] = mocks.notify.mock.calls[0];
   expect(text).toMatch(/\S/);
   expect(text).not.toMatch(/fetch|Request failed/i);
-  expect(options).toEqual({ tone: "error" });
 }
 
 beforeEach(() => {

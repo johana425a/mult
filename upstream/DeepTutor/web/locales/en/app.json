@@ -6213,5 +6213,8 @@
   "An answer is still being written. Wait for it or press Stop, then delete.": "An answer is still being written. Wait for it or press Stop, then delete.",
   "An answer is still being written. Wait for it or press Stop, then send your change.": "An answer is still being written. Wait for it or press Stop, then send your change.",
   "{{name}} could not be read, so it was not attached. It may have been moved, be locked by another program, or exist only in the cloud.": "{{name}} could not be read, so it was not attached. It may have been moved, be locked by another program, or exist only in the cloud.",
-  "Reading the added files. You can send the question when they are here.": "Reading the added files. You can send the question when they are here."
+  "Reading the added files. You can send the question when they are here.": "Reading the added files. You can send the question when they are here.",
+  "Choose an existing folder on this computer first.": "Choose an existing folder on this computer first.",
+  "The workspace uses {{path}}": "The workspace uses {{path}}",
+  "The workspace uses the selected folder directly. Files stay where they are.": "The workspace uses the selected folder directly. Files stay where they are."
 }

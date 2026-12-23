@@ -98,5 +98,59 @@ class PortalMessageLanguageTests(unittest.TestCase):
         self.assertEqual(sorted(changing - templates), [])
 
 
+DEEPTUTOR = ROOT / 'upstream/DeepTutor/deeptutor'
+ROUTES = ['book', 'co_writer', 'courses', 'knowledge', 'mastery_path', 'sessions', 'workspace']
+SERVICES = ['services/courses.py', 'services/rag/linked_kb.py', *(f'services/workspace/{name}.py' for name in (
+    'activity', 'catalog', 'data_migration', 'kb_move', 'migration', 'resources', 'session_move', 'session_transfer'))]
+# Requests that the pages never send, and damage that a learner cannot repair.
+NEVER_SENT = re.compile(
+    r'required\.?$|requires both|must be|^(Invalid|Unknown|Unsupported) |^No (fields|records|valid)|^Requested provider |^Resource IDs '
+    r'|^(Access denied|Book creation is not allowed|Workspace identity belongs to another user\.)$'
+    r'|^A session cannot be its own parent$|^Search query cannot be empty$|^Module \{\} must|^journal '
+    r'|^Move the conversation separately|^Use role_models |^Role models |^Rebuild configuration is only'
+    r'|^PocketBase |^Re-index terminal state |^Source reference |^Route already complete$|^Failed to |upload has no filename')
+
+
+def deeptutor_refusals():
+    for name in [*(f'api/routers/{route}.py' for route in ROUTES), *SERVICES]:
+        for node in ast.walk(ast.parse((DEEPTUTOR / name).read_text('utf-8'))):
+            if isinstance(node, ast.Assign) and getattr(node.targets[0], 'attr', '') == 'error':
+                shown = [node.value]
+            elif not (isinstance(node, ast.Raise) and isinstance(node.exc, ast.Call)):
+                continue
+            elif getattr(node.exc.func, 'id', '') != 'HTTPException':
+                shown = node.exc.args[:1]
+            else:
+                given = {item.arg: item.value for item in node.exc.keywords}
+                if ast.unparse(given['status_code']) not in ('400', '403', '409', '413', '422'):
+                    continue
+                shown = [given.get('detail')]
+            for value in shown:
+                for text in sentences(value):
+                    if ' ' in text and not NEVER_SENT.search(text):
+                        yield f'{name}:{node.lineno}', text
+
+
+class DeepTutorRefusalLanguageTests(unittest.TestCase):
+    maxDiff = None
+
+    def test_every_reason_for_a_refusal_has_a_translation(self):
+        """Without one the page can only say that something did not work."""
+        refusals = list(deeptutor_refusals())
+        self.assertGreater(len(refusals), 60)
+        chinese = known('zh')
+        missing = sorted({f'{place} | {text}' for place, text in refusals
+                          if not re.search(r'[\u3400-\u9fff]', chinese.get(text, ''))})
+        self.assertEqual(missing, [], 'Add these sentences to locales/en and locales/zh standalone.json')
+
+    def test_a_refusal_with_a_changing_part_is_recognized_on_the_page(self):
+        source = (WEB / 'lib/service-message.ts').read_text('utf-8')
+        templates = {re.sub(r'\{\{\w+\}\}', '{}', json.loads(f'"{line[2]}"') if line[1] == '"' else line[2])
+                     for line in re.finditer(r'''^  (['"])(.+)\1,$''', source, re.M)}
+        changing = {text for _, text in deeptutor_refusals() if '{}' in text}
+        self.assertTrue(changing)
+        self.assertEqual(sorted(changing - templates), [])
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

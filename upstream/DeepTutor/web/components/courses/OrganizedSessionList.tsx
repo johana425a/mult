@@ -1,6 +1,6 @@
 "use client";
 
-import { doneOrTold } from "@/lib/done-or-told";
+import { doneOrTold, tellFailure } from "@/lib/done-or-told";
 import { calmActionError } from "@/lib/learner-copy";
 import Tooltip from "@/shared/ui/Tooltip";
 import { Dialog } from "@/shared/ui/Dialog";
@@ -221,7 +221,7 @@ export default function OrganizedSessionList({
     try {
       if (!(await openWorkspaceDirectory(row.path, row.workspace_id))) return;
     } catch (failure) {
-      notify(calmActionError(failure, "action"), { tone: "error" });
+      tellFailure(failure, "action");
     }
   };
   const moveToWorkspace = async (sessionId: string, workspaceId: string | null) => {
@@ -362,7 +362,7 @@ export default function OrganizedSessionList({
       if (next) await onRename(editingId, next);
     } catch (error) {
       // The field stays open with what was typed.
-      notify(calmActionError(error, "save"), { tone: "error" });
+      tellFailure(error, "save");
       return;
     }
     setEditingId(null);
@@ -684,7 +684,7 @@ export default function OrganizedSessionList({
                     setOpenMenuId(null);
                     setMenuPosition(null);
                     void Promise.resolve(onDelete(session.session_id)).catch((error) =>
-                      notify(calmActionError(error, "delete"), { tone: "error" }),
+                      tellFailure(error, "delete"),
                     );
                   }}
                 />

@@ -17,7 +17,7 @@ import {
 import { MinerUEngineSettings } from "@/components/settings/MinerUEngineSettings";
 import { Toggle } from "@/components/settings/Toggle";
 import { apiFetch, apiUrl } from "@/lib/api";
-import { calmActionError } from "@/lib/learner-copy";
+import { calmActionError, settingsErrorText } from "@/lib/learner-copy";
 import { ImageDescriptionModelSetting } from "./ImageDescriptionModelSetting";
 
 type EngineMeta = {
@@ -95,7 +95,7 @@ export default function DocumentParsingSettingsPage() {
       }
       setLiveData(payload as DocumentParsingPayload);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(settingsErrorText(err));
     } finally {
       setLoading(false);
     }
@@ -432,7 +432,7 @@ function DoclingPanel({
     } catch (err) {
       setTestResult({
         ok: false,
-        message: err instanceof Error ? err.message : String(err),
+        message: settingsErrorText(err),
       });
     } finally {
       setTesting(false);
@@ -724,7 +724,7 @@ function TikaPanel({
     } catch (err) {
       setTestResult({
         ok: false,
-        message: err instanceof Error ? err.message : String(err),
+        message: settingsErrorText(err),
       });
     } finally {
       setTesting(false);

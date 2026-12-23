@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowUpRight, Loader2 } from "lucide-react";
+import { settingsErrorText } from "@/lib/learner-copy";
 import ChatResponseTimeoutSection from "@/components/settings/ChatResponseTimeoutSection";
 import { useTranslation } from "react-i18next";
 
@@ -61,7 +62,7 @@ export default function StarterSettingsPage() {
         setDraft(pending ? { ...pending } : { ...next.settings });
       } catch (err) {
         if (!cancelled)
-          setError(err instanceof Error ? err.message : String(err));
+          setError(settingsErrorText(err));
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -109,7 +110,7 @@ export default function StarterSettingsPage() {
       setPayload(next);
       setDraft({ ...next.settings });
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(settingsErrorText(err));
       throw err;
     }
   }, [t]);

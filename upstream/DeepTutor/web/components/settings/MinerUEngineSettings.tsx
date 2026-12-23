@@ -15,7 +15,7 @@ import {
 } from "@/components/settings/shared";
 import { Toggle } from "@/components/settings/Toggle";
 import { apiFetch, apiUrl } from "@/lib/api";
-import { calmActionError } from "@/lib/learner-copy";
+import { calmActionError, settingsErrorText } from "@/lib/learner-copy";
 
 type MinerUMode = "local" | "cloud";
 type MinerUModelVersion = "pipeline" | "vlm";
@@ -129,7 +129,7 @@ export function MinerUEngineSettings() {
         setLiveDraft(normalizeDraft(next));
       } catch (err) {
         if (!cancelled)
-          setError(err instanceof Error ? err.message : String(err));
+          setError(settingsErrorText(err));
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -175,7 +175,7 @@ export function MinerUEngineSettings() {
     } catch (err) {
       setTestResult({
         ok: false,
-        message: err instanceof Error ? err.message : String(err),
+        message: settingsErrorText(err),
       });
     } finally {
       setTesting(false);

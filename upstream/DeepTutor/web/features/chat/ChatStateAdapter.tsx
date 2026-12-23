@@ -1,5 +1,6 @@
 "use client";
 
+import { tellFailure } from "@/lib/done-or-told";
 import { activeWorkspaceId } from "@/lib/workspace-scope";
 import { apiFetch } from "@/lib/api";
 import {
@@ -124,7 +125,7 @@ import {
   isSpecificSubmissionKind,
   learnerNotice,
 } from "@/lib/learner-failure";
-import { calmActionError, calmActionNotice } from "@/lib/learner-copy";
+import { calmActionNotice } from "@/lib/learner-copy";
 import {
   REGENERATE_FINGERPRINT,
   isDuplicateSend,
@@ -5117,7 +5118,7 @@ export function ChatStateAdapterProvider({
         );
       } catch (err) {
         console.error("Failed to delete turn:", err);
-        notify(calmActionError(err, "delete"), { tone: "error" });
+        tellFailure(err, "delete");
       }
     },
     [loadSession],
