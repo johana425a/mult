@@ -559,12 +559,13 @@ test('a step that takes the app down each time fails after three starts instead 
   const directory = await folder(), states = [];
   let h, id;
   for (let start = 0; start < 5; start++) {
+    let began = false;
     h = await host({ directory });
-    defineWork(h.ledger, 'plain', { steps: () => [{ key: 'good' }, { key: 'deadly' }], product: ({ result }) => result('good'), run: one => one.key === 'good' ? 1 : new Promise(() => {}) });
+    defineWork(h.ledger, 'plain', { steps: () => [{ key: 'good' }, { key: 'deadly' }], product: ({ result }) => result('good'),
+      run: one => { if (one.key === 'good') return 1; began = true; return new Promise(() => {}); } });
     ({ id } = await h.ledger.request({ workspace: 'home', key: 'k', kind: 'plain', wanted_by: 'x' }));
-    await until(() => ['partial', 'failed'].includes(h.state(id)) || h.ledger.get(id).steps[1]?.state === 'running');
-    states.push(h.state(id));
-    await delay(20); // The Host is dropped without a close, as in a crash.
+    await until(() => ['partial', 'failed'].includes(h.state(id)) || began);
+    states.push(h.state(id)); // The Host is dropped without a close, as in a crash.
   }
   assert.deepEqual(states, ['running', 'running', 'running', 'partial', 'partial']);
   assert.equal(h.ledger.get(id).reason.name, 'WORK_STEP_ENDED_APP');
@@ -575,9 +576,10 @@ test('a step with an effect outside is not repeated after a crash; the learner s
   for (const [answer, runs] of [['done', 0], ['again', 1]]) {
     const spec = { workspace: 'home', key: 'send-' + answer, kind: 'plain', wanted_by: 'x' };
     const open = async run => { const h = await host({ directory }); defineWork(h.ledger, 'plain', { steps: () => [{ key: 'send', title: 'Send the mail', effect: true }, { key: 'note', needs: ['send'] }], product: ({ result }) => result('note'), run }); return h; };
-    const first = await open(() => new Promise(() => {}));
+    let began = false;
+    const first = await open(() => { began = true; return new Promise(() => {}); });
     const { id } = await first.ledger.request(spec);
-    await until(() => first.ledger.get(id).steps[0]?.state === 'running'); await delay(20);
+    await until(() => began);
     let sent = 0;
     const second = await open(one => { if (one.key === 'send') sent++; return 1; });
     const waiting = await second.reaches(id, 'waiting');
