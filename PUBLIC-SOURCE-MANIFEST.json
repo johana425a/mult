@@ -12,7 +12,7 @@
     "PACKAGE-MANIFEST.json",
     "PUBLIC-SOURCE-MANIFEST.json"
   ],
-  "file_count": 12928,
+  "file_count": 12932,
   "files": [
     {
       "path": ".gitattributes",
@@ -64,15 +64,21 @@
     },
     {
       "path": ".github/ci/upgrade_seed.py",
-      "bytes": 6584,
-      "sha256": "59af253f8eca400488b01a2d549233c1e8fad8004a5670459d7f3c7ac375356f",
-      "git_blob_sha": "b64a168b76d30051cdaedd0c0d2c67d2267bf0a8"
+      "bytes": 7270,
+      "sha256": "2f75766bd0f973d03707ee4be22c485d69c83fad05b93459059be479b4c24632",
+      "git_blob_sha": "d5e0e331507394b1cd92de89fa72f71ca0aea88a"
+    },
+    {
+      "path": ".github/ci/upgrade_seed_chat.mjs",
+      "bytes": 3656,
+      "sha256": "f18d012aae0f898e1586cf07091a602e5920b26d82c0b31ad93eb656f59017c6",
+      "git_blob_sha": "20a338b7a45d738cf77549f555f4c54e0a240d8e"
     },
     {
       "path": ".github/ci/upgrade_verify.py",
-      "bytes": 9622,
-      "sha256": "49e3d831e1345804eeea9b95af523f587f48f6d9f4f24cd5144948462706eba0",
-      "git_blob_sha": "6b5f07b2c3589c8568994b7e4ea2eea3d4fd2854"
+      "bytes": 10632,
+      "sha256": "3989f07521118916a07cee330259d0e9f6fb82c5885ed81179d4b104f351ae92",
+      "git_blob_sha": "c8f799bd579ae72c607401df17918b157c9c0fc2"
     },
     {
       "path": ".github/ci/windows_build.py",
@@ -610,9 +616,9 @@
     },
     {
       "path": "docs/adr-0020-previous-install-migration.md",
-      "bytes": 11319,
-      "sha256": "57caa428dc2f9c7cfb3c53afcdc6f825df11971d7141236507f7137abf26614e",
-      "git_blob_sha": "fd002d9fe9a4b2fc68420cdc8211cff2a1d1bf76"
+      "bytes": 11569,
+      "sha256": "40336b328638e326261e32dbcc18454839ed71d9988dad3c7200e9fc21017b96",
+      "git_blob_sha": "f1394dbd51a488f08eb25e0b60ceddcd8f72911a"
     },
     {
       "path": "docs/adr-0020-today-home.md",
@@ -1143,10 +1149,16 @@
       "git_blob_sha": "75cdc33833f6f05fb5da3b5f6e06d48554e09f94"
     },
     {
+      "path": "docs/adr-0108-stored-conversations-in-their-folders.md",
+      "bytes": 3472,
+      "sha256": "a3e5eda18116a8be1353e57455c0b2ffe088dbf37bb5a08d7a42959fd54c201b",
+      "git_blob_sha": "54c9b4432be5f7c29974cf6fca6772a07559fa1d"
+    },
+    {
       "path": "docs/architecture.md",
-      "bytes": 26698,
-      "sha256": "68aedaf544a7523433ac0c4470080695f8d3d26714b2453cf4bdb1f43ff0e564",
-      "git_blob_sha": "388d6b6cd5f6e4271da715f0451c7403d03d2307"
+      "bytes": 26981,
+      "sha256": "e61f99ea10b39d335fc92b4ba25c11ed2b3814f536d380289c419aee99ea12eb",
+      "git_blob_sha": "f5b5f4df5bdad2a792a6c6a448a10b73dd6f03c6"
     },
     {
       "path": "docs/change-guard.md",
@@ -1948,9 +1960,9 @@
     },
     {
       "path": "integration/harness/build_runtime.py",
-      "bytes": 5448,
-      "sha256": "33b137a905083a82a799bc630aa603bade9757fe5945a9236e67e7d40752ca4a",
-      "git_blob_sha": "b1fa0f63c9ff510ed38db587e0df607d76bad364"
+      "bytes": 5587,
+      "sha256": "6976123b17a6f388bbc056279de60c54a355d840b4924e6460aed475e811bfeb",
+      "git_blob_sha": "f14681fdb3c4a176283c8b770e1ef6129ebb691d"
     },
     {
       "path": "integration/harness/calculator.mjs",
@@ -2038,9 +2050,9 @@
     },
     {
       "path": "integration/harness/host.mjs",
-      "bytes": 6412,
-      "sha256": "4bc3d09d4c25ac445767a8360b37467fa79e57a39781c514492639fd15a52d69",
-      "git_blob_sha": "2a790e54c2acb5da4d66cbe44c5c32fb9252d106"
+      "bytes": 6614,
+      "sha256": "14f4490d254475a2e478e881a63d549be215ef69dfd59ed20785209aea0f0d62",
+      "git_blob_sha": "1ca386dc4b444eb2d3dcf00eace9b29fd967754a"
     },
     {
       "path": "integration/harness/immutable_deliveries.mjs",
@@ -2173,6 +2185,12 @@
       "bytes": 2722,
       "sha256": "c789c4ceb6f2ffac8cd321c6b5f804110450212b2d70496e2b4214db0cefb782",
       "git_blob_sha": "fec4fdcf719b0588a5ec987a1c11f615070b5394"
+    },
+    {
+      "path": "integration/harness/session_folders.mjs",
+      "bytes": 7019,
+      "sha256": "22071b1aab1a16327f761d2434561c8420cb83ee64cd90843a1493a689198778",
+      "git_blob_sha": "d5581bc6b5b1724398cf7342c7b337bceb67eecf"
     },
     {
       "path": "integration/harness/sidecar.mjs",
@@ -2311,6 +2329,12 @@
       "bytes": 6654,
       "sha256": "df4a5686dc82a2edc5684aba2d5936ec01a62055f32ed77a71fb4f2270afc91e",
       "git_blob_sha": "2bd03a0b7a82f0a03ec050f5a3b0deeb24610bba"
+    },
+    {
+      "path": "integration/harness/test/session_folders.test.mjs",
+      "bytes": 8603,
+      "sha256": "5da5aa6087853dfa923f016c4aff8bdd25a2663af512f9ecb99167266f310939",
+      "git_blob_sha": "2fd084dfce38d2bd2dc478d39c86c1617d7ccfa8"
     },
     {
       "path": "integration/harness/test/state_files.test.mjs",
@@ -8494,9 +8518,9 @@
     },
     {
       "path": "tests/test_json_answers_over_responses.py",
-      "bytes": 4897,
-      "sha256": "ae6b3b1fe2cef3990bc6004214f6529ba047c93e8a9ec8f0553319e3ddd5cafd",
-      "git_blob_sha": "5ff810be392ba02d255d963f3e9d0b037cff4574"
+      "bytes": 5100,
+      "sha256": "7d4a3963df19dad7d52255f1a826b6fab684994644b9051ead9b6594745bc47d",
+      "git_blob_sha": "a19133e03c58f6f037077d76431a1d9d04f5d065"
     },
     {
       "path": "tests/test_kept_thoughts.py",
@@ -64639,9 +64663,9 @@
     },
     {
       "path": "upstream/DeepTutor/web/tests/resting-marks.spec.tsx",
-      "bytes": 2504,
-      "sha256": "d25ce121d13a74a8e7ba0d83e3f0c951887d1a5d6228916574898b42fff943ec",
-      "git_blob_sha": "042629f00df40596825a05234d8b9412f91b4af8"
+      "bytes": 2642,
+      "sha256": "1e382f115d1dc2a8f48ac0793f242ee358f392be43cf9145f14a624581e57e8a",
+      "git_blob_sha": "1bb27a54d1500ad3b53dcbd5739c9025f3b1fa10"
     },
     {
       "path": "upstream/DeepTutor/web/tests/return-to-chat.spec.tsx",
