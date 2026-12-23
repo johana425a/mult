@@ -74,7 +74,7 @@ class OfficeContent(unittest.TestCase):
         return result
 
     def own(self, name: str) -> str:
-        """The same file through DeepTutor's reader: previews, and a goal made from one file of a base."""
+        """The same file as an attachment of a chat, a preview or the only source of a goal."""
         return extract_text_from_bytes(name, (self.root / name).read_bytes())
 
     # -- PowerPoint ---------------------------------------------------------
@@ -182,6 +182,13 @@ class OfficeContent(unittest.TestCase):
 
         self.assertIn('[Diagram]\n- 糖酵解\n  - 己糖激酶\n- 三羧酸循环', self.slide(prepare=add_diagram)['text'])
 
+    def test_speaker_notes_reach_the_chat(self) -> None:
+        def add_notes(page) -> None:
+            page.notes_slide.notes_text_frame.text = '考点：竞争性抑制只改变 Km。'
+
+        self.slide(prepare=add_notes)
+        self.assertEqual(self.own('deck.pptx'), '--- Slide 1 ---\n第三章 酶\n[Speaker notes]\n考点：竞争性抑制只改变 Km。')
+
     def test_a_drawing_that_cannot_be_read_is_named_as_left_out(self) -> None:
         broken = (
             '<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="50" name="图示"/><p:cNvGraphicFramePr/><p:nvPr/>'
@@ -191,6 +198,7 @@ class OfficeContent(unittest.TestCase):
         result = self.slide(broken)
         self.assertEqual(result['text'], '第三章 酶')
         self.assertIn('slide_object_diagram', result['coverage']['unresolved'])
+        self.assertEqual(self.own('deck.pptx'), '--- Slide 1 ---\n第三章 酶\n[此处未能读取：SmartArt 图形]')
 
     def test_automatic_numbers_of_questions_and_choices_are_read(self) -> None:
         def item(text: str, style: str = '', level: str = '') -> str:
@@ -260,13 +268,44 @@ class OfficeContent(unittest.TestCase):
             + f'<w:r><w:rPr><w:rFonts w:ascii="Symbol" w:hAnsi="Symbol"/></w:rPr><w:t>{chr(0xF062)}</w:t></w:r>'
             + plain('-折叠') + '<w:r><w:noBreakHyphen/><w:t>结束</w:t></w:r></w:p>',
             '<w:p>' + plain('[H') + raised('+') + plain(']=10') + raised('-7') + plain(' mol/L，2')
-            + raised('n') + plain(' 个细胞；[A-]/[HA]=10') + raised('pH-pKa') + plain('；见文献') + raised('[3]') + '</w:p>',
+            + raised('n') + plain(' 个细胞；[A-]/[HA]=10') + raised('pH-pKa') + plain('；见文献') + raised('[3]')
+            + plain('，10') + '<w:r><w:rPr><w:position w:val="8"/><w:sz w:val="19"/></w:rPr><w:t>5</w:t></w:r></w:p>',
         )
         self.assertEqual(
-            result['text'], 'α-螺旋 → β-折叠-结束\n\n[H+]=10⁻⁷ mol/L，2ⁿ 个细胞；[A-]/[HA]=10^(pH-pKa)；见文献[3]'
+            result['text'], 'α-螺旋 → β-折叠-结束\n\n[H+]=10⁻⁷ mol/L，2ⁿ 个细胞；[A-]/[HA]=10^(pH-pKa)；见文献[3]，10⁵'
         )
         self.assertEqual(result['coverage']['unresolved'], [])
         self.assertEqual(self.own('notes.docx'), result['text'])
+
+    def test_a_question_sheet_in_the_chat_keeps_numbers_rows_and_footnotes(self) -> None:
+        from docx import Document
+        from docx.opc.constants import CONTENT_TYPE, RELATIONSHIP_TYPE
+        from docx.opc.packuri import PackURI
+        from docx.opc.part import Part
+        from docx.shared import Inches
+        from PIL import Image
+
+        picture = io.BytesIO()
+        Image.effect_noise((160, 120), 60).save(picture, 'PNG')
+        document = Document()
+        document.add_paragraph('什么是 Km？', style='List Number')
+        question = document.add_paragraph('看图回答。', style='List Number')
+        question.add_run().add_picture(picture, Inches(1))
+        # Tab stops of the options; they are no tabs in the text.
+        question.paragraph_format.tab_stops.add_tab_stop(Inches(2))
+        table = document.add_table(2, 2)
+        for row, cells in enumerate((('底物', '速率'), ('0.5', '12'))):
+            for column, words in enumerate(cells):
+                table.cell(row, column).text = words
+        note = f'<w:footnotes {NAMES}><w:footnote w:id="2"><w:p><w:r><w:t>见朱圣庚第四版</w:t></w:r></w:p></w:footnote></w:footnotes>'
+        part = Part(PackURI('/word/footnotes.xml'), CONTENT_TYPE.WML_FOOTNOTES, note.encode(), document.part.package)
+        document.part.relate_to(part, RELATIONSHIP_TYPE.FOOTNOTES)
+        document.save(self.root / 'sheet.docx')
+
+        self.assertEqual(
+            self.own('sheet.docx'),
+            '1. 什么是 Km？\n\n2. 看图回答。\n[图片 1: image-01.png]\n\n底物\t速率\n0.5\t12\n\n[Footnotes]\n见朱圣庚第四版',
+        )
 
     # -- Excel --------------------------------------------------------------
 
@@ -297,6 +336,7 @@ class OfficeContent(unittest.TestCase):
             [(unit['locator']['row'], unit['text']) for unit in result['units']],
             [(1, '底物\t速率1\t速率2\t平均'), (2, '1\t0.1\t0.2\t0.15 (=AVERAGE(B2:C2))'), (4, '2\t0.5\t0.7')],
         )
+        self.assertEqual(self.own('table.xlsx'), '--- Sheet: 酶活 ---\n' + result['text'].replace('\n\n', '\n'))
 
     def test_a_sheet_whose_size_is_missing_or_wrong_is_read_whole(self) -> None:
         for name, size in (('missing', ''), ('wrong', '<dimension ref="A1"/>')):

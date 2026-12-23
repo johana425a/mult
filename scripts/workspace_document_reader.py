@@ -692,8 +692,10 @@ def word_content(element: Any, labels: dict[Any, str] | None = None) -> tuple[st
             return "-"
         if tag == f"{{{WORD_NS}}}sym":
             return word_sign(node)
-        if tag in {f"{{{WORD_NS}}}del", f"{{{WORD_NS}}}moveFrom", f"{{{WORD_NS}}}instrText"}:
-            return ""  # current visible content, never execute fields
+        if tag in {f"{{{WORD_NS}}}del", f"{{{WORD_NS}}}moveFrom", f"{{{WORD_NS}}}instrText", f"{{{WORD_NS}}}pPr"}:
+            # Current visible content, never execute fields. The tab stops of a
+            # paragraph have the same name as the tabs in its text.
+            return ""
         text = "".join(visit(child) for child in node)
         if tag == f"{{{WORD_NS}}}r":
             properties = node.find(f"{{{WORD_NS}}}rPr")
@@ -702,8 +704,10 @@ def word_content(element: Any, labels: dict[Any, str] | None = None) -> tuple[st
             fonts = properties.find(f"{{{WORD_NS}}}rFonts")
             if fonts is not None:
                 text = shown_signs(text, fonts.get(f"{{{WORD_NS}}}ascii"))
-            place = properties.find(f"{{{WORD_NS}}}vertAlign")
-            return raised(text) if place is not None and place.get(f"{{{WORD_NS}}}val") == "superscript" else text
+            place, moved, size = (properties.find(f"{{{WORD_NS}}}{name}") for name in ("vertAlign", "position", "sz"))
+            # LibreOffice writes some raised text as small letters that stand higher.
+            higher = moved is not None and size is not None and re.fullmatch(r"\+?[1-9]\d*", moved.get(f"{{{WORD_NS}}}val") or "")
+            return raised(text) if higher or place is not None and place.get(f"{{{WORD_NS}}}val") == "superscript" else text
         if tag != f"{{{WORD_NS}}}p":
             return text
         return (labels or {}).get(node, "") + text + "\n" if text.strip() else text + "\n"
