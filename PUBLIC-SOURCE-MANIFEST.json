@@ -8746,9 +8746,9 @@
     },
     {
       "path": "tests/test_local_documents_in_full.py",
-      "bytes": 54712,
-      "sha256": "3b833d5aae01be2c98fe3d3a47c46d593765a5182f02dd39c29dfa9b329b8f82",
-      "git_blob_sha": "06dadd2b02c8f6045a473bf575acb21086dce15b"
+      "bytes": 54817,
+      "sha256": "4b1d09d57481a3800f935dc742e1b4e3c69c04ad6d5b8d8fc81bbc1771eb33c2",
+      "git_blob_sha": "b26725f724b09001abce89450558b13e4b0477d8"
     },
     {
       "path": "tests/test_local_narration_mode.py",
