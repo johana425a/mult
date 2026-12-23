@@ -19,11 +19,14 @@ Claude への要求は、世代ごとに受け付ける設定が変わります�
 - 思考は出力に数えられるので、強さに応じた余裕を上限に足し、モデルの上限で切ります。OpenAI の Responses API でも同じようにします（`services/llm/effort_levels.py`）。
 - 400 が設定か古い思考の署名を理由にしているときは、なくてもよい設定と思考ブロックを外して 1 回だけ送り直します。Anthropic 以外のアドレスでは、一部の設定が使えないことがあるためです。
 - 生物学の普通の質問でも、Claude の安全検査が断ることがあります。Anthropic 本体への要求では、文書にある `fallbacks: "default"` を付け、別の Claude に続きを任せます。どのモデルが答えたかは思考の欄に書きます。それでも断られたときは、言い方を変えるよう案内します。
+- Claude ではないモデルも、同じ形式のアドレスで使えます（DeepSeek、Kimi、GLM、MiniMax など）。これらは思考に署名を求めませんが、DeepSeek は、道具を呼んだ回答の思考が欠けていると要求を[断ります](https://api-docs.deepseek.com/api/create-message)。以前は署名のない思考を捨てていたため、資料を調べた質問が途中で失敗し、その後の質問も失敗していました。名前から Claude と分からないモデルには、Host が持っている思考を思考ブロックに入れて返します。思考のない回答には、サービスが求めたときに空白一文字を入れます。署名がないことを理由に断るサービス（別の名前の Claude など）では、署名のない思考を外します。どちらも一度で覚えます（[ADR 0057](adr-0057-what-openai-models-accept.md) の `request_limits.py`）。
 - どの会社のモデルでも、エラーの文に状態コードを残します。
 - モデルが次の出力を始めるまでは 660 秒、出力の途中では 90 秒待ちます。その間、ゲートウェイは 15 秒ごとに SSE のコメントを Host へ送ります。Host は 300 秒間何も届かない応答を閉じるためです。
 
 ## 確認
 
 `tests/test_claude_models.py`、`tests/test_turn_recovery.py`、`tests/test_unified_model_runtime.py`、`tests/test_openai_model_limits.py`、`web/tests/reasoning-effort.test.ts`。
+
+Claude 形式の DeepSeek は、その規則をまねた代わりのサービスを使い、画面を除くアプリ全体で確かめました。修正前は道具を使う質問のほとんどが失敗し、修正後はすべて回答が返りました。同じ会話で 6 種類のサービスを替え続けても、失敗はありませんでした。本物のサービスでは確かめていません（NOT RUN）。空白一文字と署名のない思考が受け付けられることは、DeepSeek の文書と、ほかのアプリの[修正の記録](https://github.com/wei-shaw/sub2api/issues/8943)によります。
 
 本物の Claude では確かめていません。このクラウド環境は外部の Claude の鍵を受け付けないためです。学習者のパソコンで、接続テスト、会話、道具を使う質問、授業の生成を試す必要があります。道具の結果と一緒に前の思考を返す仕組みは [ADR 0093](adr-0093-a-question-is-read-before-it-is-answered.md) で加えましたが、これも本物では確かめていません。

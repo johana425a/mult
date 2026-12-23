@@ -250,6 +250,37 @@ def test_thinking_from_a_changed_conversation_does_not_end_the_turn():
     assert [block['type'] for block in first] == ['thinking', 'text'] and [block['type'] for block in second] == ['text']
 
 
+MISSING = 'The `content[].thinking` in the thinking mode must be passed back to the API.'
+UNSIGNED = 'messages.1.content.0.thinking.signature: Field required'
+
+
+@pytest.mark.parametrize('model, refusal, first, then', [
+    # DeepSeek, Kimi and others behind such an address want every thought back, and sign none.
+    ('deepseek-v4-pro', MISSING, ['I look.', None], ['I look.', ' ']),
+    # A relay can have Claude behind a name of its own.
+    ('house-model', UNSIGNED, ['I look.', None], [None, None]),
+])
+def test_another_model_behind_such_an_address_gets_its_thoughts_back(model, refusal, first, then):
+    def look(name):
+        return [{'id': name, 'type': 'function', 'function': {'name': 'look_up', 'arguments': '{}'}}]
+
+    history = [{'role': 'user', 'content': 'Look.'},
+               {'role': 'assistant', 'content': None, 'reasoning_content': 'I look.', 'tool_calls': look('c1')},
+               {'role': 'tool', 'tool_call_id': 'c1', 'content': 'Page'},
+               {'role': 'assistant', 'content': None, 'tool_calls': look('c2')},
+               {'role': 'tool', 'tool_call_id': 'c2', 'content': 'Page'}]
+    refused = (400, {'type': 'invalid_request_error', 'message': refusal})
+    with Claude(refused, list(events(text('Fine')))) as claude:
+        answer, _ = claude.ask(model, history, tools=[TOOL])
+        again, _ = claude.ask(model, history, tools=[TOOL])
+        claude.ask('claude-opus-5-6', history, tools=[TOOL])
+    sent = [[next((block['thinking'] for block in message['content'] if block['type'] == 'thinking'), None)
+             for message in request['messages'] if message['role'] == 'assistant'] for request in claude.requests]
+    assert (answer.content, again.content) == ('Fine', 'Fine')
+    # What the service wants is learned once. Claude itself never gets a thought without its signature.
+    assert sent == [first, then, then, [None, None]]
+
+
 def test_a_question_that_is_refused_is_sent_once():
     refused = (400, {'type': 'invalid_request_error', 'message': 'prompt is too long: 1200000 tokens > 1000000 maximum'})
     with Claude(refused) as claude:

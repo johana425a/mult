@@ -97,11 +97,13 @@ def refused_setting(exc: Exception, request: dict[str, Any]) -> tuple[str, int |
             return ("room", room) if (room := _room(message, asked)) else None
         if any(name in message for name in _LENGTHS) and (longest := _longest_answer(message, asked)):
             return "length", longest
-    if request.get("messages") and "reasoning_content" in text:
+    if request.get("messages") and ("reasoning_content" in text or "content[].thinking" in text):
         if any(marker in text for marker in _THOUGHT_MISSING):
             return "thoughts", _NO_THOUGHT
         if any(marker in text for marker in _THOUGHT_UNKNOWN):
             return "thoughts", None
+    if "signature" in text and any(_unsigned(block) for message in request.get("messages") or [] for block in _blocks(message)):
+        return "thoughts", None
     if not refused:
         return None
     # GPT-5.6 and later call tools over Chat Completions only without reasoning.
@@ -125,6 +127,29 @@ def refused_setting(exc: Exception, request: dict[str, Any]) -> tuple[str, int |
     return None
 
 
+def _blocks(message: dict[str, Any]) -> list[dict[str, Any]]:
+    """The parts of an answer in Anthropic's form."""
+    content = message.get("content")
+    if message.get("role") != "assistant" or not isinstance(content, list):
+        return []
+    return [block for block in content if isinstance(block, dict)]
+
+
+def _unsigned(block: dict[str, Any]) -> bool:
+    return block.get("type") == "thinking" and not block.get("signature")
+
+
+def with_thinking_blocks(message: dict[str, Any], instead: str | None) -> dict[str, Any]:
+    """``_with_thoughts`` for Anthropic's form, where a thought is a part of the answer."""
+    blocks = _blocks(message)
+    if not blocks or (instead and any(block.get("type") == "thinking" for block in blocks)):
+        return message
+    if instead:
+        return {**message, "content": [{"type": "thinking", "thinking": instead}, *blocks]}
+    rest = [block for block in blocks if not _unsigned(block)]
+    return {**message, "content": rest or [{"type": "text", "text": "(empty)"}]}
+
+
 def _with_thoughts(message: dict[str, Any], instead: str | None) -> dict[str, Any]:
     if message.get("role") != "assistant" or (instead and message.get("reasoning_content")):
         return message
@@ -132,10 +157,12 @@ def _with_thoughts(message: dict[str, Any], instead: str | None) -> dict[str, An
     return {**message, "reasoning_content": instead} if instead else message
 
 
-def _without(request: dict[str, Any], refused: dict[str, int | str | None]) -> dict[str, Any]:
+def _without(
+    request: dict[str, Any], refused: dict[str, int | str | None], with_thoughts: Callable[..., dict[str, Any]]
+) -> dict[str, Any]:
     request = dict(request)
     if "thoughts" in refused and "messages" in request:
-        request["messages"] = [_with_thoughts(message, refused["thoughts"]) for message in request["messages"]]
+        request["messages"] = [with_thoughts(message, refused["thoughts"]) for message in request["messages"]]
     if extra := request.get("extra_body"):
         request["extra_body"] = {name: value for name, value in extra.items() if name not in refused}
     if "temperature" in refused:
@@ -161,13 +188,17 @@ def _without(request: dict[str, Any], refused: dict[str, int | str | None]) -> d
 
 
 async def create_within_limits(
-    create: Callable[..., Awaitable[Any]], request: dict[str, Any], *, route: str
+    create: Callable[..., Awaitable[Any]],
+    request: dict[str, Any],
+    *,
+    route: str,
+    with_thoughts: Callable[..., dict[str, Any]] = _with_thoughts,
 ) -> Any:
     """Send *request*, leaving out the settings this route and model refuse."""
     known = _REFUSED.setdefault((route, str(request.get("model") or "").lower()), {})
     refused = dict(known)
     while True:
-        sent = _without(request, refused)
+        sent = _without(request, refused, with_thoughts)
         try:
             return await create(**sent)
         except Exception as exc:
@@ -183,4 +214,4 @@ async def create_within_limits(
             logger.warning("model={} refuses {}; sending {} instead", request.get("model"), name, instead)
 
 
-__all__ = ["create_within_limits", "refused_setting"]
+__all__ = ["create_within_limits", "refused_setting", "with_thinking_blocks"]
