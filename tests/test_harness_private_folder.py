@@ -83,10 +83,12 @@ class AnAccountWithAnAccent(unittest.TestCase):
 
     def _powershell(self, script: str, **values: str) -> subprocess.CompletedProcess:
         whole = "$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'\n" + script
+        # The newer PowerShell, in which the tests may have been started, names its own modules there.
+        around = {name: value for name, value in os.environ.items() if name.upper() != "PSMODULEPATH"}
         return subprocess.run(
             ["powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand",
              base64.b64encode(whole.encode("utf-16-le")).decode("ascii")],
-            capture_output=True, env={**os.environ, **values}, timeout=100,
+            capture_output=True, env={**around, **values}, timeout=100,
         )
 
     def test_the_folder_is_protected_for_it_too(self):
