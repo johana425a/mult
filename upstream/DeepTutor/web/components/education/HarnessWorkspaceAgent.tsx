@@ -65,7 +65,7 @@ function workspaceTitle(item: { title?: string; name?: string; path: string }): 
 /** A task that did not finish says why. The next one can be sent at once. */
 function TaskEnd({ event }: { event: HarnessEvent }) {
   if (event.outcome === 'aborted') return <StoppedLine />
-  if (event.outcome === 'max-tokens') return <TurnFailureLine kind="incomplete" partial />
+  if (event.outcome === 'max-tokens') return <TurnFailureLine kind="too_much" partial />
   if (event.outcome === 'interrupted') return <TurnFailureLine kind="incomplete" />
   if (event.outcome !== 'error') return null
   return <TurnFailureLine kind={classifyTurnFailure({ code: event.error?.code, content: event.error?.message, retryable: event.error?.retryable }).kind} />

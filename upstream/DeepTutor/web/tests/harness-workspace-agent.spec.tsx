@@ -213,10 +213,10 @@ describe("a task that did not finish", () => {
   });
 
   it.each([
-    ["error", { code: "EMPTY_RESPONSE", message: 'model "x" returned a completed response with no content' }, "incomplete"],
+    ["error", { code: "EMPTY_RESPONSE", message: 'model "x" returned a completed response with no content' }, "no_answer"],
     ["error", { code: "TRANSPORT", message: "The model connection was interrupted." }, "connection"],
     ["error", undefined, "incomplete"],
-    ["max-tokens", undefined, "incomplete"],
+    ["max-tokens", undefined, "too_much"],
     ["interrupted", undefined, "incomplete"],
   ])("%s %j", async (outcome, error, kind) => {
     ended(outcome, error);
