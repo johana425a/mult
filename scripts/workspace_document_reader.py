@@ -1039,7 +1039,9 @@ def source_bytes(request: dict[str, Any]) -> tuple[str, str, bytes, str]:
             fail("FILE_TOO_LARGE", "The document exceeds the local reading size limit. Split it.")
         if os.name == "nt" and _opened_windows_path(handle) != candidate:
             fail("PATH_CHANGED", "The file location changed. Select it again.")
-        content = handle.read(limit + 1)
+        # Not up to the limit: Windows sets so much memory aside at once, and a
+        # computer that cannot spare 512 MB would open no document at all.
+        content = handle.read(before.st_size + 1)
         after = os.fstat(handle.fileno())
         _plain_ancestors(candidate)
         now = candidate.stat()
@@ -2523,11 +2525,14 @@ def handle_request(request: Any) -> dict[str, Any]:
         return {"schema_version": SCHEMA_VERSION, "ok": False, "status": "error", "error": {"code": exc.code, "message": exc.message}}
     except FileNotFoundError:
         return {"schema_version": SCHEMA_VERSION, "ok": False, "status": "error", "error": {"code": "FILE_NOT_FOUND", "message": "The workspace document does not exist or was moved."}}
-    except PermissionError:
-        return {"schema_version": SCHEMA_VERSION, "ok": False, "status": "error", "error": {"code": "FILE_NOT_READABLE", "message": "The document cannot be read. Check permissions and file locks."}}
+    except MemoryError:
+        return {"schema_version": SCHEMA_VERSION, "ok": False, "status": "error", "error": {"code": "NOT_ENOUGH_MEMORY", "message": "This computer has too little free memory to read the document. Close other programs, then try again."}}
     except ImportError:
         return {"schema_version": SCHEMA_VERSION, "ok": False, "status": "error", "error": {"code": "PARSER_UNAVAILABLE", "message": "The local document reader is missing. Repair the DeepSteam runtime."}}
-    except Exception:
+    except Exception as exc:
+        if isinstance(exc, PermissionError) or isinstance(exc, OSError) and exc.errno:
+            # The system did not hand the file over. That says nothing about what is in it.
+            return {"schema_version": SCHEMA_VERSION, "ok": False, "status": "error", "error": {"code": "FILE_NOT_READABLE", "message": "The document cannot be read. Check permissions and file locks."}}
         return {"schema_version": SCHEMA_VERSION, "ok": False, "status": "error", "error": {"code": "CORRUPT_DOCUMENT", "message": "The document could not be parsed. Check its format and integrity."}}
     finally:
         if document is not None:
