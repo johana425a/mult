@@ -1,5 +1,5 @@
 name: Windows installer
-# Temporary on this branch: whole tasks with a scripted model in an installer that another run built.
+# Temporary on this branch: the first launch after r11.7 while another program has new files open.
 on:
   workflow_dispatch:
     inputs:
@@ -7,12 +7,8 @@ on:
         description: 'The run that built the installer'
         required: true
         default: ''
-      older_run:
-        description: 'Tasks to do without the waits'
-        required: false
-        default: ''
-      compare_run:
-        description: 'Tasks to do with the waits (all when empty)'
+      rebuild:
+        description: 'yes: with the setup and scripts of this branch'
         required: false
         default: ''
 
@@ -21,30 +17,40 @@ permissions:
   actions: read
 
 concurrency:
-  group: whole-tasks-${{ github.run_id }}
+  group: held-moves-${{ github.run_id }}
   cancel-in-progress: false
 
 jobs:
-  tasks:
-    name: Whole tasks (${{ matrix.where }})
+  moves:
+    name: First launch after r11.7 (${{ matrix.where }})
     runs-on: windows-latest
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         include:
-          - where: installed and started, new files held for 0.05 s
+          - where: new files held for 0.05 s
             hold: 50
-            slower: 1
-            names: quiz
-          - where: installed and started, new files held for 0.3 s
+            share: 3
+          - where: new files held for 0.3 s
             hold: 300
-            slower: 3
-            names: quiz paper report chat bases readings book course sum drawing audio delete
-          - where: installed and started, new files held for 0.8 s
-            hold: 800
-            slower: 5
-            names: quiz chat bases readings
+            share: 3
+          - where: new files held for 0.3 s and not to be written
+            hold: 300
+            share: 1
+          - where: the copied chats stay open
+            hold: 20
+            share: 3
+            keep: '\\staging\\learning-content\\.*chat_history\.db$'
+          - where: a copied file of the window stays open
+            hold: 20
+            share: 3
+            keep: '\\staging\\desktop-session\\.*000003\.log$'
+    env:
+      OLD_TAG: r11.7
+      OLD_NAME: DeepSteam-Setup-2026.12.21-r11.7-x64.exe
+      OLD_SHA256: 5ea00157ecd57222acd2d87b1c3b98ba446e2b715d3c055d8527ba23878f48c5
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -53,23 +59,46 @@ jobs:
             installer
             portal
             scripts
-            tests
-            upstream/DeepTutor/deeptutor
       - name: Installer to test
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: python .github/ci/installer_artifact.py --run ${{ inputs.reuse_run }} --out D:\ci\setup
       - name: This branch's setup and scripts
+        if: ${{ inputs.rebuild == 'yes' }}
         shell: powershell
         run: |
           $setup = Get-ChildItem D:\ci\setup -Filter *.exe | Select-Object -First 1
           python .github/ci/whole_tasks/rebuild.py $setup.FullName D:\ci\DeepSteam-Setup-held.exe
-          exit $LASTEXITCODE
-      - name: Whole tasks
-        shell: powershell
-        env:
-          TASKS: ${{ matrix.names }}
-          SLOWER: ${{ matrix.slower }}
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Remove-Item $setup.FullName
+          Move-Item D:\ci\DeepSteam-Setup-held.exe $setup.FullName
+      - name: Older installer from its public release (whole or split into parts)
+        shell: pwsh
         run: |
-          & .\.github\ci\whole_tasks\held_all.ps1 -Setup D:\ci\DeepSteam-Setup-held.exe -Hold ${{ matrix.hold }} -Names $env:TASKS
+          $ProgressPreference = 'SilentlyContinue'
+          New-Item -ItemType Directory -Force D:\ci\old | Out-Null
+          $assets = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$env:OLD_TAG" --jq '.assets[] | [.id, .name] | @tsv'
+          $parts = @()
+          foreach ($line in $assets) {
+            $id, $name = $line -split "`t"
+            if ($name -eq $env:OLD_NAME -or $name -like "$env:OLD_NAME.part*") {
+              Invoke-WebRequest -Headers @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/octet-stream' } `
+                -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/assets/$id" -OutFile "D:\ci\old\$name.download"
+              $parts += "D:\ci\old\$name.download"
+            }
+          }
+          $parts = $parts | Sort-Object
+          if (-not $parts) { throw "release $env:OLD_TAG has no $env:OLD_NAME" }
+          $target = [System.IO.File]::Create("D:\ci\old\$env:OLD_NAME")
+          foreach ($part in $parts) { $source = [System.IO.File]::OpenRead($part); $source.CopyTo($target); $source.Close(); Remove-Item $part }
+          $target.Close()
+          $hash = (Get-FileHash "D:\ci\old\$env:OLD_NAME" -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne $env:OLD_SHA256) { throw "older installer hash $hash does not match the release notes" }
+      - name: No long paths, as on an ordinary computer
+        shell: powershell
+        run: Set-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name LongPathsEnabled -Value 0
+      - name: The move
+        shell: powershell
+        run: |
+          $setup = Get-ChildItem D:\ci\setup -Filter *.exe | Select-Object -First 1
+          & .\.github\ci\whole_tasks\held_upgrade.ps1 -OldSetup "D:\ci\old\$env:OLD_NAME" -NewSetup $setup.FullName -Work D:\ci\upgrade `
+            -OldRoot 'D:\i\DeepSteam-r11.7' -NewRoot 'D:\i\DeepSteam' -Hold ${{ matrix.hold }} -Share ${{ matrix.share }} -Keep '${{ matrix.keep }}'
           exit $LASTEXITCODE

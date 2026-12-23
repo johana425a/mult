@@ -1,5 +1,5 @@
 # Opens every new or changed file for a moment, as some virus scanners do. Nobody can move, replace or delete it meanwhile.
-param([Parameter(Mandatory = $true)][string]$Folders, [int]$Milliseconds = 300, [string]$Log = 'C:\tmp\e2e\hold.log')
+param([Parameter(Mandatory = $true)][string]$Folders, [int]$Milliseconds = 300, [string]$Log = 'C:\tmp\e2e\hold.log', [string]$Keep = '', [int]$Share = 3)
 Add-Type -TypeDefinition @'
 using System;
 using System.Collections.Concurrent;
@@ -12,7 +12,9 @@ using Microsoft.Win32.SafeHandles;
 
 public static class Holder
 {
-    public static int Held, Refused, Lost;
+    public static int Held, Refused, Lost, Share = 3;
+    public static System.Text.RegularExpressions.Regex Keep;
+    public static readonly ConcurrentQueue<string> Kept = new ConcurrentQueue<string>();
     static readonly ConcurrentDictionary<string, byte> open = new ConcurrentDictionary<string, byte>(StringComparer.OrdinalIgnoreCase);
     static readonly List<FileSystemWatcher> watchers = new List<FileSystemWatcher>();
 
@@ -40,11 +42,13 @@ public static class Holder
         try
         {
             // Read; others may read and write (1 | 2), but not delete (4).
-            using (SafeFileHandle file = CreateFileW(@"\\?\" + path, 0x80000000, 1 | 2, IntPtr.Zero, 3, 0, IntPtr.Zero))
+            using (SafeFileHandle file = CreateFileW(@"\\?\" + path, 0x80000000, (uint)Share, IntPtr.Zero, 3, 0, IntPtr.Zero))
             {
                 if (file.IsInvalid) { Interlocked.Increment(ref Refused); return; }
                 Interlocked.Increment(ref Held);
-                await Task.Delay(milliseconds);
+                bool keep = Keep != null && Keep.IsMatch(path);
+                if (keep) Kept.Enqueue(path);
+                await Task.Delay(keep ? 3600000 : milliseconds);
             }
         }
         finally { open.TryRemove(path, out gone); }
@@ -52,8 +56,10 @@ public static class Holder
 }
 '@
 [System.Threading.ThreadPool]::SetMinThreads(32, 32) | Out-Null
+[Holder]::Share = $Share
+if ($Keep) { [Holder]::Keep = New-Object System.Text.RegularExpressions.Regex $Keep, 'IgnoreCase' }
 foreach ($folder in $Folders.Split(';')) { [Holder]::Watch($folder, $Milliseconds); "watching $folder" | Add-Content $Log }
 while ($true) {
     Start-Sleep -Seconds 5
-    "{0:HH:mm:ss} held {1}, could not open {2}, events lost {3}" -f (Get-Date).ToUniversalTime(), [Holder]::Held, [Holder]::Refused, [Holder]::Lost | Add-Content $Log
+    "{0:HH:mm:ss} held {1}, could not open {2}, events lost {3}, kept open: {4}" -f (Get-Date).ToUniversalTime(), [Holder]::Held, [Holder]::Refused, [Holder]::Lost, ([Holder]::Kept.ToArray() -join ', ') | Add-Content $Log
 }
