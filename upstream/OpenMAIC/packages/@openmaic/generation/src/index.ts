@@ -30,6 +30,8 @@ export {
   layoutGeneratedSlidePages,
 } from './slide-layout.js';
 export type { ImageDimensions, SlideLayoutOptions } from './slide-layout.js';
+export { describePlot, drawPlot, drawPlots, plotElement, plotOf, readPlot } from './plot.js';
+export type { PlotSeries, PlotSpec, PlottedImage } from './plot.js';
 export type { BuildCompleteSceneOptions } from './scene-builder.js';
 export {
   isAbortError,

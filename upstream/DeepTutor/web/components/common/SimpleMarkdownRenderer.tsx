@@ -18,9 +18,12 @@ import {
   parseAttachmentHref,
   useInlineFileCardContext,
 } from "@/components/common/InlineFileCard";
+import { FilePathLink } from "@/components/common/FilePathLink";
+import { parseFileLink } from "@/lib/markdown-file-link";
 import type { MarkdownRendererProps } from "./markdown-renderer-types";
 import {
   extractMarkdownText as extractText,
+  FORM_CONTROLS,
   hasRenderableDetailsBody,
   hasRenderableMarkdownChildren as hasRenderableChildren,
   markdownHeadingId as headingId,
@@ -78,7 +81,7 @@ export default function SimpleMarkdownRenderer({
       <span className="underline underline-offset-2">{children}</span>
     ),
     blockquote: ({ node, children }: any) => (
-      <div className="border-l border-current/20 pl-3 opacity-80">
+      <div className="border-l border-[color-mix(in_srgb,currentColor_20%,transparent)] pl-3 opacity-80">
         {children}
       </div>
     ),
@@ -133,10 +136,7 @@ export default function SimpleMarkdownRenderer({
       ) : null,
     progress: () => null,
     meter: () => null,
-    button: () => null,
-    select: () => null,
-    option: () => null,
-    textarea: () => null,
+    ...FORM_CONTROLS,
     details: ({ node, children }: any) =>
       hasRenderableDetailsBody(children) ? <div>{children}</div> : null,
     summary: ({ node, children }: any) =>
@@ -305,6 +305,8 @@ export default function SimpleMarkdownRenderer({
       if (attachmentName) {
         return <InlineFileCard name={attachmentName} fallback={children} />;
       }
+      const path = parseFileLink(href);
+      if (path) return <FilePathLink path={path}>{children}</FilePathLink>;
       const isCitation = title === "citation";
       const isHashLink = href?.startsWith("#");
       const external =
@@ -359,7 +361,7 @@ export default function SimpleMarkdownRenderer({
 
       return (
         <a
-          href={href}
+          href={href || undefined}
           {...(external
             ? { target: "_blank", rel: "noopener noreferrer" }
             : {})}
@@ -390,6 +392,8 @@ export default function SimpleMarkdownRenderer({
           />
         );
       }
+      const path = parseFileLink(src);
+      if (path) return <FilePathLink path={path}>{alt || path}</FilePathLink>;
       return (
         <img
           src={src}
@@ -421,10 +425,7 @@ export default function SimpleMarkdownRenderer({
       ) : null,
     progress: () => null,
     meter: () => null,
-    button: () => null,
-    select: () => null,
-    option: () => null,
-    textarea: () => null,
+    ...FORM_CONTROLS,
     details: ({ node, children, ...props }: any) =>
       hasRenderableDetailsBody(children) ? (
         <details

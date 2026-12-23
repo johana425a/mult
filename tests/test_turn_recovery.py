@@ -954,15 +954,16 @@ class ProviderBaseTests(unittest.IsolatedAsyncioTestCase):
             return await awaitable
 
         async def stream():
-            for kind in ("created", "output_text.delta", "output_text.delta"):
+            for kind in ("created", "output_text.delta", "output_text.delta", "output_item.done"):
                 yield NS(type=kind)
 
         with patch.object(self.base.asyncio, "wait_for", wait_for):
             items = [item async for item in self.base.until_silent(stream(), self.base.is_delta_event)]
-        self.assertEqual(len(items), 3)
+        self.assertEqual(len(items), 4)
         first, idle = self.base.FIRST_OUTPUT_TIMEOUT_S, self.base.STREAM_IDLE_TIMEOUT_S
-        self.assertEqual(limits, [first, first, idle, idle])
-        self.assertLess(first, 300)  # the Host's own limit
+        # After a finished piece the model may think again before the next one.
+        self.assertEqual(limits, [first, first, idle, idle, first])
+        self.assertGreaterEqual(first, 600)  # how long DeepSeek keeps a queued request
 
         async def silent():
             await asyncio.Event().wait()
@@ -1109,10 +1110,20 @@ class ModelAdapterFailureTests(ProviderBaseTests):
             (_HTTPError("maximum context length is 8192 tokens", 400), "model_context_exceeded", recovery.REJECTED, ""),
             (_HTTPError("bad tool", 400), "model_request_rejected", recovery.REJECTED, ""),
             (_HTTPError("Bad gateway", 502), "model_connection_interrupted", recovery.TRANSIENT, ""),
+            (_HTTPError("web server is returning an unknown error", 520), "model_connection_interrupted", recovery.TRANSIENT, ""),
+            # The provider answered and says that it is busy; the network is fine.
+            (_HTTPError("Service Unavailable", 503), "model_overloaded", recovery.TRANSIENT, ""),
+            (_HTTPError("overloaded_error", 529), "model_overloaded", recovery.TRANSIENT, ""),
+            (RuntimeError("The server is overloaded"), "model_overloaded", recovery.TRANSIENT, ""),
+            # Inside a stream that has begun, an error has words but no status.
+            (RuntimeError("server_error: The server had an error processing your request."), "model_overloaded", recovery.TRANSIENT, ""),
+            (RuntimeError("{'type': 'api_error', 'message': 'Internal server error'}"), "model_overloaded", recovery.TRANSIENT, ""),
         ):
             with self.subTest(error=error):
                 details = self.failures.failure_details(error)
                 self.assertEqual(details["code"], code)
+                if code in ("model_overloaded", "model_connection_interrupted"):
+                    self.assertTrue(details["retryable"])
                 if kind:
                     self.assertEqual(recovery.classify_failure(text=details["message"], code="PI_AI_ERROR"), kind)
                 self.assertEqual(recovery.cause_of(code="PI_AI_ERROR", text=details["message"]), cause)

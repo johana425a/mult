@@ -36,6 +36,7 @@ import {
   type CourseState,
   type StudyCourse,
 } from "@/lib/courses-api";
+import { askConfirm } from "@/lib/ask-confirm";
 import {
   deleteSession,
   listAllSessions,
@@ -171,7 +172,7 @@ export default function CourseDetailPage() {
 
   const removeSession = useCallback(
     async (sessionId: string) => {
-      if (!window.confirm(t("Permanently delete this chat and its tutor threads? This cannot be undone."))) return;
+      if (!(await askConfirm(t("Permanently delete this chat and its tutor threads? This cannot be undone.")))) return;
       await deleteSession(sessionId);
       await load();
     },

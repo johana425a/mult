@@ -10,6 +10,7 @@ from typing import Any
 from deeptutor.agents.base_agent import BaseAgent
 from deeptutor.core.assessment import result_of
 from deeptutor.core.trace import build_trace_metadata, new_call_id
+from deeptutor.services.llm.utils import clean_thinking_tags
 from deeptutor.services.prompt.language import append_language_directive
 
 
@@ -69,7 +70,7 @@ class FollowupAgent(BaseAgent):
             ),
         ):
             _chunks.append(_c)
-        return "".join(_chunks)
+        return clean_thinking_tags("".join(_chunks), self.binding, self.get_model())
 
     @staticmethod
     def _humanize_question_id(question_id: Any) -> str:

@@ -185,6 +185,17 @@ export function addDiscoveredModels(
   });
 }
 
+/** A connection check records what the provider offers. That is an observation,
+ * not something the user changed, so it never makes the settings "unsaved". */
+export function editedCatalog(catalog: Catalog): string {
+  return JSON.stringify(catalog, (key, value) => (key === "discovery" ? undefined : value));
+}
+
+/** The shared account behind a profile, linked directly or through its model. */
+export function profileConnectionId(profile?: CatalogProfile): string | undefined {
+  return profile?.connection_id || profile?.provider_ref?.connection_id;
+}
+
 /** Apply the server's normalized/masked response only where the user has not
  * edited further while saving. Unrelated drafts and new selections survive. */
 export function reconcileProviderSave(
@@ -212,7 +223,7 @@ export function reconcileProviderSave(
   )
     next.services[service].profiles[index] = structuredClone(saved);
   const connection = submitted.connections?.find(
-    (item) => item.id === profile?.connection_id,
+    (item) => item.id === profileConnectionId(profile),
   );
   const savedConnection = live.connections?.find(
     (item) => item.id === connection?.id,

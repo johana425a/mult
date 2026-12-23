@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef } from "react";
 import { X } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { PartBoundary } from "@/shared/ui/PartBoundary";
 
 interface ModalProps {
   isOpen: boolean;
@@ -169,7 +170,9 @@ export default function Modal({
         )}
 
         {/* Content */}
-        <div className="flex-1 overflow-y-auto">{children}</div>
+        <div className="flex-1 overflow-y-auto">
+          <PartBoundary part="dialog">{children}</PartBoundary>
+        </div>
 
         {/* Footer */}
         {footer && (

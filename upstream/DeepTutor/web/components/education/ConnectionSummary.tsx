@@ -7,7 +7,7 @@ import type { ModelConnection } from '@/lib/model-connection'
 import { serviceMessage } from '@/lib/service-message'
 import ProviderIcon from '@/components/common/ProviderIcon'
 
-export function ConnectionSummary({ connection }: { connection: ModelConnection | null }) {
+export function ConnectionSummary({ connection, linked = true }: { connection: ModelConnection | null; linked?: boolean }) {
   useStandaloneCopy()
   if (!connection) return <p role="status" className="text-xs text-[var(--muted-foreground)]">{standaloneCopy("Loading the current model connection...")}</p>
   const target = (value: string) => value === 'selected' ? standaloneCopy("Connected") : ['unavailable', 'blocked'].includes(value) ? standaloneCopy("Unavailable") : standaloneCopy("Not connected")
@@ -18,7 +18,7 @@ export function ConnectionSummary({ connection }: { connection: ModelConnection 
     {(connection.text.verified || connection.route !== 'native') && <span className="inline-flex items-center gap-1">{connection.text.verified ? <Check size={12} /> : <CircleDashed size={12} />}{standaloneCopy("Text")} {connection.text.verified ? standaloneCopy("Verified") : standaloneCopy("Not verified")}</span>}
     <span className="inline-flex items-center gap-1"><ImageIcon size={12} />{standaloneCopy("Vision")} {connection.vision.verified ? standaloneCopy("Verified") : standaloneCopy("Not verified")}</span>
     <span className="inline-flex items-center gap-1"><Volume2 size={12} />{standaloneCopy("Narration")} {!connection.narration.enabled ? standaloneCopy("Disabled") : connection.narration.configured ? (connection.narration.mode === 'local' ? standaloneCopy("System voice") : standaloneCopy("Speech API")) : standaloneCopy("Not configured")}</span>
-    <Link href="/connect" className="ml-auto underline underline-offset-4">{standaloneCopy("Connect a model")}</Link>
+    {linked && <Link href="/connect" className="ml-auto underline underline-offset-4">{standaloneCopy("Connect a model")}</Link>}
     {connection.message && <p role="status" className="w-full text-[var(--muted-foreground)]">{serviceMessage(connection.message)}</p>}
   </div>
 }

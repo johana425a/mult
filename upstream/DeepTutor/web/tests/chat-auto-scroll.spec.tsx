@@ -18,17 +18,19 @@ class FakeResizeObserver {
   }
 }
 
-function Chat({ conversation, messages = 2 }: { conversation: string; messages?: number }) {
+function Chat({ conversation, messages = 2, streaming = false, text = "text" }: {
+  conversation: string; messages?: number; streaming?: boolean; text?: string;
+}) {
   const { containerRef, handleScroll } = useChatAutoScroll({
     conversation,
     hasMessages: true,
-    isStreaming: false,
+    isStreaming: streaming,
     composerHeight: 80,
     messageCount: messages,
   });
   return (
     <div ref={containerRef} data-testid="list" onScroll={handleScroll}>
-      <p>text</p>
+      <p>{text}</p>
     </div>
   );
 }
@@ -102,5 +104,32 @@ describe("where a conversation opens", () => {
     fireEvent.load(screen.getByText("text"));
     await frame();
     expect(list().scrollTop).toBe(302);
+  });
+
+  it("goes on following an answer after a finished step folded away", async () => {
+    const view = render(<Chat conversation="a" streaming />);
+    await frame();
+    expect(atBottom()).toBe(true);
+    // The browser moves the view up to the new end by itself.
+    size.content = 300;
+    list().scrollTop = 200;
+    scrolled();
+    for (const content of [340, 700]) {
+      size.content = content;
+      view.rerender(<Chat conversation="a" streaming text={`answer ${content}`} />);
+      await frame();
+      expect(atBottom()).toBe(true);
+    }
+  });
+
+  it("stops following an answer when the reader drags the view up", async () => {
+    const view = render(<Chat conversation="a" streaming />);
+    await frame();
+    list().scrollTop = 250;
+    scrolled();
+    size.content = 700;
+    view.rerender(<Chat conversation="a" streaming text="answer" />);
+    await frame();
+    expect(list().scrollTop).toBe(250);
   });
 });

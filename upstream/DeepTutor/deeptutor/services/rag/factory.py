@@ -268,7 +268,7 @@ def list_pipelines() -> List[Dict[str, Any]]:
         {
             "id": DEFAULT_PROVIDER,
             "name": "LlamaIndex",
-            "description": "Local vector retrieval with hybrid BM25/vector fusion. Works out of the box.",
+            "description": "Local index, searched by keywords and by meaning. Suits most people. Needs an embedding model.",
             "configured": True,
             "requires_api_key": False,
         },

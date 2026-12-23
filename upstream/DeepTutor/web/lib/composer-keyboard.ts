@@ -39,3 +39,10 @@ export function shouldSubmitOnEnter(
     !isImeComposing(event, compositionActive)
   );
 }
+
+/** Ctrl+Enter (or Cmd+Enter) in a card's answer field, where Enter starts a new line. */
+export function submitsAnswer(
+  event: KeyboardSubmitEventLike & { ctrlKey?: boolean; metaKey?: boolean },
+): boolean {
+  return Boolean(event.ctrlKey || event.metaKey) && shouldSubmitOnEnter(event);
+}

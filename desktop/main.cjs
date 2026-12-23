@@ -369,7 +369,7 @@ function installApplicationTransport() {
   protocol.handle(SCHEME, async request => {
     const origin = applicationOrigin(request.url);
     if (origin && new URL(request.url).pathname === MIGRATION_PATH && request.method === 'GET') return new Response(MIGRATION_HTML, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
-    const response=await forwardRequest(request, fetchOwnedService, { uiToken: currentUiToken });
+    const response=await forwardRequest(request, fetchOwnedService, { uiToken: currentUiToken, language: () => language });
     if(request.url==='deepsteam://app/connect')recordCaptionEvent('app_document_response',{status:response.status});
     return response;
   });

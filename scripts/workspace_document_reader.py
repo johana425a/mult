@@ -27,7 +27,7 @@ import re
 import stat
 import sys
 import time
-from typing import Any
+from typing import Any, NamedTuple
 import warnings
 import zipfile
 from urllib.parse import unquote, urlsplit
@@ -84,6 +84,12 @@ _OCR_LABEL_LINES = frozenset(("文档", "分享", "收藏", "评论", "点赞", 
 # A slide-deck watermark is recognized in fragments. A short line drawn only from
 # these characters is that watermark, never lesson content.
 _OCR_WATERMARK_CHARS = frozenset("严禁网上传播盗版版权所有未经许可不得转载")
+# A line of its own can also be a cell of a table. Only the place tells a page
+# number from the 100 of a data row: at the edge of the page, not beside other numbers.
+_OCR_NUMERIC_CELL = re.compile(r"^[<>≤≥≈~±+\-−]?\s*\d[\d.,:%×^±\-−\s]*$")
+_OCR_SIGN_CELL = re.compile(r"^[+\-−±]{1,4}$")
+_OCR_LINK = re.compile(r"\S*(?:https?://|www\.|\.(?:com|cn|net|org|edu|gov|io)(?:[/?#]|\b))\S*", re.IGNORECASE)
+OCR_SURE = 0.9
 TEXT_FORMATS = {".md", ".markdown", ".txt", ".csv", ".tsv", ".json", ".rst", ".log"}
 OFFICE_FORMATS = {".docx": "word/document.xml", ".pptx": "ppt/presentation.xml", ".xlsx": "xl/workbook.xml"}
 IMAGE_FORMATS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tif", ".tiff"}
@@ -95,6 +101,153 @@ SUPPORTED_FORMATS = TEXT_FORMATS | set(OFFICE_FORMATS) | IMAGE_FORMATS | {".pdf"
 MATH_NS = "http://schemas.openxmlformats.org/officeDocument/2006/math"
 WORD_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 MAX_EQUATION_CHARS = 16000
+
+
+class ScanLine(NamedTuple):
+    """One recognized line: its text, its box as shares of the page, and how sure the recognizer was."""
+    text: str
+    left: float = 0.0
+    top: float = 0.0
+    right: float = 1.0
+    bottom: float = 0.0
+    score: float = 1.0
+
+    @property
+    def middle(self) -> float:
+        return (self.top + self.bottom) / 2
+
+    @property
+    def height(self) -> float:
+        return self.bottom - self.top
+
+
+def scan_columns(lines: list[ScanLine], shape: float) -> list[list[ScanLine]]:
+    """The parts of a page in reading order; ``shape`` is its width over its height.
+
+    Two columns, or two book pages on one scan, are read one after the other. A
+    line across the gutter (a title, a wide caption) belongs to neither. A table
+    has several cells beside each other on one side, so it is not split.
+    """
+    ordered = sorted(lines, key=lambda line: (line.middle, line.left))
+    wide = {line for line in ordered if line.right - line.left >= 0.2}
+    best: tuple[int, list[list[ScanLine]]] = (0, [ordered])
+    for gutter in sorted({round(line.left, 3) - 0.005 for line in wide if 0.35 <= line.left <= 0.65}):
+        parts: list[list[ScanLine]] = [[]]
+        found, run = 0, []
+        for line in [*ordered, None]:
+            if line is not None and not line.left < gutter - 0.02 < gutter + 0.02 < line.right:
+                run.append(line)
+                continue
+            sides = [[item for item in run if (item.left + item.right < 2 * gutter) is left] for left in (True, False)]
+            texts = [[item for item in side if item in wide] for side in sides]
+            single = [sum(len(row) == 1 for row in scan_rows(side) if wide & set(row)) for side in sides]
+            enough = 3 if shape > 1.15 else max(5, 0.35 * len(run) / 2)
+            if all(len(text) >= enough and alone >= 0.7 * len(text) for text, alone in zip(texts, single)):
+                found += len(texts[0]) + len(texts[1])
+                parts += [*sides, []]
+            else:
+                parts[-1] += run
+            if line is not None:
+                parts[-1].append(line)
+            run = []
+        if found > best[0]:
+            best = (found, [part for part in parts if part])
+    return best[1]
+
+
+def scan_rows(lines: list[ScanLine]) -> list[list[ScanLine]]:
+    """Lines that stand side by side at one height, such as the cells of a table row."""
+    rows: list[list[ScanLine]] = []
+    for line in sorted(lines, key=lambda item: (item.middle, item.left)):
+        for row in reversed(rows[-3:]):
+            near = min(row, key=lambda cell: abs((cell.left + cell.right) - (line.left + line.right)))
+            shared = min(near.bottom, line.bottom) - max(near.top, line.top)
+            apart = all(cell.right <= line.left + 0.004 or cell.left >= line.right - 0.004 for cell in row)
+            if apart and shared >= 0.6 * min(near.height, line.height) > 0:
+                row.append(line)
+                break
+        else:
+            rows.append([line])
+    return [sorted(row, key=lambda cell: cell.left) for row in rows]
+
+
+def scan_fractions(lines: list[ScanLine], shape: float) -> list[ScanLine]:
+    """Write a fraction after an equals sign on one line: v = (Vmax[S]) / (Km + [S]).
+
+    The recognizer returns its two halves as separate lines, and read from top
+    to bottom they no longer say which one divides the other.
+    """
+    lines = list(lines)
+    for sign in [line for line in lines if re.search(r"[=＝]\s*$", line.text)]:
+        beside = [line for line in lines if 0 <= (line.left - sign.right) * shape + 0.3 * sign.height <= 2.5 * sign.height
+                  and abs(line.middle - sign.middle) < 1.8 * sign.height]
+        above = [line for line in beside if line.middle < sign.middle and line.bottom < sign.bottom]
+        below = [line for line in beside if line.middle > sign.middle and line.top > sign.top]
+        if len(above) != 1 or len(below) != 1:
+            continue
+        over, under = above[0], below[0]
+        shared = min(over.right, under.right) - max(over.left, under.left)
+        if shared < 0.7 * min(over.right - over.left, under.right - under.left) or over.bottom > under.top + 0.3 * sign.height:
+            continue
+        whole = ScanLine(f"{sign.text} ({over.text}) / ({under.text})", sign.left, sign.top, max(over.right, under.right), sign.bottom,
+                         min(sign.score, over.score, under.score))
+        lines = [whole if line is sign else line for line in lines if line is not over and line is not under]
+    return lines
+
+
+def scan_text(lines: list[ScanLine], shape: float) -> str:
+    """The text of a scanned page: columns in order, the cells of a row on one line.
+
+    ``shape`` is the width of the page over its height.
+    """
+    written: list[str] = []
+    for part in scan_columns(scan_fractions(lines, shape), shape):
+        for row in scan_rows(part):
+            text = row[0].text
+            for before, cell in zip(row, row[1:]):
+                # The recognizer also cuts one printed line at a wide space.
+                narrow = (cell.left - before.right) * shape < 0.5 * before.height
+                text += (" " if narrow else " | ") + cell.text
+            written.append(text)
+    return "\n".join(written)
+
+
+def scan_content(lines: list[ScanLine], shape: float) -> list[ScanLine]:
+    """The lines of one page without the furniture of its viewer or its book.
+
+    Screen captures carry a clock, a page counter and a deep link, book pages a
+    page number: text at the edge that no lesson can teach. The same characters
+    inside the page are its data. Every original page image stays viewable.
+    """
+    kept: list[ScanLine] = []
+    for part in scan_columns(lines, shape):
+        rows = scan_rows(part)
+        for number, row in enumerate(rows):
+            middle = row[0].middle
+            outer = number in (0, len(rows) - 1) and not 0.12 < middle < 0.88
+            numbers = sum(bool(_OCR_NUMERIC_CELL.match(line.text.strip())) for line in row)
+            edge = (outer or not 0.05 < middle < 0.95) and numbers < 2
+            kept += [line._replace(text=line.text.strip()) for line in row if teachable(line, len(row) > 1, edge)]
+    return kept
+
+
+def teachable(line: ScanLine, beside: bool, edge: bool) -> bool:
+    """Whether a recognized line is content: ``beside`` other cells, or at the ``edge`` of the page."""
+    value = line.text.strip()
+    cell = beside and line.score >= OCR_SURE
+    if not re.search(r"[\w\u3400-\u9fff]", value):
+        return cell and bool(_OCR_SIGN_CELL.match(value))
+    if len(value) == 1 and not re.match(r"[\u3400-\u9fff]", value) and line.score < OCR_SURE:
+        return False
+    if value in _OCR_LABEL_LINES:
+        return False
+    if len(value) <= 6 and all(character in _OCR_WATERMARK_CHARS for character in value if not character.isspace()):
+        return cell and len(value) <= 2
+    if edge and (_OCR_COUNTER_LINE.match(value) or _OCR_BARE_NUMBER_LINE.match(value) or _OCR_CLOCK_LINE.match(value)):
+        return False
+    if _OCR_URL_LINE.search(value):
+        return not edge and len(re.sub(r"\W", "", _OCR_LINK.sub("", value))) >= 4
+    return True
 
 
 def omml_equation(element: Any) -> dict[str, Any]:
@@ -525,6 +678,7 @@ class Document:
         self.ocr_engine: Any = None
         self.ocr_pages = 0
         self.ocr_filtered = 0
+        self.ocr_scan: tuple[list[ScanLine], float] | None = None
         self.ocr_watermark_lines = 0
         self.ocr_started: float | None = None
         self.ocr_deferred = False
@@ -801,6 +955,7 @@ class Document:
             self.warn(f"Local scan OCR stopped after {self.ocr_pages} page(s) in this request so one read stays bounded and responsive. Continue with the cursor for the next pages; every original page image stays viewable.")
             return ""
         self.ocr_pages += 1
+        self.ocr_scan = None
         try:
             try:
                 import rapidocr as ocr_module
@@ -827,43 +982,23 @@ class Document:
                 pixels = self.pdf_pixels(page, OCR_RENDER_PIXELS) if image_bytes is None else image_bytes
                 results = self.ocr_engine(pixels)
             if modern:
-                recognized = "\n".join(str(text) for text in getattr(results, "txts", None) or [])
+                texts, boxes, scores = results.txts or (), results.boxes, results.scores or ()
+                found = [(texts[at], boxes[at], scores[at]) for at in range(len(texts))]
             else:
-                recognized = "\n".join(str(item[1]) for item in results[0] or [] if len(item) >= 2)
-            return self.clean_recognized_text(recognized)
+                found = [(item[1], item[0], item[2]) for item in results[0] or [] if len(item) >= 3]
+            from PIL import Image
+            with Image.open(io.BytesIO(pixels)) as picture:
+                width, height = picture.size
+            lines = [ScanLine(str(text), min(float(point[0]) for point in box) / width, min(float(point[1]) for point in box) / height,
+                              max(float(point[0]) for point in box) / width, max(float(point[1]) for point in box) / height, float(score))
+                     for text, box, score in found]
+            kept = scan_content(lines, width / height)
+            self.ocr_filtered += len(lines) - len(kept)
+            self.ocr_scan = (kept, width / height)
+            return scan_text(*self.ocr_scan)
         except Exception:
             self.warn("Local OCR is unavailable or recognition failed. No model was downloaded; original scan images remain viewable.")
             return ""
-
-    def clean_recognized_text(self, text: str) -> str:
-        """Drop viewer furniture from recognized scan text.
-
-        Only recognition output is filtered; the page's real content is kept and
-        every original page image stays viewable. Without this, a clock, a title
-        bar, a page counter or a deep link becomes a required teaching unit that
-        no lesson can legitimately cover.
-        """
-        kept: list[str] = []
-        for line in text.splitlines():
-            value = line.strip()
-            if not value:
-                continue
-            if len(value) == 1 and not re.match(r"[\u3400-\u9fff]", value):
-                continue
-            if value in _OCR_LABEL_LINES:
-                continue
-            if len(value) <= 6 and all(character in _OCR_WATERMARK_CHARS for character in value if not character.isspace()):
-                continue
-            if (_OCR_URL_LINE.search(value) or _OCR_COUNTER_LINE.match(value)
-                    or _OCR_BARE_NUMBER_LINE.match(value) or _OCR_CLOCK_LINE.match(value)):
-                continue
-            if not re.search(r"[\w\u3400-\u9fff]", value):
-                continue
-            kept.append(value)
-        dropped = sum(1 for line in text.splitlines() if line.strip()) - len(kept)
-        if dropped > 0:
-            self.ocr_filtered += dropped
-        return "\n".join(kept)
 
     @staticmethod
     def line_key(line: str) -> str:
@@ -888,7 +1023,37 @@ class Document:
         return bool(own) and len(own & cls.shingles(long)) * 5 >= len(own) * 3
 
     @classmethod
+    def furniture(cls, pages: list[list[ScanLine]]) -> list[set[int]]:
+        """For each page, its lines that most pages of this window have at the same height.
+
+        A running title stands at one height. The axis title of two figures, or
+        the head of two tables, repeats as well but belongs to its place.
+        """
+        found: list[set[int]] = [set() for _ in pages]
+        needed = cls.most_of(len(pages))
+        for group in cls.repeated_lines(["\n".join(line.text for line in page) for page in pages]):
+            spots = [(line.middle, page, at) for page, lines in enumerate(pages)
+                     for at, line in enumerate(lines) if cls.line_key(line.text) in group]
+            while spots:
+                near = max(([spot for spot in spots if abs(spot[0] - middle) <= (0.02 if 0.12 < middle < 0.88 else 0.04)]
+                            for middle, _, _ in spots), key=lambda some: len({page for _, page, _ in some}))
+                if len({page for _, page, _ in near}) < needed:
+                    break
+                for _, page, at in near:
+                    found[page].add(at)
+                spots = [spot for spot in spots if spot not in near]
+        return found
+
+    @staticmethod
+    def most_of(count: int) -> int:
+        return max(2, (count * 3 + 4) // 5)
+
+    @classmethod
     def boilerplate_lines(cls, pages: list[str]) -> set[str]:
+        return set().union(*cls.repeated_lines(pages))
+
+    @classmethod
+    def repeated_lines(cls, pages: list[str]) -> list[set[str]]:
         """Recognized lines repeated across most pages: viewer chrome and watermarks.
 
         A slide watermark is re-recognized slightly differently on every page
@@ -900,12 +1065,12 @@ class Document:
         pages of this window is treated as furniture.
         """
         if len(pages) < 2:
-            return set()
+            return []
         per_page: list[set[str]] = []
         for text in pages:
             keys = {cls.line_key(line) for line in text.splitlines()}
             per_page.append({key for key in keys if len(key) >= 2})
-        threshold = max(2, (len(pages) * 3 + 4) // 5)
+        threshold = cls.most_of(len(pages))
         parent: dict[str, str] = {}
         for keys in per_page:
             for key in keys:
@@ -948,11 +1113,8 @@ class Document:
         groups: dict[str, set[str]] = {}
         for key in ordered:
             groups.setdefault(find(key), set()).add(key)
-        boilerplate: set[str] = set()
-        for members in groups.values():
-            if sum(1 for keys in per_page if keys & members) >= threshold:
-                boilerplate |= members
-        return boilerplate
+        return [members for members in groups.values()
+                if sum(1 for keys in per_page if keys & members) >= threshold]
 
     @staticmethod
     def pdf_pixels(page: Any, max_dimension: int) -> bytes:
@@ -998,7 +1160,7 @@ class Document:
                     row.setdefault("unresolved", []).append("image_reference_unavailable")
                     self.warn("A local Markdown image is unavailable. Check its file and relative path.")
             if self.ocr != "off" and (self.suffix in IMAGE_FORMATS or self.suffix == ".docx"):
-                additions = []
+                additions, scans = [], []
                 for asset in row["assets"]:
                     try:
                         normalized = self.asset(asset["id"], 1600)
@@ -1009,13 +1171,17 @@ class Document:
                         continue
                     if recognized.strip():
                         additions.append(recognized)
+                        scans.append(self.ocr_scan)
                     else:
                         row.setdefault("unresolved", []).append("embedded_image_text_unverified")
                         row["status"] = "partial" if row["text"].strip() else "needs_ocr"
                         self.warn("Some embedded images have no reliable OCR text. View the original; body text does not prove the image was fully read.")
                 if additions:
                     had_text = bool(row["text"].strip())
-                    row["text"] += ("\n[Embedded image OCR; verify against the original]\n" if had_text else "") + "\n".join(additions)
+                    before = row["text"] + ("\n[Embedded image OCR; verify against the original]\n" if had_text else "")
+                    row["text"] = before + "\n".join(additions)
+                    if len(scans) == 1 and scans[0]:
+                        row["_scan"] = (before, *scans[0])
                     row["extraction"] = "text+ocr" if had_text else "ocr"
                     row["ocr_applied"] = True
                     if "embedded_image_text_unverified" in row.get("unresolved", []):
@@ -1042,7 +1208,9 @@ class Document:
             if len(recognized) > MAX_UNIT_CHARS:
                 fail("DOCUMENT_LIMIT", "The recognized scan text is too long. Split the document.")
             if recognized.strip():
-                result["text"] = text + "\n[Page image OCR; may duplicate body text]\n" + recognized if text.strip() else recognized
+                before = text + "\n[Page image OCR; may duplicate body text]\n" if text.strip() else ""
+                result["text"] = before + recognized
+                result["_scan"] = self.ocr_scan and (before, *self.ocr_scan)
                 result["extraction"] = "text+ocr" if text.strip() else "ocr"
                 result["ocr_applied"] = True
                 self.warn("OCR text may contain recognition errors. Check the corresponding physical page image.")
@@ -1421,20 +1589,16 @@ def handle_request(request: Any) -> dict[str, Any]:
         # every recognized page; a page-specific sentence does not. Removing it
         # here keeps every source unit teachable, and the original page images
         # still show the untouched artwork.
-        ocr_rows = [row for row in rows if row.get("ocr_applied") and not row.get("truncated_unit")]
-        if len(ocr_rows) >= 2:
-            boilerplate = document.boilerplate_lines([row["text"] for row in ocr_rows])
-            if boilerplate:
-                for row in ocr_rows:
-                    lines = row["text"].splitlines()
-                    kept = [line for line in lines if document.line_key(line) not in boilerplate]
-                    if len(kept) == len(lines):
-                        continue
-                    document.ocr_watermark_lines += len(lines) - len(kept)
-                    text = "\n".join(kept)
-                    row["text"] = text
-                    row["char_end"] = row["total_chars"] = len(text)
-                    row["unit_text_sha256"] = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        scans = [(row, row.pop("_scan", None)) for row in rows]
+        scans = [(row, scan) for row, scan in scans if scan and not row["char_start"] and not row["truncated_unit"]]
+        for (row, (before, lines, shape)), dropped in zip(scans, document.furniture([scan[1] for _, scan in scans])):
+            if not dropped:
+                continue
+            document.ocr_watermark_lines += len(dropped)
+            text = before + scan_text([line for at, line in enumerate(lines) if at not in dropped], shape)
+            row["text"] = text
+            row["char_end"] = row["total_chars"] = len(text)
+            row["unit_text_sha256"] = hashlib.sha256(text.encode("utf-8")).hexdigest()
         truncated = index < document.count
         has_text = any(row["text"].strip() for row in rows)
         needs_ocr = any(row.get("status") == "needs_ocr" or (not row["text"].strip() and row["assets"] and row.get("status") != "empty") for row in rows)

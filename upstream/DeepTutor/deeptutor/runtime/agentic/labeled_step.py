@@ -182,6 +182,7 @@ async def _labeled_call(
     implicit_think_label: str | None = None,
     shown: list[bool] | None = None,
     unshown_labels: frozenset[str] = frozenset(),
+    unshown_thoughts: bool = False,
 ) -> LabeledStepResult:
     """Drive one streaming LLM call under the label protocol.
 
@@ -210,6 +211,7 @@ async def _labeled_call(
 
     ``unshown_labels`` name the labels whose text is data for the program. It
     is returned, but not streamed into the reasoning sub-trace.
+    ``unshown_thoughts`` keeps every other thought out of it as well.
     """
     kwargs: dict[str, Any] = {
         "model": model,
@@ -274,6 +276,17 @@ async def _labeled_call(
         )
         sub_trace_opened = True
 
+    async def _think(text: str) -> None:
+        if unshown_thoughts:
+            return
+        await _open_sub_trace()
+        await stream.thinking(
+            text,
+            source=source,
+            stage=stage,
+            metadata=merge_trace_metadata(iter_meta, {"trace_kind": "llm_chunk"}),
+        )
+
     async def _emit_final_segments(segments: list[tuple[str, str]]) -> None:
         """Route a final-label fragment, keeping inline reasoning out of it.
 
@@ -288,13 +301,7 @@ async def _labeled_call(
             if not segment:
                 continue
             if kind == "thinking":
-                await _open_sub_trace()
-                await stream.thinking(
-                    segment,
-                    source=source,
-                    stage=stage,
-                    metadata=merge_trace_metadata(iter_meta, {"trace_kind": "llm_chunk"}),
-                )
+                await _think(segment)
                 continue
             if shown is not None:
                 shown.append(True)
@@ -326,13 +333,7 @@ async def _labeled_call(
             return
         if label in unshown_labels:
             return
-        await _open_sub_trace()
-        await stream.thinking(
-            text,
-            source=source,
-            stage=stage,
-            metadata=merge_trace_metadata(iter_meta, {"trace_kind": "llm_chunk"}),
-        )
+        await _think(text)
 
     async def _emit_prelude_content(text: str) -> None:
         """Stream pre-label ``<think>`` body content into the reasoning
@@ -347,13 +348,7 @@ async def _labeled_call(
             return
         output_chars_seen += len(text)
         content_acc.append(text)
-        await _open_sub_trace()
-        await stream.thinking(
-            text,
-            source=source,
-            stage=stage,
-            metadata=merge_trace_metadata(iter_meta, {"trace_kind": "llm_chunk"}),
-        )
+        await _think(text)
 
     async def _emit_prelude_marker(tag_text: str) -> None:
         """Stream a ``<think>``/``</think>`` marker live into the reasoning
@@ -370,13 +365,7 @@ async def _labeled_call(
             return
         output_chars_seen += len(tag_text)
         content_acc.append(tag_text)
-        await _open_sub_trace()
-        await stream.thinking(
-            tag_text,
-            source=source,
-            stage=stage,
-            metadata=merge_trace_metadata(iter_meta, {"trace_kind": "llm_chunk"}),
-        )
+        await _think(tag_text)
 
     async def _close_prelude_artificially() -> None:
         """Force-end an in-progress ``<think>`` prelude (used when tool
@@ -589,13 +578,7 @@ async def _labeled_call(
             if reasoning_text and label is None:
                 output_chars_seen += len(reasoning_text)
                 saw_pre_label_think = True
-                await _open_sub_trace()
-                await stream.thinking(
-                    reasoning_text,
-                    source=source,
-                    stage=stage,
-                    metadata=merge_trace_metadata(iter_meta, {"trace_kind": "llm_chunk"}),
-                )
+                await _think(reasoning_text)
 
             if delta.content:
                 text = delta.content

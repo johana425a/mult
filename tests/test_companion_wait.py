@@ -51,7 +51,7 @@ class CompanionWaitTests(unittest.IsolatedAsyncioTestCase):
                  'model_binding': (object(), {}, {}, 'workspace')}
         calls = []
 
-        async def dispatch(*args):
+        async def dispatch(*args, **_options):
             self.assertTrue(entry['dispatch_lock'].locked())
             await runtime.wait_for_user_reply()
 

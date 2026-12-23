@@ -23,6 +23,7 @@ class FixtureProvider(LLMProvider):
         self.calls = []
         self.cancelled = False
         self.mode = 'success'
+        self.usage = {'prompt_tokens': 8, 'completion_tokens': 4}
 
     def get_default_model(self):
         return 'actual-model-a'
@@ -47,7 +48,7 @@ class FixtureProvider(LLMProvider):
         if self.mode == 'fail':
             raise RuntimeError('HTTP 503 fixture-private-key https://private.invalid')
         return LLMResponse('fixture answer', [ToolCallRequest('tool-1', 'read_file', {'path': 'fixture.txt'})],
-            finish_reason='tool_calls', usage={'prompt_tokens': 8, 'completion_tokens': 4}, reasoning_content='fixture reasoning')
+            finish_reason='tool_calls', usage=dict(self.usage), reasoning_content='fixture reasoning')
 
 
 @pytest.fixture
@@ -154,6 +155,31 @@ def test_oauth_factory_selects_native_adapter_without_copying_credentials():
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize('stream', [True, False])
+@pytest.mark.parametrize('usage, details', [
+    ({'prompt_tokens_details': {'cached_tokens': 6}}, {'cached_tokens': 6}),
+    ({'cache_read_input_tokens': 5, 'cache_creation_input_tokens': 2}, {'cached_tokens': 5, 'cache_write_tokens': 2}),
+    # Counts that cannot be true are left as the provider sent them.
+    ({'cache_read_input_tokens': 9}, None),
+    ({'cache_read_input_tokens': '5'}, None),
+    ({}, None),
+])
+async def test_cache_counts_reach_the_harness_in_one_form(runtime, stream, usage, details):
+    """The Harness reads only ``prompt_tokens_details``; the prompt total already includes them."""
+    broker, provider, _ = runtime
+    provider.usage = {'prompt_tokens': 8, 'completion_tokens': 4, **usage}
+    execution = broker.freeze()
+    response = await broker.completion(body(execution, stream=stream), authorization(execution))
+    if stream:
+        frames = ''.join([part async for part in response.body_iterator]).split('data: ')
+        sent = next(value['usage'] for value in map(json.loads, (x for x in frames if x.startswith('{'))) if value.get('usage'))
+    else:
+        sent = json.loads(response.body)['usage']
+    assert sent.get('prompt_tokens_details') == details
+    assert sent['prompt_tokens'] == 8 and sent['completion_tokens'] == 4
+
+
+@pytest.mark.anyio
 async def test_stream_preserves_tools_reasoning_usage_images_and_frozen_scope(runtime):
     broker, provider, _ = runtime
     execution = broker.freeze()
@@ -183,6 +209,16 @@ async def test_stream_preserves_tools_reasoning_usage_images_and_frozen_scope(ru
 
 
 @pytest.mark.anyio
+async def test_the_rules_of_the_host_reach_every_adapter_as_system_text(runtime):
+    broker, provider, _ = runtime
+    execution = broker.freeze()
+    sent = [{'role': 'developer', 'content': 'fixture rules'}, {'role': 'user', 'content': 'fixture'}]
+    await broker.completion(body(execution, messages=sent), authorization(execution))
+    assert provider.calls[0]['messages'] == [{'role': 'system', 'content': 'fixture rules'}, sent[1]]
+    assert sent[0]['role'] == 'developer'
+
+
+@pytest.mark.anyio
 async def test_cancelling_consumer_cancels_provider(runtime):
     broker, provider, _ = runtime
     provider.mode = 'cancel'
@@ -197,6 +233,32 @@ async def test_cancelling_consumer_cancels_provider(runtime):
         await anext(iterator)
         await iterator.aclose()
     assert provider.cancelled
+
+
+@pytest.mark.anyio
+async def test_a_model_that_thinks_for_long_is_not_taken_for_dead(runtime):
+    """The Host ends a body that stays silent for 300 seconds."""
+    broker, provider, _ = runtime
+    answer = provider.chat_stream
+
+    async def slow(**kwargs):
+        await asyncio.sleep(0.05)
+        return await answer(**kwargs)
+
+    provider.chat_stream = slow
+    execution = broker.freeze()
+    async def measure(call, **kwargs):
+        kwargs.pop('provider')
+        return await call(**kwargs)
+    with (patch('deeptutor.services.llm.metrics.measure_provider_call', measure),
+          patch('integration.unified_model_runtime.SIGN_OF_LIFE_S', 0.01)):
+        response = await broker.completion(body(execution, stream=True), authorization(execution))
+        parts = [part async for part in response.body_iterator]
+    # An SSE comment: every client skips it.
+    waiting = [part for part in parts if part.startswith(':')]
+    assert waiting and all(part.endswith('\n\n') for part in waiting)
+    text = ''.join(part for part in parts if not part.startswith(':'))
+    assert text.count('fixture answer') == 1 and text.endswith('data: [DONE]\n\n')
 
 
 @pytest.mark.anyio

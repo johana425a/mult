@@ -1,5 +1,7 @@
 "use client";
 
+import { askConfirm } from "@/lib/ask-confirm";
+import { shownDescription } from "@/lib/builtin-descriptions";
 import { calmActionError } from "@/lib/learner-copy";
 import { pageGridClass } from '@/components/layout/FeaturePage'
 import Tooltip from "@/shared/ui/Tooltip";
@@ -287,7 +289,7 @@ export default function SkillsSection() {
         const scope = new URLSearchParams(window.location.search).get("skill_workspace") ?? "";
         const workspaces = await resourceUsage("skills", name, scope);
         const impact = workspaces.length ? "\n\n" + t("Used by workspaces: {{names}}", { names: workspaces.join(", ") }) : "";
-        if (!window.confirm(t('Delete skill "{{name}}"?', { name }) + impact)) return;
+        if (!(await askConfirm(t('Delete skill "{{name}}"?', { name }) + impact))) return;
         await deleteSkill(name);
         await load();
       } catch (err) {
@@ -373,7 +375,7 @@ export default function SkillsSection() {
 
   const handleDeleteTag = useCallback(
     async (tag: string) => {
-      if (!window.confirm(t('Delete tag "{{name}}"?', { name: tag }))) return;
+      if (!(await askConfirm(t('Delete tag "{{name}}"?', { name: tag })))) return;
       try {
         await deleteSkillTag(tag);
         if (filterTag === tag) setFilterTag("all");
@@ -659,7 +661,7 @@ export default function SkillsSection() {
                         </div>
                         {skill.description ? (
                           <p className="mt-0.5 line-clamp-2 text-[12px] leading-relaxed text-[var(--muted-foreground)]">
-                            {skill.description}
+                            {shownDescription(skill.description, t)}
                           </p>
                         ) : (
                           <p className="mt-0.5 text-[12px] italic text-[var(--muted-foreground)]/60">
@@ -794,7 +796,7 @@ export default function SkillsSection() {
             <div className="flex-1 overflow-y-auto px-5 py-4">
               {viewer.description ? (
                 <p className="mb-3 text-[13px] leading-relaxed text-[var(--muted-foreground)]">
-                  {viewer.description}
+                  {shownDescription(viewer.description, t)}
                 </p>
               ) : null}
               {viewer.loading ? (

@@ -19,6 +19,19 @@ it('keeps the active folder when following an unscoped feature link', () => {
   expect(fixture.push).toHaveBeenCalledWith('/learning/books?dt_workspace=physics')
 })
 
+it('leaves a link to a place on this page to the page', () => {
+  // The address has no workspace yet, as after the first message of a conversation.
+  window.history.replaceState(null, '', '/learning/reading/w/sessions/s')
+  fixture.push.mockClear()
+  const followed = vi.fn()
+  document.addEventListener('click', followed)
+  render(<><WorkspaceNavigation /><a href="#dt-material-aaaaaaaa-locator-7">page 7</a></>)
+  fireEvent.click(screen.getByText('page 7'))
+  document.removeEventListener('click', followed)
+  expect(fixture.push).not.toHaveBeenCalled()
+  expect(followed).toHaveBeenCalledOnce()
+})
+
 it('preserves an explicit default-workspace binding instead of inheriting another folder', async () => {
   window.history.replaceState(null, '', '/chat?dt_workspace=physics')
   render(<><WorkspaceNavigation /><a href="/learning/books?book_id=saved&dt_workspace=">Saved default book</a></>)

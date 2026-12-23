@@ -75,6 +75,40 @@ class CollectTests(unittest.TestCase):
         self.assertEqual(texts('要求：\n1. 分点\n什么是 Km？'), ['分点'])
         self.assertIn('- 单选五道', lr.prompt_block(context('帮我出一套题：\n1. 单选五道\n2. 名词解释两个', '继续')))
 
+    def test_a_list_on_one_line_reads_like_one_on_several(self):
+        items = ['每次回答不超过200字', '不要用表格', '先给结论再解释', '术语后面用括号写英文', '最后出一道小题考我']
+        head = '以后你给我讲知识点都按这几条来：'
+        for marks, gap in ((('1. ', '2. ', '3. ', '4. ', '5. '), '；'), (('1、', '2、', '3、', '4、', '5、'), '，'), ('①②③④⑤', ''), (('1.', '2.', '3.', '4.', '5.'), ''),
+                           (('（1）', '（2）', '（3）', '（4）', '（5）'), ' '), (('（一）', '（二）', '（三）', '（四）', '（五）'), '。')):
+            message = head + gap.join(mark + item for mark, item in zip(marks, items)) + '。先讲一下酶的竞争性抑制。'
+            with self.subTest(message=message):
+                self.assertEqual([re.sub(r'\W+$', '', text) for text in texts(message)], [head[:-1], *items])
+                self.assertEqual([re.sub(r'\W+$', '', text) for text in texts(message, '继续')], [head[:-1], *items])
+                self.assertIn('- 先讲一下酶的竞争性抑制。', lines(message, '继续'))
+                self.assertTrue(lr.unmet(context('什么是 Km？', message), '|a|b|\n|--|--|\n|1|2|'))
+        self.assertEqual(texts('以后回答注意几点，第一，讲慢一点；第二，图示。什么是酶？', '继续'), ['以后回答注意几点，', '第一，讲慢一点；', '第二，图示。'])
+        self.assertEqual(texts('以后讲课按这几条来：不要用表格；术语写英文；最后小测。先讲酶。', '继续'), ['以后讲课按这几条来：', '不要用表格；', '术语写英文；', '最后小测。'])
+        self.assertEqual(texts('以后都这样：第一，题目：先不给答案；第二，每次只讲一个点。', '继续'), ['以后都这样：', '第一，题目：先不给答案；', '第二，每次只讲一个点。'])
+        self.assertEqual(texts('以后都这样：1. 不要说“很好；加油”；2. 术语写英文。', '继续'), ['以后都这样：', '不要说“很好；加油”；', '术语写英文。'])
+        self.assertEqual(texts('要求1.用中文2.不要用表格3.术语写英文', '继续'), ['用中文', '不要用表格', '术语写英文'])
+        self.assertEqual(texts('From now on: 1) simple words 2) no tables 3) a quiz at the end. Now explain osmosis.', 'go on'),
+                         ['From now on:', 'simple words', 'no tables', 'a quiz at the end.'])
+
+    def test_counted_facts_and_exercises_on_one_line_are_no_list_of_wishes(self):
+        for text in ('酶的特点：1. 高效性；2. 专一性；3. 作用条件温和。', '每个氨基酸都有：1. 氨基 2. 羧基 3. 侧链', '我觉得有两个原因：第一，底物浓度低；第二，pH不合适。',
+                     'DNA复制按以下步骤进行：1. 解旋；2. 引物合成；3. 延伸', '写一篇英语作文，要求：1. 不少于120词；2. 用上三个从句；3. 不要用缩写。',
+                     '写一篇英语作文。要求：1. 不少于120词；2. 用上三个从句。', '按要求完成下列各题：1. 写出酶的定义。2. 计算Km，不得使用计算器。',
+                     '老师说“以后上课都要：1. 不要迟到；2. 不要吃东西”，这句话对吗？',
+                     '请回答下列问题：(1)该过程称为什么？(2)为什么需要ATP？(3)请用自己的话说明，不超过50字。', '请你回答：1. 什么是酶 2. 为什么有专一性 3. 简单举例',
+                     'Please answer: 1. What is an enzyme? 2. Name two inhibitors. 3. Answer in one sentence.',
+                     'Translate: 1. I never eat meat. 2. Do not open the door.', '图1、图2、图3都看不懂，1.5倍是怎么来的？'):
+            with self.subTest(text=text):
+                self.assertEqual(texts(text, '继续'), [])
+                self.assertTrue(lines(text, '继续'))
+        for text in ('今天的总结请你：1. 不要用表格 2. 一页纸 3. 用中文', '帮我写作文。要求：1. 不要用表格 2. 用英文 3. 100词', 'Please turn this into an email: 1. no tables 2. be polite'):
+            self.assertEqual(lr.unmet(context(text, '好的，谢谢', '比较一下三种抑制剂'), '|a|b|\n|--|--|\n|1|2|'), [], text)
+        self.assertEqual(texts('他写的“以后都这样：不要迟到；不要吃东西”是什么意思？', '继续'), [])
+
     def test_statements_about_the_subject_are_not_numbered(self):
         for text in ('酶有高度专一性，不能催化其他反应。', '先转录，再翻译。', '酶变性之后不能恢复活性。', '每一步都要消耗ATP。', '第一题不会',
                      '我觉得是B，至少有两个原因。', 'In glycolysis, at least two ATP are consumed.', '这篇文章有500字左右', '反应条件：\n37℃\npH 7.4'):

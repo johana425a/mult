@@ -1,10 +1,17 @@
 import type { ClassroomSourceMaterial, Scene, ScenePatch } from '@/lib/types/stage';
 import type { Stage } from '@/lib/types/stage';
 
-/** A model/editor change invalidates prior semantic evidence until the whole lesson is re-audited. */
+/** The comparison with the material no longer describes a lesson that was changed after it. */
 export function invalidateSourceFidelity(stage: Stage): Stage {
-  if (!stage.sourceFidelity) return stage;
-  return { ...stage, sourceFidelity: { ...stage.sourceFidelity, status: 'needs_review' } };
+  if (!stage.sourceFidelity || stage.sourceFidelity.status === 'needs_review') return stage;
+  return { ...stage, sourceFidelity: { ...stage.sourceFidelity, status: 'edited' } };
+}
+
+/** A draft of the former audit, kept although it failed. An edited lesson is not one:
+ * before ADR 0059 it carried the same status, with an audit that had passed. */
+export function isFailedReviewDraft(stage: Stage): boolean {
+  const review = stage.sourceFidelity;
+  return review?.version === 1 && review.status === 'needs_review' && review.attempts?.at(-1)?.audit.passed !== true;
 }
 
 function semanticActions(actions: Scene['actions']): string {

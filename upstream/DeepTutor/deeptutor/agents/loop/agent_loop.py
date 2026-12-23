@@ -72,6 +72,7 @@ from deeptutor.services.llm.multimodal import (
     should_degrade_to_text,
     strip_image_parts_inplace,
 )
+from deeptutor.services.llm.provider_core.base import FIRST_OUTPUT_TIMEOUT_S
 from deeptutor.services.llm.request_compat import (
     is_forced_tool_choice_unsupported,
     is_image_input_unsupported,
@@ -109,7 +110,9 @@ MAX_REASONING_ONLY_RECOVERIES = 2
 # user-visible output. Once output is visible, replay is unsafe because it can
 # duplicate prose or tool calls.
 _PROVIDER_RETRY_DELAYS = (0.5, 1.5)
-_STREAM_IDLE_TIMEOUT_SECONDS = 90.0
+# A provider client has its own, finer limit and knows whether the model still
+# thinks; this one ends what escapes it.
+_STREAM_IDLE_TIMEOUT_SECONDS = FIRST_OUTPUT_TIMEOUT_S + 30.0
 
 
 async def _bounded_stream_chunks(stream: Any):

@@ -60,7 +60,8 @@ test("group export preserves transcript order and Partner attribution", () => {
     exportedAt: new Date("2026-09-23T08:00:00Z"),
   });
   assert.match(markdown, /^# Research panel — Retrieval/);
-  assert.match(markdown, /_Exported: 2026-09-23T08:00:00\.000Z_/);
+  // The time of the learner's own clock, not UTC.
+  assert.match(markdown, /_Exported 9\/2[23]\/2026, /);
   assert.match(markdown, /## User\n\nCompare both approaches\./);
   assert.match(markdown, /## Ada\n\nThe first favors recall\./);
   assert.match(markdown, /## Turing\n\nThe second favors precision\./);

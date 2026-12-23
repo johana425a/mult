@@ -10,13 +10,11 @@ export {
   getKnowledgeUploadPolicy,
   invalidateKnowledgeCaches,
   listImaKnowledgeBases,
-  listKnowledgeBases,
   listRagProviders,
   probeImaKnowledgeBase,
   probeKiwix,
   probeLinkedFolder,
   probeWeKnora,
-  readErrorDetail,
   reindexKnowledgeBase,
   getReindexConfig,
   type LightRagRebuildConfig,
@@ -26,6 +24,7 @@ export {
   listKiwixArchives,
   setDefaultKnowledgeBase,
 } from "./client";
+export { listKnowledgeBases, readErrorDetail } from "./list";
 
 export type {
   IndexingLLMSelection,

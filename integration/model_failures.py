@@ -30,7 +30,7 @@ def failure_details(exc):
     elif any(x in words for x in ('certificate_verify_failed','tls certificate verification failed')) or 'sslcertverificationerror' in names:
         status=502;code='model_tls_failed';phase='connection'
         message='The model TLS certificate could not be verified. Check the system clock and trusted network or proxy certificate.'
-    elif status in (402,429) or any(x in words for x in ('usage quota exceeded','insufficient quota','insufficient balance','rate limit')):
+    elif status in (402,429) or any(x in words for x in ('usage quota exceeded','insufficient quota','insufficient balance','credit balance','rate limit')):
         code='model_rate_or_quota_limit';phase='provider'
         # A plain rate limit clears by itself; an exhausted quota does not.
         retryable=status!=402 and not any(x in words for x in ('quota','balance','billing','余额'))
@@ -52,7 +52,12 @@ def failure_details(exc):
         status=status if status in (400,413,422) else 400
         code='model_request_rejected';phase='request'
         message='The model could not accept this request as sent. It was not retried unchanged.'
-    elif status in (408,500,502,503,504) or any(x in names+' '+words for x in ('connecterror','connectionerror','connection failed','connection error','connection reset','transport request failed','remoteprotocolerror','connecttimeout','readtimeout','timed out','timeout','stream stalled')):
+    elif status in (500,503,529) or status is None and any(x in words for x in ('overloaded','server is busy','server_error','api_error','internal server error','had an error')):
+        # The provider itself answered: nothing is wrong with the connection.
+        # An error inside a stream that has begun carries no status, only these words.
+        status=status or 503;code='model_overloaded';phase='provider';retryable=True
+        message='The model service is overloaded right now. Wait a moment and try again.'
+    elif status in (408,502,504,520,522,524) or any(x in names+' '+words for x in ('connecterror','connectionerror','connection failed','connection error','connection reset','peer closed connection','transport request failed','remoteprotocolerror','connecttimeout','readtimeout','timed out','timeout','stream stalled')):
         status=status or 502;code='model_connection_interrupted';phase='connection';retryable=True
         message='The model connection was interrupted. Check the network or proxy and retry; the selected model has not been changed.'
     elif status==409:

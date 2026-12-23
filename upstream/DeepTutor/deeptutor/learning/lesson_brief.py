@@ -15,6 +15,7 @@ import math
 import re
 
 from deeptutor.learning.corpus_index import Chunk, CorpusManifest
+from deeptutor.utils.plain_math import plain_math
 
 #: Words that say how to learn something, not what.
 _STOP_WORDS = frozenset(
@@ -36,6 +37,8 @@ _GENERIC = frozenset(
     "基本概念 基本原理 作用机制 主要特点 影响因素 基础 概述 简介 一个 一种 其 是 在 对 中 以 为".split()
 )
 _SEPARATOR_RE = re.compile(r"[^\w\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af+\-]+|_+")
+#: What the objective is worked out from comes after these, not what it is.
+_LEAD_RE = re.compile(r"^(?:由|从|通过|根据|依据|按照|利用|借助)(?=..)")
 _CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]+")
 _WORD_RE = re.compile(r"[^\W_][\w+\-]*")
 
@@ -77,6 +80,11 @@ class LessonBrief:
         }
 
 
+def _folded(text: str) -> str:
+    """A text as it is compared: ``$K_m$`` in a chat is the Km of an objective."""
+    return plain_math(text).casefold()
+
+
 def _pairs(run: str) -> list[str]:
     return [run[at : at + 2] for at in range(len(run) - 1)] or [run]
 
@@ -84,7 +92,7 @@ def _pairs(run: str) -> list[str]:
 def tokens_of(text: str) -> list[str]:
     """What can be looked up in a text: words, and pairs of Chinese characters."""
     found: list[str] = []
-    for word in _WORD_RE.findall(str(text or "").casefold()):
+    for word in _WORD_RE.findall(_folded(str(text or ""))):
         at = 0
         for run in _CJK_RE.finditer(word):
             found.append(word[at : run.start()])
@@ -97,8 +105,8 @@ def tokens_of(text: str) -> list[str]:
 def _subjects(name: str) -> list[str]:
     """The things an objective is about, as phrases a reader would recognise."""
     parts: list[str] = []
-    for phrase in _SEPARATOR_RE.split(_INSTRUCTION_RE.sub(" ", str(name or ""))):
-        words = phrase.strip("-+ ")
+    for phrase in _SEPARATOR_RE.split(_INSTRUCTION_RE.sub(" ", plain_math(str(name or "")))):
+        words = _LEAD_RE.sub("", phrase.strip("-+ "))
         if not words or words.casefold() in _STOP_WORDS or words in _GENERIC:
             continue
         if len(words) == 1 and not _CJK_RE.match(words):
@@ -116,6 +124,9 @@ def _mentions(subject: str, folded: str) -> bool:
         # "membranes" and "membrane" are one word to a learner.
         stem = re.sub(r"(?:es|s)$", "", wanted)
         return len(stem) >= 4 and stem in folded
+    # Books write "ATP 合酶" and "ATP合酶" for the same thing.
+    if wanted in re.sub(r"\s+", "", folded):
+        return True
     # The first characters of a compound tell its kind: a passage on oxidative
     # phosphorylation shares most of the word with photophosphorylation.
     pairs = tokens_of(wanted)
@@ -136,7 +147,7 @@ class _Ranking:
         wanted.update(dict.fromkeys(tokens_of(name), 1.0))
         wanted.update(dict.fromkeys((t for s in subjects for t in tokens_of(s)), 1.0))
         self._phrases = [subject.casefold() for subject in subjects if len(subject) > 2]
-        folded = [chunk.text.casefold() for chunk in chunks]
+        folded = [_folded(chunk.text) for chunk in chunks]
         average = sum(map(len, folded)) / max(1, len(folded)) or 1.0
         weights = {}
         for token, share in wanted.items():
@@ -144,7 +155,7 @@ class _Ranking:
             weights[token] = share * math.log(1 + (len(folded) - holders + 0.5) / (holders + 0.5))
         self.scores: dict[str, float] = {}
         for chunk, text in zip(chunks, folded, strict=True):
-            heading = " ".join(chunk.heading_path).casefold()
+            heading = _folded(" ".join(chunk.heading_path))
             damping = 1.2 * (0.25 + 0.75 * len(text) / average)
             score = 0.0
             for token, weight in weights.items():
@@ -253,7 +264,34 @@ def build_lesson_brief(
 
 
 def _searchable(chunk: Chunk) -> str:
-    return " ".join([*chunk.heading_path, chunk.text]).casefold()
+    return _folded(" ".join([*chunk.heading_path, chunk.text]))
+
+
+def brief_of_everything(
+    manifest: CorpusManifest,
+    *,
+    objective_id: str,
+    objective_name: str,
+    max_chars: int = MAX_BRIEF_CHARS,
+) -> LessonBrief | None:
+    """All of the materials, when they are short enough to be given whole.
+
+    Then there is nothing to select. "No textbook evidence" would only mean that
+    a chat or a note words the objective differently, and the tutor would tell
+    the learner that their own material says nothing about it.
+    """
+    chunks = manifest.chunks
+    if not chunks or sum(len(chunk.text) for chunk in chunks) > max_chars:
+        return None
+    paths = {doc.source_id: doc.path for doc in manifest.documents}
+    return LessonBrief(
+        objective_id=objective_id,
+        objective_name=objective_name,
+        coverage="partial",
+        excerpts=tuple(_excerpt(paths, chunk, 0.0) for chunk in chunks),
+        missing=(),
+        brief_hash=_digest("|".join([objective_id, *[chunk.chunk_id for chunk in chunks]])),
+    )
 
 
 def passages_for(
@@ -321,7 +359,7 @@ def expand_lesson_brief(
     if not additions:
         return brief
     excerpts = (*brief.excerpts, *additions)
-    text = "\n".join(" ".join([*item.heading_path, item.text]) for item in excerpts).casefold()
+    text = _folded("\n".join(" ".join([*item.heading_path, item.text]) for item in excerpts))
     missing = tuple(subject for subject in brief.missing if not _mentions(subject, text))
     return LessonBrief(
         objective_id=brief.objective_id,
@@ -354,7 +392,7 @@ def answer_supported_by_brief(answer: str, brief_text: str) -> bool:
     terms = [term for term in tokens_of(answer) if len(term) >= 2]
     if not terms:
         return False
-    folded = brief_text.casefold()
+    folded = _folded(brief_text)
     return sum(term in folded for term in terms) >= max(1, len(terms) // 3)
 
 

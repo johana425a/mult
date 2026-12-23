@@ -23,12 +23,34 @@ test("a number of questions in the request is understood", () => {
   }
 });
 
+test("a whole and its parts are not added together", () => {
+  for (const [message, count] of [
+    // Seen with a real model: this one brought eight questions.
+    ["根据第一讲讲义出 4 道题：两道选择题、一道判断题、一道计算题，难度中等。", 4],
+    ["出五道题，其中两道选择题", 5],
+    ["两道选择题、一道判断题、一道计算题，一共 4 道题", 4],
+    ["出4道题，4道题都要中等难度", 4],
+    ["出 4 道题，第 4 道题要难一点", 4],
+    ["make 5 questions: three multiple-choice questions and two calculation questions", 5],
+    ["Give me 4 questions, including one essay question", 4],
+    // The parts are more exact than a whole that does not fit them.
+    ["出 3 道题：两道选择题、两道计算题", 4],
+    // One more part is not part of a whole.
+    ["先来两道题热身，再出三道计算题", 5],
+    ["出两道题和一道选择题", 3],
+    ["两道选择题、两道关于抑制剂的题", 4],
+  ] as const) {
+    assert.equal(requestedQuestionCount(message), count, message);
+  }
+});
+
 test("other numbers are left alone", () => {
   for (const message of [
     "关于光合作用出题",
     "第三题我不懂，围绕它出题",
     "把这三道题改成填空题",
     "前两道太简单了",
+    "第 4 道题我不懂，围绕它出题",
     "关于第 2 章出题",
     "1789 年法国大革命",
     "三个阶段的产物有什么不同",

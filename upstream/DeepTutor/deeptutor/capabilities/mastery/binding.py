@@ -131,6 +131,10 @@ def _apply(bind_turn: PathBinder | None, path_id: str) -> None:
 async def _remember_on_session(session_id: str, path_id: str) -> None:
     """Persist the association so the next turn resumes on the same path.
 
+    What the conversation remembered about the old path goes with it: an
+    objective of that course would otherwise be the only one the next card may
+    be for, and the new course has no such objective.
+
     Best-effort: the handoff itself has already happened, and a conversation
     that forgets its path merely falls back to its own scratch path next turn.
     """
@@ -139,9 +143,19 @@ async def _remember_on_session(session_id: str, path_id: str) -> None:
     try:
         from deeptutor.services.session import get_session_store
 
-        await get_session_store().update_session_preferences(
-            session_id, {"mastery_path_id": path_id}
-        )
+        store = get_session_store()
+        session = await store.get_session(session_id) or {}
+        remembered = (session.get("preferences") or {}).get("mastery_path_id")
+        changes: dict[str, object] = {"mastery_path_id": path_id}
+        if remembered != path_id:
+            changes.update(
+                mastery_goal_id=path_id,
+                mastery_group_id=path_id,
+                mastery_objective_id="",
+                mastery_next_kp_id="",
+                mastery_review_handoff=False,
+            )
+        await store.update_session_preferences(session_id, changes)
     except Exception:
         logger.warning(
             "Failed to persist mastery path %r on session %s", path_id, session_id, exc_info=True
@@ -219,6 +233,43 @@ async def review_handoff_pending(session_id: str) -> bool:
             "Failed to read review handoff on session %s", session_id, exc_info=True
         )
         return False
+
+
+async def remember_asked(session_id: str, knowledge_point_id: str, prompt: str) -> None:
+    """Keep the wording of an explanation question for the question bank.
+
+    The question lives on a card in the transcript, and the turn that judges
+    the answer no longer has to have that card in front of it.
+    """
+    if not session_id:
+        return
+    try:
+        from deeptutor.services.session import get_session_store
+
+        await get_session_store().update_session_preferences(
+            session_id, {"mastery_asked": {"objective": knowledge_point_id, "prompt": prompt}}
+        )
+    except Exception:
+        logger.warning(
+            "Failed to persist the explanation question on session %s", session_id, exc_info=True
+        )
+
+
+async def asked_prompt(session_id: str, knowledge_point_id: str) -> str:
+    """The last explanation question put for this objective, or ``""``."""
+    if not session_id:
+        return ""
+    try:
+        from deeptutor.services.session import get_session_store
+
+        session = await get_session_store().get_session(session_id)
+        asked = ((session or {}).get("preferences") or {}).get("mastery_asked") or {}
+        return str(asked["prompt"]) if asked.get("objective") == knowledge_point_id else ""
+    except Exception:
+        logger.warning(
+            "Failed to read the explanation question on session %s", session_id, exc_info=True
+        )
+        return ""
 
 
 async def remember_pending_assess(session_id: str, kind: str) -> None:

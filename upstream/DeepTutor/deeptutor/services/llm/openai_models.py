@@ -13,9 +13,12 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from .effort_levels import nearest_effort, thinking_room
+
 _GPT = re.compile(r"(?<![a-z0-9])gpt-(\d{1,2})(?:\.(\d{1,2}))?(?![\d.])")
 _O_SERIES = re.compile(r"(?<![a-z0-9])o[134](?![a-z0-9])")
-_ORDER = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
+#: The output limit of every model from GPT-5 on.
+_OUTPUT_LIMIT = 128_000
 
 
 def _version(name: str) -> tuple[int, int] | None:
@@ -65,12 +68,7 @@ def accepted_openai_effort(model: str | None, effort: str) -> str:
     A title asks for no reasoning at all, and a level kept from an older model
     may not exist on the new one. Neither may end the request.
     """
-    levels = openai_reasoning_efforts(model)
-    wanted = effort.strip().lower()
-    if not levels or wanted in levels or wanted not in _ORDER:
-        return effort
-    place = _ORDER.index(wanted)
-    return min(levels, key=lambda level: (abs(_ORDER.index(level) - place), _ORDER.index(level)))
+    return nearest_effort(openai_reasoning_efforts(model), effort)
 
 
 def openai_reasoning_body(model: str | None, effort: str | None) -> dict[str, Any]:
@@ -87,9 +85,22 @@ def openai_reasoning_body(model: str | None, effort: str | None) -> dict[str, An
     return {"reasoning": {"effort": level}, "include": ["reasoning.encrypted_content"]}
 
 
+def openai_output_limit(model: str | None, effort: str | None, max_tokens: int) -> int:
+    """The ``max_output_tokens`` that leaves *max_tokens* for the answer itself.
+
+    OpenAI counts the thinking as output, so a high strength could use up the
+    whole limit before the answer began.
+    """
+    if not openai_reasoning_efforts(model):
+        return max(1, max_tokens)
+    room = thinking_room(accepted_openai_effort(model, effort) if effort else None)
+    return max(1, max_tokens, min(max_tokens + room, _OUTPUT_LIMIT))
+
+
 __all__ = [
     "accepted_openai_effort",
     "is_openai_reasoning_model",
+    "openai_output_limit",
     "openai_reasoning_body",
     "openai_reasoning_efforts",
 ]

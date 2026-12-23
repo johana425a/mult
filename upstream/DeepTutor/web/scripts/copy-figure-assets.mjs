@@ -6,11 +6,12 @@ const webRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "..",
 );
-/** Named in lib/figure-kit.ts, which points interactive figures here. */
+/** Named in lib/figure-kit.ts and in OpenMAIC's lib/utils/iframe.ts, which point interactive pages here. */
 const targetDir = path.join(webRoot, "public", "figure-kit");
 
 const FILES = {
   "katex.min.js": "katex/dist/katex.min.js",
+  "mhchem.min.js": "katex/dist/contrib/mhchem.min.js",
   "auto-render.min.js": "katex/dist/contrib/auto-render.min.js",
   "chart.min.js": "chart.js/dist/chart.umd.min.js",
   "d3.min.js": "d3/dist/d3.min.js",

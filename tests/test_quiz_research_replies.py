@@ -22,6 +22,7 @@ from deeptutor.agents.research.request_config import (
     build_research_execution_policy,
 )
 from deeptutor.agents.research.utils.citation_manager import CitationManager
+from deeptutor.agents.research.utils.file_sources import shown_name, tidy_markers
 from deeptutor.core.context import UnifiedContext
 from deeptutor.core.tool_protocol import ToolResult
 from deeptutor.runtime.agentic import LABEL_UNKNOWN, LabeledStepResult
@@ -158,6 +159,16 @@ async def test_the_letter_of_a_choice_answer_is_found(answer):
 async def test_options_may_come_as_a_list(options):
     pair, model = await generate('``FINISH``\n' + json.dumps(question(options=options), ensure_ascii=False))
     assert pair.options == {'A': '蛋白质', 'B': '糖', 'C': '脂', 'D': '盐'} and len(model.requests) == 1
+
+
+@pytest.mark.parametrize('written, shown', [
+    ('酶的本质是？\n\nA. 蛋白质\nB. 糖\nC. 脂\nD. 盐', '酶的本质是？'),
+    ('酶的本质是？ A、蛋白质； B、糖； C、脂； D、盐。', '酶的本质是？'),
+    # Other statements belong to the question: the choices speak about them.
+    ('下列说法：A. 酶都是蛋白质 B. 酶能重复使用。正确的是？', '下列说法：A. 酶都是蛋白质 B. 酶能重复使用。正确的是？')])
+async def test_choices_written_below_the_question_too_are_shown_once(written, shown):
+    pair, _ = await generate('``FINISH``\n' + json.dumps(question(question=written), ensure_ascii=False))
+    assert pair.question == shown and pair.options == {'A': '蛋白质', 'B': '糖', 'C': '脂', 'D': '盐'}
 
 
 @pytest.mark.parametrize('blank', ['____', '__', '\\_\\_\\_', '（　　）', '(    )', '$\\underline{\\hspace{2cm}}$'])
@@ -447,6 +458,98 @@ async def test_only_a_search_that_found_something_becomes_a_source(tmp_path, nam
         assert 'https://arxiv.org/abs/1' in citations.format_citation_for_report('CIT-1-01')
 
 
+PAGES = [{'kind': 'page', 'locator': {'page': n}, 'text': text} for n, text in ((3, '双倒数作图。'), (4, '竞争性抑制：Km 增大，Vmax 不变。'))]
+
+
+async def read_in_two_parts(tmp_path, *results, path='第一讲.pdf'):
+    """Two parts of one research read the same file."""
+    pipeline, queue = report_pipeline(), DynamicTopicQueue('t', max_length=5)
+    citations, context = CitationManager('r', cache_dir=tmp_path), UnifiedContext(session_id='s', user_message='酶')
+    blocks = []
+    for name, result in zip(('workspace_read', 'workspace_document_read'), results, strict=True):
+        block = queue.add_block(f'抑制 {name}', '')
+        host = research._BlockLoopHost(pipeline=pipeline, block=block, queue=queue, citations=citations, topic='酶', stream=StreamBus(), context=context, client=None)
+        calls = [{'id': 'c1', 'name': name, 'arguments': json.dumps({'path': path})}]
+        outcome = await dispatch_tool_calls(tool_calls=calls, context=context, stream=StreamBus(), source='x', stage='researching', iteration_index=0,
+                                            registry=Registry(**{name: result}), kwarg_augmenter=lambda _name, args, _context=None: args)
+        await host._summarise_and_record(calls, outcome)
+        blocks.append(research.ResearchedBlock(block=block, knowledge=''))
+    return pipeline, citations, blocks, outcome
+
+
+async def test_a_lecture_that_was_read_is_a_source_down_to_the_page(tmp_path):
+    read = ToolResult(content='{"ok": true}', metadata={'workspace_document': {'ok': True, 'path': '第一讲.pdf', 'units': PAGES}})
+    pipeline, citations, blocks, outcome = await read_in_two_parts(tmp_path, read, read)
+    assert list(citations.get_all_citations()) == ['CIT-1-01']  # one lecture, one line in the list
+    assert outcome.tool_messages[0]['content'].startswith('[CIT-1-01] ')
+    section = research.ReportSectionPlan('S1', '抑制', '', tuple(rb.block.block_id for rb in blocks))
+    evidence = pipeline._render_section_evidence(section=section, blocks=blocks, citations=citations)
+    assert evidence.count('[第 4 页]\n竞争性抑制：Km 增大') == 1 and '[CIT-1-01]' in evidence
+
+    async def outline(**_kwargs):
+        return research.ReportOutline(title='酶', sections=(section,))
+
+    async def step(*, expected_section_number, expected_title, **_kwargs):
+        return f'## {expected_section_number}. {expected_title}\n\n竞争性抑制使 Km 增大 [CIT-1-01 p4]。{PROSE}[CIT-1]'
+    pipeline._gen_report_outline, pipeline._stream_report_step = outline, step
+    text = await pipeline._write_report(topic='酶', blocks=blocks, citations=citations, stream=StreamBus(), client=None)
+    assert 'Km 增大 [1](#ref-cit-1-01 "citation")（第 4 页）。' in text
+    assert '未经查证' not in text and '[CIT-' not in text
+    assert re.findall(r'<li id="ref-cit-1-01".*?>第一讲\.pdf<', text)
+    # A report that goes on after an interruption keeps the number of the file.
+    assert await CitationManager('r', cache_dir=tmp_path).file_citation_id_async('block_7', '第一讲.pdf') == 'CIT-1-01'
+
+
+async def test_a_note_is_cited_and_a_file_that_is_still_being_read_is_not(tmp_path):
+    pending = ToolResult(content='{"status": "pending"}', metadata={'workspace_document': {'ok': True, 'status': 'running', 'job_id': 'j'}})
+    _, citations, _, outcome = await read_in_two_parts(tmp_path, pending, pending)
+    assert not citations.get_all_citations() and 'CIT-' not in outcome.tool_messages[0]['content']
+    note = ToolResult(content='Km 增大。', metadata={'workspace_read': {'path': '笔记.md'}})
+    _, citations, blocks, _ = await read_in_two_parts(tmp_path, note, pending)
+    assert citations.format_citation_for_report('CIT-1-01') == '笔记.md' == shown_name('chat/attachments/s_1/d4c4521650fa_笔记.md')
+    assert blocks[0].block.tool_traces[0].summary == 'Km 增大。'
+
+
+@pytest.mark.parametrize('written,shown', [
+    ('增大 [CIT-1-01]。', '增大 [CIT-1-01]。'), ('增大 `[CIT-1-01]`。', '增大 [CIT-1-01]。'), ('增大 [CIT-1-01](#ref-cit-1-01)。', '增大 [CIT-1-01]。'),
+    ('增大 [CIT-1-01](第 4 页，表 1)。', '增大 [CIT-1-01]（第 4 页、表 1）。'), ('增大 [CIT-1-01，p3–p4]。', '增大 [CIT-1-01]（第 3–4 页）。'),
+    ('增大 [CIT-1-01（第 4 页）]。', '增大 [CIT-1-01]（第 4 页）。'), ('增大 [CIT-1-01；CIT-2-01 第4页]。', '增大 [CIT-1-01][CIT-2-01]（第 4 页）。'),
+    ('增大 [CIT-1-01; CIT-2]。', '增大 [CIT-1-01]。'), ('增大 [CIT-9-01 p4]。', '增大。'), ('增大 [CIT-1]。', '增大。'), ('数组 [1, 2]', '数组 [1, 2]')])
+def test_a_marker_is_read_however_a_model_writes_it(written, shown):
+    assert tidy_markers(written, {'CIT-1-01', 'CIT-2-01'}.__contains__, chinese=True) == shown
+    assert tidy_markers('rises [CIT-1-01, pp. 3-4].', {'CIT-1-01'}.__contains__, chinese=False) == 'rises [CIT-1-01] (pp. 3–4).'
+
+
+async def test_a_long_lecture_can_be_read_past_its_first_pages():
+    pipeline, readers = report_pipeline(), {'workspace_read': 'text', 'workspace_document_read': 'pages'}
+    pipeline.registry = Registry(**readers)
+    assert set(pipeline._block_tool_names()) == set(readers)
+
+
+async def test_a_length_that_was_asked_for_is_shared_out():
+    pipeline, seen = report_pipeline(), []
+
+    async def step(*, user_prompt, **_kwargs):
+        seen.append(user_prompt.splitlines()[-1])
+        return ''
+    pipeline._stream_report_step = step
+    sections = [{'title': '抑制', 'block_ids': []}, {'title': '判断', 'block_ids': []}]
+    outline = pipeline._parse_report_outline('写一份约 800 字的小结', {'title': '酶', 'length': 800, 'sections': sections}, [])
+    given = {'topic': '酶', 'outline': outline, 'stream': None, 'client': None}
+    await pipeline._write_intro(**given)
+    await pipeline._write_section(section=outline.sections[0], section_index=1, section_count=2, section_number=2, blocks=[], citations=None, **given)
+    await pipeline._write_conclusion(section_bodies=['x'], section_number=4, **given)
+    assert ['约 800 字' in line and re.findall('部分约 ([0-9]+) 字', line) for line in seen] == [['130'], ['270'], ['130']]
+
+
+@pytest.mark.parametrize('topic,said,length', [
+    ('写一份约 800 字的小结', 800, 800), ('写八百字左右', '800', 800), ('about 1,500 words', 1500, 1500), ('写成两页', 1200, 1200),
+    ('比较两种抑制', 800, None), ('写一份约 800 字的小结', None, None), ('只写 5 个字', 5, None), ('写 3 段', True, None)])
+def test_only_a_length_that_was_asked_for_counts(topic, said, length):
+    assert research._asked_length(topic, {'length': said, 'sections': []}) == length
+    assert research._asked_length(topic, [{'title': 'x'}]) is None
+
+
 async def test_a_search_that_is_switched_off_is_no_lookup(monkeypatch):
     import deeptutor.tools.web_search  # noqa: F401 - the package exports a function of the same name
     from deeptutor.tools.builtin import WebSearchTool
@@ -484,13 +587,36 @@ async def test_the_plan_is_listed_and_its_json_is_not(label):
     assert activity_of(stream) == '两道选择题，由易到难。\n\n1. 酶的本质\n2. 活性部位'
 
 
-async def test_a_question_without_its_label_does_not_show_its_answer():
+async def test_what_is_thought_about_a_question_is_not_shown():
     stream = StreamBus()
     pair = await quiz_pipeline()._quiz_one(
         template=template(), question_number=1, total_questions=1, exploration_trace='', plan=quiz.QuizPlan(analysis='', templates=[template()]),
         user_message='酶', previous_pairs=[], image_attachments=[], context=UnifiedContext(session_id='s', user_message='酶'),
-        stream=stream, client=Model('``THINK``\n先想想考什么。', BODY))
-    assert pair.correct_answer == 'A' and activity_of(stream) == '先想想考什么。'
+        stream=stream, client=Model('``THINK``\n正确答案定为 A。', '<think>A 要写得和别的选项一样长。</think>' + BODY))
+    # Not the question without its label, and not the thoughts that name its answer.
+    assert pair.correct_answer == 'A' and activity_of(stream) == ''
+
+
+async def test_an_opening_that_is_written_again_is_shown_once():
+    from deeptutor.services.session import _turn_runtime_shared as shared
+
+    stream = StreamBus()
+    # A model that ends and goes on in one reply is asked again.
+    model = Model('``FINISH``\n题目依据第一讲。\n``THINK``\n还想再看一页。', '``FINISH``\n题目依据第一讲，共两道。')
+    opening, _trace = await quiz_pipeline()._explore(
+        context=UnifiedContext(session_id='s', user_message='出两道题'), user_message='出两道题', num_questions=2, difficulty='',
+        allowed_types=[], per_type_counts={}, conversation_context='', attachments=[], image_attachments=[], quiz_history=[],
+        stream=stream, client=model)
+    said = [(event.metadata.get('call_id'), event.content) for event in stream._history if shared._should_capture_assistant_content(event)]
+    taken_back = {shared._retracted_round_call_id(event) for event in stream._history} - {None}
+    assert len(model.requests) == 2 and len(taken_back) == 1 and '还想再看' in ''.join(text for _call, text in said)
+    assert shared._assemble_persisted_answer(said, taken_back).strip() == opening == '题目依据第一讲，共两道。'
+
+
+async def test_the_opening_of_a_quiz_must_not_give_answers_away():
+    for language in ('zh', 'en'):
+        rules = quiz.QuestionPipeline(language=language)._t('explore.system', kb_note='', tool_list='', num_questions=4)
+        assert {'zh': '还没有作答', 'en': 'not answered yet'}[language] in rules and '{num_questions}' not in rules
 
 
 async def test_an_outline_without_its_label_stays_out_of_the_activity_list():

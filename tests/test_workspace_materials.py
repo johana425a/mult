@@ -109,6 +109,51 @@ class WorkspaceMaterialsTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('Never describe these pictures', sent['requirement'])
         self.assertIn(api.PICTURES_LEFT_OUT, self.store.get('lessons', lesson['id'])['warning'])
 
+    async def test_pages_of_text_alone_do_not_ask_for_a_model_that_sees(self):
+        # Every page of a PDF comes with a picture of itself. On these pages it shows nothing but the text.
+        async def document(workspace, action, **payload):
+            if action == 'asset': return {'ok': True, 'status': 'ready', 'asset': {'base64': 'RklYVFVSRQ=='}}
+            page = result(image=True)
+            page['units'][0]['visual_review_required'] = False
+            page['warnings'] = ['Original images are retained for every read physical PDF page. Text extraction or basic OCR does not guarantee formula, table, chart, or reading-order reconstruction.']
+            return page
+        def close_task(coroutine, *args): coroutine.close()
+        parsed = await document('native_fixture', 'read')
+        material = await self.add_workspace(parsed)
+        blind = Mock(execution_config=AsyncMock(return_value={'provider': {'model': 'fixture', 'base_url': 'http://fixture.invalid'}, 'model_snapshot': None}),
+                     check_picture_input=AsyncMock(return_value=False))
+        with patch.object(sources, 'workspace_request', side_effect=document), patch.object(api, 'harness_bridge', return_value=blind), patch.object(api, 'launch', side_effect=close_task):
+            lesson = await api.create_lesson(api.LessonInput(material_id=material['id'], title='Fixture', goal='Read it'))
+        frozen = json.loads(self.store.get('lessons', lesson['id'])['source_snapshot'])
+        self.assertEqual((frozen['images'], frozen['image_sources'], frozen['warning']), ([], [], ''))
+        self.assertNotIn('pictures_left_out', frozen)
+
+    def test_the_author_of_a_lesson_reads_the_goal_and_nothing_about_files(self):
+        parsed = {'locators': [{'page': 3}, {'page': 4}], 'document': {'sha256': 'a' * 64}, 'formula_review': {'candidates': [
+            {'id': 'formula-1', 'image_index': 1, 'original_image_index': 1, 'status': 'cross_checked', 'latex': r'v=\frac{V S}{K+S}', 'reason': 'local_ocr_and_visual_read_agree'},
+            {'id': 'formula-2', 'image_index': 2, 'original_image_index': 5, 'status': 'source_only', 'reason': 'visual_disagreement_or_deadline'}]}}
+        text = api.lesson_request({'goal': 'Read a double reciprocal plot', 'title': 'Kinetics'}, {'filename': 'lecture.pdf'}, parsed)
+        self.assertTrue(text.startswith('Learning goal: Read a double reciprocal plot\n'))
+        self.assertIn('Material: lecture.pdf (page 3–4)', text)
+        self.assertIn(r'- img_1: v=\frac{V S}{K+S}', text)
+        self.assertIn('A formula in img_5 cannot be read with certainty.', text)
+        for internal in ('a' * 64, 'locator', 'formula-1', 'agree', 'deadline', 'verif', 'OCR'):
+            self.assertNotIn(internal, text)
+
+    async def test_the_list_says_what_the_check_of_a_lesson_left_open(self):
+        material = await self.add_workspace()
+        for status, note in (('open_points', api.REVIEW_NOTES['open_points']), ('unchecked', api.REVIEW_NOTES['unchecked']), ('verified', None)):
+            lesson = f'lesson_{status}'
+            self.store.insert('lessons', {'id': lesson, 'title': 'Fixture', 'material_id': material['id'], 'goal': 'Read it', 'status': 'queued',
+                                          'source_snapshot': json.dumps({'text': 'fixture', 'images': [], 'image_sources': []}), 'created_at': now(), 'updated_at': now()})
+            classroom = Mock(generate=AsyncMock(return_value={'jobId': 'job_fixture'}),
+                             poll=AsyncMock(return_value={'status': 'succeeded', 'classroomId': 'class_fixture'}),
+                             classroom=AsyncMock(return_value={'id': 'class_fixture', 'stage': {'sourceFidelity': {'version': 2, 'status': status}}, 'scenes': []}))
+            with patch.object(api, 'om_bridge', return_value=classroom), patch.object(api, 'sync_material', AsyncMock(return_value=None)):
+                await api.generate_lesson(lesson, frozen_provider={'model': 'fixture'})
+            stored = self.store.get('lessons', lesson)
+            self.assertEqual((stored['status'], stored['warning']), ('ready', note))
+
     async def test_a_material_of_pictures_alone_cannot_become_a_text_only_lesson(self):
         scan = result(text='', image=True)
         material = await self.add_workspace(scan)
@@ -161,10 +206,8 @@ class WorkspaceMaterialsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(bridge.generate.call_args.kwargs['image_urls'], frozen['images'])
         self.assertEqual(bridge.generate.call_args.kwargs['image_sources'][0]['source_document_name'], 'source.md')
         self.assertIn('Cover only the attached selected scope', bridge.generate.call_args.kwargs['requirement'])
-        # No formula detector ran here: say that, and do not claim that there are formulas.
-        warning = self.store.get('lessons', lesson['id'])['warning']
-        self.assertIn('The pictures were not checked for formulas', warning)
-        self.assertNotIn('Some formulas remain unverified', warning)
+        # No formula detector ran here, so nothing may claim that there are formulas.
+        self.assertIsNone(self.store.get('lessons', lesson['id'])['warning'])
 
     async def test_changed_version_rejects_before_model_acceptance(self):
         material = await self.add_workspace()

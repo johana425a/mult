@@ -7,6 +7,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
   useCallback,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -35,6 +36,7 @@ import { SidebarHome, SidebarNav } from "@/components/sidebar/SidebarNav";
 import { SECONDARY_NAV, isNavActive } from "@/components/sidebar/nav-entries";
 import Tooltip from "@/shared/ui/Tooltip";
 import { SidebarAddWorkspace } from "@/components/sidebar/SidebarAddWorkspace";
+import { SessionsNotLoaded } from "@/components/sidebar/SessionsNotLoaded";
 import {
   mergeManualOrder,
   readSessionOrder,
@@ -70,6 +72,9 @@ interface SidebarShellProps {
   /** Conversations the caller is streaming right now; they sort to the top. */
   liveSessionIds?: ReadonlySet<string>;
   loadingSessions?: boolean;
+  /** The last read of the conversations failed; what is shown may be old. */
+  sessionsFailed?: boolean;
+  onReloadSessions?: () => Promise<void>;
   showSessions?: boolean;
   /** Clicking the Chat nav item resets to a fresh session via this handler. */
   onNewChat?: () => void;
@@ -100,6 +105,8 @@ export function SidebarShell({
   activeSessionId = null,
   liveSessionIds,
   loadingSessions = false,
+  sessionsFailed = false,
+  onReloadSessions,
   showSessions = false,
   onNewChat,
   onNewWorkspaceChat,
@@ -170,6 +177,25 @@ export function SidebarShell({
     writeSessionOrder([]);
   }, [setSessionOrder]);
 
+  const startNewChat = () => {
+    drawer?.close();
+    onNewChat?.();
+    navigateTask("/chat", router.push);
+  };
+  const newChatRef = useRef(startNewChat);
+  useEffect(() => {
+    newChatRef.current = startNewChat;
+  });
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey || event.key.toLowerCase() !== "n") return;
+      event.preventDefault();
+      newChatRef.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   const handleHomeClick = (event: React.MouseEvent) => {
     // Always reset to a fresh session (mirrors the old "New Chat" affordance);
     // let modifier-clicks fall through to default Link behavior so middle-click
@@ -177,9 +203,7 @@ export function SidebarShell({
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.button === 1)
       return;
     event.preventDefault();
-    drawer?.close();
-    onNewChat?.();
-    navigateTask("/chat", router.push);
+    startNewChat();
   };
 
   // Everything the learner has, minus the archived and minus the tutor threads
@@ -341,7 +365,9 @@ export function SidebarShell({
                 {onOrganizeSession
                   ? <SidebarAddWorkspace variant="header" />
                   : <div className="mb-2 px-2 text-xs text-[var(--muted-foreground)]">{t("Recent")}</div>}
-                {loadingSessions ? (
+                {sessionsFailed && !sessions.length ? (
+                  <SessionsNotLoaded onReload={onReloadSessions} />
+                ) : loadingSessions ? (
                   <SessionList
                     sessions={[]}
                     activeSessionId={activeSessionId}

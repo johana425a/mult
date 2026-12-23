@@ -131,14 +131,14 @@ async def _local(pages, directory, seconds, source_pdf=None):
             await asyncio.to_thread(process.wait)
 
 
-async def provider_transcription(provider, messages, seconds):
+async def provider_transcription(provider, messages, seconds, max_tokens=3500):
     """Reuse the lease already frozen for this lesson; never select a default."""
     import httpx
     async with httpx.AsyncClient(timeout=seconds, trust_env=False) as client:
         response = await client.post(provider['base_url'].rstrip('/') + '/chat/completions',
             headers={'Authorization': 'Bearer ' + provider.get('api_key', '')},
             json={'model': provider['model'], 'messages': messages, 'stream': False,
-                  'temperature': 0, 'max_tokens': 3500})
+                  'temperature': 0, 'max_tokens': max_tokens})
         response.raise_for_status()
         data = response.json()
         choice = data['choices'][0]
@@ -319,7 +319,7 @@ Unprocessed, disputed, timed-out and missing regions remain source-only.
 
 
 def attach_review(snapshot, report, directory):
-    """Add traceable original crops where space permits; never drop a source page."""
+    """Add a picture of each formula that could not be read; never drop a source page."""
     result = deepcopy(snapshot)
     images = result.setdefault('images', [])
     mappings = result.setdefault('image_sources', [])
@@ -333,7 +333,7 @@ def attach_review(snapshot, report, directory):
         if hashlib.sha256(raw).hexdigest() != item['crop_sha256']:
             raise ValueError('The formula source crop changed')
         data = 'data:image/png;base64,' + base64.b64encode(raw).decode()
-        if len(images) < 20 and total_bytes + len(data) <= 12 * 1024 * 1024:
+        if item['status'] == 'source_only' and len(images) < 60 and total_bytes + len(data) <= 12 * 1024 * 1024:
             images.append(data)
             total_bytes += len(data)
             item['original_image_index'] = len(images)
@@ -365,4 +365,26 @@ def teaching_notes(snapshot):
             ('id', 'locator', 'bbox', 'original_image_index', 'status', 'latex', 'reason')}, ensure_ascii=False))
     if report.get('unscanned_images'):
         notes.append('Formula detection did not finish for original images ' + json.dumps(report['unscanned_images']) + '. Keep their originals; do not claim complete formula verification.')
+    return '\n'.join(notes)
+
+
+def lesson_notes(snapshot):
+    """The formulas of the pictures, for the author of a lesson (ADR 0059).
+
+    A model repeats what it is told, so this holds formulas and nothing about
+    how they were read or checked.
+    """
+    read, unclear = [], []
+    for item in (snapshot.get('formula_review') or {}).get('candidates', []):
+        picture = f"img_{item.get('original_image_index') or item.get('image_index')}"
+        if item.get('latex') and item.get('status') != 'source_only':
+            read.append(f"- {picture}: {item['latex']}")
+        elif picture not in unclear:
+            unclear.append(picture)
+    notes = []
+    if read:
+        notes.append('Formulas in the pictures, as LaTeX:\n' + '\n'.join(read))
+    if unclear:
+        notes.append('A formula in ' + ', '.join(unclear) + ' cannot be read with certainty. Where the lesson needs it, show that picture '
+                     'instead of writing the formula out, and ask no question that depends on it.')
     return '\n'.join(notes)

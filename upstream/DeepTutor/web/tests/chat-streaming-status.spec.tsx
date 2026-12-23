@@ -105,6 +105,24 @@ describe("chat activity status", () => {
     expect(screen.getByRole("status")).toHaveTextContent(`${PRODUCT_NAME} Exploring`);
   });
 
+  it("explains a long silence of the model, but not a long answer or a running tool", () => {
+    const at = (type: string, secondsAgo: number) => ({
+      type, source: "chat", stage: "responding", content: "", metadata: {},
+      timestamp: Date.now() / 1000 - secondsAgo,
+    });
+    const show = (...events: unknown[]) =>
+      <StreamingStatus events={events as StreamEvent[]} isStreaming content="" />;
+    const { rerender } = render(show(at("progress", 20)));
+    const status = screen.getByRole("status");
+    expect(status).not.toHaveTextContent("slower than usual");
+    rerender(show(at("progress", 60)));
+    expect(status).toHaveTextContent("The model is slower than usual");
+    for (const type of ["content", "thinking", "tool_call"]) {
+      rerender(show(at("progress", 90), at(type, 60)));
+      expect(status).not.toHaveTextContent("slower than usual");
+    }
+  });
+
   it("says that a long conversation is being condensed, until that is done", () => {
     const step = (metadata: Record<string, unknown>) => ({
       type: "progress", source: "chat", stage: "responding", content: "",

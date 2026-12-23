@@ -1,5 +1,6 @@
 "use client";
 
+import InlineMarkdown from "@/components/common/InlineMarkdown";
 import { calmActionError } from "@/lib/learner-copy";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -518,10 +519,10 @@ function QuizQuestions({
         if (question.can_answer !== true) {
           return (
             <div key={key} className="mt-3">
-              <p className="font-medium">{question.prompt}</p>
+              <p className="font-medium"><InlineMarkdown content={question.prompt} /></p>
               <ol className="mt-1 list-inside list-[upper-alpha] space-y-0.5 text-[var(--muted-foreground)]">
                 {question.choices.map((choice) => (
-                  <li key={choice}>{choice}</li>
+                  <li key={choice}><InlineMarkdown content={choice} /></li>
                 ))}
               </ol>
             </div>
@@ -529,7 +530,7 @@ function QuizQuestions({
         }
         return (
           <fieldset key={key} className="mt-3">
-            <legend className="font-medium">{question.prompt}</legend>
+            <legend className="font-medium"><InlineMarkdown content={question.prompt} /></legend>
             <div className="mt-1 grid gap-1">
               {question.choices.map((choice, choiceIndex) => (
                 <button
@@ -542,7 +543,7 @@ function QuizQuestions({
                   }}
                   className="rounded-md border border-[var(--border)] px-2 py-1.5 text-left text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] aria-pressed:bg-[var(--muted)] aria-pressed:text-[var(--foreground)]"
                 >
-                  {String.fromCharCode(65 + choiceIndex)}. {choice}
+                  {String.fromCharCode(65 + choiceIndex)}. <InlineMarkdown content={choice} />
                 </button>
               ))}
             </div>

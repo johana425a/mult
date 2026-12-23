@@ -113,6 +113,7 @@ class ConsultSubagentTool(BaseTool):
             )
 
         from deeptutor.services.subagent import get_backend
+        from deeptutor.services.subagent.consulting import consult_agent
 
         backend: SubagentBackend | None
         if spec.get("kind") == "partner_group":
@@ -182,7 +183,8 @@ class ConsultSubagentTool(BaseTool):
             if spec.get("turn_id"):
                 backend_kwargs["request_id"] = f"{spec['turn_id']}:{consult_index}"
         try:
-            result = await backend.consult(
+            result = await consult_agent(
+                backend,
                 question,
                 on_event=on_event,
                 cwd=spec.get("cwd") or None,
@@ -238,6 +240,11 @@ class ConsultSubagentTool(BaseTool):
             if remaining > 0
             else f"\n\n[No consults left with {name} — answer the user now.]"
         )
+        if result.new_session:
+            budget_note = (
+                f"\n\n[{name} no longer has its earlier session. It answered in a new one and "
+                f"remembers nothing said before this question.]{budget_note}"
+            )
         return ToolResult(
             content=result.final_text + budget_note,
             success=result.success,

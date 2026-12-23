@@ -168,7 +168,7 @@ research_step:
     - ``THINK`` — reflect on what you know, what is still missing, what to look up next. No tool calls. The post-label text is private scratch.
     - ``TOOL`` — call one or more tools (see the tool list below). On a TOOL turn emit only tool calls; no prose final answer.
     - ``APPEND`` — propose a NEW, distinct sub-topic worth its own block. The first line after the label is the new block's title; subsequent lines (optional) are a short overview. Use this when you discover a tangent that deserves dedicated research rather than being a detail inside this block. Do NOT use APPEND for sub-questions of THIS block; investigate those with TOOL.
-    - ``FINISH`` — terminate this block. The post-label text is the consolidated knowledge summary for this sub-topic: short paragraphs, concrete facts, and inline ``[CIT-...]`` markers referring to evidence (the report layer resolves them). **Every ``[CIT-...]`` MUST map to an actual tool result you obtained in this block. Never fabricate citation IDs or use them when no tool call backs them up.**
+    - ``FINISH`` — terminate this block. The post-label text is the consolidated knowledge summary for this sub-topic: short paragraphs, concrete facts, and inline ``[CIT-...]`` markers referring to evidence (the report layer resolves them). **Every ``[CIT-...]`` MUST map to an actual tool result you obtained in this block. Never fabricate citation IDs or use them when no tool call backs them up.** When you cite a file of the workspace, put the page after the marker, e.g. ``[CIT-1-01] (p. 4)``.
 
     Hard rules:
     - One label per reply, always on the first line.
@@ -201,6 +201,7 @@ note:
     You are summarising a single tool result into a short, dense note that the research agent will see in subsequent turns INSTEAD of the raw tool output. The note must:
 
     - faithfully preserve facts, numbers, and named entities,
+    - keep a page or line label of the source (such as ``[page 4]``) next to the facts it belongs to,
     - drop boilerplate, navigation chrome, and unrelated content,
     - be 4-10 sentences (shorter if the source is thin).
 
@@ -217,6 +218,7 @@ note:
 # Phase 4 — Reporting (sequence of one-shot labeled steps)
 # =======================================================================
 report:
+  length: "Length: about {total} words for the whole report, about {share} for this part. This decides: what is said above about being substantial, the number of paragraphs, tables and diagrams no longer applies. Write only the conclusions that matter most and cite as usual."
   retry_complete: |
     The previous report part was incomplete or invalid. Regenerate the complete part from its ## heading, follow the required label protocol, and finish every sentence. Do not comment on the retry.
   outline:
@@ -227,6 +229,7 @@ report:
 
       {{
         "title": "concise report title",
+        "length": null,
         "sections": [
           {{
             "id": "S1",
@@ -241,7 +244,8 @@ report:
       - Every research block must appear in at least one section's ``block_ids`` — do not silently drop blocks. A single block MAY feed multiple sections when its evidence is cross-cutting.
       - Sections should read in a coherent order (background → core → implications / comparisons).
       - Use plain text titles only. Do not include ``##``, ``[S1]``, ``1.``, or other numbering / markdown markers in ``title`` fields.
-      - Aim for 3-6 sections.
+      - Aim for 3-6 sections, or 1-2 when the whole report is to be 600 words or less.
+      - ``length`` is the number of words the topic asks for the whole report, e.g. 800 for "about 800 words"; null when the topic names no length. Never choose one yourself.
     user_template: |
       Topic: {topic}
 
@@ -284,7 +288,7 @@ report:
       - Write a dense analytical section: lead with a claim or definition, then develop the reasoning chain. Do not make every section a generic ``1. 2. 3.`` list.
       - Use coherent paragraphs as the backbone, and use Markdown rich formats when they genuinely clarify the content: tables for comparisons / trade-offs, bullets for taxonomies / checklists, numbered lists for true sequences, Mermaid for workflows / architectures / causal chains, and LaTeX equations for meaningful quantitative relationships.
       - Rich formatting must serve comprehension, not decoration. Usually 1-2 structured elements per section is enough; if evidence is thin, explain uncertainty rather than padding or fabricating detail.
-      - Use the consolidated knowledge in the evidence block as your only source of facts. Each ``#### Evidence [CIT-...]`` item is a citeable source. Inline citations as ``[CIT-...]`` markers — **copy them verbatim** from the evidence; never invent IDs.
+      - Use the consolidated knowledge in the evidence block as your only source of facts. Each ``#### Evidence [CIT-...]`` item is a citeable source. Inline citations as ``[CIT-...]`` markers — **copy them verbatim** from the evidence; never invent IDs. When the evidence names a page, put it after the marker, e.g. ``[CIT-1-01] (p. 4)``.
       - Attach citations precisely to the sentence they support. Do not dump a long citation cluster at the end of a paragraph.
       - If the evidence contains NO ``[CIT-...]`` markers (research phase retrieved nothing for this section), write the section without any ``[CIT-...]`` at all, and append a short final note: "No external evidence was retrieved for this section; the conclusions reflect the model's prior knowledge."
       - Preserve concrete facts, numbers, and named entities — do not smudge them into vague claims.

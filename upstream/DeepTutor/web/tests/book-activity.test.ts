@@ -175,6 +175,21 @@ test("a compile the backend lost reads as stopped, not as still working", () => 
   assert.equal(activity.label, "Generation stopped unexpectedly");
 });
 
+test("a book whose chapters wait to be opened does not read as broken", () => {
+  const activity = buildBookActivity({
+    book: book({ status: "compiling" }),
+    pages: [page({ id: "pg_a", status: "ready" }), page({ id: "pg_b", order: 1 })],
+    generation: generation({ working: false, interrupted: false, on_demand: true }),
+    progress: emptyBookProgress(),
+    t,
+  });
+
+  assert.equal(activity.phase, "on_demand");
+  assert.equal(activity.live, false);
+  assert.equal(activity.label, "Each chapter is written when you open it");
+  assert.equal(activity.chaptersReady, 1);
+});
+
 test("the run clock comes from the engine, so a reload does not restart it", () => {
   const startedAt = Date.now() / 1000 - 134;
   const activity = buildBookActivity({

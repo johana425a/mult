@@ -4,6 +4,7 @@ import { PAGE_TITLE_CLASS } from '@/components/layout/FeaturePage'
 import { Check, Pencil, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useEffect, useRef, useState } from "react";
+import { shouldSubmitOnEnter } from "@/lib/composer-keyboard";
 import Tooltip from "@/shared/ui/Tooltip";
 
 import type { Translate } from "./format";
@@ -113,7 +114,7 @@ export function PathTitle({
         disabled={saving}
         onChange={(event) => setDraft(event.target.value)}
         onKeyDown={(event) => {
-          if (event.key === "Enter") void commit();
+          if (shouldSubmitOnEnter(event)) void commit();
           if (event.key === "Escape") cancel();
         }}
         onBlur={() => {

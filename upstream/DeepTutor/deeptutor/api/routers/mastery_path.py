@@ -491,6 +491,8 @@ def _open_question_card(progress: LearningProgress, question: PendingQuestion) -
 
 
 def _topic_payload(store: LearningStore, path_id: str, mode: str = "study") -> dict:
+    from deeptutor.learning.pending import answer_key_is_elsewhere
+
     progress = store.load(path_id)
     if progress is None:
         raise HTTPException(status_code=404, detail="Mastery topic not found")
@@ -513,9 +515,13 @@ def _topic_payload(store: LearningStore, path_id: str, mode: str = "study") -> d
         and payload.get("next", {}).get("action") == "answer_pending"
     ):
         payload["pending_question"] = _open_question_card(progress, active_interaction.question)
+        # Reviews ask choice questions. An open one of another kind usually
+        # belongs to the lesson and stays answerable while its learner looks at
+        # the reviews. Only a card without an answer of its own cannot be graded.
         if (
             mode == "review"
             and str(payload["pending_question"].get("question_type") or "") != "choice"
+            and answer_key_is_elsewhere(active_interaction.question.expected_answer)
         ):
             payload["pending_question"]["invalid_reason"] = (
                 "legacy_non_choice_review_card"

@@ -116,3 +116,30 @@ describe("a lesson the service does not start", () => {
     page.language = "zh";
   });
 });
+
+describe("a lesson form that is not complete", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("says beside the button what is still missing", async () => {
+    services("");
+    let materials: object[] = [];
+    const answer = vi.mocked(deepsteamServiceFetch).getMockImplementation()!;
+    vi.mocked(deepsteamServiceFetch).mockImplementation(async (url, options) =>
+      String(url).includes("/materials") ? new Response(JSON.stringify({ items: materials })) : answer(url, options),
+    );
+    const view = render(<EducationStudio />);
+    await waitFor(() => expect(screen.getByText("请先选择一份资料。")).toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "生成课堂" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "从工作区选择" }));
+    expect(screen.getByText("请先在上面选一个文件，再点“使用当前阅读范围”。")).toBeInTheDocument();
+    view.unmount();
+
+    materials = [material];
+    render(<EducationStudio />);
+    await waitFor(() => expect(screen.getByText("再写下你想学到什么，就能生成。")).toBeInTheDocument());
+    const goal = screen.getAllByRole("textbox").find((node) => node.tagName === "TEXTAREA")!;
+    fireEvent.change(goal, { target: { value: "讲清细胞膜" } });
+    expect(screen.getByText(/^生成时使用上方选定模型/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "生成课堂" })).toBeEnabled();
+  });
+});

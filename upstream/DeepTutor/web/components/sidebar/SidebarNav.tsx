@@ -52,7 +52,7 @@ import { useAuthStatus } from "@/hooks/useAuthStatus";
 import { useHydratedState } from "@/hooks/useHydratedState";
 import { Tooltip } from "@/shared/ui/Tooltip";
 import { useDragSort, type DragSort } from "@/hooks/useDragSort";
-import { placeMenu, type FloatingMenuPosition } from "@/lib/floating-menu";
+import { movesAnchor, placeMenu, type FloatingMenuPosition } from "@/lib/floating-menu";
 import {
   readNavLayout,
   reorderNavSection,
@@ -181,21 +181,18 @@ export function SidebarNav({
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape") closeMenus();
     };
-    const closeOnViewportChange = (event: Event) => {
-      const target = event.target;
-      if (target instanceof Node && menuRootRef.current?.contains(target))
-        return;
-      closeMenus();
+    const closeOnScroll = (event: Event) => {
+      if (movesAnchor(event, menuAnchorRef.current)) closeMenus();
     };
     document.addEventListener("mousedown", closeOutside);
     document.addEventListener("keydown", closeOnEscape);
     window.addEventListener("resize", closeMenus);
-    window.addEventListener("scroll", closeOnViewportChange, true);
+    window.addEventListener("scroll", closeOnScroll, true);
     return () => {
       document.removeEventListener("mousedown", closeOutside);
       document.removeEventListener("keydown", closeOnEscape);
       window.removeEventListener("resize", closeMenus);
-      window.removeEventListener("scroll", closeOnViewportChange, true);
+      window.removeEventListener("scroll", closeOnScroll, true);
     };
   }, [closeMenus, menu, railMenu]);
 

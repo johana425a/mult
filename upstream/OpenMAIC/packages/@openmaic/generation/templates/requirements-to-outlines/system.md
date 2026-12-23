@@ -98,6 +98,7 @@ When content needs visualization, specify chart requirements in keyPoints:
 
 - **Chart Types**: bar, line, pie, radar
 - **Data Description**: Briefly describe data content and display purpose
+- **Plot**: a graph with two numeric axes, which the program draws exactly from data points (measured curves, straight-line plots with their intercepts). Write `[Plot]` with both axes, the data points and what the learner reads from it. When the goal is about a graph (reading it, drawing it, comparing curves), the lesson shows that very graph, drawn from the material's data, on the page that explains it.
 
 Example keyPoints:
 

@@ -6,6 +6,7 @@ import ReactMarkdown from "react-markdown";
 import remarkCjkFriendly from "remark-cjk-friendly";
 import remarkGfm from "remark-gfm";
 import { processLatexContent } from "@/lib/latex";
+import { loadMathPlugins } from "@/lib/markdown-math";
 
 type Plugins = {
   remarkMath?: unknown;
@@ -52,16 +53,8 @@ export default function RichInlineMarkdown({ content }: { content: string }) {
   useEffect(() => {
     let cancelled = false;
     void (async () => {
-      const [remarkMath, rehypeKatex] = await Promise.all([
-        import("remark-math"),
-        import("rehype-katex"),
-      ]);
-      if (!cancelled) {
-        setPlugins({
-          remarkMath: remarkMath.default,
-          rehypeKatex: rehypeKatex.default,
-        });
-      }
+      const loaded = await loadMathPlugins();
+      if (!cancelled) setPlugins(loaded);
     })();
     return () => {
       cancelled = true;

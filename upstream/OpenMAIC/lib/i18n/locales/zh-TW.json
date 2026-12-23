@@ -2189,5 +2189,17 @@
     "mediaHint": "圖片／影片生成介面可在設定中單獨選擇。",
     "madeWithAi": "本作品由 AI 輔助生成 · 主要工具：Codex",
     "localDocuments": "文件在本機讀取，無需設定解析 API。掃描頁使用安裝包內的 OCR；圖表、公式及複雜排版可能需要對照原文核對，讀取說明會隨結果保留。"
+  },
+  "playerControls": {
+    "toggleSidebar": "顯示或隱藏頁面列表",
+    "toggleChat": "顯示或隱藏聊天",
+    "previousPage": "上一頁",
+    "nextPage": "下一頁",
+    "play": "播放",
+    "pause": "暫停",
+    "mute": "靜音",
+    "unmute": "取消靜音",
+    "openPoints": "請對照資料（{{count}}）",
+    "openPointsHint": "產生這節課時沒能確定下面的內容，請對照你的資料："
   }
 }

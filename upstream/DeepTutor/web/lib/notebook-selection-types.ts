@@ -22,6 +22,23 @@ export interface SelectedRecord extends NotebookRecord {
   notebookName: string;
 }
 
+const TYPE_LABELS: Record<string, string> = {
+  chat: "Chat",
+  tutorbot: "Partner",
+  research: "Research",
+  co_writer: "Co-Writer",
+  solve: "Solve",
+  question: "Quiz",
+  reading: "Reading",
+  video_learning: "Video Learning",
+  note: "Note",
+};
+
+/** What a kind of record is called, as a key for `t`. */
+export function recordTypeLabel(type: string): string {
+  return TYPE_LABELS[type] ?? type;
+}
+
 export function getTypeColor(type: string): string {
   switch (type) {
     case "solve":
@@ -33,6 +50,7 @@ export function getTypeColor(type: string): string {
     case "chat":
       return "bg-cyan-100 text-cyan-700 border-cyan-200";
     case "co_writer":
+    case "note":
       return "bg-amber-100 text-amber-700 border-amber-200";
     default:
       return "bg-slate-100 text-slate-700 border-slate-200";

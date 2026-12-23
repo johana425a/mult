@@ -3,6 +3,7 @@
 import { calmActionError } from "@/lib/learner-copy";
 import Markdown from '@/components/common/MarkdownRenderer'
 import { practiceAnswerText, practiceMarkdown, practiceOptionText } from '@/lib/practice-content'
+import { takesSeveralOptions, truthWord } from '@/lib/question-bank-answers'
 import { randomUuid } from '@/lib/random-uuid'
 import { WorkspaceLabel } from '../LibraryWorkspace'
 import { useEffect, useRef, useState } from 'react'
@@ -227,11 +228,21 @@ function PracticeTurn({
     setReload(value => value + 1)
   }
   const entry = question?.entry
-  const multi =
-    entry?.question_type === 'multi_choice' || entry?.question_type === 'multiple_select'
-  const choices = Object.entries(entry?.options || {})
+  const multi = !!entry && takesSeveralOptions(entry)
+  const options = Object.entries(entry?.options || {})
+  // A true/false question without options is still a choice, not a text to type.
+  const truth = options.length === 0 && !!truthWord(entry?.question_type, entry?.correct_answer)
+  const choices = truth
+    ? [
+        ['true', t('True')],
+        ['false', t('False')],
+      ]
+    : options
   return (
-    <div data-anim="view" className="rounded-2xl border border-border bg-card p-5 sm:p-8">
+    <div
+      data-anim="view"
+      className="rounded-2xl border border-border bg-card p-5 sm:p-8 [&_.md-renderer>:last-child]:mb-0"
+    >
       {error && (
         <div role="alert" className="mb-4 rounded-lg bg-destructive/5 p-3 text-sm text-destructive">
           <p>{error}</p>
@@ -303,7 +314,7 @@ function PracticeTurn({
                       }
                       className="mt-1 accent-primary"
                     />
-                    <span className="font-semibold">{key}</span>
+                    {!truth && <span className="font-semibold">{key}</span>}
                     <div className="min-w-0">
                       <Markdown
                         content={practiceMarkdown(practiceOptionText(entry.question_type, text, t))}
@@ -324,7 +335,7 @@ function PracticeTurn({
                 maxLength={20000}
                 rows={5}
                 placeholder={t('Try recalling the answer before revealing it.')}
-                className="mt-2 block w-full resize-y rounded-xl border border-border bg-background p-3 font-normal outline-none focus:border-primary"
+                className={`mt-2 block w-full resize-y rounded-xl border border-border bg-background p-3 font-normal outline-none focus:border-primary ${entry.question_type === 'coding' ? 'font-mono' : ''}`}
               />
             </label>
           )}
@@ -376,6 +387,11 @@ function PracticeTurn({
                   />
                   {entry.explanation && (
                     <div className="mt-3 border-t border-border pt-3">
+                      {entry.assessment_type === 'qualitative' && (
+                        <p className="mb-1 text-xs font-medium text-muted-foreground">
+                          {t("Tutor's comment")}
+                        </p>
+                      )}
                       <Markdown content={entry.explanation} />
                     </div>
                   )}

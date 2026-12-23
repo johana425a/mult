@@ -52,19 +52,40 @@ test("provider aliases resolve to the canonical adapter", () => {
     "high",
     "xhigh",
   ]);
-  assert.deepEqual(values("claude", "claude-opus-5"), ["", "none", "adaptive"]);
+  assert.deepEqual(values("claude", "claude-opus-5-6"), [
+    "",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+  ]);
 });
 
-test("effort-based Claude families offer adaptive, older ones do not", () => {
-  // Opus 4.7+ reject enabled+budget_tokens and every real level collapses to
-  // adaptive; the older families 400 on adaptive instead.
-  for (const model of ["claude-opus-4-7", "claude-opus-5", "claude-fable-5"]) {
-    assert.deepEqual(values("anthropic", model), ["", "none", "adaptive"]);
+test("each Claude model offers the levels it accepts", () => {
+  // tests/test_claude_models.py checks the same table on the server.
+  const all = ["low", "medium", "high", "xhigh", "max"];
+  const table: Record<string, string[]> = {
+    "claude-opus-5-6": all,
+    "claude-sonnet-5-6": all,
+    "claude-fable-5-2": all,
+    "claude-sonnet-5-5": ["none", ...all],
+    "claude-haiku-5-5": ["none", ...all],
+    "anthropic/claude-opus-4.8": ["none", ...all],
+    "claude-sonnet-4-6": ["none", "low", "medium", "high", "max"],
+    "claude-haiku-4-5-20251001": ["none", "low", "medium", "high"],
+    "claude-sonnet-4-20250514": ["none", "low", "medium", "high"],
+    "claude-3-7-sonnet-latest": ["none", "low", "medium", "high"],
+    "claude-3-5-sonnet-20241022": [],
+    "claude-opus-6": all,
+  };
+  for (const [model, levels] of Object.entries(table)) {
+    assert.deepEqual(
+      values("anthropic", model),
+      levels.length ? ["", ...levels] : [],
+      model,
+    );
   }
-  assert.equal(
-    values("anthropic", "claude-opus-4-6").includes("adaptive"),
-    false,
-  );
 });
 
 test("Gemini 2.5 Flash can explicitly disable reasoning", () => {
@@ -123,6 +144,15 @@ test("each OpenAI model offers the levels OpenAI accepts for it", () => {
       model,
     );
   }
+});
+
+test("DeepSeek's own service offers off and its three strengths", () => {
+  // tests/test_deepseek_strengths.py checks the same table on the server.
+  for (const model of ["deepseek-flash", "deepseek-v4-pro", "deepseek-v4.1-flash"]) {
+    assert.deepEqual(values("deepseek", model), ["", "none", "low", "high", "max"], model);
+  }
+  assert.deepEqual(values("deepseek", "deepseek-reasoner"), ["", "minimal", "high"]);
+  assert.deepEqual(values("siliconflow", "deepseek-ai/DeepSeek-V4.1-Flash"), []);
 });
 
 test("OpenAI-compatible gateways expose explicit effort levels", () => {

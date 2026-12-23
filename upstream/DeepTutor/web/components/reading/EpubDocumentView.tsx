@@ -554,7 +554,8 @@ export function EpubDocumentView({
   useEffect(() => {
     const rendition = renditionRef.current;
     const book = bookRef.current;
-    if (!rendition || !book) return;
+    // The marks arrive with the material, before the book is on the page.
+    if (loading || !rendition || !book) return;
     let cancelled = false;
     for (const anchor of renderedAnchorsRef.current) {
       rendition.annotations.remove(anchor, "highlight");
@@ -595,10 +596,11 @@ export function EpubDocumentView({
     return () => {
       cancelled = true;
     };
-  }, [annotations, highlightedAnnotationId, unitRefs]);
+  }, [annotations, highlightedAnnotationId, loading, unitRefs]);
 
   useEffect(() => {
-    if (!jump || !renditionRef.current) return;
+    // A citation can open the book: its place waits until the book is there.
+    if (loading || !jump || !renditionRef.current) return;
     const sectionTarget = bookRef.current?.spine.get(jump.locator - 1);
     const ref = unitRefs.find((row) => row.locator === jump.locator);
     const target = sectionTarget?.href ?? ref?.source_href;
@@ -625,7 +627,7 @@ export function EpubDocumentView({
         // Reaching the requested locator is still useful if quote search fails.
       }
     });
-  }, [jump, unitRefs]);
+  }, [jump, loading, unitRefs]);
 
   const surface =
     preferences.readerTheme === "sepia"
@@ -681,7 +683,7 @@ export function EpubDocumentView({
             <button
               type="button"
               onClick={() => turnPage("previous")}
-              className="absolute left-2 top-1/2 inline-flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-current/20 bg-[color-mix(in_srgb,currentColor_8%,transparent)] text-inherit shadow-sm backdrop-blur transition hover:bg-[color-mix(in_srgb,currentColor_14%,transparent)]"
+              className="absolute left-2 top-1/2 inline-flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-[color-mix(in_srgb,currentColor_20%,transparent)] bg-[color-mix(in_srgb,currentColor_8%,transparent)] text-inherit shadow-sm backdrop-blur transition hover:bg-[color-mix(in_srgb,currentColor_14%,transparent)]"
               aria-label={t("Previous")}
             >
               <ChevronLeft size={19} />
@@ -689,7 +691,7 @@ export function EpubDocumentView({
             <button
               type="button"
               onClick={() => turnPage("next")}
-              className="absolute right-2 top-1/2 inline-flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-current/20 bg-[color-mix(in_srgb,currentColor_8%,transparent)] text-inherit shadow-sm backdrop-blur transition hover:bg-[color-mix(in_srgb,currentColor_14%,transparent)]"
+              className="absolute right-2 top-1/2 inline-flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-[color-mix(in_srgb,currentColor_20%,transparent)] bg-[color-mix(in_srgb,currentColor_8%,transparent)] text-inherit shadow-sm backdrop-blur transition hover:bg-[color-mix(in_srgb,currentColor_14%,transparent)]"
               aria-label={t("Next")}
             >
               <ChevronRight size={19} />

@@ -109,6 +109,28 @@ const ERROR_CAPTURE_SHIM = `<script data-iframe-error-shim>
 })();
 </script>`;
 
+/**
+ * The generator gives every interactive page KaTeX from a public CDN. In the
+ * desktop app the same files ship with the interface (`figure-kit`), so the page
+ * takes them from there: it needs no network, and a slow or blocked CDN neither
+ * holds the page back nor leaves its formulas as raw LaTeX. A page that is open
+ * in a browser keeps the CDN.
+ */
+const FORMULA_FILE =
+  /https:\/\/cdn\.jsdelivr\.net\/npm\/katex@0\.[\d.]+\/dist\/(?:contrib\/)?((?:katex|mhchem|auto-render)\.min\.(?:js|css))/g;
+
+function withFormulasFromTheApp(html: string): string {
+  return globalThis.location?.protocol === 'deepsteam:'
+    ? html.replace(FORMULA_FILE, 'deepsteam://app/figure-kit/$1')
+    : html;
+}
+
+/**
+ * Pages call `renderMathInElement` as soon as they are ready. Without the file
+ * that defines it, that call would report a working page as broken.
+ */
+const FORMULA_SHIM = `<script data-iframe-formula-shim>window.renderMathInElement = function () {};</script>`;
+
 /** Dormant-by-default picker installed into generated interactive documents. */
 const ELEMENT_PICKER_SHIM = `<script data-iframe-element-picker-shim>
 (function () {
@@ -402,10 +424,19 @@ export function patchHtmlForIframe(html: string, observation?: ObservationIdenti
   body { min-height: 100vh; }
 </style>`;
 
+  const formulas = html.includes('renderMathInElement') ? '\n' + FORMULA_SHIM : '';
   const injection =
-    '\n' + ERROR_CAPTURE_SHIM + '\n' + ELEMENT_PICKER_SHIM + '\n' + STORAGE_SHIM + '\n' + iframeCss;
+    '\n' +
+    ERROR_CAPTURE_SHIM +
+    '\n' +
+    ELEMENT_PICKER_SHIM +
+    '\n' +
+    STORAGE_SHIM +
+    formulas +
+    '\n' +
+    iframeCss;
 
-  const patched = injectIntoDocumentHead(html, injection);
+  const patched = injectIntoDocumentHead(withFormulasFromTheApp(html), injection);
   // Body end, not head: the reader captures the scope element as it installs.
   return observation ? withObservationResponder(patched, observation) : patched;
 }

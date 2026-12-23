@@ -161,16 +161,10 @@ class ApplicationContainer:
                     activity.close()
 
     async def _recover_user_workspaces(self, seen: set[str]) -> None:
-        from deeptutor.services.workspace import get_content_workspace_service
-        from deeptutor.services.workspace.context import workspace_context
+        from deeptutor.services.workspace.context import data_workspace_ids, workspace_context
         from deeptutor.services.workspace.models import WorkspaceError
 
-        workspace_ids = [""] + [
-            row["workspace_id"]
-            for row in get_content_workspace_service()._catalog()
-            if row.get("kind") == "workspace" and os.path.isdir(row["path"])
-        ]
-        for workspace_id in workspace_ids:
+        for workspace_id in data_workspace_ids():
             try:
                 with workspace_context(workspace_id):
                     store = self.store_provider.get()

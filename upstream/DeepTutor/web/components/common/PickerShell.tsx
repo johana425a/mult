@@ -14,6 +14,7 @@ import {
   useReducedMotion,
 } from "framer-motion";
 import { pickerFlight, peekPickerOrigin } from "@/lib/picker-origin";
+import { PartBoundary } from "@/shared/ui/PartBoundary";
 
 // Ref-count of currently-open PickerShells. While any are open we mark the
 // <body> so global CSS can freeze ambient background animations (the sidebar
@@ -336,7 +337,7 @@ export default function PickerShell({
                 duration: reduceMotion ? 0 : 0.12,
               }}
             >
-              {children}
+              <PartBoundary part="picker" className="p-6">{children}</PartBoundary>
             </motion.div>
           </motion.div>
         </motion.div>

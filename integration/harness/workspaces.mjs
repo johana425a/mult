@@ -963,11 +963,23 @@ export async function createWorkspaceAdapter(ctx, options) {
       },
     })));
   }
+  // A conversation on a teaching page shows the turns that the application
+  // starts. A scheduled wake or a goal round is not one of them: the model
+  // would run, and be paid for, without anything appearing in the chat, and the
+  // next question would find the session busy (ADR 0041). So such a
+  // conversation does not get these groups, neither on request nor on resume.
+  const pageOwnsTurns = sessionId => Boolean(modelStates[ledgerId(sessionId)]?.task_context?.interaction);
+  const RUNS_WITHOUT_PAGE = {
+    schedule: 'In this conversation, schedule, list and cancel tasks with the teaching tool cron, called through invoke_surface_tool. If surface_tools does not list cron, tell the user that reminders are not available here. Never promise a reminder that no tool confirmed.',
+    goals: 'In this conversation, work continues only while you are answering. Nothing goes on after your answer ends. Keep working on the whole request now, in as many steps as it needs. If something is left at the end, tell the user what is done and what is left, so that they can ask you to continue. Never say that you will continue in the background.',
+  };
+  const withoutPage = (sessionId, group) => pageOwnsTurns(sessionId) ? RUNS_WITHOUT_PAGE[group] : undefined;
   // Schedule's official runtime only needs this host seam to resume its bound
   // session. Using our adapter preserves selection and grants on cold delivery.
   class TaskSessionController extends Service {
     constructor(scope) { super(scope, 'sessionController'); }
     async resolveAgent(sessionId) {
+      if (pageOwnsTurns(sessionId)) return { error: new Error('scheduled_wake_has_no_page') };
       try { return { agent: await obtain(sessionId) }; }
       catch (error) { return { error }; }
     }
@@ -998,6 +1010,8 @@ export async function createWorkspaceAdapter(ctx, options) {
       if (args.capability === 'computer' && !allowDesktop(exec.agent)) {
         return {capability:'computer',status:'unavailable',tools:[],reason:'Desktop tools require a full-access root task with interactive consent outside plan mode.'};
       }
+      const reason = withoutPage(exec.agent.id, args.capability);
+      if (reason) return {capability:args.capability,status:'unavailable',tools:[],reason};
       // The pre-execute card already approved this exact load (ADR-0017).
       if (args.capability === 'mcp' && accessLevel(exec.agent.id) !== 'full') {
         return {capability:'mcp',status:'unavailable',tools:[],reason:'MCP services require Full computer access and the user\'s approval for this task.'};
@@ -1132,6 +1146,7 @@ export async function createWorkspaceAdapter(ctx, options) {
         String(interaction.learner_requirements || '');
     } });
     for (const capability of modelStates[agent.id]?.capabilities ?? []) {
+      if (withoutPage(agent.id, capability)) continue;
       // Earlier versions persisted the computer provider. A prior conversation
       // must not acquire the desktop on resume or on creation of a child agent.
       if (capability !== 'computer') await capabilities.enable(agent, capability);
@@ -1241,6 +1256,11 @@ export async function createWorkspaceAdapter(ctx, options) {
     const { content } = event.data;
     const run = modelStates[sessionId]?.runs?.findLast(item => item.start_seq <= event.seq);
     return textContent(run?.has_runtime_context && content?.length > 1 ? content.slice(1) : content);
+  }
+  function firstRequest(agent) {
+    const event = agent.session.snapshotEvents().find(item => item.type === 'user/message' && (item.data.source?.kind ?? 'user') === 'user');
+    const letters = event ? [...userText(agent.id, event).replace(/\s+/g, ' ').trim()] : [];
+    return letters.length > 60 ? letters.slice(0, 60).join('') + '…' : letters.join('');
   }
   function normalizeEvent(event, session, sessionId, summary) {
     const run = modelStates[sessionId]?.runs?.findLast(run => run.start_seq <= event.seq);
@@ -1405,9 +1425,15 @@ export async function createWorkspaceAdapter(ctx, options) {
     },
     async listSessions(workspaceId) {
       const workspace = registry().get(workspaceId); if (!workspace) throw new Error('workspace_unknown');
-      const result = [];
-      for (const id of workspace.sessionIds.filter(id => id.startsWith('workspace-'))) result.push(sessionWire(await obtain(id), workspace));
-      return { sessions: result };
+      // Chats, lessons and other tasks run in sessions of this workspace too.
+      // Their own pages show them; here is only what the assistant page began.
+      const own = workspace.sessionIds.filter(id => id.startsWith('workspace-') && !modelStates[id]?.task_context);
+      const sessions = [];
+      for (const id of own) {
+        const agent = await obtain(id);
+        sessions.push({ ...sessionWire(agent, workspace), title: firstRequest(agent) });
+      }
+      return { sessions };
     },
     jobs(filters) { return workspaceJobs.list(filters); },
     cancelJob(handle, sessionId) { return workspaceJobs.cancel(handle, sessionId); },

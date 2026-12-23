@@ -5,8 +5,8 @@ SQLite-backed unified chat session store.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Iterator, Sequence
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
 import errno
 import hashlib
@@ -15,9 +15,11 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import threading
 import time
 from typing import Any
 import uuid
+from weakref import WeakKeyDictionary
 
 try:  # POSIX
     import fcntl
@@ -35,6 +37,13 @@ from deeptutor.core.assessment import (
     QUESTION_ORIGIN_TYPES,
 )
 from deeptutor.services.path_service import get_path_service
+from deeptutor.services.practice.answers import (
+    entry_options,
+    picked_options,
+    right_options,
+    split_tutor_note,
+)
+from deeptutor.services.practice.storage import initialize_practice, set_paused
 from deeptutor.services.session.protocol import (
     SUBMISSION_ACCESS_FIELD,
     SUBMISSION_ASSISTANT_FIELD,
@@ -46,7 +55,7 @@ from deeptutor.services.session.protocol import (
 from deeptutor.utils.secret_files import ensure_private_directory, ensure_private_file
 
 from . import replaced_answer
-from .ask_user_trace import select_ask_user_events
+from .ask_user_trace import CARD_EVENT_SQL, select_card_events
 from .event_preview import (
     CARD_LIST_METADATA_KEYS,
     CARD_METADATA_KEYS,
@@ -69,6 +78,27 @@ def _json_dumps(value: Any) -> str:
 def _escape_like(value: str) -> str:
     """Escape LIKE wildcards so a search term matches itself literally."""
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+#: Marks that write a formula and are not seen in it: "$K_m$" reads "Km".
+_FORMULA_MARKS = "$\\{}_^"
+#: Words of one search that are looked for; a whole pasted page is no search.
+_SEARCHED_WORDS = 40
+
+
+def _search_condition(word: str) -> tuple[str, list[str]]:
+    """The question bank's rows with one word, in the question, its options or an answer."""
+    columns = [
+        f"n.{name}"
+        for name in ("question", "options_json", "user_answer", "correct_answer", "explanation")
+    ]
+    plain = "".join(char for char in word if char not in _FORMULA_MARKS)
+    if plain:
+        for mark in _FORMULA_MARKS:
+            columns = [f"REPLACE({column}, '{mark}', '')" for column in columns]
+    needle = f"%{_escape_like(plain or word)}%"
+    condition = " OR ".join(f"{column} LIKE ? ESCAPE '\\'" for column in columns)
+    return f"({condition})", [needle] * len(columns)
 
 
 @contextmanager
@@ -339,7 +369,10 @@ class SQLiteSessionStore:
         self.db_path = db_path or path_service.get_chat_history_db()
         ensure_private_directory(self.db_path.parent)
         self._migrate_legacy_db(path_service)
-        self._lock = asyncio.Lock()
+        self._locks: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = (
+            WeakKeyDictionary()
+        )
+        self._locks_guard = threading.Lock()
         with _migration_lock(self.db_path):
             self._initialize()
         ensure_private_file(self.db_path)
@@ -608,8 +641,6 @@ class SQLiteSessionStore:
             self._migrate_assessment_attempt_origins(conn)
             self._migrate_assessment_attempt_link_state(conn)
             self._migrate_turn_runtime_columns(conn)
-            from deeptutor.services.practice.storage import initialize_practice
-
             initialize_practice(conn)
             conn.commit()
 
@@ -1199,9 +1230,57 @@ class SQLiteSessionStore:
             "AND source != 'mastery_path' AND result NOT IN ('ungraded', 'voided')"
         )
 
+    def _loop_lock(self) -> asyncio.Lock:
+        """The lock of the running event loop.
+
+        The materials of a study goal are read in a worker thread with a loop of
+        its own. An asyncio lock belongs to one loop: shared, it raised in the
+        other one whenever both wanted the store, and the learner's chosen chat
+        counted as unreadable. Between loops SQLite's own locks do the work.
+        """
+        with self._locks_guard:
+            return self._locks.setdefault(asyncio.get_running_loop(), asyncio.Lock())
+
     async def _run(self, fn, *args):
-        async with self._lock:
+        async with self._loop_lock():
             return await asyncio.to_thread(fn, *args)
+
+    @asynccontextmanager
+    async def kept_open(self) -> AsyncIterator[None]:
+        """Hold one idle connection while a turn runs.
+
+        Every call opens and closes its own connection. SQLite writes the whole
+        log back and deletes it whenever the last one closes, so each small step
+        of a turn cost five flushes to disk and two deleted files.
+        """
+
+        conn: sqlite3.Connection | None = None
+        ended = False
+        step = threading.Lock()
+
+        def hold() -> None:
+            nonlocal conn
+            with step:
+                if ended:
+                    return
+                conn = sqlite3.connect(self.db_path, timeout=30.0, check_same_thread=False)
+                # Reading joins the log. All rows are fetched, so no snapshot stays open.
+                conn.execute("SELECT 1 FROM sessions LIMIT 1").fetchall()
+
+        def release() -> None:
+            nonlocal ended
+            with step:
+                ended = True
+                if conn is not None:
+                    conn.close()
+
+        # A turn can be stopped while the thread still opens the connection.
+        # Windows lets nobody move or delete the file until it is closed again.
+        try:
+            await asyncio.to_thread(hold)
+            yield
+        finally:
+            await asyncio.to_thread(release)
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -2220,6 +2299,11 @@ class SQLiteSessionStore:
                 ),
             )
 
+            if role == "user":
+                replaced_answer.show_question(
+                    conn, session_id, resolved_parent_id, int(cur.lastrowid)
+                )
+
             # Title is no longer derived from the first user message — the
             # turn runtime calls an LLM to generate a real summary title
             # once the first user+assistant pair is complete. Until then
@@ -2902,19 +2986,14 @@ class SQLiteSessionStore:
             **_trace_bounds(min(stamps, default=None), max(stamps, default=None)),
         }
 
-    def _ask_user_events_sync(
+    def _card_events_sync(
         self, conn: sqlite3.Connection, turn_id: str, session_id: str
     ) -> list[dict[str, Any]]:
         rows = conn.execute(
-            """
+            f"""
             SELECT turn_id, seq, type, source, stage, content, metadata_json, timestamp
             FROM turn_events
-            WHERE turn_id = ?
-              AND (
-                json_extract(metadata_json, '$.ask_user') IS NOT NULL
-                OR json_extract(metadata_json, '$.ask_user_resolved') IS NOT NULL
-                OR json_extract(metadata_json, '$.tool_metadata.ask_user') IS NOT NULL
-              )
+            WHERE turn_id = ? AND ({CARD_EVENT_SQL})
             ORDER BY seq DESC
             LIMIT ?
             """,
@@ -3133,9 +3212,9 @@ class SQLiteSessionStore:
                         "role": row["role"],
                         "content": row["content"] or "",
                         "events": (
-                            self._ask_user_events_sync(conn, row["turn_id"], session_id)
+                            self._card_events_sync(conn, row["turn_id"], session_id)
                             if row["turn_id"] is not None
-                            else select_ask_user_events(row["events_json"])
+                            else select_card_events(row["events_json"])
                         ),
                         "metadata": _json_loads(row["metadata_json"], {}),
                     }
@@ -3166,9 +3245,9 @@ class SQLiteSessionStore:
                         "role": row["role"],
                         "content": row["content"] or "",
                         "events": (
-                            self._ask_user_events_sync(conn, row["turn_id"], session_id)
+                            self._card_events_sync(conn, row["turn_id"], session_id)
                             if row["turn_id"] is not None
-                            else select_ask_user_events(row["events_json"])
+                            else select_card_events(row["events_json"])
                         ),
                         "metadata": _json_loads(row["metadata_json"], {}),
                     }
@@ -3183,6 +3262,18 @@ class SQLiteSessionStore:
         self, session_id: str, leaf_message_id: int | None = None
     ) -> list[dict[str, Any]]:
         return await self._run(self._get_messages_for_context_sync, session_id, leaf_message_id)
+
+    # What an unnamed conversation is about. The title is written after the
+    # first complete answer, which a stopped, failed or waiting one never gave.
+    _FIRST_MESSAGE_SQL = """
+            CASE WHEN TRIM(s.title) IN ('', 'New conversation') THEN COALESCE(
+                (SELECT SUBSTR(TRIM(m3.content), 1, 200) FROM messages m3
+                 WHERE m3.session_id = s.id AND m3.role = 'user'
+                   AND TRIM(COALESCE(m3.content, '')) != ''
+                 ORDER BY m3.id LIMIT 1),
+                ''
+            ) ELSE '' END AS first_message
+    """
 
     # Imported conversations live in the same tables as native chats (so the
     # chat loop can re-open and continue them) but carry an ``imported_`` id
@@ -3220,7 +3311,8 @@ class SQLiteSessionStore:
                    AND TRIM(COALESCE(m2.content, '')) != ''
                  ORDER BY m2.id DESC LIMIT 1),
                 ''
-            ) AS last_message
+            ) AS last_message,
+    """ + _FIRST_MESSAGE_SQL + """
         FROM sessions s
         LEFT JOIN messages m ON m.session_id = s.id
         {where}
@@ -3408,6 +3500,7 @@ class SQLiteSessionStore:
                          ORDER BY latest.id DESC LIMIT 1),
                         ''
                     ) AS last_message,
+                    {self._FIRST_MESSAGE_SQL},
                     bm.id AS match_message_id,
                     bm.role AS match_role,
                     bm.created_at AS match_created_at,
@@ -4241,6 +4334,15 @@ class SQLiteSessionStore:
         else:
             result = "correct" if is_correct else "incorrect"
         assessment_type = (row["assessment_type"] or "") if "assessment_type" in keys else ""
+        # Which options the two answers name is read here once, for the card and
+        # for practice: "A,C", "A、C", "AC", the option's text, "我选 B".
+        readable = {
+            "question_type": row["question_type"],
+            "options": entry_options({"options_json": row["options_json"]}),
+            "correct_answer": row["correct_answer"],
+            "user_answer": row["user_answer"],
+        }
+        texts = split_tutor_note({key: row[key] for key in keys})
         return {
             "id": int(row["id"]),
             "session_id": (row["session_id"] or "") if "session_id" in keys else "",
@@ -4253,13 +4355,15 @@ class SQLiteSessionStore:
             else (row["session_id"] or ""),
             "turn_id": (row["turn_id"] or "") if "turn_id" in keys else "",
             "question_id": row["question_id"] or "",
-            "question": row["question"],
+            "question": texts["question"],
             "question_type": row["question_type"] or "",
-            "options": _json_loads(row["options_json"], {}),
+            "options": readable["options"],
             "correct_answer": row["correct_answer"] or "",
-            "explanation": row["explanation"] or "",
+            "right_options": right_options(readable),
+            "explanation": texts["explanation"],
             "difficulty": row["difficulty"] or "",
-            "user_answer": row["user_answer"] or "",
+            "user_answer": texts["user_answer"],
+            "picked_options": picked_options(readable),
             "user_answer_images": images,
             "is_correct": is_correct,
             "source": (row["source"] or "deep_question") if "source" in keys else "deep_question",
@@ -4288,10 +4392,21 @@ class SQLiteSessionStore:
             "resolved": bool(row["resolved"]) if "resolved" in keys else is_correct,
             "bookmarked": bool(row["bookmarked"]),
             "followup_session_id": row["followup_session_id"] or "",
-            "ai_judgment": (row["ai_judgment"] or "") if "ai_judgment" in keys else "",
+            "ai_judgment": SQLiteSessionStore._judgment(row["ai_judgment"] or "")
+            if "ai_judgment" in keys
+            else "",
             "created_at": float(row["created_at"]),
             "updated_at": float(row["updated_at"]),
         }
+
+    @staticmethod
+    def _judgment(text: str) -> str:
+        """Reviews stored before 2026-12-22 can open with the model's own thoughts."""
+        if "<think" not in text:
+            return text
+        from deeptutor.services.llm.utils import clean_thinking_tags
+
+        return clean_thinking_tags(text)
 
     # ---- question bank (notebook_entries) queries -----------------------
 
@@ -4370,15 +4485,12 @@ class SQLiteSessionStore:
             placeholders = ",".join("?" for _ in query.session_ids) or "NULL"
             conditions.append(f"n.session_id IN ({placeholders})")
             params.extend(query.session_ids)
-        if query.search:
-            # ESCAPE so a learner searching for "50%" or "a_b" gets literal
-            # matches instead of the wildcards those characters would be.
-            needle = f"%{_escape_like(query.search)}%"
-            conditions.append(
-                "(n.question LIKE ? ESCAPE '\\' OR n.user_answer LIKE ? ESCAPE '\\' "
-                "OR n.correct_answer LIKE ? ESCAPE '\\' OR n.explanation LIKE ? ESCAPE '\\')"
-            )
-            params.extend([needle] * 4)
+        for word in list(dict.fromkeys(query.search.split()))[:_SEARCHED_WORDS]:
+            # Every word has to be there, wherever it stands: "Km unit" is not
+            # a phrase that any question holds as such.
+            condition, needles = _search_condition(word)
+            conditions.append(condition)
+            params.extend(needles)
 
         join_sql = "".join(joins)
         where_sql = (" WHERE " + " AND ".join(conditions)) if conditions else ""
@@ -4740,7 +4852,10 @@ class SQLiteSessionStore:
         fields = {k: v for k, v in updates.items() if k in allowed}
         if not fields:
             return False
-        fields["updated_at"] = time.time()
+        if "user_answer" in fields or "is_correct" in fields:
+            # The first review counts from the answer. A bookmark, a follow-up
+            # chat or a note about the answer must not move it.
+            fields["updated_at"] = time.time()
         if "bookmarked" in fields:
             fields["bookmarked"] = 1 if fields["bookmarked"] else 0
         if "is_correct" in fields:
@@ -4754,6 +4869,8 @@ class SQLiteSessionStore:
                 f"UPDATE notebook_entries SET {set_clause} WHERE id = ?",  # nosec B608
                 tuple(values),
             )
+            if "resolved" in fields:
+                set_paused(conn, entry_id, bool(fields["resolved"]))
             conn.commit()
         return cur.rowcount > 0
 

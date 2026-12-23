@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import {
   memo,
   useCallback,
@@ -10,11 +11,6 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import {
-  saveWorkspaceDraft,
-  readWorkspaceDraft,
-  type WorkspaceDraft,
-} from "@/lib/workspace-drafts";
 import {
   ArrowUp,
   BookMarked,
@@ -43,6 +39,7 @@ import {
 } from "@/lib/doc-attachments";
 import { useTranslation } from "react-i18next";
 import { releaseFeatureAvailable } from "@/lib/competition-profile";
+import { optionalPart } from "@/lib/optional-part";
 
 import { CoursePill } from "@/components/chat/home/CoursePill";
 import { WorkspacePill } from "@/components/workspaces/WorkspacePill";
@@ -69,7 +66,7 @@ import ComposerResources, {
 } from "./ComposerResources";
 import KnowledgeSelector from "./KnowledgeSelector";
 import ModelSelector from "./ModelSelector";
-import { AccessLevelControl } from "@/components/education/AccessLevelControl";
+import { useComposerDraft } from "@/hooks/useComposerDraft";
 import styles from "./ChatComposer.module.css";
 import PersonaSelector from "./PersonaSelector";
 import ResourceSelector from "./ResourceSelector";
@@ -94,7 +91,7 @@ type SpaceSelectionCounts = {
 };
 import type { ContextTreeItem } from "./ContextReferenceTree";
 import SelectedResources from "./SelectedResources";
-import { knowledgeBaseRef } from "@/lib/knowledge-helpers";
+import { knowledgeBaseName, knowledgeBaseRef } from "@/lib/knowledge-helpers";
 import { ComposerInput, type ComposerInputHandle } from "./ComposerInput";
 import { useVoiceRecorder } from "@/hooks/useVoiceRecorder";
 import type { CapabilityDef } from "@/features/capabilities/presentation";
@@ -114,6 +111,18 @@ interface PendingAttachment {
 interface KnowledgeBase {
   name: string;
 }
+
+// Shows nothing until the Host has confirmed the saved level, so it may arrive
+// after the box. With it come the job monitor and the dialogs (ADR 0023).
+const AccessLevelControl = dynamic(
+  () =>
+    optionalPart(() =>
+      import("@/components/education/AccessLevelControl").then(
+        (module) => module.AccessLevelControl,
+      ),
+    ),
+  { ssr: false, loading: () => null },
+);
 
 /** One row in the capability picker — shared by the built-in list and the
  *  "More" flyout so both render identically. */
@@ -292,6 +301,7 @@ export default memo(function ChatComposer({
   onSelectCapability,
   onCancelStreaming,
   prefillInputRef,
+  conversationId,
   inputPlaceholder,
   inputPlaceholderCompletion,
   inputHeader,
@@ -439,6 +449,8 @@ export default memo(function ChatComposer({
    * without owning the composer's imperative handle directly.
    */
   prefillInputRef?: React.MutableRefObject<((text: string) => void) | null>;
+  /** The conversation that keeps the unsent message; without one, the page does. */
+  conversationId?: string | null;
   /** Override the composer placeholder (e.g. quiz follow-up). */
   inputPlaceholder?: string;
   /** A line Tab accepts while the composer is empty. See ComposerInput. */
@@ -505,94 +517,13 @@ export default memo(function ChatComposer({
   const restoreFocusOnReturnRef = useRef(false);
   const inputHandleRef = useRef<ComposerInputHandle>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const draftAttachmentsRef = useRef(attachments);
-  const addDraftFilesRef = useRef(onAddFiles);
-  useEffect(() => {
-    draftAttachmentsRef.current = attachments;
-  }, [attachments]);
-  useEffect(() => {
-    addDraftFilesRef.current = onAddFiles;
-  }, [onAddFiles]);
-  const restoredDraftRef = useRef(false);
-  const restoreFailedRef = useRef(false);
-  useEffect(() => {
-    let alive = true;
-    const restore = readWorkspaceDraft();
-    if (!restoredDraftRef.current) {
-      void restore
-        .then((draft) => {
-          if (!alive || restoredDraftRef.current) return;
-          restoredDraftRef.current = true;
-          if (!draft) return;
-          const current = inputHandleRef.current?.getValue() || "";
-          inputHandleRef.current?.setValue(
-            current ? `${draft.text}\n${current}` : draft.text,
-          );
-          const files = draft.attachments
-            .filter((item) => item.base64)
-            .map((item) => {
-              const bytes = Uint8Array.from(atob(item.base64!), (char) =>
-                char.charCodeAt(0),
-              );
-              return new File([bytes], item.filename, {
-                type: item.mimeType || "application/octet-stream",
-              });
-            });
-          if (files.length) addDraftFilesRef.current(files);
-        })
-        .catch((error) => {
-          if (!alive) return;
-          restoreFailedRef.current = true;
-          console.warn(
-            "[ChatComposer] workspace draft restore failed; keeping the stored draft untouched",
-            error,
-          );
-        });
-    }
-    const collectDraft = () => ({
-      text: inputHandleRef.current?.getValue() || "",
-      attachments: draftAttachmentsRef.current.map(
-        ({ filename, base64, mimeType }) => ({ filename, base64, mimeType }),
-      ),
-    });
-    // The stored draft never made it into the composer, so saving the composer
-    // as-is could clobber it. Skip when nothing new was typed; otherwise merge
-    // the new input on top of the stored draft. If even the re-read fails,
-    // reject the switch (as on main) instead of losing the new input.
-    let storedDraft: WorkspaceDraft | undefined | null = null;
-    const saveAfterFailedRestore = () => {
-      restoreFailedRef.current = true;
-      const draft = collectDraft();
-      if (!draft.text && !draft.attachments.length) return Promise.resolve();
-      const merge = (stored?: WorkspaceDraft) =>
-        saveWorkspaceDraft({
-          text: [stored?.text, draft.text].filter(Boolean).join("\n"),
-          attachments: [...(stored?.attachments ?? []), ...draft.attachments],
-        });
-      // Re-read only once per mount so a retried switch merges the original
-      // stored draft instead of re-appending the composer to itself.
-      if (storedDraft !== null) return merge(storedDraft);
-      return readWorkspaceDraft().then((stored) => {
-        storedDraft = stored ?? { text: "", attachments: [] };
-        return merge(stored);
-      });
-    };
-    const save = (event: Event) => {
-      (event as CustomEvent<Promise<void>[]>).detail.push(
-        restoreFailedRef.current
-          ? saveAfterFailedRestore()
-          : restore.then(
-              () => saveWorkspaceDraft(collectDraft()),
-              saveAfterFailedRestore,
-            ),
-      );
-    };
-    window.addEventListener("deeptutor:before-workspace-switch", save);
-    return () => {
-      alive = false;
-      window.removeEventListener("deeptutor:before-workspace-switch", save);
-    };
-  }, []);
+  const { draftChanged, draftSent } = useComposerDraft({
+    conversationId,
+    inputHandleRef,
+    textareaRef,
+    attachments,
+    onAddFiles,
+  });
   if (lastCapMenuOpen !== capMenuOpen) {
     setLastCapMenuOpen(capMenuOpen);
     if (!capMenuOpen) setMoreCapsOpen(false);
@@ -601,7 +532,9 @@ export default memo(function ChatComposer({
   useEffect(() => {
     if (!prefillInputRef) return;
     prefillInputRef.current = (text: string) => {
-      inputHandleRef.current?.setValue(text);
+      const current = inputHandleRef.current?.getValue() || "";
+      if (`${current}\n`.startsWith(`${text}\n`)) return;
+      inputHandleRef.current?.setValue(current.trim() ? `${text}\n${current}` : text);
     };
     return () => {
       if (prefillInputRef) prefillInputRef.current = null;
@@ -677,23 +610,22 @@ export default memo(function ChatComposer({
   const handleInputChange = useCallback((val: string) => {
     const next = !!val.trim();
     setHasContent((prev) => (prev === next ? prev : next));
-  }, []);
+    draftChanged();
+  }, [draftChanged]);
 
   const doSend = useCallback(
     (content: string) => {
       if (submissionBlocked) return;
       onSend(content);
-      if (!restoreFailedRef.current) {
-        void saveWorkspaceDraft({ text: "", attachments: [] }).catch(() => {});
-      }
       setHasContent(false);
       inputHandleRef.current?.clear();
+      draftSent();
       // Sending can move focus to the button or rerender the empty-state
       // composer into the conversation layout. Restore it after that update
       // so the user can keep typing, including after switching back to the tab.
       focusTextarea();
     },
-    [focusTextarea, onSend, submissionBlocked],
+    [draftSent, focusTextarea, onSend, submissionBlocked],
   );
 
   const { board: taskBoard } = useTaskBoard();
@@ -757,7 +689,7 @@ export default memo(function ChatComposer({
   // One selection summary for files, references, and conversation resources.
   const contextTreeItems: ContextTreeItem[] = [
     ...attachments.map((file, index): ContextTreeItem => ({key:`file-${index}`, icon:Paperclip, kind:t("Attach files"),label:file.filename,thumbnailUrl:file.type === "image" ? file.previewUrl : undefined,onClick:()=>onPreviewAttachment?.(index),onRemove:()=>onRemoveAttachment(index)})),
-    ...selectedKnowledgeBases.map((id): ContextTreeItem => ({key:`kb-${id}`,icon:Database,kind:t("Knowledge"),label:knowledgeBases.find(kb=>knowledgeBaseRef(kb)===id)?.name || id,onRemove:()=>onToggleKB(id)})),
+    ...selectedKnowledgeBases.map((id): ContextTreeItem => ({key:`kb-${id}`,icon:Database,kind:t("Knowledge"),label:knowledgeBases.find(kb=>knowledgeBaseRef(kb)===id)?.name || knowledgeBaseName(id),onRemove:()=>onToggleKB(id)})),
     ...(personaSelection ? [{key:"persona-scope",icon:UserRound,kind:t("Response style"),label:personaSelection,onRemove:()=>onPersonaSelectionChange?.("")}] : []),
     ...(canSelectPartner && selectedPartner ? [{ key: "partner-current", icon: UserRound, kind: t("Ask partner"), label: partnerName!, onRemove: () => onSelectPartner?.(null) }] : []),
     ...(canSelectGroup && selectedPartnerGroup ? [{ key: "partner-group-current", icon: Users, kind: t("Organize partner discussion"), label: partnerGroupName!, onRemove: () => onSelectPartnerGroup?.(null) }] : []),

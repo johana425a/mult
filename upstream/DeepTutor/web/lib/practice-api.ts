@@ -1,3 +1,5 @@
+import i18n from 'i18next'
+import { normalizeLanguage } from '@/i18n/languages'
 import { scopedUrl } from '@/lib/workspace-scope'
 import { apiFetch, apiUrl } from '@/lib/api'
 import type { NotebookEntry } from '@/lib/notebook-api'
@@ -9,6 +11,8 @@ export interface PracticeSummary {
   mistakes: number
   due: number
   overdue: number
+  /** Marked resolved, or withdrawn by the tutor: in the bank, in no review. */
+  paused: number
   reviewed_today: number
   next_due_at: number | null
   day_end: number
@@ -48,7 +52,8 @@ export interface ImportPreview {
   token: string | null
   total: number
   valid: number
-  errors: { row: number; message: string }[]
+  /** `sheet` is named where a workbook has several. */
+  errors: { sheet?: string; row: number; message: string }[]
   samples: { question: string; question_type: string; correct_answer: string; tags: string[] }[]
 }
 export class PracticeRequestError extends Error {
@@ -126,12 +131,15 @@ export function previewPracticeImport(file: File, target: 'bank' | 'mistakes', c
 export const commitPracticeImport = (token: string) =>
   request<{ created: number; duplicates: number }>('/import/commit', json({ token }))
 export async function downloadPracticeTemplate(format: 'csv' | 'xlsx') {
-  const response = await apiFetch(apiUrl(`${ROOT}/import/template?format=${format}`))
+  const language = normalizeLanguage(i18n.language) === 'zh' ? 'zh' : 'en'
+  const response = await apiFetch(
+    apiUrl(`${ROOT}/import/template?format=${format}&language=${language}`)
+  )
   if (!response.ok) throw new Error(`Request failed: ${response.status}`)
   const url = URL.createObjectURL(await response.blob())
   const anchor = document.createElement('a')
   anchor.href = url
-  anchor.download = `practice-template.${format}`
+  anchor.download = `${i18n.t('Question import template')}.${format}`
   anchor.click()
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }

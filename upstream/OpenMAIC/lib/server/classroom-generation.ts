@@ -1,29 +1,35 @@
 import { callLLM } from '@/lib/ai/llm';
 import { focusedNarrationCall } from '@/lib/server/classroom-narration-focus.cjs';
-import { compactAdjacentSlides } from '@/lib/server/classroom-compact-scenes.cjs';
+import { compactAdjacentSlides, continuedTitle, numberContinuedPages } from '@/lib/server/classroom-compact-scenes.cjs';
 import { resolveQuizSourceImages } from '@/lib/server/classroom-quiz-images.cjs';
-import { retainOriginalSourceImages } from '@/lib/server/classroom-source-references.cjs';
-import { SLIDE_LAYOUT_GUIDANCE, findOrnamentOnlyPages } from '@/lib/server/classroom-page-quality.cjs';
+import { bindSourceImages } from '@/lib/server/classroom-source-references.cjs';
+import { SLIDE_LAYOUT_GUIDANCE, SIMPLE_SLIDE_GUIDANCE, findOrnamentOnlyPages, tooFullGuidance } from '@/lib/server/classroom-page-quality.cjs';
 import { classroomPrefetchWindow, orderedPrefetch, createClassroomTimings } from '@/lib/server/classroom-performance';
-import { createStageAPI } from '@/lib/api/stage-api';
-import type { StageStore } from '@/lib/api/stage-api-types';
 import {
   applyOutlineFallbacks,
+  buildCompleteScene,
   buildVisionUserContent,
+  changeOutlineType,
   generateSceneOutlinesFromRequirements,
   generateSceneActions,
   generateSceneContent,
   expandGeneratedSlidePages,
   layoutGeneratedSlidePages,
-  imageDimensionsFromDataUrl,
   isAbortError,
   PBLGenerationError,
+  plotElement,
+  plotOf,
   withGenerationRetry,
   type AICallFn,
   type AgentInfo,
-  type PdfImage,
+  type GeneratedSceneContent,
+  type GeneratedSlideContent,
+  type PlottedImage,
+  type SceneOutline,
 } from '@openmaic/generation';
-import { createSceneWithActions } from '@/lib/server/scene-generation';
+import type { PPTElement } from '@openmaic/dsl';
+import { buildClassroomSourceImages, picturesForPages } from '@/lib/server/classroom-image-sources';
+import { reviewLesson, REVIEW_ROUNDS } from '@/lib/server/lesson-review';
 import { ensureLessonCheck } from '@/lib/deepsteam/lesson-check';
 import { nanoid } from 'nanoid';
 import { generatePBLV2Project } from '@/lib/pbl/v2/agents/planner';
@@ -64,22 +70,11 @@ import type { UserRequirements } from '@/lib/types/generation';
 import type { Scene, Stage } from '@/lib/types/stage';
 import { AGENT_COLOR_PALETTE, AGENT_DEFAULT_AVATARS } from '@/lib/constants/agent-defaults';
 import { createSourceMaterial } from '@/lib/source-material';
-import {
-  auditSourceFidelity,
-  createSourceContract,
-  SourceFidelityError,
-  withBundledQwenPromptBudget,
-  isBundledQwenProfile,
-  wrapGroundedAiCall,
-  type FidelityIssue,
-  type SourceFidelityAudit,
-} from '@/lib/server/source-grounding';
+import { createSourceContract, materialFirst, wrapGroundedAiCall } from '@/lib/server/source-grounding';
 
 const log = createLogger('Classroom');
 
 interface SceneModelOutput { text: string; finishReason?: string; outputTokens?: number }
-const COMPACT_LOCAL_INTERACTIVE = `\nBundled local interactive output contract: Return one compact, complete, self-contained HTML document within 8192 output tokens. Use concise HTML/CSS/JavaScript, no repeated boilerplate, external libraries or decorative code. Preserve all functional controls, reset/state handling, required postMessage actions, accessibility, source conditions and correct mechanism. Put full conceptual explanations in the teacher narration rather than duplicating verbose prose inside code. Close every script and the complete HTML document; never emit unfinished JavaScript. Keep the actual requested interaction; do not replace it with a static page.`;
-const STRICT_SOURCE_INTERACTIVE = `\nStrict source widget contract: Fix all quantities, preset values, experiment conditions and parameter ranges to those supported by the source. Do not add arbitrary default values, sliders or new scenarios; enable only manipulations explicitly supported by the source. Keep computed/derived quantities read-only and calculate them from the same current source parameters, preserving their stated mathematical/causal relations. Repeated trials may use the unchanged source experiment. Every tick/action must update all displayed counts, state and derived values consistently. Pause/resume preserves state and continues the same run; reset alone clears the entire run. Avoid unnecessary controls/code, but preserve the core requested interaction. Explain runtime mechanisms in teacher speech; hidden JavaScript does not count as teaching. This rule applies only when supplementary examples are not permitted.`;
 
 export class SceneContentGenerationError extends Error {
   readonly isRetryable = false;
@@ -87,12 +82,6 @@ export class SceneContentGenerationError extends Error {
     super(`${code}: ${detail}`);
     this.name = 'SceneContentGenerationError';
   }
-}
-
-export function containPBLGenerationError(error: unknown, sceneTitle: string): null {
-  if (!(error instanceof PBLGenerationError)) throw error;
-  log.warn(`PBL generation failed for scene "${sceneTitle}": ${error.message}`);
-  return null;
 }
 
 export interface GenerateClassroomInput {
@@ -107,7 +96,6 @@ export interface GenerateClassroomInput {
   enableVideoGeneration?: boolean;
   enableTTS?: boolean;
   agentMode?: 'default' | 'generate';
-  allowSupplementaryExamples?: boolean;
 }
 
 export type ClassroomGenerationStep =
@@ -148,33 +136,6 @@ export interface GenerateClassroomResult {
    * A requested run with no narratable speech (`total` 0) has coverage and no warning.
    */
   warning?: string;
-}
-
-function createInMemoryStore(stage: Stage): StageStore {
-  let state = {
-    stage: stage as Stage | null,
-    scenes: [] as Scene[],
-    currentSceneId: null as string | null,
-    mode: 'playback' as const,
-  };
-
-  const listeners: Array<(s: typeof state, prev: typeof state) => void> = [];
-
-  return {
-    getState: () => state,
-    setState: (partial: Partial<typeof state>) => {
-      const prev = state;
-      state = { ...state, ...partial };
-      listeners.forEach((fn) => fn(state, prev));
-    },
-    subscribe: (listener: (s: typeof state, prev: typeof state) => void) => {
-      listeners.push(listener);
-      return () => {
-        const idx = listeners.indexOf(listener);
-        if (idx >= 0) listeners.splice(idx, 1);
-      };
-    },
-  };
 }
 
 function stripCodeFences(text: string): string {
@@ -292,6 +253,17 @@ function ttsResultWarning(
   return fallback;
 }
 
+/** The last resort for a page that the model could not lay out: its points as plain text. */
+function plainSlide(outline: SceneOutline): GeneratedSlideContent {
+  const box = (top: number, size: number, text: string) => ({ id: `text_${nanoid(8)}`, type: 'text' as const, left: 50, top, width: 900, height: 80,
+    rotate: 0, defaultFontName: '', defaultColor: '#333333',
+    content: `<p style="font-size:${size}px">${text.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</p>` });
+  const points = outline.keyPoints?.length ? outline.keyPoints : [outline.description];
+  const [first, ...rest] = layoutGeneratedSlidePages({ elements: [box(50, 32, outline.title),
+    ...points.map((point, index) => box(150 + index * 90, 24, point.replace(/^\[[^\]]*\]\s*/, '')))] });
+  return { ...first, ...(rest.length ? { continuationSlides: rest } : {}) };
+}
+
 export async function generateClassroom(
   input: GenerateClassroomInput,
   options: {
@@ -317,13 +289,11 @@ export async function generateClassroom(
     model: languageModel,
     modelInfo,
     modelString,
-    modelId,
     baseUrl: modelBaseUrl,
     providerId,
     apiKey,
     thinkingConfig: classroomThinking,
   } = resolvedConfiguration;
-  const resolvedIdentity = (resolvedConfiguration as { resolvedModel?: { model?: string } }).resolvedModel?.model ?? modelId;
   log.info(`Using server-configured model: ${modelString}`);
 
   // Fail fast if the resolved provider has no API key configured
@@ -342,23 +312,22 @@ export async function generateClassroom(
   let searchQueryModel = languageModel;
   let searchQueryThinking = classroomThinking;
 
-  // Competition integration: preserve uploaded figures in the one-shot API.
   const hasVision = modelInfo?.capabilities?.vision ?? Boolean(options.modelConfig);
-  const sourceImages: PdfImage[] = (pdfContent?.images ?? []).map((src, index) => ({
-    id: `img_${index + 1}`, src, pageNumber: 0,
-    ...imageDimensionsFromDataUrl(src),
-    description: 'Uploaded source figure; page number is not supplied to this endpoint.',
-  }));
-  const imageMapping = Object.fromEntries(sourceImages.map((image) => [image.id, image.src]));
-  const sourceContract = createSourceContract(pdfContent?.text, sourceImages,
-    modelInfo?.contextWindow ?? 16384, input.allowSupplementaryExamples === true, input.requirement);
-  const aiCall: AICallFn = withBundledQwenPromptBudget(async (systemPrompt, userPrompt, images) => {
+  const sourceImages = buildClassroomSourceImages(pdfContent);
+  const everyImage = Object.fromEntries(sourceImages.map((image) => [image.id, image.src]));
+  // The model reads every page; a slide shows figures, and a whole page only when nothing was cut out of it.
+  const placeableImages = picturesForPages(sourceImages);
+  const imageMapping = Object.fromEntries(placeableImages.map((image) => [image.id, image.src]));
+  const sourceContract = createSourceContract(pdfContent?.text, sourceImages, modelInfo?.contextWindow ?? 16384, input.requirement);
+  const userContent = (prompt: string, images?: Parameters<AICallFn>[2]) =>
+    hasVision && images?.length ? materialFirst(prompt, images) : prompt;
+  const aiCall: AICallFn = async (systemPrompt, userPrompt, images) => {
     const result = await callLLM(
       {
         model: languageModel,
         messages: [
           { role: 'system', content: systemPrompt },
-          { role: 'user', content: hasVision && images?.length ? buildVisionUserContent(userPrompt, images) : userPrompt },
+          { role: 'user', content: userContent(userPrompt, images) },
         ],
         maxOutputTokens: modelInfo?.outputWindow,
       },
@@ -367,7 +336,7 @@ export async function generateClassroom(
       classroomThinking,
     );
     return result.text;
-  }, { modelId, baseUrl: modelBaseUrl, outputWindow: modelInfo?.outputWindow });
+  };
 
   // Per-stage model resolution for the scene pipeline. The classroom used to
   // bind a single `languageModel` (from the `generate-classroom` stage) into one
@@ -387,8 +356,6 @@ export async function generateClassroom(
     {
       model: LanguageModel;
       outputWindow?: number;
-      modelId?: string;
-      baseUrl?: string;
       thinking: ThinkingConfig | undefined;
     }
   >();
@@ -398,8 +365,6 @@ export async function generateClassroom(
   ): Promise<{
     model: LanguageModel;
     outputWindow?: number;
-    modelId?: string;
-    baseUrl?: string;
     thinking: ThinkingConfig | undefined;
   }> => {
     const cached = stageModelCache.get(stage);
@@ -410,8 +375,6 @@ export async function generateClassroom(
       const fallback = {
         model: languageModel,
         outputWindow: modelInfo?.outputWindow,
-        modelId,
-        baseUrl: modelBaseUrl,
         thinking: classroomThinking,
       };
       stageModelCache.set(stage, fallback);
@@ -423,8 +386,6 @@ export async function generateClassroom(
       const entry = {
         model: resolved.model,
         outputWindow: resolved.modelInfo?.outputWindow,
-        modelId: resolved.modelId,
-        baseUrl: resolved.baseUrl,
         thinking: resolved.thinkingConfig,
       };
       log.info(`Stage "${stage}" routed to model: ${resolved.modelString}`);
@@ -439,8 +400,6 @@ export async function generateClassroom(
       const fallback = {
         model: languageModel,
         outputWindow: modelInfo?.outputWindow,
-        modelId,
-        baseUrl: modelBaseUrl,
         thinking: classroomThinking,
       };
       stageModelCache.set(stage, fallback);
@@ -457,21 +416,16 @@ export async function generateClassroom(
   // aiCall closure, and consumes the route's thinking config separately.
   const resolveSceneContentCall = async (outlineType?: string, onOutput?: (output: SceneModelOutput) => Promise<void>, contentSignal?: AbortSignal) => {
     const stage = (outlineType ? `scene-content:${outlineType}` : 'scene-content') as LlmStage;
-    const { model, outputWindow, thinking, modelId: sceneModelId, baseUrl } = await resolveStageModel(stage);
-    const localInteractive = outlineType === 'interactive' && isBundledQwenProfile({ modelId: sceneModelId, baseUrl });
-    // Request-local immutable cap; do not mutate the cached model or other
-    // scenes. llama.cpp f2918cabb server-context.cpp:1951 gives the request
-    // n_predict/max_tokens precedence over the CLI's default --n-predict.
-    const effectiveOutputWindow = localInteractive ? 8192 : outputWindow;
-    const aiCall: AICallFn = withBundledQwenPromptBudget(async (systemPrompt, userPrompt, images) => {
+    const { model, outputWindow, thinking } = await resolveStageModel(stage);
+    const aiCall: AICallFn = async (systemPrompt, userPrompt, images) => {
       const result = await callLLM(
         {
           model,
           messages: [
             { role: 'system', content: systemPrompt },
-            { role: 'user', content: hasVision && images?.length ? buildVisionUserContent(userPrompt, images) : userPrompt },
+            { role: 'user', content: userContent(userPrompt, images) },
           ],
-          maxOutputTokens: effectiveOutputWindow,
+          maxOutputTokens: outputWindow,
           abortSignal: contentSignal ?? options.signal,
           maxRetries: 0,
         },
@@ -482,12 +436,12 @@ export async function generateClassroom(
       const output = { text: result.text, finishReason: result.finishReason,
         outputTokens: result.totalUsage?.outputTokens ?? result.usage?.outputTokens };
       await onOutput?.(output);
-      if (outlineType === 'interactive' && result.finishReason === 'length') {
-        throw new SceneContentGenerationError('OUTPUT_LIMIT', `Interactive output reached its ${effectiveOutputWindow ?? 'configured'} token limit; the failed draft was retained privately. No identical retry or incomplete scene was accepted.`);
+      if (result.finishReason === 'length') {
+        throw new SceneContentGenerationError('OUTPUT_LIMIT', `The page was cut off at the model's output limit of ${outputWindow ?? 'unknown'} tokens. Make it shorter.`);
       }
       return result.text;
-    }, { modelId: sceneModelId, baseUrl, outputWindow: effectiveOutputWindow });
-    return { aiCall, model, thinking, localInteractive };
+    };
+    return { aiCall, model, thinking };
   };
 
   // agent-profiles routes via the `agent-profiles` stage (matches the browser
@@ -519,16 +473,19 @@ export async function generateClassroom(
   let sceneActionsAiCall: AICallFn | undefined;
   const getSceneActionsAiCall = async (): Promise<AICallFn> => {
     if (sceneActionsAiCall) return sceneActionsAiCall;
-    const { model, outputWindow, thinking, modelId: actionsModelId, baseUrl } = await resolveStageModel('scene-actions');
-    sceneActionsAiCall = withBundledQwenPromptBudget(async (systemPrompt, userPrompt, _images) => {
+    const { model, outputWindow, thinking } = await resolveStageModel('scene-actions');
+    sceneActionsAiCall = async (systemPrompt, userPrompt, images) => {
       const result = await callLLM(
         {
           model,
           messages: [
             { role: 'system', content: systemPrompt },
-            { role: 'user', content: userPrompt },
+            // What was said on earlier pages follows the material and only grows,
+            // so the pictures of this one page come last.
+            { role: 'user', content: hasVision && images?.length ? buildVisionUserContent(userPrompt, images) : userPrompt },
           ],
           maxOutputTokens: outputWindow,
+          abortSignal: options.signal,
           maxRetries: 0,
         },
         'generate-classroom-scene',
@@ -536,7 +493,7 @@ export async function generateClassroom(
         thinking,
       );
       return result.text;
-    }, { modelId: actionsModelId, baseUrl, outputWindow });
+    };
     return sceneActionsAiCall;
   };
 
@@ -633,8 +590,8 @@ export async function generateClassroom(
   const outlinesResult = await generateSceneOutlinesFromRequirements(
     requirements,
     pdfText,
-    sourceImages,
-    wrapGroundedAiCall(aiCall, sourceContract, [], 'outline'),
+    placeableImages,
+    wrapGroundedAiCall(aiCall, sourceContract, 'outline'),
     {
       imageGenerationEnabled: input.enableImageGeneration,
       videoGenerationEnabled: input.enableVideoGeneration,
@@ -688,8 +645,7 @@ export async function generateClassroom(
     description: undefined,
     languageDirective,
     sourceMaterial: pdfContent?.text?.trim()
-      ? { ...createSourceMaterial(pdfContent.text)!, images: sourceImages,
-          allowSupplementaryExamples: input.allowSupplementaryExamples === true, requestContext: input.requirement }
+      ? { ...createSourceMaterial(pdfContent.text)!, images: sourceImages, requestContext: input.requirement }
       : undefined,
     videoManifest: buildVideoManifestFromOutlines(outlines),
     style: 'interactive',
@@ -721,296 +677,232 @@ export async function generateClassroom(
   // file behind. `persisted` is the completion marker.
   let persisted: Awaited<ReturnType<typeof persistClassroom>> | undefined;
   try {
-    const store = createInMemoryStore(stage);
-    const api = createStageAPI(store);
-
     log.info('Stage 2: Generating scene content and actions...');
-    let draftNumber = 0;
-    const buildSceneDraft = async (repairIssues: FidelityIssue[] = []): Promise<Scene[]> => {
-    const draftAttempt = ++draftNumber;
-    // A repair is a fresh model generation, never manual edits of a published class.
-    store.setState({ scenes: [], currentSceneId: null });
-    let generatedScenes = 0;
+    type Report = (phase: 'content' | 'actions', event: { attempt: number; maxAttempts: number; reason: string }) => Promise<void>;
+    let scenes: Scene[] = [];
+    /** What each finished page was meant to teach, for making it again. */
+    const plans = new Map<string, SceneOutline>();
 
-    const contentWindow = classroomPrefetchWindow(resolvedIdentity, outlines,
+    // Outside the publicly served classroom/media namespace: raw model output never reaches the learner.
+    const retainFailedOutput = (label: string, reasons: string[], output?: SceneModelOutput) =>
+      writeJsonFileAtomic(path.join(path.dirname(CLASSROOMS_DIR), 'generation-failures', stageId, `${label}.json`),
+        { version: 1, reasons, output, sourceSha256: sourceContract?.sha256, private: true }).catch(error => log.warn('Could not retain a failed page', error));
+
+    /** The content of one outline. A page that the model does not get right is made simpler, never left out. */
+    const writeContent = async (planned: SceneOutline, page: { label: string; feedback?: string; baseline?: GeneratedSlideContent;
+      signal?: AbortSignal; report?: Report }): Promise<{ outline: SceneOutline; content: GeneratedSceneContent }> => {
+      let outline = applyOutlineFallbacks(planned, true, { allowProceduralSkill: vocationalActive });
+      // With a page to correct, the generator puts the instruction beside that page itself.
+      const asked = page.baseline ? '' : page.feedback ?? '';
+      let feedback = asked;
+      const wanted = outline.suggestedImageIds?.length
+        ? placeableImages.filter((image) => outline.suggestedImageIds!.includes(image.id)) : placeableImages;
+      // A version that can be used but takes more than one page.
+      let spread: GeneratedSceneContent | undefined;
+      const pagesOf = (content: GeneratedSceneContent) => expandGeneratedSlidePages(content).length;
+      for (let attempt = 1, tries = 1; ; attempt++, tries++) {
+        const { type } = outline;
+        const reasons: string[] = [];
+        let lastOutput: SceneModelOutput | undefined, failureCode: string | undefined;
+        const call = await resolveSceneContentCall(type, async output => { lastOutput = output; }, page.signal);
+        const grounded = wrapGroundedAiCall(call.aiCall, sourceContract, 'content');
+        const guidance = type !== 'slide' ? '' : attempt >= 3 ? SLIDE_LAYOUT_GUIDANCE + SIMPLE_SLIDE_GUIDANCE : SLIDE_LAYOUT_GUIDANCE;
+        let content: GeneratedSceneContent | null = null;
+        try {
+          content = await withGenerationRetry(
+            () => generateSceneContent(outline, (system, user, images) => grounded(system, `${user}${guidance}${feedback}`, images), {
+              assignedImages: wanted,
+              imageMapping,
+              visionEnabled: hasVision,
+              agents,
+              languageDirective,
+              paginateSlides: true,
+              allowProceduralSkill: vocationalActive,
+              ...(type === 'slide' && page.baseline ? { baselineContent: page.baseline, editDirective: page.feedback } : {}),
+              logger: { debug: log.debug, info: log.info, warn: log.warn,
+                error: (message: string, ...meta: unknown[]) => {
+                  // Generator response previews are raw material: they stay in the private file.
+                  if (message.startsWith('Response preview:')) return;
+                  const detail = [message, ...meta.filter(value => typeof value === 'string')].join(' ').slice(0, 500);
+                  reasons.push(detail); log.error(detail);
+                } },
+              onFailure: failure => { failureCode = failure.code; },
+              ...(type === 'pbl'
+                ? { pblLoopFallback: (input) => generatePBLV2Project(input, call.model, callLLM, { logger: log }, call.thinking) }
+                : {}),
+            }),
+            { label: `${page.label} content`, signal: page.signal, onRetry: (event) => page.report?.('content', event) },
+          );
+          if (content && type === 'quiz') content = await resolveQuizSourceImages(content, everyImage, stageId, CLASSROOMS_DIR);
+          const empty = content && type === 'slide' ? findOrnamentOnlyPages(content) : [];
+          if (empty.length) {
+            reasons.push(`Page ${empty.join(', ')} holds only a title and decoration. Put the teaching content on every page.`);
+            content = null;
+          }
+        } catch (error) {
+          // A page that cannot be used is written again; a service that failed ends the lesson.
+          const code = (error as { code?: string })?.code ?? '';
+          if (!(error instanceof PBLGenerationError) && !['OUTPUT_LIMIT', 'SLIDE_LAYOUT_OVERFLOW', 'SLIDE_LAYOUT_UNSUPPORTED'].includes(code)
+            && !/^Quiz |^Invalid quiz|^Unresolved quiz/.test((error as Error)?.message ?? '')) throw error;
+          reasons.push((error as Error).message);
+        }
+        if (content && type === 'slide' && !page.baseline && !spread && pagesOf(content) > 1) {
+          spread = content;
+          feedback = `${asked}${tooFullGuidance(pagesOf(content))}`;
+          continue;
+        }
+        if (spread) return { outline, content: content && pagesOf(content) < pagesOf(spread) ? content : spread };
+        if (content) return { outline, content };
+        const detail = reasons.join(' | ') || failureCode || 'The answer held no usable page.';
+        await retainFailedOutput(`${page.label.replace(/[^\w-]+/g, '-')}-${tries}`, reasons.length ? reasons : [detail], lastOutput);
+        if (failureCode === 'prompt-unavailable') throw new SceneContentGenerationError('SCENE_CONTENT_INVALID', detail);
+        await page.report?.('content', { attempt: Math.min(attempt, 2), maxAttempts: 3, reason: detail });
+        if (attempt < (type === 'slide' || type === 'quiz' ? 3 : type === 'interactive' ? 2 : 1)) {
+          feedback = `${asked}\n\nYour last version of this page could not be used: ${detail}\nWrite the complete page again without this fault. Keep all of its teaching content.`;
+          continue;
+        }
+        if (page.baseline || type === 'quiz') throw new SceneContentGenerationError('SCENE_CONTENT_INVALID', `"${outline.title}": ${detail}`);
+        if (type === 'slide') return { outline, content: plainSlide(outline) };
+        // What could not be built as a program or project is taught on a slide.
+        outline = changeOutlineType(outline, 'slide');
+        feedback = '';
+        attempt = 0;
+      }
+    };
+
+    /** Narrate the pages of one outline, knowing what was said before them, and put them together. */
+    const finishPages = async (outline: SceneOutline, content: GeneratedSceneContent, before: Scene[], after: string[],
+      label: string, report?: Report, onPage?: (page: number, count: number) => Promise<void>): Promise<Scene[]> => {
+      const contents = expandGeneratedSlidePages(content);
+      const titles = contents.map((_, index) => continuedTitle(outline.title, index + 1));
+      const made: Scene[] = [];
+      const actionsAiCall = wrapGroundedAiCall(await getSceneActionsAiCall(), sourceContract, 'actions');
+      for (const [index, page] of contents.entries()) {
+        await onPage?.(index, contents.length);
+        const told = [...before, ...made];
+        const pageOutline = { ...outline, id: index ? `${outline.id}_page_${index + 1}` : outline.id, title: titles[index], order: told.length + 1 };
+        const shown = 'elements' in page ? sourceImages.filter(image => page.elements.some(element => element.type === 'image' && element.src === image.src))
+          .map(({ id, src, width, height }) => ({ id, src, width, height })) : [];
+        const narrate = focusedNarrationCall(actionsAiCall, told, index, contents);
+        const actions = await timings.measure('actions', { scene: told.length + 1, page: index + 1 }, () => withGenerationRetry(
+          () => generateSceneActions(pageOutline, page, (system, user) => narrate(system, user, shown), {
+            agents,
+            languageDirective,
+            ctx: { pageIndex: told.length + 1, totalPages: told.length + contents.length - index + after.length,
+              allTitles: [...told.map(item => item.title), ...titles.slice(index), ...after],
+              previousSpeeches: told.flatMap(scene => (scene.actions ?? []).filter(action => action.type === 'speech').map(action => action.text)) },
+          }),
+          { label: `${label} actions`, signal: options.signal, onRetry: (event) => report?.('actions', event) },
+        ));
+        const scene = buildCompleteScene(pageOutline, page, actions, stageId) as Scene | null;
+        if (!scene) throw new SceneContentGenerationError('SCENE_CONTENT_INVALID', `Page "${pageOutline.title}" could not be put together.`);
+        plans.set(scene.id, pageOutline);
+        made.push(scene);
+      }
+      return made;
+    };
+
+    const contentWindow = classroomPrefetchWindow({ service: resolvedConfiguration.resolvedModel?.provider, baseUrl: modelBaseUrl }, outlines,
       ['scene-content', 'scene-content:slide', 'scene-content:quiz', 'scene-content:interactive', 'scene-actions'].some(stage => Boolean(getStageModel(stage as LlmStage))));
     timings.setContentWindow(contentWindow);
     await options.onProgress?.({ step: 'generating_scenes', progress: 31,
       message: contentWindow === 2 ? 'Generating scene content (up to 2 pages in parallel)' : 'Generating scene content',
       scenesGenerated: 0, totalScenes: outlines.length });
-    const prepareContent = (outline: (typeof outlines)[number], index: number, contentSignal: AbortSignal) =>
-      timings.measure('content', { draft: draftAttempt, scene: index + 1 }, async () => {
-      const safeOutline = applyOutlineFallbacks(outline, true, {
-        allowProceduralSkill: vocationalActive,
+    const progressAt = (done: number) => Math.min(90, Math.max(31, 30 + Math.floor((done / Math.max(outlines.length, 1)) * 60)));
+    const reportFor = (index: number): Report => async (phase, event) => {
+      const message = `Retrying scene ${index + 1}/${outlines.length} ${phase} (${Math.min(event.attempt + 1, event.maxAttempts)}/${event.maxAttempts}): ${outlines[index].title}`;
+      log.warn(`${message} — ${event.reason}`);
+      await options.onProgress?.({
+        step: 'generating_scenes',
+        progress: progressAt(index),
+        message,
+        scenesGenerated: scenes.length,
+        totalScenes: scenes.length + outlines.length - index,
       });
-      const progressStart = 30 + Math.floor((index / Math.max(outlines.length, 1)) * 60);
-
-      const reportSceneRetry = async (
-        phase: 'content' | 'actions',
-        event: { attempt: number; maxAttempts: number; reason: string },
-      ) => {
-        const nextAttempt = Math.min(event.attempt + 1, event.maxAttempts);
-        const message = `Retrying scene ${index + 1}/${outlines.length} ${phase} (${nextAttempt}/${event.maxAttempts}): ${safeOutline.title}`;
-        log.warn(`${message} — ${event.reason}`);
+    };
+    for await (const { index, value } of orderedPrefetch(outlines, (outline, index, signal) =>
+      timings.measure('content', { scene: index + 1 }, () => writeContent(outline, { label: `scene ${index + 1}`, signal, report: reportFor(index) })),
+    { windowSize: contentWindow, signal: options.signal })) {
+      const { outline, content } = value;
+      const following = outlines.slice(index + 1).map(item => item.title);
+      const made = await finishPages(outline, content, scenes, following, `scene ${index + 1}`, reportFor(index), async (page, count) => {
+        // The outline count is not a final page count: readable layout may split it.
         await options.onProgress?.({
           step: 'generating_scenes',
-          progress: Math.max(progressStart, 31),
-          message,
-          scenesGenerated: generatedScenes,
-          totalScenes: outlines.length,
+          progress: progressAt(index),
+          message: `Generating outline ${index + 1}/${outlines.length}, page ${page + 1}/${count}: ${outline.title}`,
+          scenesGenerated: scenes.length + page,
+          totalScenes: scenes.length + count + following.length,
         });
-      };
-
-      // Resolve this scene's content model lazily, per outline type. The package
-      // gets the provider-bound AICallFn and the app injects its agentic PBL loop
-      // as the classified fallback, preserving single-call → loop routing.
-      let lastOutput: SceneModelOutput | undefined;
-      let validationAttempt = 1;
-      const retainFailedOutput = async (reason: string, diagnostics: string[]) => {
-        // Outside the publicly served classroom/media namespace. The report
-        // and UI receive only the reason, never this raw model response.
-        await writeJsonFileAtomic(path.join(path.dirname(CLASSROOMS_DIR), 'generation-failures', stageId,
-          `draft-${draftAttempt}-scene-${index + 1}-content-${validationAttempt}.json`), {
-          version: 1, reason, diagnostics, sceneType: safeOutline.type, draftAttempt,
-          validationAttempt, sourceSha256: sourceContract?.sha256,
-          output: lastOutput, private: true,
-        });
-      };
-      const contentCall = await resolveSceneContentCall(safeOutline.type, async output => {
-        lastOutput = output;
-        if (safeOutline.type === 'interactive' && output.finishReason === 'length') {
-          await retainFailedOutput('OUTPUT_LIMIT', ['Provider reported finishReason=length.']);
-        }
-      }, contentSignal);
-      let repairFeedback = '';
-      const content = await (async () => {
-        try {
-          for (validationAttempt = 1; validationAttempt <= (['interactive', 'slide'].includes(safeOutline.type) ? 2 : 1); validationAttempt++) {
-          const diagnostics: string[] = [];
-          let failureCode: string | undefined;
-          const contentLogger = { debug: log.debug, info: log.info, warn: log.warn,
-            error: (message: string, ...meta: unknown[]) => {
-              // Generator response previews are raw material: keep them only
-              // in the private failed-output artifact, not in public progress.
-              if (message.startsWith('Response preview:')) return;
-              const detail = [message, ...meta.filter(value => typeof value === 'string')].join(' ').slice(0, 500);
-              diagnostics.push(detail); log.error(detail);
-            } };
-          const groundedCall = wrapGroundedAiCall(contentCall.aiCall, sourceContract, repairIssues, 'content');
-          const promptedCall: AICallFn = (system, user, images) => groundedCall(system,
-            `${user}${safeOutline.type === 'slide' ? SLIDE_LAYOUT_GUIDANCE : ''}${contentCall.localInteractive ? COMPACT_LOCAL_INTERACTIVE : ''}${safeOutline.type === 'interactive' && sourceContract && !sourceContract.allowSupplementaryExamples ? STRICT_SOURCE_INTERACTIVE : ''}${repairFeedback}`, images);
-          let generated = await withGenerationRetry(
-            () =>
-              generateSceneContent(safeOutline, promptedCall, {
-                assignedImages: safeOutline.suggestedImageIds?.length
-                  ? sourceImages.filter((image) => safeOutline.suggestedImageIds!.includes(image.id))
-                  : sourceImages,
-                imageMapping,
-                visionEnabled: hasVision,
-                agents,
-                languageDirective,
-                paginateSlides: true,
-                allowProceduralSkill: vocationalActive,
-                logger: contentLogger,
-                onFailure: failure => { failureCode = failure.code; },
-                ...(safeOutline.type === 'pbl'
-                  ? {
-                      pblLoopFallback: (input) =>
-                        generatePBLV2Project(
-                          input,
-                          contentCall.model,
-                          callLLM,
-                          { logger: log },
-                          contentCall.thinking,
-                        ),
-                    }
-                  : {}),
-              }),
-            {
-              label: `scene ${index + 1}/${outlines.length} content`,
-              // Network/HTTP retries keep their original policy. Invalid
-              // interactive output uses the bounded feedback loop below.
-              shouldRetryResult: ['interactive', 'slide'].includes(safeOutline.type) ? undefined : (result) => result === null,
-              onRetry: (event) => reportSceneRetry('content', event),
-            },
-          ).catch(error => {
-            // Layout validation is a content failure, not a transport retry.
-            // The bounded repair loop below retains the raw draft and all
-            // source content; abort and service failures still propagate.
-            if (safeOutline.type !== 'slide' || !['SLIDE_LAYOUT_OVERFLOW', 'SLIDE_LAYOUT_UNSUPPORTED'].includes(error?.code)) throw error;
-            failureCode = error.code;
-            diagnostics.push(String(error.message));
-            return null;
-          });
-          if (generated && safeOutline.type === 'quiz') {
-            generated = await resolveQuizSourceImages(generated, imageMapping, stageId, CLASSROOMS_DIR);
-          }
-          if (generated && safeOutline.type === 'slide') {
-            const orphanPages = findOrnamentOnlyPages(generated);
-            if (orphanPages.length) {
-              diagnostics.push(`Pages ${orphanPages.join(', ')} contain only a title and decoration. Regenerate the complete outline with substantive content on every page; remove decorative bars and keep headings with their explanations.`);
-              generated = null;
-            }
-          }
-          if (generated || !['interactive', 'slide'].includes(safeOutline.type)) return generated;
-          const detail = diagnostics.join(' | ') || failureCode || 'Generator returned no valid scene content.';
-          await retainFailedOutput('SCENE_CONTENT_INVALID', diagnostics.length ? diagnostics : [detail]);
-          if (validationAttempt === 2 || failureCode === 'prompt-unavailable') {
-            throw new SceneContentGenerationError('SCENE_CONTENT_INVALID', `Scene failed validation: ${detail}. Failed drafts were retained privately; this scene was not skipped.`);
-          }
-          repairFeedback = safeOutline.type === 'slide' ? `\nThe previous slide draft failed validation: ${detail}\nRegenerate the complete outline, retaining all scientific content and figures. ${SLIDE_LAYOUT_GUIDANCE}` : `\nThe previous interactive draft failed validation: ${detail}\nRegenerate a complete compact document from the full original source. Fix the reported HTML/JavaScript problem; preserve functional interactions and all source conditions. Do not merely append closing tags to broken code.`;
-          await reportSceneRetry('content', { attempt: validationAttempt, maxAttempts: 2, reason: detail });
-          }
-          throw new SceneContentGenerationError('SCENE_CONTENT_INVALID', 'Scene validation attempts exhausted.');
-        } catch (error) {
-          return containPBLGenerationError(error, safeOutline.title);
-        }
-      })();
-      return { safeOutline, content, reportSceneRetry };
-    });
-    for await (const prepared of orderedPrefetch(outlines, prepareContent, { windowSize: contentWindow, signal: options.signal })) {
-      const index = prepared.index;
-      const { safeOutline, content, reportSceneRetry } = prepared.value;
-      const progressStart = 30 + Math.floor((index / Math.max(outlines.length, 1)) * 60);
-      await options.onProgress?.({
-        step: 'generating_scenes',
-        progress: Math.max(progressStart, 31),
-        message: `Generating scene ${index + 1}/${outlines.length}: ${safeOutline.title}`,
-        scenesGenerated: generatedScenes,
-        totalScenes: outlines.length,
       });
-
-      if (!content) {
-        throw new SceneContentGenerationError('SCENE_CONTENT_INVALID',
-          `Scene "${safeOutline.title}" returned no content. The classroom cannot complete by silently omitting an outline.`);
-      }
-
-      const pageContents = expandGeneratedSlidePages(content);
-      for (const [pageIndex, pageContent] of pageContents.entries()) {
-      const pageOutline = { ...safeOutline,
-        id: pageIndex ? `${safeOutline.id}_page_${pageIndex + 1}` : safeOutline.id,
-        title: pageIndex ? `${safeOutline.title} (continued ${pageIndex + 1})` : safeOutline.title,
-        order: generatedScenes + 1 };
-      // The outline count is not a final page count: readable layout may split it.
-      // Refresh this before every page so a recovered retry is no longer shown.
+      scenes = [...scenes, ...made];
       await options.onProgress?.({
         step: 'generating_scenes',
-        progress: Math.max(progressStart, 31),
-        message: `Generating outline ${index + 1}/${outlines.length}, page ${pageIndex + 1}/${pageContents.length}: ${safeOutline.title}`,
-        scenesGenerated: generatedScenes,
-        totalScenes: generatedScenes + pageContents.length - pageIndex + outlines.length - index - 1,
-      });
-      const actionsAiCall = await getSceneActionsAiCall();
-      const actions = await timings.measure('actions', { draft: draftAttempt, scene: index + 1, page: pageIndex + 1 }, () => withGenerationRetry(
-        () =>
-          generateSceneActions(pageOutline, pageContent, focusedNarrationCall(wrapGroundedAiCall(actionsAiCall, sourceContract, repairIssues, 'actions'), store.getState().scenes, pageIndex, pageContents.length), {
-            agents,
-            languageDirective,
-            ctx: { pageIndex: generatedScenes + 1,
-              totalPages: generatedScenes + pageContents.length - pageIndex + outlines.length - index - 1,
-              allTitles: [...store.getState().scenes.map(item => item.title),
-                ...pageContents.slice(pageIndex).map((_, offset) => offset + pageIndex ? `${safeOutline.title} (continued ${offset + pageIndex + 1})` : safeOutline.title),
-                ...outlines.slice(index + 1).map(item => item.title)],
-              previousSpeeches: store.getState().scenes.flatMap(scene =>
-                (scene.actions ?? []).filter(action => action.type === 'speech').map(action => action.text)) },
-          }),
-        {
-          label: `scene ${index + 1}/${outlines.length} actions`,
-          onRetry: (event) => reportSceneRetry('actions', event),
-        },
-      ));
-      log.info(`Scene "${safeOutline.title}": ${actions.length} actions`);
-
-      const sceneId = createSceneWithActions(pageOutline, pageContent, actions, api);
-      if (!sceneId) {
-        throw new SceneContentGenerationError('SCENE_CONTENT_INVALID',
-          `Scene "${pageOutline.title}" assembly or persistence validation failed; the classroom cannot complete without this scene.`);
-      }
-
-      generatedScenes += 1;
-      }
-      const progressEnd = 30 + Math.floor(((index + 1) / Math.max(outlines.length, 1)) * 60);
-      await options.onProgress?.({
-        step: 'generating_scenes',
-        progress: Math.min(progressEnd, 90),
-        message: `Completed ${index + 1}/${outlines.length} outlines; ${generatedScenes} pages generated`,
-        scenesGenerated: generatedScenes,
-        totalScenes: generatedScenes + outlines.length - index - 1,
+        progress: progressAt(index + 1),
+        message: `Completed ${index + 1}/${outlines.length} outlines; ${scenes.length} pages generated`,
+        scenesGenerated: scenes.length,
+        totalScenes: scenes.length + following.length,
       });
     }
 
-    const draftScenes = retainOriginalSourceImages(compactAdjacentSlides(store.getState().scenes, layoutGeneratedSlidePages), sourceImages, stageId);
-    store.setState({ scenes: draftScenes });
-    if (draftScenes.length === 0) throw new Error('No scenes were generated');
-    // Final visible media must exist before semantic verification; TTS runs only after it passes.
+    scenes = bindSourceImages(compactAdjacentSlides(scenes, layoutGeneratedSlidePages), sourceImages);
+    if (scenes.length === 0) throw new Error('No scenes were generated');
+    // Generated pictures must exist before the lesson is read again; narration audio follows the reading.
     if (input.enableImageGeneration || input.enableVideoGeneration) {
       await options.onProgress?.({ step: 'generating_media', progress: 90,
-        message: 'Generating media files', scenesGenerated: draftScenes.length, totalScenes: draftScenes.length });
+        message: 'Generating media files', scenesGenerated: scenes.length, totalScenes: scenes.length });
       const mediaMap = await generateMediaForClassroom(outlines, stageId, options.baseUrl);
-      replaceMediaPlaceholders(draftScenes, mediaMap);
+      replaceMediaPlaceholders(scenes, mediaMap);
     }
-    return draftScenes;
-    };
 
-    let scenes = await buildSceneDraft();
     if (sourceContract) {
-      const attempts: NonNullable<Stage['sourceFidelity']>['attempts'] = [];
-      // `scenes` changes only when a full draft has returned. A failed repair
-      // may clear its working store, but must not discard the last full draft.
-      const retainCompleteReviewDraft = async (phase: 'audit' | 'repair', attempt: number,
-        error: unknown, priorAudit?: SourceFidelityAudit): Promise<never> => {
-        const reason = error instanceof Error ? error.message : String(error);
-        const code = typeof (error as { code?: unknown })?.code === 'string'
-          ? String((error as { code: string }).code) : reason.match(/^([A-Z][A-Z_]+):/)?.[1] || 'SOURCE_OPERATION_FAILED';
-        const failure = { phase, code, reason, classroomId: stageId };
-        const audit: SourceFidelityAudit = { version: 1, method: 'model_semantic_audit_with_verified_evidence',
-          passed: false, sourceSha256: sourceContract.sha256, requiredUnits: sourceContract.units.length,
-          coveredUnits: priorAudit?.coveredUnits ?? 0, sourceImages: sourceContract.images.length,
-          shownSourceImages: priorAudit?.shownSourceImages ?? 0, guarantee: false,
-          issues: [...(priorAudit?.issues ?? []), { kind: 'invalid_audit',
-            detail: `${phase} operation failed (${code}); the last complete draft was retained for review. ${reason}` }], failure };
-        const draftArtifact = `source-fidelity-${phase}-failure-${attempt}.json`;
-        await writeJsonFileAtomic(path.join(CLASSROOMS_DIR, stageId, draftArtifact),
-          { version: 1, sourceSha256: sourceContract.sha256, attempt, failure, audit, scenes });
-        attempts.push({ attempt, audit, draftArtifact });
-        stage.sourceFidelity = { version: 1, status: 'needs_review', sourceSha256: sourceContract.sha256,
-          guarantee: false, attempts };
-        persisted = await persistClassroom({ id: stageId, stage, scenes }, options.baseUrl);
-        throw new SourceFidelityError(audit, stageId, failure);
+      /** The page as the model wrote it: pictures by their ids, formulas without their rendering. */
+      const baselineOf = (scene: Scene): GeneratedSlideContent | undefined => scene.content.type !== 'slide' ? undefined : {
+        background: scene.content.canvas.background,
+        elements: scene.content.canvas.elements.map(element => element.type === 'latex' ? { ...element, html: undefined }
+          : plotOf(element) ? plotElement(element as PlottedImage) as unknown as PPTElement
+          : element.type === 'image' ? { ...element, src: placeableImages.find(image => image.src === element.src)?.id ?? element.src } : element),
       };
-      for (let attempt = 1; attempt <= 2; attempt += 1) {
-        await options.onProgress?.({ step: 'generating_scenes', progress: 91,
-          message: `Verifying source conditions, mechanisms, claims and figures (${attempt}/2)`,
-          scenesGenerated: scenes.length, totalScenes: scenes.length });
-        let audit: SourceFidelityAudit;
-        try { audit = await timings.measure('source_audit', { attempt }, () => auditSourceFidelity(sourceContract, scenes, aiCall)); }
-        catch (error) { return await retainCompleteReviewDraft('audit', attempt, error); }
-        const draftArtifact = `source-fidelity-attempt-${attempt}.json`;
-        // Keep the failed original model draft and its findings for transparent review.
-        await writeJsonFileAtomic(path.join(CLASSROOMS_DIR, stageId, draftArtifact),
-          { version: 1, sourceSha256: sourceContract.sha256, attempt, audit, scenes });
-        attempts.push({ attempt, audit, draftArtifact });
-        stage.sourceFidelity = { version: 1, status: audit.passed ? 'verified' : 'needs_review',
-          sourceSha256: sourceContract.sha256, guarantee: false, attempts };
-        if (audit.passed) break;
-        if (attempt === 1) {
-          await options.onProgress?.({ step: 'generating_scenes', progress: 31,
-            message: 'Source verification found omissions or unsupported claims; regenerating once from the complete source',
-            scenesGenerated: 0, totalScenes: outlines.length });
-          try { scenes = await buildSceneDraft(audit.issues); }
-          catch (error) { return await retainCompleteReviewDraft('repair', attempt + 1, error, audit); }
-        } else {
-          // Retain an explicitly unverified draft, without TTS/video or a ready result.
-          persisted = await persistClassroom({ id: stageId, stage, scenes }, options.baseUrl);
-          throw new SourceFidelityError(audit, stageId);
+      /** A page that cannot be made better stays as it is; the next reading names what is still wrong with it. */
+      const pageOrNothing = async (label: string, make: () => Promise<Scene[]>): Promise<Scene[]> => {
+        try { return await make(); }
+        catch (error) {
+          if (!(error instanceof SceneContentGenerationError)) throw error;
+          log.warn(`${label} was not usable: ${error.message}`);
+          return [];
         }
-      }
+      };
+      const reviewed = await timings.measure('review', {}, () => reviewLesson({
+        contract: sourceContract,
+        scenes,
+        ask: aiCall,
+        signal: options.signal,
+        onRound: (round, current) => options.onProgress?.({ step: 'generating_scenes', progress: 90 + round,
+          message: `Checking the lesson against your material and goal (${round}/${REVIEW_ROUNDS})`,
+          scenesGenerated: current.length, totalScenes: current.length }),
+        keep: (round, current, findings) => writeJsonFileAtomic(path.join(CLASSROOMS_DIR, stageId, `lesson-review-${round}.json`),
+          { version: 2, sourceSha256: sourceContract.sha256, round, findings, scenes: current }),
+        remake: (scene, faults, current) => pageOrNothing(`page ${scene.order} again`, async () => {
+          const plan = plans.get(scene.id) ?? { id: scene.outlineId ?? scene.id, type: scene.type, title: scene.title, description: '', keyPoints: [], order: scene.order };
+          const at = current.findIndex(item => item.id === scene.id);
+          const old = scene.content.type === 'interactive' ? scene.content.html : scene.content.type === 'quiz' ? JSON.stringify(scene.content.questions) : '';
+          const { outline, content } = await writeContent(plan as SceneOutline, { label: `page ${at + 1} again`, signal: options.signal,
+            baseline: baselineOf(scene), feedback: `${old ? `\n\nTHE PAGE AS IT IS NOW\n${old}\n` : ''}\nCorrect these faults of the page and keep everything else as it is:\n${faults.map(fault => `- ${fault}`).join('\n')}` });
+          return bindSourceImages(await finishPages(outline, content, current.slice(0, at), current.slice(at + 1).map(item => item.title), `page ${at + 1} again`), sourceImages);
+        }),
+        addPage: (gap, before, after) => pageOrNothing(`added page ${before.length + 1}`, async () => {
+          const { outline, content } = await writeContent({ id: `added_${nanoid(6)}`, type: 'slide', title: gap.title, description: gap.teach,
+            keyPoints: [gap.teach], order: before.length + 1 }, { label: `added page ${before.length + 1}`, signal: options.signal });
+          return finishPages(outline, content, before, after.map(item => item.title), `added page ${before.length + 1}`);
+        }),
+      }));
+      scenes = numberContinuedPages(reviewed.scenes);
+      const { rounds, openPoints, unchecked } = reviewed.review;
+      if (unchecked) log.warn(`The finished lesson could not be read to its end: ${unchecked}`);
+      stage.sourceFidelity = { version: 2, status: unchecked ? 'unchecked' : openPoints.length ? 'open_points' : 'verified',
+        sourceSha256: sourceContract.sha256, guarantee: false, rounds, openPoints };
     }
     log.info(`Pipeline complete: ${scenes.length} scenes generated`);
-
-    if (scenes.length === 0) {
-      throw new Error('No scenes were generated');
-    }
 
     // Phase: TTS generation
     let ttsCoverage: ClassroomTtsCoverage | undefined;

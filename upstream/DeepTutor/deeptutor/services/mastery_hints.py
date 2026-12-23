@@ -43,6 +43,7 @@ from typing import Any
 
 from deeptutor.services.prompt.language import is_chinese as _is_zh
 from deeptutor.services.singleflight_cache import AsyncSingleFlightTTLCache
+from deeptutor.utils.plain_math import plain_math
 
 logger = logging.getLogger(__name__)
 
@@ -297,7 +298,7 @@ def _sanitize(raw: str, language: str) -> str:
     signal that the model wrote a question rather than the answer it was told
     not to write.
     """
-    text = " ".join(str(raw or "").replace("```", " ").split())
+    text = " ".join(plain_math(str(raw or "").replace("```", " ")).split())
     # Models reach for a fence, a leading bullet or wrapping quotes even when
     # told not to. A marker needs trailing space: "-3", "*args" and "#include"
     # are text. Strip it before unwrapping, so '- "Why?"' still ends in "?".

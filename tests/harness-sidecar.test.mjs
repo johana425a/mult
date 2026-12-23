@@ -302,7 +302,8 @@ test('official agent loop uses a single frozen direct route, current tools, cont
   assert.equal(selections.length,1);
   assert.equal(requests[0].output_config.effort,'max');
   assert.equal(requests[0].model,'deepseek-flash');
-  assert.ok(requests[0].tools.some(tool => tool.name === 'exec'));
+  // The code runs beside its output, not in the directory named as the current one.
+  assert.match(requests[0].tools.find(tool => tool.name === 'exec').description,/starts in the output folder of this turn, not in the current working directory/);
   assert.ok(!requests[0].tools.some(tool => tool.name === 'web_search'));
   assert.match(JSON.stringify(requests[0].messages),/read-only fixture/);
   assert.match(JSON.stringify(requests[0].messages),/Task starting directory/);

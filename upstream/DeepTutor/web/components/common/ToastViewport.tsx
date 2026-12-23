@@ -1,6 +1,7 @@
 "use client";
 
 import { X } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { calmToast } from "@/lib/learner-failure";
@@ -59,6 +60,15 @@ export default function ToastViewport() {
         >
           <span className="flex-1 text-[13px] leading-relaxed">
             {toast.message}
+            {toast.link && (
+              <Link
+                href={toast.link.href}
+                onClick={() => dismiss(toast.id)}
+                className="ml-2 whitespace-nowrap font-medium underline underline-offset-2"
+              >
+                {toast.link.label}
+              </Link>
+            )}
           </span>
           <button
             type="button"

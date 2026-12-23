@@ -9,8 +9,8 @@ import {
   extractStreamedArtifacts,
   makeFileLinkRemarkPlugin,
   mergeGeneratedFiles,
-  unlinkedGeneratedFiles,
 } from '../components/common/InlineFileCard'
+import { unlinkedGeneratedFiles } from '../components/common/unlinked-files'
 
 function workspaceFile(path: string, id: string): MessageAttachment {
   return {

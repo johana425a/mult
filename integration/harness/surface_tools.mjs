@@ -116,7 +116,7 @@ export async function installSurfaceTools(ctx, options) {
       return { section: args.section, text: text.slice(start, end), total_chars: text.length,
         next_offset: end < text.length ? end : null, complete: end >= text.length };
     } });
-  register({ name: 'exec', description: 'Run complete Python, JavaScript or PowerShell code using bundled runtimes and the Harness managed executor. Relative outputs use the current turn output folder. Use present after checking generated files. Python/C-style heredocs are unnecessary.',
+  register({ name: 'exec', description: 'Run complete Python, JavaScript or PowerShell code using bundled runtimes and the Harness managed executor. The code starts in the output folder of this turn, not in the current working directory: write results with relative paths, and read workspace files by their full path. Use present after checking generated files. Python/C-style heredocs are unnecessary.',
     parameters: { code: { type: 'string', required: true }, language: { type: 'string', enum: ['python', 'javascript', 'shell'], default: 'python' }, timeout: { type: 'integer' } }, output,
     isConcurrencySafe: () => false,
     async execute(args, exec) {

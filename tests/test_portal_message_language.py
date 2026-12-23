@@ -53,8 +53,8 @@ def python_messages():
             elif isinstance(node, ast.Dict):
                 shown += [value for key, value in zip(node.keys, node.values)
                           if isinstance(key, ast.Constant) and key.value in SHOWN_FIELDS]
-            elif isinstance(node, ast.Assign) and re.search(r'(?:PROGRESS|WARNING)$', getattr(node.targets[0], 'id', '')):
-                shown.append(node.value)
+            elif isinstance(node, ast.Assign) and re.search(r'(?:PROGRESS|WARNING|NOTES)$', getattr(node.targets[0], 'id', '')):
+                shown += node.value.values if isinstance(node.value, ast.Dict) else [node.value]
             for value in shown:
                 for text in sentences(value):
                     if re.match(r'[A-Z{]', text) and ' ' in text and not INTERNAL.match(text):

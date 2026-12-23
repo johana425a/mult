@@ -9,8 +9,12 @@ import pytest
 
 from deeptutor.agents.research import checkpoint as checkpoints
 from deeptutor.agents.research import pipeline as research
+from deeptutor.agents.research.data_structures import DynamicTopicQueue, ToolTrace
+from deeptutor.agents.research.utils.citation_manager import CitationManager
 from deeptutor.core.context import UnifiedContext
 from deeptutor.runtime.stream_bus import StreamBus
+from deeptutor.services.workspace.service import ContentWorkspaceService
+from deeptutor.tools import workspace as workspace_tools
 
 LLM = NS(binding='openai', model='gpt-x', api_key='k', base_url='u', api_version=None, extra_headers={},
          reasoning_effort=None, max_output_tokens=None)
@@ -62,7 +66,8 @@ def study(monkeypatch, tmp_path):
         finally:
             state.events = [event.content for event in stream._history if event.type.value == 'progress']
     state.run = run
-    state.kept = lambda: sorted((tmp_path / 'outputs' / 'deep_research' / 's').glob('research-*'))
+    state.kept = lambda: sorted((tmp_path / 'outputs' / 'deep_research' / 's').rglob('research-*'))
+    state.folder = tmp_path
     return state
 
 
@@ -75,7 +80,7 @@ def test_after_a_failed_report_nothing_is_looked_up_again(study):
     assert study.looked_up == [] and (study.known, study.cited) == (first, cited)
     assert '接着上次的研究：4 个子主题里有 4 个已经查完，直接沿用。' in study.events
     # A complete report has no use for them, and the next one is researched anew.
-    assert study.kept() == []
+    assert study.kept() == [] and not list(study.folder.rglob('.deeptutor'))
     study.run()
     assert len(study.looked_up) == 4
 
@@ -89,6 +94,46 @@ def test_only_the_sub_topic_that_failed_is_looked_up_again(study):
     assert [topic for topic, text in study.known if text] == ['酶的结构', '酶动力学', '酶抑制', '辅酶']
     # The source of the failed attempt is gone; the numbers start again.
     assert study.cited == ['CIT-1-01', 'CIT-2-01', 'CIT-3-01', 'CIT-4-01']
+
+
+def test_what_was_found_so_far_is_no_file_of_the_learner(study, monkeypatch):
+    """The search in the workspace found the notes of the running research."""
+    study.run()
+    service = ContentWorkspaceService()
+    binding = NS(root=study.folder, workspace_id='w')
+    (study.folder / '酶.md').write_text('酶的结构', encoding='utf-8')
+    (study.folder / '第一讲.pdf').write_bytes(b'%PDF')
+    page = service.search_page(binding, '酶的结构')
+    assert study.kept() and [row['path'] for row in page['matches']] == ['酶.md']
+    # "No match" must not read like "the lecture says nothing about it".
+    assert page['documents_not_searched'] == ['第一讲.pdf'] and not service.search_page(binding, '第一讲')['documents_not_searched']
+    monkeypatch.setattr(workspace_tools, '_binding', lambda _kwargs: (service, binding))
+    said = [asyncio.run(workspace_tools.WorkspaceSearchTool().execute(query=word)).content for word in ('核酸', '第一讲')]
+    assert '第一讲.pdf' in said[0] and 'before you say' in said[0] and 'not_searched' not in said[1]
+
+
+async def _file(citations, block, path):
+    number = await citations.file_citation_id_async(block, path)
+    citations._citations[number] = {'citation_id': number, 'tool_type': 'workspace_read', 'query': path}
+    citations._save_citations()
+    return number
+
+
+def test_a_lecture_keeps_its_number_when_the_part_that_read_it_first_starts_again(study, tmp_path):
+    folder = tmp_path / 'c'
+    kept = checkpoints.ResearchCheckpoint(folder, {'topic': '酶'})
+    queue, citations = DynamicTopicQueue('t', max_length=5), CitationManager('t', cache_dir=kept.folder)
+    first, second = queue.add_block('结构', ''), queue.add_block('抑制', '')
+    assert asyncio.run(_file(citations, first.block_id, '第一讲.pdf')) == asyncio.run(_file(citations, second.block_id, '第一讲.pdf')) == 'CIT-1-01'
+    second.add_tool_trace(ToolTrace(tool_id='x', citation_id='CIT-1-01', tool_type='workspace_read', query='第一讲.pdf', raw_answer='', summary='s'))
+    queue.mark_researching(second.block_id)
+    queue.mark_completed(second.block_id)
+    kept.save(queue, second, '竞争性抑制 [CIT-1-01]')
+    again, queue = checkpoints.ResearchCheckpoint(folder, {'topic': '酶'}), DynamicTopicQueue('t', max_length=5)
+    assert list(again.restore(queue)) == [second.block_id]
+    citations = CitationManager('t', cache_dir=again.folder)
+    assert asyncio.run(_file(citations, first.block_id, '第二讲.pdf')) == 'CIT-1-02'
+    assert citations.format_citation_for_report('CIT-1-01') == '第一讲.pdf'
 
 
 @pytest.mark.parametrize('change', [{'topic': '核酸'}, {'outline': OUTLINE[:2]}, {'knowledge_bases': ['生化']}])

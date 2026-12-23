@@ -155,8 +155,9 @@ function createBackgroundJobs(React, jsx, api, tr, Modal) {
     h('svg',{viewBox:'0 0 20 20',width:16,height:16,fill:'none',stroke:'currentColor',strokeWidth:1.6,
       strokeLinecap:'round',strokeLinejoin:'round','aria-hidden':true},
       h('circle',{cx:10,cy:10,r:7.7}), h('path',{d:'M10 5.5v5l3.2 2'})),
-    h('span',{className:compact?'hidden sm:inline':undefined},title),
-    h('span',{'aria-live':'polite',style:{fontVariantNumeric:'tabular-nums',fontSize:11,fontWeight:650,
+    (!compact||count>0) && h('span',{className:compact?'hidden sm:inline':undefined},title),
+    // In the message box an idle monitor is only its clock; a number means work.
+    (!compact||offline||count>0) && h('span',{'aria-live':'polite',style:{fontVariantNumeric:'tabular-nums',fontSize:11,fontWeight:650,
       minWidth:17,padding:'0 4px',borderRadius:7,lineHeight:'17px',background:'var(--muted, #ededed)',
       color:offline?danger:count?accent:muted}},offline?'!':jobs===null?'…':count),
     !!updates && h('span',{role:'status','aria-label':unread,title:unread,'data-job-updates':updates,

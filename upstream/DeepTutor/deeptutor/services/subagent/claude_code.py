@@ -236,8 +236,11 @@ class ClaudeCodeBackend(SubagentBackend):
             text = str(event.get("result") or "").strip()
             if text:
                 result.final_text = text
-            if str(event.get("subtype") or "") not in ("", "success"):
-                result.success = event.get("is_error") is not True
+            if event.get("is_error") is True:
+                # Also under the subtype "success": then the text is the error.
+                result.success = False
+                errors = event.get("errors")
+                result.error = text or "; ".join(map(str, errors if isinstance(errors, list) else []))
             # The answer already streamed as the final assistant text block, so we
             # don't re-emit it (that's the old duplicate). Only when no assistant
             # text was streamed at all — a degenerate run — surface the result

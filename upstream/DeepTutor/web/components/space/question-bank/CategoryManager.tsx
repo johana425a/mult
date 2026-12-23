@@ -3,6 +3,7 @@
 import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, Pencil, Plus, Trash2, X } from "lucide-react";
+import { askConfirm } from "@/lib/ask-confirm";
 import type { NotebookCategory } from "@/lib/notebook-api";
 import Tooltip from "@/shared/ui/Tooltip";
 
@@ -123,18 +124,16 @@ export default function CategoryManager({
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() => {
+                    onClick={async () => {
                       // Deleting a category unfiles its questions; it never
                       // deletes them. Say so — the wording is the whole point
                       // of the prompt.
-                      if (
-                        window.confirm(
-                          t(
-                            "Delete this tag? The questions themselves stay in your bank.",
-                          ),
-                        )
-                      )
-                        void run(() => onDelete(category.id));
+                      const sure = await askConfirm(
+                        t('Delete the tag "{{name}}"? The questions themselves stay in your bank.', {
+                          name: category.name,
+                        }),
+                      );
+                      if (sure) void run(() => onDelete(category.id));
                     }}
                     aria-label={t("Delete")}
                     className="rounded-md p-1 text-[var(--muted-foreground)] transition-colors hover:bg-red-50 hover:text-red-500 disabled:opacity-40 dark:hover:bg-red-950/30"

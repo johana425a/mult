@@ -21,6 +21,8 @@ import uuid
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from deeptutor.utils.plain_math import PlainLine
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Enums
 # ─────────────────────────────────────────────────────────────────────────────
@@ -207,7 +209,7 @@ class BookProposal(BaseModel):
 
     model_config = ConfigDict(extra="allow")
 
-    title: str = ""
+    title: PlainLine = ""
     description: str = ""
     scope: str = ""
     target_level: str = ""
@@ -237,8 +239,8 @@ class Chapter(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     id: str = Field(default_factory=lambda: _new_id("ch"))
-    title: str = ""
-    learning_objectives: list[str] = Field(default_factory=list)
+    title: PlainLine = ""
+    learning_objectives: list[PlainLine] = Field(default_factory=list)
     content_type: ContentType = ContentType.THEORY
     source_anchors: list[SourceAnchor] = Field(default_factory=list)
     prerequisites: list[str] = Field(default_factory=list)  # other chapter ids
@@ -258,7 +260,7 @@ class ConceptNode(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     id: str = ""  # short slug, e.g. "fourier_basis"
-    label: str = ""  # human-readable concept name
+    label: PlainLine = ""  # human-readable concept name
     chapter_id: str = ""  # chapter that primarily covers this concept
     description: str = ""  # 1-sentence description (optional)
     weight: float = 1.0  # importance / centrality hint
@@ -424,7 +426,7 @@ class Block(BaseModel):
     id: str = Field(default_factory=lambda: _new_id("blk"))
     type: BlockType
     status: BlockStatus = BlockStatus.PENDING
-    title: str = ""
+    title: PlainLine = ""
     # Generator inputs (kept after generation for retry / regenerate)
     params: dict[str, Any] = Field(default_factory=dict)
     # Generated payload (shape depends on `type`)
@@ -461,8 +463,8 @@ class Page(BaseModel):
     id: str = Field(default_factory=lambda: _new_id("pg"))
     book_id: str = ""
     chapter_id: str = ""
-    title: str = ""
-    learning_objectives: list[str] = Field(default_factory=list)
+    title: PlainLine = ""
+    learning_objectives: list[PlainLine] = Field(default_factory=list)
     content_type: ContentType = ContentType.THEORY
     status: PageStatus = PageStatus.PENDING
     order: int = 0
@@ -530,7 +532,7 @@ class Book(BaseModel):
     # before touching a canonical shared book, so two editors cannot silently
     # start from the same snapshot.
     revision: int = 1
-    title: str = ""
+    title: PlainLine = ""
     description: str = ""
     status: BookStatus = BookStatus.DRAFT
     proposal: BookProposal | None = None

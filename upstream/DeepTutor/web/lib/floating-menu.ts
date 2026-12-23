@@ -49,3 +49,13 @@ export function placeMenu(
 
   return { left, top, maxHeight, openUpward };
 }
+
+/**
+ * Whether a scroll left the menu hanging where its row no longer is.
+ *
+ * The conversation scrolls by itself while an answer is written. That moves no
+ * row of the sidebar, so it must not take the menu out of the learner's hand.
+ */
+export function movesAnchor(event: Event, anchor: Element | null): boolean {
+  return !anchor || (event.target instanceof Node && event.target.contains(anchor));
+}

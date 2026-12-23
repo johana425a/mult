@@ -6,6 +6,7 @@ import type { EmbeddingModelSelection } from "@/features/knowledge/model/types";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import Link from "next/link";
 import {
   AlertTriangle,
   Check,
@@ -431,6 +432,18 @@ export default function CreateKbModal({
     isOpen && mode === "new" && needsEmbedding,
   );
 
+  // Create stays off without a model. Say so where the form starts: the
+  // model's own field is several screens further down.
+  const missingEmbedding =
+    mode === "new" &&
+    needsEmbedding &&
+    !embeddingCatalog.loading &&
+    !embeddingCatalog.error &&
+    embeddingCatalog.options.length === 0;
+  const readyWithoutEmbedding = providers.find(
+    (p) => p.id === "pageindex-oss" && p.configured !== false,
+  );
+
   const canSubmit = (() => {
     if (submitting) return false;
     if (!trimmed) return false;
@@ -656,6 +669,42 @@ export default function CreateKbModal({
           disabled={submitting}
           t={t}
         />
+
+        {missingEmbedding && (
+          <div
+            role="status"
+            className="flex items-start gap-2 rounded-lg border border-[var(--border)] bg-[var(--muted)] px-3 py-2.5 text-[12px] leading-relaxed text-[var(--foreground)]"
+          >
+            <AlertTriangle
+              className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--primary)]"
+              aria-hidden="true"
+            />
+            <div className="min-w-0">
+              <p>
+                {t(
+                  "{{engine}} needs an embedding model, and none has been added yet.",
+                  { engine: activeProvider?.name ?? provider },
+                )}
+                {readyWithoutEmbedding && (
+                  <>
+                    {" "}
+                    {t(
+                      "Or choose {{engine}} below, which works without one but reads PDF files only.",
+                      { engine: readyWithoutEmbedding.name },
+                    )}
+                  </>
+                )}
+              </p>
+              <Link
+                href="/settings/embedding"
+                className="mt-1 inline-flex items-center gap-0.5 font-medium text-[var(--primary)] hover:underline"
+              >
+                {t("Add an embedding model")}
+                <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </Link>
+            </div>
+          </div>
+        )}
 
         <div>
           <label className="mb-1 block text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
@@ -987,7 +1036,7 @@ function NewModeFields({
                     ) : null}
                   </div>
                   <span className="text-[11.5px] leading-snug text-[var(--muted-foreground)]">
-                    {p.description}
+                    {t(p.description)}
                   </span>
                 </button>
                 {p.id === "pageindex" && (
@@ -1512,7 +1561,7 @@ function LinkModeFields({
                     ) : null}
                   </div>
                   <span className="text-[11.5px] leading-snug text-[var(--muted-foreground)]">
-                    {p.description}
+                    {t(p.description)}
                   </span>
                 </button>
               </Tooltip>

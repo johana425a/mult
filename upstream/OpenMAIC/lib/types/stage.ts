@@ -21,7 +21,7 @@ import type { WidgetConfig } from '@/lib/types/widgets';
 import type { PBLProjectConfig } from '@/lib/pbl/legacy/read';
 import type { PBLProjectV2 } from '@/lib/pbl/v2/types';
 import type { PdfImage } from '@openmaic/generation';
-import type { SourceFidelityAudit } from '@/lib/server/source-grounding';
+import type { LessonOpenPoint, LessonReviewRecord } from '@/lib/server/lesson-review';
 
 export type {
   SceneType,
@@ -46,20 +46,29 @@ export interface ClassroomSourceMaterial {
   complete: boolean;
   /** Exact uploaded figures, preserved even when a generated page omitted one. */
   images?: PdfImage[];
-  /** Explicit caller permission; absent means source examples only. */
-  allowSupplementaryExamples?: boolean;
   /** Source identity/type context; not scientific teaching evidence. */
   requestContext?: string;
 }
 
 export type Stage = DslStage & {
   sourceMaterial?: ClassroomSourceMaterial;
+  /** How the lesson was compared with its material. `edited`: changed after that reading.
+   * Lessons made before ADR 0059 hold version 1, where `needs_review` is a failed draft or an edited lesson. */
   sourceFidelity?: {
     version: 1;
-    status: 'verified' | 'needs_review';
+    status: 'verified' | 'needs_review' | 'edited';
     sourceSha256: string;
     guarantee: false;
-    attempts: Array<{ attempt: number; audit: SourceFidelityAudit; draftArtifact: string }>;
+    attempts: Array<{ attempt: number; audit: { passed: boolean }; draftArtifact: string }>;
+    openPoints?: undefined;
+  } | {
+    version: 2;
+    status: 'verified' | 'open_points' | 'unchecked' | 'edited';
+    sourceSha256: string;
+    guarantee: false;
+    rounds: LessonReviewRecord['rounds'];
+    /** Told to the learner beside the page. */
+    openPoints: LessonOpenPoint[];
   };
 };
 

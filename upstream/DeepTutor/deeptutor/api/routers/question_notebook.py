@@ -4,6 +4,7 @@ Question Notebook API — persists quiz questions, bookmarks, and categories.
 
 from __future__ import annotations
 
+import asyncio
 import base64 as _b64
 from hashlib import sha256 as _sha256
 import logging
@@ -14,6 +15,7 @@ from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import BaseModel, Field, model_validator
 
 from deeptutor.core.assessment import AssessmentResult, AssessmentSource, QuestionOriginType
+from deeptutor.services.practice.storage import PracticeStore
 from deeptutor.services.session import get_sqlite_session_store
 from deeptutor.services.storage import get_attachment_store
 
@@ -57,9 +59,12 @@ class NotebookEntryItem(BaseModel):
     question_type: str = ""
     options: dict[str, str] = {}
     correct_answer: str = ""
+    #: The options that the two answers name; empty when they name none.
+    right_options: list[str] = []
     explanation: str = ""
     difficulty: str = ""
     user_answer: str = ""
+    picked_options: list[str] = []
     user_answer_images: list[AnswerImageItem] = []
     source: AssessmentSource = "deep_question"
     material_id: str = ""
@@ -381,6 +386,17 @@ async def _course_session_ids(store: Any, course_id: str) -> list[str] | None:
     ]
 
 
+async def _with_next_review(store: Any, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Tell a reviewed question's real next date; a linked one follows its objective."""
+    reviewed = [item for item in items if item.get("practice")]
+    due = await asyncio.to_thread(
+        PracticeStore(store.db_path).next_reviews, [item["id"] for item in reviewed]
+    )
+    for item in reviewed:
+        item["practice"]["due_at"] = due.get(item["id"], item["practice"]["due_at"])
+    return items
+
+
 @router.get("/entries", response_model=NotebookEntryListResponse)
 async def list_entries(
     category_id: int | None = Query(default=None),
@@ -430,8 +446,9 @@ async def list_entries(
         limit=limit,
         offset=offset,
     )
+    items = await _with_next_review(store, listing["items"])
     return NotebookEntryListResponse(
-        items=[NotebookEntryItem(**item) for item in listing["items"]],
+        items=[NotebookEntryItem(**item) for item in items],
         total=listing["total"],
     )
 
@@ -478,6 +495,7 @@ async def get_entry(entry_id: int) -> NotebookEntryItem:
     entry = await store.get_notebook_entry(entry_id)
     if entry is None:
         raise HTTPException(status_code=404, detail="Entry not found")
+    await _with_next_review(store, [entry])
     return NotebookEntryItem(**entry)
 
 

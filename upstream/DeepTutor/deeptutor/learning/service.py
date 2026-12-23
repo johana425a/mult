@@ -1490,7 +1490,14 @@ class LearningService:
         Returns the progress and the names of the fields that really changed,
         so the caller can tell the learner what it recorded rather than
         claiming to have recorded everything it was handed.
+
+        Somebody new to the subject is taught before they are asked, unless
+        they say they want the question first. That was left to the tutor, who
+        recorded "完全从零" and went on asking about what nobody had taught.
+        Only news about what they know sets the order, so a later choice stays.
         """
+        from deeptutor.learning.requests import asks_to_be_tested_first, is_new_to_subject
+
         cleaned = {
             key: str(value or "").strip()[:_MAX_PROFILE_FIELD_LEN]
             for key, value in fields.items()
@@ -1501,13 +1508,19 @@ class LearningService:
             "teach_first",
         }:
             raise ValueError("teaching_strategy must be probe_first or teach_first")
+        starts_from_nothing = is_new_to_subject(cleaned.get("prior_knowledge")) and not any(
+            asks_to_be_tested_first(cleaned.get(key)) for key in ("preferences", "notes")
+        )
 
         def record(tx):
             profile = tx.progress.learner_profile or LearnerProfile()
-            changed = [key for key, value in cleaned.items() if getattr(profile, key) != value]
+            answers = dict(cleaned)
+            if starts_from_nothing and profile.prior_knowledge != answers["prior_knowledge"]:
+                answers["teaching_strategy"] = "teach_first"
+            changed = [key for key, value in answers.items() if getattr(profile, key) != value]
             if not changed:
                 return []
-            updated = profile.model_copy(update={**cleaned, "updated_at": time.time()})
+            updated = profile.model_copy(update={**answers, "updated_at": time.time()})
             tx.progress.learner_profile = updated
             tx.touch()
             tx.emit(
@@ -1676,6 +1689,22 @@ class LearningService:
             return True
 
         return self._store.mutate(book_id, abandon)
+
+    def skip_drill(self, book_id: str) -> LearningProgress:
+        """Drop the drill the learner does not want. It never counted for mastery."""
+        from deeptutor.learning.control_plane import apply_transition
+
+        def skip(tx):
+            queue = list(tx.progress.micro_drill_queue or [])
+            row = next((row for row in queue if not row.get("covered")), None)
+            if row is None or tx.progress.control_state == "wrong_reteach":
+                return
+            tx.progress.micro_drill_queue = [other for other in queue if other is not row]
+            if not any(not other.get("covered") for other in tx.progress.micro_drill_queue):
+                apply_transition(tx.progress, "micro_complete")
+            tx.touch()
+
+        return self._store.mutate(book_id, skip)[0]
 
     def reset_path(self, book_id: str) -> LearningProgress:
         def reset(tx):

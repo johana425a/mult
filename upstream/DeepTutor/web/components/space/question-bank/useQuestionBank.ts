@@ -3,6 +3,7 @@
 import { calmActionError } from "@/lib/learner-copy";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { notify } from "@/lib/notifications";
+import { isPaused } from "@/lib/question-bank-answers";
 import {
   addEntryToCategory,
   bulkLinkEntriesToCategory,
@@ -114,6 +115,7 @@ export interface QuestionBankController {
   toggleBookmark: (entry: NotebookEntry) => Promise<boolean>;
   toggleResolved: (entry: NotebookEntry) => Promise<boolean>;
   removeEntry: (entry: NotebookEntry) => Promise<boolean>;
+  removeEntries: (ids: number[]) => Promise<boolean>;
   fileEntries: (ids: number[], categoryId: number) => Promise<boolean>;
   unfileEntries: (ids: number[], categoryId: number) => Promise<boolean>;
   fileIntoNewCategory: (ids: number[], name: string) => Promise<boolean>;
@@ -323,11 +325,19 @@ export function useQuestionBank(
 
   const toggleResolved = useCallback(
     async (entry: NotebookEntry) => {
-      const next = !entry.resolved;
+      const next = !isPaused(entry);
       return withPending([entry.id], async () => {
         await updateNotebookEntry(entry.id, { resolved: next });
         setItems(prev =>
-          prev.map(item => (item.id === entry.id ? { ...item, resolved: next } : item)),
+          prev.map(item =>
+            item.id === entry.id
+              ? {
+                  ...item,
+                  resolved: next,
+                  practice: item.practice && { ...item.practice, paused: next },
+                }
+              : item,
+          ),
         );
         await refresh();
       });
@@ -347,6 +357,18 @@ export function useQuestionBank(
         await refresh();
       });
     },
+    [refresh, withPending],
+  );
+
+  const removeEntries = useCallback(
+    async (ids: number[]) =>
+      withPending(ids, async () => {
+        // One that cannot be deleted does not keep the others.
+        const results = await Promise.allSettled(ids.map(id => deleteNotebookEntry(id)));
+        await refresh();
+        const failed = results.find(result => result.status === "rejected");
+        if (failed) throw failed.reason;
+      }),
     [refresh, withPending],
   );
 
@@ -381,7 +403,10 @@ export function useQuestionBank(
     async (ids: number[], name: string) => {
       const trimmed = name.trim();
       if (!trimmed) return false;
-      let categoryId = categories.find(category => category.name === trimmed)?.id;
+      // The server compares names without regard to case too.
+      let categoryId = categories.find(
+        category => category.name.toLowerCase() === trimmed.toLowerCase(),
+      )?.id;
       if (categoryId === undefined) {
         const created = await attempt(async () => {
           categoryId = (await createCategory(trimmed)).id;
@@ -462,6 +487,7 @@ export function useQuestionBank(
       toggleBookmark,
       toggleResolved,
       removeEntry,
+      removeEntries,
       fileEntries,
       unfileEntries,
       fileIntoNewCategory,
@@ -495,6 +521,7 @@ export function useQuestionBank(
       toggleBookmark,
       toggleResolved,
       removeEntry,
+      removeEntries,
       fileEntries,
       unfileEntries,
       fileIntoNewCategory,

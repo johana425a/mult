@@ -1,6 +1,7 @@
 'use client'
 
 import { Suspense, useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
+import dynamic from 'next/dynamic'
 import { useParams, useRouter } from 'next/navigation'
 import { ArrowLeft, Loader2, MessageSquare } from 'lucide-react'
 import { notify } from '@/lib/notifications'
@@ -15,6 +16,7 @@ import { BookApiError, bookApi, type BookWsEvent } from '@/lib/book-api'
 import { bookHealthKey, isWritten } from '@/lib/book-activity'
 import { bookErrorMessage } from '@/lib/book-errors'
 import { learnerActionNotice } from '@/lib/learner-failure'
+import { learningCaptureNote } from '@/lib/learning-capture-note'
 import type {
   Block,
   BlockType,
@@ -39,9 +41,14 @@ import BookPausedBanner from './components/BookPausedBanner'
 import BookGenerationActivity from './components/BookGenerationActivity'
 import BookSidebar from './components/BookSidebar'
 import PageReader from './components/PageReader'
-import LearningCapturePanel from './components/LearningCapturePanel'
+import LearningCapturePanel, { reviewableStatuses } from './components/LearningCapturePanel'
 import SpineEditor from './components/SpineEditor'
 import type { QuizAttemptArgs } from './components/blocks/QuizBlock'
+
+const SaveToNotebookModal = dynamic(
+  () => import('@/components/notebook/SaveToNotebookModal'),
+  { ssr: false }
+)
 
 /**
  * Which surface is on screen.
@@ -65,7 +72,28 @@ const BOOK_REFRESH_DEBOUNCE_MS = 300
 
 /** A page fetched as a summary has its blocks stripped; hydrate before reading. */
 function needsHydration(page: Page | null): boolean {
-  return !!page && page.blocks.length === 0 && (page.block_count ?? 0) > 0
+  return !!page && (!!page.outdated || (page.blocks.length === 0 && (page.block_count ?? 0) > 0))
+}
+
+/**
+ * A refreshed book with the pages that were already loaded.
+ *
+ * The summary has no blocks. Taking it as it is emptied the chapter on screen
+ * for a moment, and the reader was back at its top whenever a book was
+ * finished or the connection came back.
+ */
+function withLoadedPages(next: BookDetail, current: BookDetail | null): BookDetail {
+  if (current?.book.id !== next.book.id) return next
+  const loaded = new Map(current.pages.map(page => [page.id, page]))
+  return {
+    ...next,
+    pages: next.pages.map(page => {
+      const before = loaded.get(page.id)
+      if (!before?.blocks.length || !needsHydration(page)) return page
+      const outdated = before.outdated || before.updated_at !== page.updated_at
+      return { ...page, blocks: before.blocks, outdated }
+    }),
+  }
 }
 
 /** Events that only change one chapter — refetch that page alone. */
@@ -143,6 +171,7 @@ function BookPageInner() {
   const [supplementingBlockId, setSupplementingBlockId] = useState<string | null>(null)
   const [learningCaptures, setLearningCaptures] = useState<LearningCapture[]>([])
   const [loadingLearningCaptures, setLoadingLearningCaptures] = useState(false)
+  const [captureToSave, setCaptureToSave] = useState<LearningCapture | null>(null)
 
   // Phase 5 — live BookEngine progress timeline state.
   const [progress, dispatchProgress] = useReducer(reduceBookEvent, null, emptyBookProgress)
@@ -202,7 +231,7 @@ function BookPageInner() {
           void bookApi.get(selectedBookId, { includeBlocks: false }).then(
             latest => {
               revisionRef.current = latest.book.revision
-              setDetail(latest)
+              setDetail(current => withLoadedPages(latest, current))
             },
             () => {
               // Keep the original conflict as the actionable error.
@@ -244,7 +273,7 @@ function BookPageInner() {
     const data = await bookApi.get(id, { includeBlocks: false })
     if (shouldApply()) {
       revisionRef.current = data.book.revision
-      setDetail(data)
+      setDetail(current => withLoadedPages(data, current))
     }
     return data
   }, [])
@@ -1002,17 +1031,19 @@ function BookPageInner() {
     applyCapturePatch(result.capture)
   }
 
-  const handleApproveCapture = async (capture: LearningCapture) => {
-    if (!detail) return
-    const result = await bookApi.updateLearningCapture(detail.book.id, capture.id, {
+  /** The notebook has it. Only now is the highlight settled. */
+  const handleCaptureSaved = async (capture: LearningCapture) => {
+    if (!reviewableStatuses.has(capture.status)) return
+    const result = await bookApi.updateLearningCapture(capture.book_id, capture.id, {
       status: 'approved',
     })
     applyCapturePatch(result.capture)
-    notify(t('Capture approved'), {
-      tone: 'success',
-      durationMs: 3000,
-    })
   }
+
+  const captureNote = useMemo(
+    () => (captureToSave ? learningCaptureNote(captureToSave, t) : null),
+    [captureToSave, t]
+  )
 
   const handleRejectCapture = async (capture: LearningCapture) => {
     if (!detail) return
@@ -1055,6 +1086,7 @@ function BookPageInner() {
           onSelectPage={handleSelectPage}
           onRebuild={detail && canEditBook ? () => void handleRebuildBook() : undefined}
           rebuilding={rebuildingBook}
+          onDemand={Boolean(detail?.generation?.on_demand)}
           onDelete={detail && detail.book.can_delete !== false ? () => handleDeleteBook(detail.book.id, detail.book.content_workspace_id ?? activeWorkspaceId()) : undefined}
           visitedPageIds={detail?.progress.visited_page_ids}
           bookmarkedPageIds={detail?.progress.bookmarked_page_ids}
@@ -1074,6 +1106,7 @@ function BookPageInner() {
               key={(detail?.book || pendingBook)!.id}
               book={(detail?.book || pendingBook)!}
               disabled={confirmingProposal || confirmingSpine || rebuildingBook}
+              onDemand={Boolean(detail?.generation?.on_demand)}
               onUpdated={(book) => {
                 setPendingBook(current => current?.id === book.id ? book : current)
                 setDetail(current => current?.book.id === book.id ? { ...current, book } : current)
@@ -1107,7 +1140,6 @@ function BookPageInner() {
             </div>
           )}
 
-          {creation.dialog}
           {displayView === 'list' && (
             <BookLibrary
               books={books}
@@ -1253,9 +1285,7 @@ function BookPageInner() {
                   <LearningCapturePanel
                     captures={learningCaptures}
                     loading={loadingLearningCaptures}
-                    onApprove={capture =>
-                      void guard('Approve capture', () => handleApproveCapture(capture))
-                    }
+                    onSave={setCaptureToSave}
                     onReject={capture =>
                       void guard('Reject capture', () => handleRejectCapture(capture))
                     }
@@ -1292,6 +1322,17 @@ function BookPageInner() {
             onClose={() => setChatOpen(false)}
             initialSessionId={selectedPageChatSessionId}
             onSessionResolved={sessionId => void handlePageChatSession(sessionId)}
+          />
+        )}
+
+        {captureToSave && (
+          <SaveToNotebookModal
+            open
+            payload={captureNote}
+            onClose={() => setCaptureToSave(null)}
+            onSaved={() =>
+              void guard('Save selection', () => handleCaptureSaved(captureToSave))
+            }
           />
         )}
       </main>

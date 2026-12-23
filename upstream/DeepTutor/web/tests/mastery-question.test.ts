@@ -4,6 +4,7 @@ import test from 'node:test'
 import type { StreamEvent } from '../features/chat/model/protocol'
 import {
   collectMasteryGrades,
+  collectPrecedingGrades,
   extractMasteryQuestion,
   lastMessagePosing,
   openQuestionCard,
@@ -224,4 +225,26 @@ test('the open card is drawn in the last message that posed it', () => {
   const messages = [{ events: [POSED] }, { events: [] }, { events: [POSED] }, {}]
   assert.equal(lastMessagePosing(messages, 'q1'), 2)
   assert.equal(lastMessagePosing(messages, 'q2'), -1)
+})
+
+test('a question knows how the answer before it did, and only that one', () => {
+  const posed = (id: string) => toolResult({ mastery_question: { ...CARD, question_id: id } })
+  const graded = (id: string, right: boolean) =>
+    toolResult({ mastery_grade: { result: { question_id: id, is_correct: right, correct_label: 'B' } } })
+
+  const preceding = collectPrecedingGrades([
+    { events: [posed('q1')] },
+    { events: [graded('q1', false), posed('q2')] },
+    // Skipped, so nothing was judged before the next question.
+    { events: [posed('q3')] },
+    { events: [graded('q3', true), posed('q4'), posed('q4')] },
+    // The mistake was explained and practised, so it is not the last answer any more.
+    { events: [graded('q4', false), toolResult({ mastery_explain: { prompt: 'Read this.' } })] },
+    { events: [posed('q5')] },
+  ])
+
+  assert.deepEqual([...preceding.keys()], ['q2', 'q4'])
+  assert.equal(preceding.get('q2')?.questionId, 'q1')
+  assert.equal(preceding.get('q2')?.isCorrect, false)
+  assert.equal(preceding.get('q4')?.isCorrect, true)
 })

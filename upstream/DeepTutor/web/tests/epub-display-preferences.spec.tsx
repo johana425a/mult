@@ -258,3 +258,20 @@ it("reports CFI progress inside the final chapter, including one-chapter books (
   relocated({ start: { href: "one.xhtml", cfi: "epubcfi(/6/2)" }, atEnd: true });
   expect(progress).toHaveBeenLastCalledWith(1);
 });
+
+it("shows the saved marks and goes to a citation that arrived before the book was open", async () => {
+  fixture.rendition.display.mockClear();
+  fixture.rendition.annotations.highlight.mockClear();
+  render(<EpubDocumentView materialId="book" unitCount={1}
+    unitRefs={[]} onSelection={() => undefined}
+    annotations={[{
+      annotation_id: "mark-1", locator: 1, material_revision: 1, kind: "highlight", color: "yellow",
+      quote: "cell", note: "", rects: [], source_anchor: "epubcfi(/6/2!/4/2)", author: "user", created_at: 1, updated_at: 1,
+    }]}
+    jump={{ locator: 1, nonce: 1 }} />);
+  await waitFor(() => expect(fixture.rendition.annotations.highlight).toHaveBeenCalledWith(
+    "epubcfi(/6/2!/4/2)", expect.anything(), expect.any(Function), "dt-epub-annotation-mark-1", expect.anything(),
+  ));
+  // First the place where the book was left, then the cited one.
+  expect(fixture.rendition.display.mock.calls.length).toBeGreaterThanOrEqual(2);
+});

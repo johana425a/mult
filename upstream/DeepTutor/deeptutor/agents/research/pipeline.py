@@ -60,6 +60,13 @@ from deeptutor.agents.research.data_structures import (
     TopicStatus,
 )
 from deeptutor.agents.research.utils.citation_manager import CitationManager
+from deeptutor.agents.research.utils.file_sources import (
+    VERBATIM_NOTE_CHARS,
+    WORKSPACE_FILE_TOOLS,
+    FilePassage,
+    file_passage,
+    tidy_markers,
+)
 from deeptutor.core.context import Attachment, UnifiedContext
 from deeptutor.core.reasoning_efforts import normalize_reasoning_effort
 from deeptutor.core.trace import (
@@ -134,9 +141,10 @@ RESEARCH_BLOCK_TOOL_ALLOWLIST: frozenset[str] = frozenset(
         "research_lit",
         "exec",
         "workspace_list",
-        "workspace_read",
         "workspace_search",
         "workspace_present",
+        # DeepSteam: without the paged reader a lecture ended at its tenth page.
+        *WORKSPACE_FILE_TOOLS,
         *RESEARCH_OBSIDIAN_READ_TOOLS,
     }
 )
@@ -246,12 +254,16 @@ CITABLE_TOOLS: frozenset[str] = frozenset(
         "research_audit",
         "research_lit",
         "exec",
+        *WORKSPACE_FILE_TOOLS,
         *RESEARCH_OBSIDIAN_READ_TOOLS,
     }
 )
-#: Tools that return the original text of a paper or a repository. It gets a
-#: citation number like any other source, and the model reads it whole.
-PRIMARY_TEXT_TOOLS: frozenset[str] = frozenset({"preprint", "research_audit", "research_lit"})
+#: Tools that return the original text of a paper, a repository or a file of the
+#: learner. It gets a citation number like any other source, and the model reads
+#: it whole.
+PRIMARY_TEXT_TOOLS: frozenset[str] = frozenset(
+    {"preprint", "research_audit", "research_lit", *WORKSPACE_FILE_TOOLS}
+)
 
 
 def _is_citable_tool(name: str) -> bool:
@@ -259,8 +271,9 @@ def _is_citable_tool(name: str) -> bool:
 
 
 # Token budget for the note summarization sidecar.
-# How much of the raw tool output we feed into the note summarizer.
-NOTE_RAW_INPUT_TRUNCATE_CHARS = 8000
+# How much of the raw tool output we feed into the note summarizer: one read of
+# a file (12,000 characters) with the names of its pages.
+NOTE_RAW_INPUT_TRUNCATE_CHARS = 16000
 #: What the conclusion writer reads of all sections together.
 CONCLUSION_RECAP_CHARS = 12000
 #: A shorter report part is asked for again. In Latin letters, see ``_reading_length``.
@@ -320,6 +333,8 @@ class ReportSectionPlan:
 class ReportOutline:
     title: str
     sections: tuple[ReportSectionPlan, ...]
+    #: How long the learner wants the whole report, if they said so.
+    length: int | None = None
 
 
 class IncompleteReportError(RuntimeError):
@@ -1608,26 +1623,14 @@ class ResearchPipeline:
         """Clean model-authored report markdown before persistence.
 
         The report writer is instructed to copy raw ``[CIT-...]`` markers,
-        but models sometimes pre-link them or repeat heading markers. This
-        pass converts pre-linked markers back to canonical form, strips
-        unknown citation ids, and normalises duplicate headings like
-        ``## ## Title``.
+        but models sometimes pre-link them, put a page or a second number
+        into the brackets, or repeat heading markers. This pass converts
+        markers to canonical form, strips unknown citation ids, and
+        normalises duplicate headings like ``## ## Title``.
         """
         if not text:
             return ""
-        known = set(citations.get_all_citations())
-
-        def _replace_link(match: re.Match[str]) -> str:
-            citation_id = match.group("id")
-            return f"[{citation_id}]" if citation_id in known else ""
-
-        cleaned = _REPORT_CITATION_LINK_RE.sub(_replace_link, text)
-
-        def _replace_bare(match: re.Match[str]) -> str:
-            citation_id = match.group("id")
-            return match.group(0) if citation_id in known else ""
-
-        cleaned = _REPORT_CITATION_MARKER_RE.sub(_replace_bare, cleaned)
+        cleaned = tidy_markers(text, citations.citation_exists, chinese=self.language == "zh")
         return _normalise_markdown_headings(cleaned).strip()
 
     def _format_reference_entry(
@@ -1789,7 +1792,23 @@ class ResearchPipeline:
                     )
                 )
         sections = self._repair_report_section_coverage(sections, blocks)
-        return ReportOutline(title=title, sections=tuple(sections))
+        return ReportOutline(
+            title=title, sections=tuple(sections), length=_asked_length(topic, data)
+        )
+
+    def _length_note(self, outline: ReportOutline, *, section: bool = False) -> str:
+        """How much of the asked length one part may use, as the last line it reads.
+
+        DeepSteam: the instructions for a part ask for as much as the evidence
+        allows. A summary of 800 characters came back with 7,000.
+        """
+        if outline.length is None:
+            return ""
+        # A section says twice as much as the introduction or the conclusion.
+        share = outline.length * (2 if section else 1) / (2 * len(outline.sections) + 2)
+        share = max(30, 10 * round(share / 10))
+        note = self._t("report.length", total=outline.length, share=share)
+        return f"\n\n{note}"
 
     def _repair_report_section_coverage(
         self,
@@ -1871,7 +1890,7 @@ class ResearchPipeline:
             sections_overview="\n".join(
                 f"- {s.title}: {s.intent}".rstrip(": ") for s in outline.sections
             ),
-        )
+        ) + self._length_note(outline)
         return await self._stream_report_step(
             system_prompt=system_prompt,
             user_prompt=user_prompt,
@@ -1916,7 +1935,7 @@ class ResearchPipeline:
             section_intent=section.intent or "(no extra guidance)",
             section_number=section_number,
             evidence=evidence,
-        )
+        ) + self._length_note(outline, section=True)
         return await self._stream_report_step(
             system_prompt=system_prompt,
             user_prompt=user_prompt,
@@ -1964,7 +1983,7 @@ class ResearchPipeline:
             title=outline.title,
             section_number=section_number,
             sections_recap="\n\n".join(recap_chunks) or "(no section bodies)",
-        )
+        ) + self._length_note(outline)
         return await self._stream_report_step(
             system_prompt=system_prompt,
             user_prompt=user_prompt,
@@ -2156,6 +2175,7 @@ class ResearchPipeline:
         block_ids = section.block_ids or tuple(rb.block.block_id for rb in blocks)
         by_id = {rb.block.block_id: rb for rb in blocks}
         chunks: list[str] = []
+        listed: set[tuple[str, str]] = set()
         total = 0
         cap_per_block = 4000
         cap_total = 12000
@@ -2170,8 +2190,10 @@ class ResearchPipeline:
             for trace in rb.block.tool_traces:
                 cid = trace.citation_id or trace.tool_id
                 summary = (trace.summary or "").strip()
-                if not summary:
+                if not summary or (cid, summary) in listed:
+                    # Two parts that read the same file bring the same note.
                     continue
+                listed.add((cid, summary))
                 citation = citations.get_citation(cid) or {}
                 source_preview = _citation_source_preview(citation)
                 line_parts = [
@@ -2613,6 +2635,23 @@ def _below_heading(body: str) -> str:
     return rest.strip() if _MARKDOWN_HEADING_RE.match(first) else body.strip()
 
 
+#: "about 800 words", "八百字", "两页": without one of these no length was asked for.
+_LENGTH_RE = re.compile(
+    r"[\d一二两三四五六七八九十百千万几]\s*(?:个)?(?:字|词|页|段|words?\b|characters?\b|pages?\b|paragraphs?\b)",
+    re.I,
+)
+
+
+def _asked_length(topic: str, outline: Any) -> int | None:
+    """The length of the whole report as the outline read it from the topic."""
+    said = outline.get("length") if isinstance(outline, dict) else None
+    if isinstance(said, str) and said.strip().isdigit():
+        said = int(said)
+    if isinstance(said, bool) or not isinstance(said, int) or not 100 <= said <= 50_000:
+        return None
+    return said if _LENGTH_RE.search(topic) else None
+
+
 def _reading_length(text: str) -> int:
     """How much there is to read, in Latin letters: a Chinese one says about three times as much."""
     return len(text) + 2 * len(re.findall(r"[\u3040-\u30ff\u3400-\u9fff]", text))
@@ -2688,8 +2727,7 @@ _REPORT_STOPWORDS = {
 }
 
 
-_REPORT_CITATION_MARKER_RE = re.compile(r"`?\[(?P<id>CIT-\d+-\d+|PLAN-\d+)\]`?(?!\s*\()")
-_REPORT_CITATION_LINK_RE = re.compile(r"`?\[(?P<id>CIT-\d+-\d+|PLAN-\d+)\]`?\([^)]*\)")
+_REPORT_CITATION_MARKER_RE = re.compile(r"`?\[(?P<id>CIT-\d+-\d+|PLAN-\d+)\]`?(?!\()")
 _MARKDOWN_HEADING_RE = re.compile(r"^(?P<hashes>#{1,6})\s+(?P<title>.+?)\s*$")
 _LEADING_HEADING_MARKERS_RE = re.compile(r"^(?:#{1,6}\s+)+")
 _LEADING_SECTION_ID_RE = re.compile(r"^(?:[\[\(]?S\d+[\]\)]?\s*[:\uff1a\-]\s*)+", re.I)
@@ -3092,6 +3130,18 @@ class _BlockLoopHost:
             if not raw_answer.strip():
                 continue
             try:
+                if tool_name in WORKSPACE_FILE_TOOLS:
+                    await self._record_file(
+                        tm,
+                        tool_name,
+                        file_passage(
+                            outcome.tool_metadata_by_id.get(tool_call_id),
+                            raw_answer,
+                            path=str(tool_args.get("path") or ""),
+                            chinese=self._pipeline.language == "zh",
+                        ),
+                    )
+                    continue
                 query_key = {
                     "obsidian_read": "note",
                     "obsidian_list": "folder",
@@ -3138,6 +3188,36 @@ class _BlockLoopHost:
                     tool_name,
                     self._block.block_id,
                 )
+
+    async def _record_file(
+        self, message: dict[str, Any], tool_name: str, passage: FilePassage | None
+    ) -> None:
+        """A file that was read is a source, with one number for all its pages."""
+        if passage is None:
+            # Still being read, or a question about how much was read.
+            return
+        note = passage.text
+        if len(note) > VERBATIM_NOTE_CHARS:
+            note = await self._pipeline._summarise_tool_result(
+                tool_name=tool_name,
+                query=f"{passage.path} ({self._block.sub_topic})",
+                raw_answer=note,
+                client=self._client,
+            )
+        block_id = self._block.block_id
+        citation_id = await self._citations.file_citation_id_async(block_id, passage.path)
+        trace = ToolTrace.create_with_size_limit(
+            tool_id=f"{block_id}-tool-{citation_id}-{len(self._block.tool_traces) + 1}",
+            citation_id=citation_id,
+            tool_type=tool_name,
+            query=passage.path,
+            raw_answer=passage.text,
+            summary=note,
+        )
+        self._block.add_tool_trace(trace)
+        if not self._citations.citation_exists(citation_id):
+            await self._citations.add_citation_async(citation_id, tool_name, trace, passage.text)
+        message["content"] = f"[{citation_id}] {message['content']}"
 
     async def resolve_pause(self, dispatch: DispatchOutcome) -> bool:
         # Per-block research never surfaces ask_user; clarification only

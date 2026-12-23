@@ -8,6 +8,7 @@
  * be saved back into the shared library for future partners.
  */
 
+import { shownDescription } from "@/lib/builtin-descriptions";
 import { calmActionError } from "@/lib/learner-copy";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -192,7 +193,7 @@ export default function SoulPicker({
       {tab === "persona" && (
         <div className="flex flex-wrap gap-2">
           {(sources?.personas ?? []).map((persona) => (
-            <Tooltip key={persona.name} label={persona.name} description={persona.description}>
+            <Tooltip key={persona.name} label={persona.name} description={shownDescription(persona.description, t)}>
               <button
                 type="button"
                 onClick={() => selectPersona(persona.name)}

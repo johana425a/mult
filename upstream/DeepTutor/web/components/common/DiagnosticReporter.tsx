@@ -1,9 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { MessageSquareWarning } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { readStoredActiveSessionId } from "@/context/app-shell-storage";
 import { apiFetch } from "@/lib/api";
+import { subscribeFaults } from "@/lib/page-fault";
 
 export interface ToolRun {
   name: string;
@@ -116,7 +118,10 @@ export default function DiagnosticReporter() {
       record(String((event.reason as { message?: string } | undefined)?.message ?? event.reason));
     window.addEventListener("error", onError);
     window.addEventListener("unhandledrejection", onRejection);
+    // A fault that a boundary caught never reaches the window (ADR 0066).
+    const unsubscribe = subscribeFaults(record);
     return () => {
+      unsubscribe();
       window.removeEventListener("error", onError);
       window.removeEventListener("unhandledrejection", onRejection);
     };
@@ -271,16 +276,23 @@ export default function DiagnosticReporter() {
       <button
         type="button"
         data-diagnostic-ignore
+        aria-label={t("Report issue")}
+        aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
-        className="fixed bottom-3 right-3 z-50 [body:has([data-tour=tour-actions])_&]:bottom-20 rounded-full border border-[var(--border)] bg-[var(--card)] px-2 py-1 text-[10px] font-medium leading-none text-[var(--muted-foreground)] shadow-md hover:bg-[var(--accent)] hover:text-[var(--foreground)]"
+        // At rest only the icon shows, in the margin outside page content and the
+        // chat box. The words slide out while it is pointed at or focused.
+        className="group fixed bottom-1 right-1 z-50 [body:has([data-tour=tour-actions])_&]:bottom-20 inline-flex h-6 items-center rounded-full border border-[var(--border)] bg-[var(--card)] px-[5px] text-[11px] font-medium leading-none text-[var(--muted-foreground)] hover:bg-[var(--accent)] hover:text-[var(--foreground)]"
       >
-        {t("Report issue")}
+        <MessageSquareWarning size={12} aria-hidden="true" />
+        <span className="max-w-0 overflow-hidden whitespace-nowrap opacity-0 transition-[max-width,margin,opacity] group-hover:ml-1 group-hover:max-w-32 group-hover:opacity-100 group-focus-visible:ml-1 group-focus-visible:max-w-32 group-focus-visible:opacity-100">
+          {t("Report issue")}
+        </span>
       </button>
       {open ? (
         <div
           data-anim="pop"
           data-diagnostic-ignore
-          className="fixed bottom-16 right-4 z-50 w-[380px] max-w-[calc(100vw-2rem)] rounded-xl border border-[var(--border)] bg-[var(--card)] p-3 shadow-2xl"
+          className="fixed bottom-9 right-3 z-50 w-[380px] max-w-[calc(100vw-2rem)] rounded-xl border border-[var(--border)] bg-[var(--card)] p-3 shadow-2xl"
         >
           <div className="mb-2 text-[13px] font-semibold">{t("Report issue")}</div>
           <div className="mb-2 text-[11px] text-[var(--muted-foreground)]">

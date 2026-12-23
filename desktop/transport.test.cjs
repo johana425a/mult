@@ -66,6 +66,22 @@ test('request abort remains an abort and service errors expose no internal endpo
   assert.equal(response.status, 503); assert.doesNotMatch(await response.text(), /127\.0\.0\.1|secret|3792/);
 });
 
+test('a page opened while its service restarts says so in the learner\'s language and finds its own way back', async () => {
+  const offline = async () => { throw new Error('connect ECONNREFUSED 127.0.0.1:3792'); };
+  const ask = (accept, method = 'GET') => forwardRequest(
+    new Request('deepsteam://app/chat', { method, headers: { accept } }), offline, { language: () => 'zh' });
+  const page = await ask('text/html,application/xhtml+xml,*/*;q=0.8');
+  const html = await page.text();
+  // 503 is what the page itself waits to see gone.
+  assert.equal(page.status, 503); assert.match(page.headers.get('content-type'), /^text\/html/);
+  assert.match(html, /<html lang="zh" dir="ltr">/); assert.match(html, /正在重新连接/);
+  assert.match(html, /location\.reload\(\)/); assert.doesNotMatch(html, /ECONNREFUSED|127\.0\.0\.1/);
+  // A script, a request for data and the page's own question get no page.
+  for (const answer of [await ask('*/*'), await ask('text/html', 'HEAD')]) {
+    assert.equal(answer.status, 503); assert.match(answer.headers.get('content-type'), /^text\/plain/);
+  }
+});
+
 test('socket capability accepts scoped native socket paths only', () => {
   for (const pathname of ['/ws', '/ws/chat?dt_workspace=fixture', '/api/ws/test']) assert.ok(socketUrl(pathname)?.startsWith('ws://127.0.0.1:3792/'));
   for (const value of ['//evil.test/ws', 'https://evil.test/ws', '/api/keys', '/ws/../../api', '/ws/#secret', '/ws/\\evil', null]) assert.equal(socketUrl(value), null);
@@ -128,6 +144,26 @@ test('missing custom-scheme Origin is supplied from trusted initiator and spoofe
   assert.equal(applicationHeaders({...details,initiatorOrigin:'https://evil.test',requestHeaders:{Origin:'deepsteam://app'}},owner).cancel,true);
   assert.equal(applicationHeaders({...details,initiatorOrigin:undefined,requestHeaders:{Origin:'deepsteam://app'}},owner).cancel,true);
   assert.equal(applicationHeaders({...details,webContentsId:8},owner).cancel,true);
+});
+
+test('a figure in a sandboxed frame may load the libraries the app ships, and nothing else', async () => {
+  const owner = { id: 7, mainFrame: {}, isDestroyed: () => false };
+  const request = { url: 'deepsteam://app/figure-kit/chart.min.js', method: 'GET', webContentsId: 7, frame: {}, initiatorOrigin: 'null',
+    resourceType: 'script', requestHeaders: { Accept: '*/*', Cookie: 'injected=wrong', Referer: 'deepsteam://app/chat' } };
+  assert.equal(allowApplicationRequest(request, owner), true);
+  assert.equal(allowApplicationRequest({ ...request, url: 'deepsteam://app/figure-kit/katex.min.css', resourceType: 'stylesheet' }, owner), true);
+  const refused = [{ webContentsId: 8 }, { method: 'POST' }, { resourceType: 'xhr' }, { resourceType: 'subFrame' },
+    ...['deepsteam://portal/figure-kit/chart.min.js', 'deepsteam://app/figure-kit/../api/v1/settings.js', 'deepsteam://app/figure-kit/%2e%2e/api/v1/settings.js',
+      'deepsteam://app/figure-kit/a/b.js', 'deepsteam://app/figure-kit/index.html', 'deepsteam://app/api/v1/settings'].map(url => ({ url }))];
+  for (const patch of refused) {
+    assert.equal(allowApplicationRequest({ ...request, ...patch }, owner), false, JSON.stringify(patch));
+    assert.equal(applicationHeaders({ ...request, ...patch }, owner).cancel, true, JSON.stringify(patch));
+  }
+  // It gains no application authority on the way: no origin, address or cookie.
+  const { requestHeaders } = applicationHeaders(request, owner);
+  assert.deepEqual(requestHeaders, { accept: '*/*' });
+  const response = await forwardRequest(new Request(request.url, { headers: requestHeaders }), async target => new Response(target));
+  assert.equal(await response.text(), 'http://127.0.0.1:3792/figure-kit/chart.min.js');
 });
 
 test('only the main process adds the per-launch UI value, and only for the portal (ADR-0017)', async () => {

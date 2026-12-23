@@ -95,6 +95,30 @@ class OpenCard(unittest.IsolatedAsyncioTestCase):
         for secret in ("expected_answer", "accepted_answers", "KEY-"):
             self.assertNotIn(secret, text)
 
+    def test_a_lesson_question_is_no_old_review_card(self):
+        """Looking at the reviews said that the open question could not be answered."""
+
+        def ask(expected):
+            service = LearningService(self.store)
+            service.abandon_active_question(PATH)
+            service.register_question(
+                PATH,
+                PendingQuestion(
+                    question_id=f"q-{expected}",
+                    knowledge_point_id="k0",
+                    prompt="糖酵解在哪里进行？",
+                    question_type="short",
+                    expected_answer=expected,
+                ),
+            )
+            return router._topic_payload(self.store, PATH, "review")["pending_question"]
+
+        self.assertNotIn("invalid_reason", ask("细胞质基质"))
+        # Written by an old version: there is no answer to grade it with.
+        self.assertEqual(
+            ask("（沿用原题的标准答案）")["invalid_reason"], "legacy_non_choice_review_card"
+        )
+
     async def test_a_drill_key_is_sent_only_after_its_answer(self):
         row = {"question": "?", "options": ["A. x", "B. y"], "expected_answer": "B"}
         self.change(

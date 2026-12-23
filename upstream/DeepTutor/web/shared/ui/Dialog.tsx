@@ -10,6 +10,7 @@ import {
 } from "react";
 import { X } from "lucide-react";
 import { IconButton } from "./IconButton";
+import { PartBoundary } from "./PartBoundary";
 import { cn } from "./styles";
 
 const FOCUSABLE =
@@ -29,6 +30,7 @@ export interface DialogProps {
   busy?: boolean;
   alert?: boolean;
   className?: string;
+  bodyClassName?: string;
 }
 
 const widths = {
@@ -52,6 +54,7 @@ export function Dialog({
   busy = false,
   alert = false,
   className,
+  bodyClassName,
 }: DialogProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
@@ -161,8 +164,13 @@ export function Dialog({
             onClick={onClose}
           />
         </header>
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-          {children}
+        <div
+          className={cn(
+            "min-h-0 flex-1 overflow-y-auto px-5 py-4",
+            bodyClassName,
+          )}
+        >
+          <PartBoundary part="dialog">{children}</PartBoundary>
         </div>
         {footer ? (
           <footer className="flex shrink-0 items-center justify-end gap-2 border-t border-border px-5 py-4">

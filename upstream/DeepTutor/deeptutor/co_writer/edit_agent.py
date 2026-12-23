@@ -6,13 +6,15 @@ Inherits from unified BaseAgent.
 import asyncio
 from datetime import datetime
 import json
-from typing import Any, Literal
+from typing import Any, Awaitable, Callable, Literal
 import uuid
 
 from deeptutor.agents.base_agent import BaseAgent
 from deeptutor.co_writer.storage import _atomic_write_json
+from deeptutor.runtime.agentic.think_stream import AnswerOnly
 from deeptutor.runtime.registry.tool_registry import get_tool_registry
-from deeptutor.services.llm import clean_thinking_tags
+from deeptutor.services.llm import StreamOutcome, clean_thinking_tags, get_llm_config
+from deeptutor.services.llm.reasoning_params import WAITED_FOR_RETRIES
 from deeptutor.services.path_service import get_path_service
 from deeptutor.services.rag.pipelines.pageindex import is_pageindex_kb
 from deeptutor.tools.rag_tool import retrieve_material
@@ -99,6 +101,17 @@ def _readable_automark_output(marked_text: str, original_text: str) -> str:
     return marked_text
 
 
+class UnfinishedEditError(RuntimeError):
+    """The model did not write the whole text, so nothing may be replaced with it.
+
+    The message is one of the sentences that the web client translates.
+    """
+
+
+#: Room for the answer, as a multiple of the text it replaces.
+_GROWTH = {"expand": 2.5, "auto_mark": 1.6}
+
+
 class EditAgent(BaseAgent):
     """Co-writer editing agent using unified BaseAgent."""
 
@@ -126,6 +139,66 @@ class EditAgent(BaseAgent):
         )
         self.enabled_tools = enabled_tools or ["rag", "web_search"]
         self._tool_registry = get_tool_registry()
+
+    def get_max_retries(self) -> int:
+        """The learner is waiting beside the draft."""
+        return min(super().get_max_retries(), WAITED_FOR_RETRIES)
+
+    async def write_whole(
+        self,
+        *,
+        user_prompt: str,
+        system_prompt: str,
+        stage: str,
+        replaces: str,
+        action: str = "rewrite",
+        on_chunk: Callable[[str], Awaitable[None]] | None = None,
+    ) -> str:
+        """Return the finished text that takes the place of ``replaces``.
+
+        The learner's own text is overwritten with the result, so a stream that
+        broke raises its error, and one that stopped at the output limit or said
+        nothing raises :class:`UnfinishedEditError`.
+        """
+        # A token is about one Chinese character or three to four English letters.
+        tokens = len(replaces.encode("utf-8")) / 3
+        needed = int(tokens * _GROWTH.get(action, 1.3)) + 512
+        limit = getattr(get_llm_config(), "max_output_tokens", None)
+        room = max(self.get_max_tokens(), min(needed, limit) if limit else needed)
+        outcome = StreamOutcome()
+        chunks: list[str] = []
+        answer = AnswerOnly()
+        async for chunk in self.stream_llm(
+            user_prompt=user_prompt,
+            system_prompt=system_prompt,
+            max_tokens=room,
+            stage=stage,
+            outcome=outcome,
+        ):
+            if not chunk:
+                continue
+            chunks.append(chunk)
+            if on_chunk is not None and (text := answer.feed(chunk)):
+                await on_chunk(text)
+        if on_chunk is not None and (text := answer.flush()):
+            await on_chunk(text)
+        if outcome.error is not None:
+            raise outcome.error
+        if outcome.truncated:
+            raise UnfinishedEditError(
+                "The model stopped before the whole text was written. Your draft is unchanged. "
+                "Edit a smaller part at a time."
+            )
+        return self.whole_text("".join(chunks))
+
+    def whole_text(self, text: str) -> str:
+        """The text without the model's thinking. Nothing is not a result."""
+        cleaned = clean_thinking_tags(text, self.binding, self.get_model())
+        if not cleaned.strip():
+            raise UnfinishedEditError(
+                "The model returned no text. Your draft is unchanged. Try again, or choose another model."
+            )
+        return cleaned
 
     async def process(
         self,
@@ -205,7 +278,7 @@ class EditAgent(BaseAgent):
                 source="co_writer",
                 stage=f"edit_{action}",
             )
-            response = clean_thinking_tags(reading.text, self.binding, self.get_model())
+            response = self.whole_text(reading.text)
             tool_call_file = save_tool_call(
                 operation_id,
                 "pageindex",
@@ -218,14 +291,13 @@ class EditAgent(BaseAgent):
                 },
             )
         else:
-            _chunks: list[str] = []
-            async for _c in self.stream_llm(
+            response = await self.write_whole(
                 user_prompt=user_prompt,
                 system_prompt=system_prompt,
                 stage=f"edit_{action}",
-            ):
-                _chunks.append(_c)
-            response = clean_thinking_tags("".join(_chunks), self.binding, self.get_model())
+                replaces=text,
+                action=action,
+            )
 
         # Record operation history
         append_history(
@@ -339,14 +411,13 @@ class EditAgent(BaseAgent):
         user_prompt = user_template.format(text=text)
 
         self.logger.info("Calling LLM for auto-mark...")
-        _chunks: list[str] = []
-        async for _c in self.stream_llm(
+        response = await self.write_whole(
             user_prompt=user_prompt,
             system_prompt=system_prompt,
             stage="auto_mark",
-        ):
-            _chunks.append(_c)
-        response = clean_thinking_tags("".join(_chunks), self.binding, self.get_model())
+            replaces=text,
+            action="auto_mark",
+        )
         response = _readable_automark_output(response, text)
 
         # Record operation history

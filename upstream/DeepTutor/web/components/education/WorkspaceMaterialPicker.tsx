@@ -8,6 +8,9 @@ import { pageActionClass } from '@/components/layout/FeaturePage'
 import { useEffect, useRef, useState } from 'react'
 import { deepsteamService, deepsteamServiceFetch } from '@/lib/deepsteam-api'
 import { WorkspaceSourceStatus } from '@/components/workspaces/WorkspaceSourceStatus'
+import { useChatWorkspaces } from '@/hooks/useChatWorkspaces'
+import Link from 'next/link'
+import { FolderOpen } from 'lucide-react'
 
 const action = pageActionClass('secondary')
 /** The widest range the service reads for one lesson, and what an upload uses until the learner narrows it. */
@@ -31,10 +34,14 @@ async function call<T>(path: string, payload: unknown): Promise<T> {
 }
 
 /** Reads only explicitly selected files in the task's existing workspace. */
-export function WorkspaceMaterialPicker({ workspaceId, materialId, onSelected, onCancel }: {
+export function WorkspaceMaterialPicker({ workspaceId, materialId, onSelected, onCancel, onChooseWorkspace }: {
   workspaceId: string; materialId?: string; onSelected: (id: string) => void; onCancel: () => void
+  onChooseWorkspace?: (id: string) => void
 }) {
   useStandaloneCopy()
+  const panel = useRef<HTMLElement>(null)
+  // It opens below its button, which may be the last thing in the window.
+  useEffect(() => { panel.current?.scrollIntoView?.({ block: 'nearest' }) }, [])
   const [directory, setDirectory] = useState('')
   const [entries, setEntries] = useState<Entry[]>([])
   const [listTruncated, setListTruncated] = useState(false)
@@ -82,11 +89,11 @@ export function WorkspaceMaterialPicker({ workspaceId, materialId, onSelected, o
       onSelected(result.id)
     } catch (reason) { setError(calmActionError(reason, "save")); setBusy(false) }
   }
-  return <section className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4" aria-label={standaloneCopy("Select workspace materials")}>
-    <div className="flex items-center justify-between gap-3"><h3 className="font-medium">{materialId ? standaloneCopy("Select classroom reading range") : standaloneCopy("Choose materials from the current workspace")}</h3>
+  return <section ref={panel} data-anim="fold" className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4" aria-label={standaloneCopy("Select workspace materials")}>
+    <div className="flex items-center justify-between gap-3"><h3 className="font-medium">{materialId ? standaloneCopy("Select classroom reading range") : workspaceId ? standaloneCopy("Choose materials from the current workspace") : standaloneCopy("Which workspace is the file in?")}</h3>
       <button type="button" className={action} disabled={busy} onClick={onCancel}>{standaloneCopy("Close")}</button></div>
     {!materialId && <WorkspaceSourceStatus workspaceId={workspaceId} compact />}
-    {!workspaceId && !materialId && <p className="mt-3 text-sm">{standaloneCopy("Select a workspace linked to a folder in the sidebar, then choose materials from it.")}</p>}
+    {!workspaceId && !materialId && <WorkspaceChoice onChoose={onChooseWorkspace} />}
     {error && <p role="alert" className="mt-3 text-sm text-[var(--destructive)]">{error}</p>}
     {!materialId && workspaceId && <div className="mt-3 max-h-56 overflow-y-auto rounded border border-[var(--border)] p-2" aria-label={standaloneCopy("Workspace files")}>
       {directory && <button type="button" disabled={busy} className="block p-2 text-sm" onClick={() => setDirectory(directory.split('/').slice(0, -1).join('/'))}>{standaloneCopy("Up one level")}</button>}
@@ -114,4 +121,18 @@ export function WorkspaceMaterialPicker({ workspaceId, materialId, onSelected, o
       </div>
     </div>}
   </section>
+}
+
+/** No workspace is open, so there is no folder to list yet: the learner chooses one here. */
+function WorkspaceChoice({ onChoose }: { onChoose?: (id: string) => void }) {
+  const { workspaces, error } = useChatWorkspaces()
+  const open = workspaces.filter(row => !row.archived && row.status === 'ready')
+  return <div className="mt-3 space-y-3 text-sm">
+    {error && <p role="alert" className="text-[var(--destructive)]">{error}</p>}
+    {open.length > 0 ? <>
+      <div className="flex flex-wrap gap-2">{open.map(row => <button key={row.workspace_id} type="button" className={action} onClick={() => onChoose?.(row.workspace_id)}><FolderOpen size={14} aria-hidden="true" />{row.display_name}</button>)}</div>
+      <p className="text-xs text-[var(--muted-foreground)]">{standaloneCopy("The page then shows the materials and classrooms of that workspace. What you typed stays.")}</p>
+    </> : !error && <p>{standaloneCopy("There is no workspace yet. A workspace is a folder on this computer whose files DeepSteam may read.")}</p>}
+    <Link href="/settings/workspace" className="inline-block text-xs underline underline-offset-4">{open.length > 0 ? standaloneCopy("Create another workspace") : standaloneCopy("Create a workspace")}</Link>
+  </div>
 }

@@ -294,7 +294,10 @@ class WorkspaceSearchTool(BaseTool):
     def get_definition(self) -> ToolDefinition:
         return ToolDefinition(
             name="workspace_search",
-            description="Search filenames and UTF-8 text inside the user's active workspace.",
+            description=(
+                "Search filenames and UTF-8 text inside the user's active workspace. The text of PDF "
+                "and Office files is not searched: read those with workspace_document_read."
+            ),
             parameters=[
                 ToolParameter(name="query", type="string", description="Text to find."),
                 ToolParameter(
@@ -324,8 +327,16 @@ class WorkspaceSearchTool(BaseTool):
             )
         except WorkspaceError as exc:
             return _failure(exc)
+        shown = dict(page)
+        if shown["documents_not_searched"]:
+            shown["note"] = (
+                "Only file names and text files were searched. Read the files in "
+                "documents_not_searched before you say that something is not there."
+            )
+        else:
+            del shown["documents_not_searched"]
         return ToolResult(
-            content=json.dumps(page, ensure_ascii=False, indent=2),
+            content=json.dumps(shown, ensure_ascii=False, indent=2),
             metadata={"workspace_id": binding.workspace_id, **page},
         )
 

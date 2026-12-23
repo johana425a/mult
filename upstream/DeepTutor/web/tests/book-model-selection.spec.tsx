@@ -70,7 +70,7 @@ describe('Book page model routing', () => {
   it('restores the conversation choice and saved reply identity without using the current default', async () => {
     mocks.getSession.mockResolvedValue({
       preferences: { llm_selection: { profile_id: 'fixture', model_id: 'old-choice' } },
-      messages: [{ role: 'assistant', content: 'Recorded answer', metadata: { resolved_model: identity }, events: [] }],
+      messages: [{ id: 1, role: 'assistant', content: 'Recorded answer', metadata: { resolved_model: identity }, events: [] }],
     })
     render(<BookChatPanel book={book} page={page} open onClose={() => {}} initialSessionId="session" />)
     await screen.findByText('Recorded answer')

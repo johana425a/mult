@@ -73,9 +73,19 @@ let passed=0;
 }
 {
   const outlines=[{type:'slide'},{type:'quiz'}];
-  assert.equal(classroomPrefetchWindow('gpt-6.1-sol',outlines,false,'2'),2);
-  assert.equal(classroomPrefetchWindow('gpt-6.1-sol',outlines,true,'2'),1);
-  assert.equal(classroomPrefetchWindow('other',outlines,false,'2'),1);
-  assert.equal(classroomPrefetchWindow('gpt-6.1-sol',outlines,false,'1'),1); passed++;
+  const cloud={baseUrl:'https://api.example.com/v1'};
+  assert.equal(classroomPrefetchWindow(cloud,outlines,false,'2'),2);
+  assert.equal(classroomPrefetchWindow({},outlines,false,undefined),2);
+  assert.equal(classroomPrefetchWindow(cloud,outlines,true,'2'),1);
+  assert.equal(classroomPrefetchWindow(cloud,outlines,false,'1'),1);
+  assert.equal(classroomPrefetchWindow(cloud,outlines.slice(0,1),false,'2'),1);
+  // A model on this computer or in the house answers one request after the other.
+  for(const baseUrl of ['http://127.0.0.1:11434/v1','http://localhost:8000','http://192.168.1.20:8000/v1'])
+    assert.equal(classroomPrefetchWindow({baseUrl},outlines,false,'2'),1);
+  // DeepSteam hands every model on through its own address; the service behind it decides.
+  const gateway='http://127.0.0.1:3791/model';
+  assert.equal(classroomPrefetchWindow({service:'openai',baseUrl:gateway},outlines,false,'2'),2);
+  assert.equal(classroomPrefetchWindow({service:'ollama',baseUrl:gateway},outlines,false,'2'),1);
+  passed++;
 }
 console.log(JSON.stringify({passed,modelCalls:false,maximumConcurrentContentCalls:2,maximumContentCallsDuringNarration:1}));

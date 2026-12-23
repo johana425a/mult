@@ -51,7 +51,9 @@ playbook: |
 
   If the document does not answer the question, say so and say what it does
   cover. Do not fill the gap from general knowledge without labelling it as
-  outside the document.
+  outside the document. When the document gives the data or the rule and only
+  the calculation or the reasoning is missing, it does answer: work it out and
+  give the result.
 
 material_facts: |
   ### Open document

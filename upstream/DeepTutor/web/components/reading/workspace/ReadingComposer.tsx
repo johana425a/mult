@@ -26,7 +26,7 @@ import { useComposerResources } from "@/hooks/useComposerResources";
 import { useWorkspaceChatActions } from "@/hooks/useWorkspaceChatActions";
 import {
   hasPendingAskUser,
-  REPLY_SENT_AS_NEW_MESSAGE,
+  newMessageNotice,
   keptReplyNotice,
 } from "@/lib/ask-user-state";
 import { notify } from "@/lib/notifications";
@@ -41,6 +41,7 @@ export function ReadingComposer({
   onSent,
   onRemoveSelection,
   linkedSessionIds,
+  conversationId,
   prefillInputRef,
 }: {
   submissionBlocked: boolean;
@@ -54,6 +55,8 @@ export function ReadingComposer({
   onRemoveSelection: () => void;
   /** Reading-specific "reference these other reading conversations" links. */
   linkedSessionIds: string[];
+  /** The conversation this page shows, once it is known. */
+  conversationId?: string | null;
   /** Lets the reader pane drop a quoted selection's focus into the box. */
   prefillInputRef?: React.MutableRefObject<((text: string) => void) | null>;
 }) {
@@ -123,23 +126,26 @@ export function ReadingComposer({
       // — including the fall-through on a refusal, which is what keeps a dead
       // question from swallowing the text they just wrote.
       if (awaitingUserReply && submission.content.trim()) {
-        void submitUserReply({ text: submission.content }).then((sent) => {
-          if (sent) return;
+        return submitUserReply({ text: submission.content }).then((sent) => {
+          if (sent) return false;
           // Still waiting (a permission review, a newer question, a Stop on
           // its way): the text was meant for it, so it goes back in the box.
-          const kept = keptReplyNotice(takeReplyRefusal());
+          const refusal = takeReplyRefusal();
+          const kept = keptReplyNotice(refusal);
           if (kept) {
             notify(t(kept), { tone: "info" });
             replyInputRef.current?.(submission.content);
-            return;
+            return false;
           }
-          notify(t(REPLY_SENT_AS_NEW_MESSAGE));
+          const notice = newMessageNotice(refusal);
+          if (notice) notify(t(notice));
           sendAsNewMessage();
+          return true;
         }).catch(() => {
           notify(learnerNotice("answer_confirm", i18n?.language), { tone: "info" });
           replyInputRef.current?.(submission.content);
+          return false;
         });
-        return;
       }
       sendAsNewMessage();
     },
@@ -190,6 +196,7 @@ export function ReadingComposer({
         ) : null
       }
       prefillInputRef={replyInputRef}
+      conversationId={conversationId}
     />
   );
 }

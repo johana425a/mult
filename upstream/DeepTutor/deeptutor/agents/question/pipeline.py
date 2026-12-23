@@ -83,6 +83,7 @@ from deeptutor.services.config.loader import get_capability_params
 from deeptutor.services.llm import get_llm_config, prepare_multimodal_messages
 from deeptutor.services.llm.provider_core.tool_arguments import preserve_latex_escapes
 from deeptutor.services.llm.request_compat import is_stream_options_unsupported
+from deeptutor.services.practice.importing import listed_options
 from deeptutor.services.prompt import get_prompt_manager
 from deeptutor.services.prompt.language import append_language_directive
 from deeptutor.services.sandbox import exec_capability_available
@@ -136,6 +137,7 @@ _PROTOCOL_QUIZ = LabelProtocol(
     tool_label=LABEL_TOOL,
     # Without its label a question is still a question, with its answer in it.
     unshown=frozenset({LABEL_UNKNOWN}),
+    unshown_thoughts=True,
 )
 _PROTOCOL_REPAIR = LabelProtocol(
     allowed=(LABEL_FINISH,),
@@ -144,6 +146,7 @@ _PROTOCOL_REPAIR = LabelProtocol(
     final=frozenset({LABEL_FINISH}),
     tool_label=None,
     unshown=frozenset({LABEL_UNKNOWN}),
+    unshown_thoughts=True,
 )
 
 DEFAULT_MAX_EXPLORE_ITERATIONS = 8
@@ -194,6 +197,11 @@ _UNANSWERABLE = frozenset(
         "concept_correct_answer_must_be_true_or_false",
     }
 )
+
+
+def _without_stops(options: dict[str, str]) -> dict[str, str]:
+    """Choices without the spaces and the punctuation that only separate them."""
+    return {key: re.sub(r"\s+", " ", text).strip(" ;,.\uff0c\uff1b\u3002") for key, text in options.items()}
 
 
 def _options_from_list(options: list[Any]) -> dict[str, str]:
@@ -1504,6 +1512,11 @@ class QuestionPipeline:
                     if k in _CHOICE_KEYS and v:
                         clean[k] = v
             normalized["options"] = clean or None
+            # The card lists the choices itself; a model that also wrote them
+            # below its question showed them twice.
+            stem, listed = listed_options(normalized["question"])
+            if stem and listed and _without_stops(listed) == _without_stops(clean):
+                normalized["question"] = stem
             if clean and normalized["correct_answer"]:
                 ans = _OPTION_LETTER.match(normalized["correct_answer"].upper())
                 if ans and ans[1] in clean:
@@ -1918,6 +1931,7 @@ class QuestionPipeline:
             final_meta=final_meta,
             eager_sub_trace=eager_sub_trace,
             unshown_labels=protocol.unshown,
+            unshown_thoughts=protocol.unshown_thoughts,
         )
 
     # ------------------------------------------------------------------

@@ -2189,5 +2189,17 @@
     "mediaHint": "Image and video generation can be chosen separately in the settings.",
     "madeWithAi": "Made with the help of AI · Main tool: Codex",
     "localDocuments": "Documents are read on this computer; no parsing API is needed. Scanned pages use the built-in OCR. Check charts, formulas and complex layouts against the original. Reading notes are kept with the result."
+  },
+  "playerControls": {
+    "toggleSidebar": "Show or hide the page list",
+    "toggleChat": "Show or hide the chat",
+    "previousPage": "Previous page",
+    "nextPage": "Next page",
+    "play": "Play",
+    "pause": "Pause",
+    "mute": "Mute",
+    "unmute": "Unmute",
+    "openPoints": "Compare with your material ({{count}})",
+    "openPointsHint": "This could not be settled when the lesson was made. Compare it with your material:"
   }
 }

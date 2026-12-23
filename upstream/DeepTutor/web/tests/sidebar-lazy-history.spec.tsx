@@ -83,7 +83,7 @@ it("loads conversation history while navigation remains usable, then preserves s
     screen.getByRole("link", { name: "Personalized Learning" }),
   );
   expect(scroller).not.toContainElement(
-    screen.getByRole("link", { name: "Home" }),
+    screen.getByRole("link", { name: "New chat" }),
   );
   expect(scroller).not.toContainElement(
     screen.getByRole("link", { name: "Settings" }),
@@ -108,7 +108,7 @@ it("loads conversation history while navigation remains usable, then preserves s
   expect(onRename).toHaveBeenCalledWith("session-1", "Renamed session");
 });
 
-it("keeps Home pinned even when a previous layout folded it into More", () => {
+it("keeps New chat pinned even when a previous layout folded it into More", () => {
   localStorage.setItem(
     "deeptutor.sidebar.navLayout",
     JSON.stringify({
@@ -117,9 +117,9 @@ it("keeps Home pinned even when a previous layout folded it into More", () => {
     }),
   );
   render(<SidebarShell />);
-  expect(screen.getAllByRole("link", { name: "Home" })).toHaveLength(1);
+  expect(screen.getAllByRole("link", { name: "New chat" })).toHaveLength(1);
   expect(screen.queryByRole("button", { name: "Arrange Home" })).toBeNull();
-  fireEvent.click(screen.getByRole("link", { name: "Home" }));
+  fireEvent.click(screen.getByRole("link", { name: "New chat" }));
   expect(fixture.push).toHaveBeenCalledWith("/chat?dt_workspace=");
 });
 

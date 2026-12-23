@@ -11,6 +11,9 @@ ADR 0019: one learning record, one retention algorithm.
   and is scheduled by the same :class:`SpacedRepetitionScheduler`.
 * Rows written by the retired SM-2 scheduler are converted lazily, on their
   next review; their stored due time is kept. Reads never rewrite state.
+* A question the learner marked resolved is paused: it is in no queue and in
+  no count of what is due, until they reopen it or get it wrong again
+  (ADR 0065). A question the tutor withdrew is out for good.
 """
 
 from __future__ import annotations
@@ -24,15 +27,20 @@ import sqlite3
 import time
 import uuid
 
+from .answers import check_answer
 from .scheduler import DAY, Rating, day_bounds, rating_evidence
 
 logger = logging.getLogger(__name__)
 
-# Legacy correct or manually mastered questions start with a three-day interval.
+# A question answered right the first time starts with a three-day interval.
 # Once reviewed, the saved schedule is authoritative.
-_DUE_AT_SQL = """(CASE WHEN (n.resolved=1 OR n.is_correct=1)
+_DUE_AT_SQL = """(CASE WHEN n.is_correct=1
     AND COALESCE(r.review_count, 0)=0 THEN n.updated_at + 259200
     ELSE COALESCE(r.due_at, n.created_at) END)"""
+# "Resolved" is also set on every right answer, so on its own it pauses only a
+# question that is wrong; marked before ADR 0065, those had no ``paused`` yet.
+PAUSED_SQL = """(COALESCE(r.paused, 0)=1 OR COALESCE(n.result, '')='voided'
+    OR (n.resolved=1 AND n.is_correct=0))"""
 _LINKED_SQL = "(COALESCE(n.mastery_path_id, '') != '' AND COALESCE(n.knowledge_point_id, '') != '')"
 
 ObjectiveKey = tuple[str, str]
@@ -62,7 +70,8 @@ def initialize_practice(conn: sqlite3.Connection) -> None:
             lapses INTEGER NOT NULL DEFAULT 0,
             review_count INTEGER NOT NULL DEFAULT 0,
             last_review_at REAL,
-            version INTEGER NOT NULL DEFAULT 0
+            version INTEGER NOT NULL DEFAULT 0,
+            paused INTEGER NOT NULL DEFAULT 0
         );
         CREATE INDEX IF NOT EXISTS idx_practice_due ON practice_review_state(due_at, entry_id);
         CREATE TABLE IF NOT EXISTS practice_review_events (
@@ -82,9 +91,20 @@ def initialize_practice(conn: sqlite3.Connection) -> None:
             created_at REAL NOT NULL,
             result_json TEXT
         );
-        CREATE TRIGGER IF NOT EXISTS practice_capture_insert
+    """)
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(practice_review_state)")}
+    if "retention_json" not in columns:
+        # interval_days/ease/streak stay as read-only legacy columns.
+        conn.execute("ALTER TABLE practice_review_state ADD COLUMN retention_json TEXT")
+    if "paused" not in columns:
+        conn.execute(
+            "ALTER TABLE practice_review_state ADD COLUMN paused INTEGER NOT NULL DEFAULT 0"
+        )
+    conn.executescript("""
+        DROP TRIGGER IF EXISTS practice_capture_insert;
+        CREATE TRIGGER practice_capture_insert
         AFTER INSERT ON notebook_entries
-        WHEN NEW.is_correct = 0 AND COALESCE(NEW.result, '') != 'ungraded'
+        WHEN NEW.is_correct = 0 AND COALESCE(NEW.result, '') NOT IN ('ungraded', 'voided')
         BEGIN
             INSERT INTO practice_review_state(entry_id, first_wrong_at, due_at)
             SELECT NEW.id, NEW.created_at, NEW.created_at + 86400
@@ -99,7 +119,7 @@ def initialize_practice(conn: sqlite3.Connection) -> None:
         DROP TRIGGER IF EXISTS practice_capture_update;
         CREATE TRIGGER practice_capture_update
         AFTER UPDATE OF is_correct, result ON notebook_entries
-        WHEN NEW.is_correct = 0 AND COALESCE(NEW.result, '') != 'ungraded'
+        WHEN NEW.is_correct = 0 AND COALESCE(NEW.result, '') NOT IN ('ungraded', 'voided')
         BEGIN
             INSERT INTO practice_review_state(entry_id, first_wrong_at, due_at)
             SELECT NEW.id, NEW.updated_at, NEW.updated_at + 86400
@@ -125,20 +145,51 @@ def initialize_practice(conn: sqlite3.Connection) -> None:
             UPDATE practice_review_state SET is_mistake = 0, version = version + 1
             WHERE entry_id = NEW.id AND is_mistake = 1 AND review_count = 0;
         END;
+        -- The tutor withdrew the question, so the answer was no mistake.
+        DROP TRIGGER IF EXISTS practice_void_mistake;
+        CREATE TRIGGER practice_void_mistake
+        AFTER UPDATE OF is_correct, result ON notebook_entries
+        WHEN NEW.result = 'voided'
+        BEGIN
+            UPDATE practice_review_state SET is_mistake = 0, version = version + 1
+            WHERE entry_id = NEW.id AND is_mistake = 1;
+        END;
+        -- Another wrong answer brings back a question marked as resolved. The
+        -- same answer saved again does not.
+        DROP TRIGGER IF EXISTS practice_reopen;
+        CREATE TRIGGER practice_reopen
+        AFTER UPDATE OF is_correct, result ON notebook_entries
+        WHEN NEW.is_correct = 0 AND COALESCE(NEW.result, '') NOT IN ('ungraded', 'voided')
+            AND (OLD.is_correct = 1 OR NEW.user_answer IS NOT OLD.user_answer
+                OR NEW.user_answer_images_json IS NOT OLD.user_answer_images_json)
+        BEGIN
+            UPDATE notebook_entries SET resolved = 0 WHERE id = NEW.id AND resolved = 1;
+            UPDATE practice_review_state SET paused = 0 WHERE entry_id = NEW.id AND paused = 1;
+        END;
     """)
-    columns = {row[1] for row in conn.execute("PRAGMA table_info(practice_review_state)")}
-    if "retention_json" not in columns:
-        # interval_days/ease/streak stay as read-only legacy columns.
-        conn.execute("ALTER TABLE practice_review_state ADD COLUMN retention_json TEXT")
     if not existing:
         # Additive migration: original IDs, answers, timestamps and categories stay intact.
         conn.execute("""
             INSERT OR IGNORE INTO practice_review_state(entry_id, first_wrong_at, due_at)
             SELECT id, created_at, created_at + 86400 FROM notebook_entries
-            WHERE is_correct = 0 AND COALESCE(result, '') != 'ungraded'
+            WHERE is_correct = 0 AND COALESCE(result, '') NOT IN ('ungraded', 'voided')
         """)
+    # Questions withdrawn before the trigger for them existed.
+    conn.execute("""
+        UPDATE practice_review_state SET is_mistake = 0
+        WHERE is_mistake = 1
+            AND entry_id IN (SELECT id FROM notebook_entries WHERE result = 'voided')
+    """)
 
 
+def set_paused(conn: sqlite3.Connection, entry_id: int, paused: bool) -> None:
+    """Take a question out of the reviews, or bring it back when it was due."""
+    conn.execute(
+        """INSERT INTO practice_review_state(entry_id, is_mistake, first_wrong_at, due_at, paused)
+        SELECT id, 0, created_at, created_at, ? FROM notebook_entries WHERE id = ?
+        ON CONFLICT(entry_id) DO UPDATE SET paused = excluded.paused""",
+        (int(paused), entry_id),
+    )
 
 
 def _legacy_state(row: dict | None, entry: dict, now: float):
@@ -162,7 +213,7 @@ def _legacy_state(row: dict | None, entry: dict, now: float):
         due = float(row["due_at"])
         interval = float(row.get("interval_days") or 1)
         anchor = row.get("last_review_at") or row.get("first_wrong_at") or entry.get("created_at")
-    elif entry.get("is_correct") or entry.get("resolved"):
+    elif entry.get("is_correct"):
         due = float(entry.get("updated_at") or now) + 3 * DAY
         interval = 3.0
         anchor = entry.get("updated_at")
@@ -242,7 +293,7 @@ class PracticeStore:
         return sql, params
 
     def _due_rows(self, conn: sqlite3.Connection, scope: str, params: list) -> list[tuple[float, int]]:
-        """(effective due time, entry id) for every question in scope.
+        """(effective due time, entry id) for every question in scope that is not paused.
 
         Linked questions follow their objective; everything else follows its
         own stored state (ADR 0019).
@@ -252,7 +303,8 @@ class PracticeStore:
             SELECT n.id, n.mastery_path_id AS path_id, n.knowledge_point_id AS kp_id,
                 {_LINKED_SQL} AS linked, {_DUE_AT_SQL} AS own_due
             FROM notebook_entries n LEFT JOIN sessions s ON s.id = n.session_id
-            LEFT JOIN practice_review_state r ON r.entry_id = n.id WHERE {scope}
+            LEFT JOIN practice_review_state r ON r.entry_id = n.id
+            WHERE {scope} AND NOT {PAUSED_SQL}
         """,  # nosec B608 - fixed scope SQL; values bound
             params,
         ).fetchall()
@@ -273,7 +325,8 @@ class PracticeStore:
         with self.connect() as conn:
             row = conn.execute(
                 f"""
-                SELECT COUNT(*) AS total, COALESCE(SUM(r.is_mistake = 1), 0) AS mistakes
+                SELECT COUNT(*) AS total, COALESCE(SUM(r.is_mistake = 1), 0) AS mistakes,
+                    COALESCE(SUM({PAUSED_SQL}), 0) AS paused
                 FROM notebook_entries n LEFT JOIN sessions s ON s.id = n.session_id
                 LEFT JOIN practice_review_state r ON r.entry_id = n.id WHERE {scope}
             """,  # nosec B608 - fixed scope SQL; values bound
@@ -293,6 +346,7 @@ class PracticeStore:
             "mistakes": row["mistakes"],
             "due": sum(due <= now for due in dues),
             "overdue": sum(due <= start for due in dues),
+            "paused": row["paused"],
             "next_due_at": min(dues, default=None),
             "reviewed_today": completed,
             "day_end": end,
@@ -355,6 +409,15 @@ class PracticeStore:
             key=lambda item: (item["due_at"], item["id"]),
         )
 
+    def next_reviews(self, entry_ids: list[int]) -> dict[int, float]:
+        """When each question comes back; a paused one is left out."""
+        if not entry_ids:
+            return {}
+        marks = ",".join("?" for _ in entry_ids)
+        with self.connect() as conn:
+            rows = self._due_rows(conn, f"n.id IN ({marks})", list(entry_ids))
+        return {entry_id: due for due, entry_id in rows}
+
     def state(self, entry_id: int) -> dict:
         with self.connect() as conn:
             row = conn.execute(
@@ -380,11 +443,7 @@ class PracticeStore:
             }
         )
         linked = bool(entry and entry["mastery_path_id"] and entry["knowledge_point_id"])
-        if linked:
-            key = (entry["mastery_path_id"], entry["knowledge_point_id"])
-            objective_due = self._objective_due({key}).get(key)
-            if objective_due is not None:
-                result["due_at"] = objective_due
+        result["due_at"] = self.next_reviews([entry_id]).get(entry_id, result["due_at"])
         result["scheduled_by"] = "objective" if linked else "question"
         return result
 
@@ -504,8 +563,6 @@ class PracticeStore:
                         "This question changed in another tab. Reload it before reviewing again."
                     )
                 # Objective answers are checked again at the transaction boundary.
-                from .answers import check_answer
-
                 correct = None if self_report else check_answer(entry, answer)
                 if correct is False and rating != "again":
                     raise ValueError("An incorrect answer must be reviewed again")
@@ -563,6 +620,7 @@ class PracticeStore:
                 )
                 if rating == "again":
                     conn.execute("UPDATE notebook_entries SET resolved=0 WHERE id=?", (entry_id,))
+                    set_paused(conn, entry_id, False)
                 attempt = self._attempt(entry, request_id, rating, answer, now, linked)
                 conn.execute(
                     """INSERT OR IGNORE INTO assessment_attempts (
@@ -702,13 +760,21 @@ class PracticeStore:
             origin_ref = "practice-import"
             created, skipped = 0, 0
             for question in questions:
+                # An answer of the learner's own that the file holds counts as one.
+                said = question["user_answer"]
+                graded = check_answer(question, said) if said else None
+                if staged["target"] == "mistakes":
+                    graded = False
+                result = {True: "correct", False: "incorrect", None: "ungraded"}[graded]
                 cursor = conn.execute(
                     """
                     INSERT OR IGNORE INTO notebook_entries(
                         session_id, origin_type, origin_ref, question_id, question, question_type,
                         options_json, correct_answer, explanation, difficulty, user_answer, source,
-                        result, assessment_type, created_at, updated_at, material_title, material_id)
-                    VALUES(NULL, 'external_import', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'import', ?, 'quiz', ?, ?, ?, ?)
+                        result, is_correct, resolved, assessment_type, created_at, updated_at,
+                        material_title, material_id)
+                    VALUES(NULL, 'external_import', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'import', ?, ?, ?, 'quiz',
+                           ?, ?, ?, ?)
                 """,
                     (
                         origin_ref,
@@ -720,7 +786,9 @@ class PracticeStore:
                         question["explanation"],
                         question["difficulty"],
                         question["user_answer"],
-                        "incorrect" if staged["target"] == "mistakes" else "ungraded",
+                        result,
+                        int(graded is True),
+                        int(graded is True),
                         now,
                         now,
                         staged["filename"],

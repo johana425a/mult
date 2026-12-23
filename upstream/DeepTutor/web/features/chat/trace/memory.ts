@@ -52,6 +52,7 @@ const REDUCED_METADATA_KEYS = [
   "call_id",
   "tool_call_id",
   "waiting_version",
+  "open_question",
   "ask_user_resolved",
   "ask_user_tool_call_id",
   "answers",

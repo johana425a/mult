@@ -16,6 +16,7 @@ import { UnifiedModelControl } from '@/components/common/UnifiedModelControl'
 import { setGlobalDefaultModel } from '@/lib/resolved-model'
 
 const API = `${deepsteamService(3791)}/api/harness`
+const OTHER_SERVICE = '/settings/connections?add=1'
 const panel = 'rounded-xl border border-[var(--border)] bg-[var(--card)] p-5'
 const input = 'w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2.5 text-sm outline-none placeholder:text-[var(--muted-foreground)] focus:border-[var(--ring)] focus:ring-1 focus:ring-[var(--ring)] disabled:opacity-60'
 const primary = pageActionClass('primary')
@@ -268,8 +269,8 @@ export function HarnessConnect() {
       <Link href="/settings" className={secondary}>{standaloneCopy("Other model settings")}</Link>
     </>} />
     {error && <div role="alert" className="mb-4 rounded-lg border border-[var(--destructive)]/30 bg-[var(--destructive)]/5 px-4 py-3 text-sm">{standaloneCopy(error)}</div>}
-    <div className="mb-5"><ConnectionSummary connection={connection} /></div>
-    <section className={`${panel} mb-5`} aria-label={standaloneCopy("Global default model")}><UnifiedModelControl value={null} surface="chat" placement="bottom" label={standaloneCopy("Global default model")} disabled={running} onChange={selection => {
+    <div className="mb-5"><ConnectionSummary connection={connection} linked={false} /></div>
+    <section className={`${panel} mb-5`} aria-label={standaloneCopy("Global default model")}><UnifiedModelControl value={null} surface="chat" placement="bottom" label={standaloneCopy("Global default model")} disabled={running} emptyHint={<>{standaloneCopy("No model is connected yet. Connect DeepSeek below, or")} <Link href={OTHER_SERVICE} className="underline underline-offset-4">{standaloneCopy("connect another model service")}</Link></>} onChange={selection => {
       if (!selection) return
       void act('default-model', async () => { await setGlobalDefaultModel(selection); await refresh() })
     }} /><p className="mt-2 text-xs text-[var(--muted-foreground)]">{standaloneCopy("Selections are saved immediately. Chats, learning and new tasks that follow the default use this model; explicit selections remain unchanged.")}</p></section>
@@ -277,7 +278,7 @@ export function HarnessConnect() {
     <div className="space-y-5">
       <div className="space-y-4">
         <section className={panel} aria-labelledby="connect-method">
-          <h2 id="connect-method" className="mb-4 text-sm font-semibold">{standaloneCopy("Connect DeepSeek")}</h2>
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2"><h2 id="connect-method" className="text-sm font-semibold">{standaloneCopy("Connect DeepSeek")}</h2><Link href={OTHER_SERVICE} className="text-xs underline underline-offset-4">{standaloneCopy("Use another model service")}</Link></div>
           <label htmlFor="harness-model" className="mb-2 block text-xs font-medium">{standaloneCopy("DeepSeek model")}</label>
           <select id="harness-model" className={`${input} mb-4`} value={model} onChange={event => { modelEdited.current = true; selectedModel.current = event.target.value; setModel(event.target.value) }} disabled={running}>
             {!choices.length && <option value="">{standaloneCopy("Loading available models...")}</option>}
@@ -319,7 +320,7 @@ export function HarnessConnect() {
       <section className={panel} aria-labelledby="other-providers">
         <h2 id="other-providers" className="text-sm font-semibold">{standaloneCopy("Use another model service")}</h2>
         <p className="my-3 text-sm leading-relaxed text-[var(--muted-foreground)]">{standaloneCopy("Already have an API from another provider, or a model you run locally? Add its endpoint, model name and API key, then select it as the default above.")}</p>
-        <Link href="/settings/llm" className={secondary}>{standaloneCopy("Configure another model API")}</Link>
+        <Link href={OTHER_SERVICE} className={secondary}>{standaloneCopy("Configure another model API")}</Link>
       </section>
     </div>
   </FeaturePage>

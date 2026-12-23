@@ -18,7 +18,7 @@ test("resolving the first Page Chat session preserves its active socket", () => 
     effectStart,
   );
   const disconnect = source.indexOf(
-    "clientRef.current?.disconnect();",
+    "runnerRef.current?.dispose();",
     effectStart,
   );
 

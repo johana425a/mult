@@ -4,8 +4,8 @@
  * and `rgba(255,255,255,0.06)` in the glass theme) rather than channel
  * triplets. Tailwind cannot fold an opacity modifier into such a value, so it
  * dropped the declaration entirely: `bg-muted/70` and every
- * `bg-[var(--muted)]/70` in the tree emitted no rule at all, which is why the
- * sidebars had no hover state, no text hierarchy and no surface tint.
+ * `bg-[var(--muted)]/70` in the tree emitted no rule at all, which is why
+ * dialogs had no scrim and rows no hover state.
  *
  * `color-mix` gives the modifier somewhere to land. At full opacity it
  * resolves to the variable untouched, so existing utilities keep their exact
@@ -13,6 +13,24 @@
  * alpha of their own.
  */
 const alpha = name => `color-mix(in srgb, var(${name}) calc(<alpha-value> * 100%), transparent)`
+
+const THEME_COLOURS = [
+  '--border', '--input', '--ring', '--background', '--foreground',
+  '--primary', '--primary-foreground', '--secondary', '--secondary-foreground',
+  '--destructive', '--destructive-foreground', '--muted', '--muted-foreground',
+  '--accent', '--accent-foreground', '--popover', '--popover-foreground', '--card', '--card-foreground',
+  '--success', '--success-foreground', '--success-surface',
+  '--warning', '--warning-foreground', '--warning-surface',
+  '--info', '--info-foreground', '--info-surface',
+]
+// Tailwind looks a colour up by the text in the class, brackets included, so
+// the arbitrary form gets the same treatment as the named one.
+const byVariable = Object.fromEntries(THEME_COLOURS.map(name => [`[var(${name})]`, alpha(name)]))
+// Secondary text is already as light as small print can be. The fainter tints
+// written for it were never on screen, and at 50% nobody could read them.
+const MUTED_TEXT = 'color-mix(in srgb, var(--muted-foreground) calc(max(<alpha-value>, 0.8) * 100%), transparent)'
+// Every whole percent: `/8` and `/12` are not on Tailwind's own scale.
+const percents = Object.fromEntries(Array.from({ length: 101 }, (_, i) => [i, String(i / 100)]))
 
 module.exports = {
   // `dark:` also applies on the night sidebar of the light Moonlit River theme
@@ -65,7 +83,10 @@ module.exports = {
           'serif',
         ],
       },
+      opacity: percents,
+      textColor: { '[var(--muted-foreground)]': MUTED_TEXT },
       colors: {
+        ...byVariable,
         border: alpha('--border'),
         input: alpha('--input'),
         ring: alpha('--ring'),

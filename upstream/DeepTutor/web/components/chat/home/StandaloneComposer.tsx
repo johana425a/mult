@@ -48,11 +48,12 @@ import {
   selectAttachmentFiles,
   type PendingAttachment,
 } from "@/features/chat/controllers/pending-attachments";
+import { REPLY_LEFT_ATTACHMENTS } from "@/lib/ask-user-state";
 import { notify } from "@/lib/notifications";
 import {
   listKnowledgeBases,
   type KnowledgeBaseSummary,
-} from "@/features/knowledge/api/catalog";
+} from "@/features/knowledge/api/list";
 import { useLLMOptions } from "@/hooks/useLLMOptions";
 import type { SelectedRecord } from "@/lib/notebook-selection-types";
 import type { SpaceMemoryFile } from "@/lib/space-items";
@@ -155,8 +156,11 @@ const CHAT_ONLY_CAPABILITY = {
 interface StandaloneComposerProps {
   /** A saved session's binding wins over the surrounding task URL. */
   workspaceId?: string;
-  /** Route a send. The composer clears its own transient selections after. */
-  onSubmit: (submission: StandaloneComposerSubmission) => void;
+  /**
+   * Route a send. The composer clears its own transient selections after,
+   * unless this resolves false: a reply to a question took the text only.
+   */
+  onSubmit: (submission: StandaloneComposerSubmission) => void | Promise<boolean>;
   onCancelStreaming: () => void;
   isStreaming: boolean;
   /** Preserve the draft while the owning conversation is being restored. */
@@ -213,6 +217,8 @@ interface StandaloneComposerProps {
   agentsAvailable?: boolean;
   /** Receives a function that drops text into the textarea (ask_user chips). */
   prefillInputRef?: React.MutableRefObject<((text: string) => void) | null>;
+  /** The conversation that keeps the unsent message; without one, the page does. */
+  conversationId?: string | null;
   /**
    * How full the model's context window was at the end of the last measured
    * turn. Omitted, the chip does not render — which is also what happens on a
@@ -247,6 +253,7 @@ function StandaloneComposerImpl({
   onResourceSelectionChange,
   agentsAvailable = false,
   prefillInputRef,
+  conversationId,
   contextBudget = null,
 }: StandaloneComposerProps) {
   const { t } = useTranslation();
@@ -705,7 +712,7 @@ function StandaloneComposerImpl({
         selectedQuestionEntries.length > 0 ||
         !!selectedPersona ||
         selectedMemoryFiles.length > 0;
-      if (!content.trim() && !hasReferences) return;
+      if (!content.trim() && (awaitingUserReply || !hasReferences)) return;
 
       let config: Record<string, unknown> | undefined;
       let outgoingAttachments = attachments.map((attachment) => ({
@@ -738,7 +745,7 @@ function StandaloneComposerImpl({
       if (selectedPartnerGroup) config = { ...(config ?? {}), partner_discussion_group_id: selectedPartnerGroup };
       config = { ...(config ?? {}), _resource_reuse: resourceReuse.policy,
         _persistent_knowledge_bases: retainedKnowledgeBases(selectedKnowledgeBases, agentNameSet, resourceReuse.policy) };
-      onSubmit({
+      const consumed = await onSubmit({
         content,
         config,
         attachments: outgoingAttachments,
@@ -752,6 +759,11 @@ function StandaloneComposerImpl({
         llmSelection,
         subagentBudget: selectedAgent ? subagentBudget : null,
       });
+
+      if (consumed === false) {
+        if (attachments.length > 0) notify(t(REPLY_LEFT_ATTACHMENTS), { tone: "info" });
+        return;
+      }
 
       // One-shot references are consumed by the send; the knowledge-base
       // scope is sticky and deliberately survives it.
@@ -799,6 +811,7 @@ function StandaloneComposerImpl({
       subagentBudget,
       selectedPartnerGroup,
       selectedPartner,
+      t,
       visualizeConfig,
     ],
   );
@@ -925,6 +938,7 @@ function StandaloneComposerImpl({
         showCapabilityChip={showCapabilityChip}
         onCancelStreaming={onCancelStreaming}
         prefillInputRef={prefillInputRef}
+        conversationId={conversationId}
         inputPlaceholder={inputPlaceholder}
         inputPlaceholderCompletion={inputPlaceholderCompletion}
         inputHeader={<><WorkspaceSourceStatus workspaceId={workspaceId} compact />{inputHeader}</>}

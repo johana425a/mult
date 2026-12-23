@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from .anthropic_models import claude_rules
+
 # For a model whose size nobody declared. The instructions and tools of one
 # DeepSteam turn alone need about 17k tokens, so a smaller guess would treat
 # every conversation as full. A model that is in fact smaller refuses the
@@ -140,7 +142,8 @@ def known_context_window(model: str) -> int | None:
         dated = re.sub(r"-\d{4}-?\d{2}-?\d{2}$", "", candidate)
         if dated in KNOWN_CONTEXT_WINDOWS:
             return KNOWN_CONTEXT_WINDOWS[dated]
-    return None
+    claude = claude_rules(name)
+    return claude.context_window if claude else None
 
 
 def coerce_positive_int(value: Any) -> int | None:

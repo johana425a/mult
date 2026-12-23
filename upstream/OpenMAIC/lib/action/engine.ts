@@ -58,7 +58,7 @@ import {
   wbDrawCodeMs,
   wbClearMs,
 } from '@/lib/choreography';
-import katex from 'katex';
+import katex from '@/lib/katex';
 import { createLogger } from '@/lib/logger';
 
 const log = createLogger('ActionEngine');

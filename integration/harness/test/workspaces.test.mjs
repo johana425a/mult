@@ -90,6 +90,23 @@ test('review: an invalid source image produces a durable failure before any mode
   }finally{await f.close();}
 });
 
+test('the assistant page lists its own sessions, not the chats and lessons of the workspace', {skip:!python,timeout:30000},async()=>{
+  const f=await fixture('authorized-task');
+  try {
+    const request='FIXTURE_TOOL:'+JSON.stringify({name:'read',arguments:{file_path:'notes.txt'}})+' '+'Read my notes. '.repeat(10);
+    const chat=await f.host.tasks.create({owner:'fixture',source:'chat',surface:'chat',task_key:'a-chat',workspace_id:f.workspace.id,text:request,
+      interaction:{surface:'chat',context_ref:'fixture',tools:[],output_dir:join(f.folder,'outputs'),system_prompt:'Teach.'}});
+    await until(async()=>(await f.host.tasks.get(chat.task.id,'fixture')).task.status==='completed');
+    assert.deepEqual((await f.host.workspaces.listSessions(f.workspace.id)).sessions.map(item=>[item.id,item.title]),[[f.session.id,'']]);
+    await f.command('read',{file_path:'notes.txt'});
+    await f.host.workspaces.turn(f.session.id,{text:request});
+    await until(async()=>(await f.host.workspaces.events(f.session.id)).session.status==='idle');
+    const [own,...rest]=(await f.host.workspaces.listSessions(f.workspace.id)).sessions;
+    assert.equal(rest.length,0);
+    assert.match(own.title,/^FIXTURE_TOOL:\{"name":"read".{1,40}…$/); // the first request names the session
+  }finally{await f.close();}
+});
+
 test('an ordinary turn sends the agent its file instructions without storing the source images', {skip:!python,timeout:30000},async()=>{
   const f=await fixture('authorized-task');
   try {

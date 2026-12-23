@@ -27,10 +27,11 @@ from deeptutor.book.compiler import CompilerOptions, is_planned  # noqa: E402
 from deeptutor.book.engine import BookEngine, _source_limits  # noqa: E402
 from deeptutor.book.errors import OutlineUnavailable  # noqa: E402
 from deeptutor.book.evidence import balanced_slice, best_passage, excerpt_of  # noqa: E402
+from deeptutor.book.export import render_block, render_book_markdown  # noqa: E402
 from deeptutor.book.inputs import BookInputs  # noqa: E402
 from deeptutor.book.models import (  # noqa: E402
-    Block, BlockStatus, BlockType, Book, BookProposal, BookStatus, Chapter, ExplorationReport, Page, PageStatus,
-    Progress, SourceChunk, Spine)
+    Block, BlockStatus, BlockType, Book, BookProposal, BookStatus, Chapter, ContentType, ExplorationReport,
+    Page, PageStatus, Progress, SourceChunk, Spine)
 from deeptutor.book.overview_copy import overview_copy  # noqa: E402
 from deeptutor.book.storage import BookStorage  # noqa: E402
 
@@ -278,6 +279,45 @@ class MorePractice(ABook):
         self.assertEqual(len(self.page().blocks), count + 3)
 
 
+class ABookWrittenAsItIsRead(ABook):
+    """Chapters that wait to be opened are no failure of the book."""
+
+    def confirmed(self, on_demand: bool) -> Book:
+        book = self.storage.load_book('b1')
+        book.status = BookStatus.COMPILING
+        book.metadata = {'lazy_compile': on_demand}
+        self.storage.save_book(book)
+        return book
+
+    async def test_it_rests_between_two_chapters(self):
+        overview = self.engine.generation_overview(self.confirmed(on_demand=True))
+        self.assertTrue(overview['on_demand'])
+        self.assertFalse(overview['interrupted'])
+        self.assertFalse(overview['working'])
+
+    async def test_a_whole_book_without_a_worker_was_cut_off(self):
+        overview = self.engine.generation_overview(self.confirmed(on_demand=False))
+        self.assertTrue(overview['interrupted'])
+        self.assertFalse(overview['on_demand'])
+
+    async def test_its_model_can_be_changed_without_a_pause(self):
+        self.confirmed(on_demand=True)
+        with mock.patch.object(engine_module, 'apply_book_model_snapshot'):
+            book = self.engine.set_model_selection('b1', None)
+        self.assertEqual(BookStatus.COMPILING, book.status)
+        self.confirmed(on_demand=False)
+        with self.assertRaises(engine_module.BookPausedError):
+            self.engine.set_model_selection('b1', None)
+
+    async def test_an_open_chapter_hears_it_too(self):
+        self.confirmed(on_demand=True)
+        with mock.patch.object(
+                book_router, '_resolve_book_or_404', return_value=SimpleNamespace(engine=self.engine)):
+            answer = await book_router.get_page('b1', 'p1')
+        self.assertTrue(answer['generation']['on_demand'])
+        self.assertFalse(answer['generation']['interrupted'])
+
+
 class WhatModelsWrite(unittest.TestCase):
     def test_an_outline_in_any_usable_form(self):
         read = spine_synthesizer.read_outline
@@ -378,6 +418,51 @@ class WhatTheOverviewAdmits(unittest.TestCase):
         self.assertIn('4 张图片', lines[2])
         self.assertNotIn('好.md', ''.join(lines))
         self.assertNotIn('选段.pdf', ''.join(lines))
+
+
+class ABookTakenOut(unittest.TestCase):
+    """The Markdown a reader takes away from the app."""
+
+    @staticmethod
+    def of(kind, payload, language='zh'):
+        return render_block(Block(type=kind, status=BlockStatus.READY, payload=payload), language)
+
+    def test_nothing_gives_the_answer_away(self):
+        text = self.of(BlockType.QUIZ, {'questions': [
+            {'question': '酶降低活化能', 'question_type': 'concept', 'options': {},
+             'correct_answer': 'true', 'explanation': '过渡态更稳定。'},
+            {'question': '看表：\n\n| a | b |', 'question_type': 'choice', 'options': {'a': '一', 'b': '二'},
+             'correct_answer': 'A'}]})
+        first, second = text.split('</details>')[:2]
+        self.assertIn('**1. 酶降低活化能**\n\n- 对\n- 错\n\n<details>', first)
+        self.assertIn('对\n\n过渡态更稳定。', first.split('<summary>答案</summary>')[1])
+        self.assertIn('**2.** 看表：\n\n| a | b |\n\n- **A.** 一', second)
+
+    def test_a_note_of_several_lines_stays_one_note(self):
+        text = self.of(BlockType.CALLOUT, {'label': '常见误区', 'body': '### 小节\n\n酶不改变平衡。'})
+        self.assertEqual(text, '> **常见误区**\n>\n> ### 小节\n>\n> 酶不改变平衡。')
+        self.assertEqual(self.of(BlockType.CALLOUT, {'body': '一句话'}), '> **提示** — 一句话')
+        cards = self.of(BlockType.FLASH_CARDS, {'cards': [{'front': '两\n行', 'back': 'a|b'}]})
+        self.assertIn('| 两<br>行 | a\\|b |', cards)
+
+    def test_a_figure_is_a_picture_and_a_program_is_folded(self):
+        svg = self.of(BlockType.FIGURE, {'code': {'language': 'svg', 'content': '<svg>酶</svg>'}})
+        self.assertTrue(svg.startswith('![图](data:image/svg+xml;base64,'))
+        widget = self.of(BlockType.INTERACTIVE, {'code': {'language': 'html', 'content': '<p>1</p>'}})
+        self.assertIn('（此处有互动图，只能在应用里打开。）', widget)
+        self.assertIn('<details><summary>互动图的源代码</summary>\n\n```html', widget)
+        video = self.of(BlockType.ANIMATION, {'video_url': '/api/outputs/a.mp4', 'summary': '酶的循环'})
+        self.assertNotIn('/api/', video)
+        self.assertIn('酶的循环\n\n_（此处有动画，只能在应用里打开。）_', video)
+
+    def test_a_highlight_keeps_its_paragraphs(self):
+        text = book_router._normalize_capture_text(' 酶  降低\t活化能。\r\n\n $K_m$  不变。 ')
+        self.assertEqual(text, '酶 降低 活化能。\n$K_m$ 不变。')
+
+    def test_the_overview_is_no_chapter(self):
+        spine = Spine(book_id='b', chapters=[
+            Chapter(title='导览', content_type=ContentType.OVERVIEW), Chapter(title='一'), Chapter(title='二')])
+        self.assertIn('**章节**：2', render_book_markdown(Book(title='酶', language='zh'), spine, []))
 
 
 if __name__ == '__main__':

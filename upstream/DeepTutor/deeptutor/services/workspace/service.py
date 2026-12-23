@@ -32,6 +32,9 @@ _DEPLOYMENT_ROOT_ENV = "DEEPTUTOR_WORKSPACE_ROOT"
 _ALLOWED_ROOTS_ENV = "DEEPTUTOR_WORKSPACE_ALLOWED_ROOTS"
 _INTERNAL_DIR = ".deeptutor"
 _MAX_SEARCH_SCAN_ENTRIES = 10_000
+#: Files whose text only the document reader can open; a search names them.
+_DOCUMENT_SUFFIXES = frozenset({".pdf", ".docx", ".pptx", ".xlsx", ".doc", ".ppt", ".xls"})
+_MAX_NAMED_DOCUMENTS = 20
 _SAFE_COMPONENT = re.compile(r"[^A-Za-z0-9._-]+")
 # DeepSteam 2026-10-15 responsiveness: a folder that passed the write check is trusted for a
 # minute instead of creating and deleting a probe file on every request.
@@ -596,7 +599,11 @@ class ContentWorkspaceService(WorkspaceCatalogMixin):
         path: str = ".",
         limit: int = 50,
     ) -> dict[str, Any]:
-        """Search within a hard traversal budget and report partial results."""
+        """Search within a hard traversal budget and report partial results.
+
+        DeepSteam: the text of a PDF or an Office file is not searched. The result
+        names those files, or "no match" reads like "the lecture says nothing".
+        """
 
         needle = str(query or "").strip()
         if not needle:
@@ -620,6 +627,7 @@ class ContentWorkspaceService(WorkspaceCatalogMixin):
         )
         scanned_entries = 0
         stopped_for_matches = False
+        documents: list[str] = []
         for candidate in candidates:
             scanned_entries += 1
             if not candidate.is_file():
@@ -631,6 +639,8 @@ class ContentWorkspaceService(WorkspaceCatalogMixin):
                 continue
             if lowered in candidate.name.lower():
                 rows.append({"path": relative, "line": None, "preview": candidate.name})
+            elif candidate.suffix.lower() in _DOCUMENT_SUFFIXES:
+                documents.append(relative)
             elif size <= 2_000_000:
                 try:
                     for line_no, line in enumerate(
@@ -648,6 +658,7 @@ class ContentWorkspaceService(WorkspaceCatalogMixin):
             "matches": rows,
             "scanned_entries": scanned_entries,
             "truncated": traversal_truncated or stopped_for_matches,
+            "documents_not_searched": documents[:_MAX_NAMED_DOCUMENTS],
         }
 
     def publish(

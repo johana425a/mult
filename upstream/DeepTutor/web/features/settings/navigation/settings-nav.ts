@@ -271,8 +271,8 @@ const CHAT_CHILDREN: SettingsLeaf[] = [
     href: "/settings#capabilities",
     label: { zh: "能力", en: "Capabilities" },
     blurb: {
-      zh: "配置各项能力使用的模型参数与运行选项。",
-      en: "Per-capability LLM parameters and runtime knobs.",
+      zh: "各项功能的技术参数。",
+      en: "Technical values for each feature.",
     },
     icon: SlidersHorizontal,
     tile: "bg-lime-500/10 text-lime-600 dark:text-lime-400",
@@ -540,8 +540,8 @@ export const SETTINGS_CATEGORIES: SettingsCategory[] = [
     key: "memory",
     label: { zh: "记忆", en: "Memory" },
     blurb: {
-      zh: "内容分块、容量、去重与引用策略",
-      en: "Chunking, budget, dedup, and reference policies",
+      zh: "学习记录怎样整理成记忆",
+      en: "How learning records become memory",
     },
     icon: BrainCircuit,
     href: "/settings#memory",

@@ -2013,8 +2013,10 @@ class CronTool(_PromptHintsMixin, BaseTool):
                 "cancel one. When a task is due, its message is executed "
                 "as a new instruction in this same conversation and the "
                 "result is delivered here. Use action='schedule' with "
-                "`message` plus EXACTLY ONE of: `at` (ISO 8601 time, one-"
-                "shot), `every_seconds` (repeating interval, min 30), or "
+                "`message` plus EXACTLY ONE of: `after_seconds` (one-shot, "
+                "counted from now: use it for 'in 20 minutes'), `at` (ISO "
+                "8601 time, one-shot), "
+                "`every_seconds` (repeating interval, min 30), or "
                 "`cron_expr` (cron expression like '0 9 * * *', optional "
                 "`tz` IANA timezone). Use action='list' to see this "
                 "conversation's tasks and action='cancel' with `job_id` "
@@ -2041,6 +2043,12 @@ class CronTool(_PromptHintsMixin, BaseTool):
                     name="name",
                     type="string",
                     description="schedule: short human-readable task name.",
+                    required=False,
+                ),
+                ToolParameter(
+                    name="after_seconds",
+                    type="integer",
+                    description="schedule (one-shot): seconds from now, e.g. 1200 for 20 minutes.",
                     required=False,
                 ),
                 ToolParameter(

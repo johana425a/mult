@@ -26,6 +26,8 @@ import {
 
 import {
   MASTERY_OPENING_SCOPE,
+  hasChosenMaterials,
+  learningSession,
   masteryNextStepScope,
   masteryOpeningMessage,
   masterySessionRoute,
@@ -288,14 +290,21 @@ export default function MasteryTopicPage() {
     );
   }
 
-  const nextCopy = NEXT_LABELS[topic.next.action] ?? {
-    zh: topic.next.reason,
-    en: topic.next.reason,
-  };
+  // `next.reason` is written for the tutor and names its tools.
+  const nextCopy = NEXT_LABELS[topic.next.action] ?? NEXT_LABELS.learn;
   const progress = topic.map.counts.total
     ? Math.round((topic.map.counts.mastered / topic.map.counts.total) * 100)
     : 0;
   const needsRouteRepair = topic.map.counts.total === 0;
+  // The projection steers the reviews. Its score is no forecast of an exam and
+  // is not shown (ADR 0002).
+  const { counts } = topic.map;
+  const keepingUp =
+    topic.score_projection?.target_score === 0
+      ? t("Reviews only")
+      : counts.total > 0 && counts.mastered === counts.total && topic.score_projection?.target_reached
+        ? t("Everything here is learned. Only what you miss or are about to forget comes back.")
+        : "";
   const nextCta = NEXT_CTA_LABELS[topic.next.action];
   const pendingSessionId =
     topic.next.session_id ||
@@ -303,7 +312,7 @@ export default function MasteryTopicPage() {
   const continuationSessionId =
     topic.next.action === "answer_pending"
       ? pendingSessionId
-      : sessions[0]?.session_id;
+      : learningSession(sessions)?.session_id;
 
   return (
     // One screen, not a scroll. A goal's dashboard answers "where am I and
@@ -313,11 +322,12 @@ export default function MasteryTopicPage() {
     // grew. So the page itself never scrolls: identity and next step are
     // pinned, and each panel below scrolls inside its own frame.
     //
-    // Under `lg` the columns stack and the page scrolls normally — a phone has
-    // no second column to balance, and a fixed-height stack there would just
-    // be three tiny scrollers.
+    // Under `lg` the columns stack and the page scrolls normally — a narrow
+    // window has no second column to balance, and a fixed-height stack there
+    // would just be three tiny scrollers. So nothing below may shrink there
+    // (`min-h-0` is for `lg` only): the panels would lie on top of each other.
     <main className="mastery-shell flex h-full flex-col overflow-y-auto [scrollbar-gutter:stable]">
-      <PageContainer className="flex min-h-0 flex-1 flex-col pb-40 sm:pb-10">
+      <PageContainer className="flex flex-1 flex-col pb-40 sm:pb-10 lg:min-h-0">
         <div className="flex items-center justify-between gap-3">
           <Link
             href={scopedUrl(MASTERY_HOME)}
@@ -390,25 +400,8 @@ export default function MasteryTopicPage() {
                 ))}
               </div>
             )}
-            {topic.score_projection && (
-              <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px] text-[var(--muted-foreground)]">
-                <span className="rounded-full bg-[var(--muted)] px-2.5 py-1">
-                  {topic.score_projection.target_score <= 0
-                    ? zh
-                      ? "仅维护 / 免修"
-                      : "Maintenance only"
-                    : `${zh ? "预测得分" : "Projected"} ${topic.score_projection.predicted_score} / ${topic.score_projection.target_score}`}
-                </span>
-                <span className="rounded-full bg-[var(--muted)] px-2.5 py-1">
-                  {zh ? "覆盖率" : "Coverage"}{" "}
-                  {Math.round(topic.score_projection.coverage * 100)}%
-                </span>
-                {topic.score_projection.target_reached && (
-                  <span className="rounded-full bg-emerald-500/10 px-2.5 py-1 text-emerald-700">
-                    {zh ? "已达目标，转维护" : "Target reached; maintenance"}
-                  </span>
-                )}
-              </div>
+            {keepingUp && (
+              <p className="mt-3 text-[12px] text-[var(--muted-foreground)]">{keepingUp}</p>
             )}
           </div>
           <div className="flex shrink-0 items-center gap-3">
@@ -475,7 +468,9 @@ export default function MasteryTopicPage() {
                   );
                   return;
                 }
-                if (topic.next.action === "chapter_test" && nextCta) {
+                // Without a conversation yet, the button is the first request in a new one.
+                const first = topic.next.action === "teach" && !continuationSessionId;
+                if ((topic.next.action === "chapter_test" || first) && nextCta) {
                   setPendingPrompt(
                     zh ? nextCta.zh : nextCta.en,
                     continuationSessionId
@@ -503,7 +498,7 @@ export default function MasteryTopicPage() {
           )}
         </section>
 
-        <div className="mt-6 grid min-h-0 flex-1 items-start gap-7 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-stretch">
+        <div className="mt-6 grid flex-1 grid-cols-1 items-start gap-7 lg:min-h-0 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-stretch">
           {needsRouteRepair ? (
             // A goal starts without an outline: the first session is where the
             // tutor asks about the learner and designs one with them. Writing
@@ -515,14 +510,14 @@ export default function MasteryTopicPage() {
                 {t("No outline yet")}
               </h2>
               <p className="mt-2 max-w-md text-sm leading-6 text-[var(--muted-foreground)]">
-                {t(
-                  "Open a session and the tutor will read your materials, ask what you already know and how much time you have, then design the outline with you.",
-                )}
+                {hasChosenMaterials(topic)
+                  ? t("Open a session and the tutor will read your materials, ask what you already know and how much time you have, then design the outline with you.")
+                  : t("Open a session and the tutor will ask what you already know and how much time you have, then design the outline with you.")}
               </p>
               <Link
                 onClick={() =>
                   setPendingPrompt(
-                    masteryOpeningMessage("outline", t),
+                    masteryOpeningMessage("outline", t, { hasMaterials: hasChosenMaterials(topic) }),
                     MASTERY_OPENING_SCOPE,
                   )
                 }
@@ -542,7 +537,7 @@ export default function MasteryTopicPage() {
               </button>
             </section>
           ) : (
-            <div className="flex min-h-0 flex-col gap-5 lg:h-full">
+            <div className="flex flex-col gap-5 lg:h-full lg:min-h-0">
               {/* The three things a mastery goal owns — outline, review plan,
                   sessions — are named the same way and sit at the same level,
                   so the page reads as one goal's assets rather than a map with
@@ -589,7 +584,7 @@ export default function MasteryTopicPage() {
               </div>
               {/* The outline is the tall thing on this page, so it is the one
                   that scrolls. Everything else keeps its place. */}
-              <div className="min-h-0 lg:min-h-[260px] lg:flex-1 lg:overflow-y-auto lg:pr-1">
+              <div className="lg:min-h-[260px] lg:flex-1 lg:overflow-y-auto lg:pr-1">
                 {topicView === "outline" ? (
                 <ModuleOutline
                   topic={topic}
@@ -646,7 +641,7 @@ export default function MasteryTopicPage() {
               />
             </div>
           )}
-          <div className="flex min-h-0 flex-col gap-5 lg:h-full">
+          <div className="flex flex-col gap-5 lg:h-full lg:min-h-0">
             <LearnerProfileCard profile={topic.learner_profile} />
             <SessionCamp
               pathId={pathId}
