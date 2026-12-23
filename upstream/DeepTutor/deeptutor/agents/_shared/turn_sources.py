@@ -43,7 +43,7 @@ from deeptutor.services.llm.context_window import resolve_effective_context_wind
 from deeptutor.utils.document_extractor import embedded_image_mark
 from deeptutor.utils.document_images import find_markers
 from deeptutor.utils.extracted_text import CUT, own_text
-from deeptutor.utils.passages import shares
+from deeptutor.utils.passages import shares, tokens_in
 
 #: Hears how many of how many pages of the learner's files have been read.
 #: ``None`` for both when it is over.
@@ -84,8 +84,6 @@ _AROUND = 40
 #: instructions and the answer need of it at least.
 _WHOLE_SHARE = 0.75
 _ASIDE_TOKENS = 12_000
-#: A character of these is about one token; of other scripts three or four make one.
-_DENSE = re.compile(r"[\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uffef]")
 
 #: How long a quiz or a report waits for the text of a scan or of a long book.
 READ_SECONDS = 90.0
@@ -433,7 +431,7 @@ class TurnSources:
             return []
         window = self._window or 10**9
         room = max(1_000, window // 4, min(int(window * _WHOLE_SHARE), window - _ASIDE_TOKENS))
-        needed = [_tokens(chunk.text) + _AROUND for chunk in chunks]
+        needed = [tokens_in(chunk.text) + _AROUND for chunk in chunks]
         count = -(-sum(needed) // room)
         if count > MAX_PARTS:
             return []
@@ -1180,12 +1178,6 @@ def _headings_of(unit: str, text: str) -> list[tuple[int, ...]]:
         and not line.rstrip().endswith(("。", "，", "；", ",", ";"))
         and (match := heading.match(line))
     ]
-
-
-def _tokens(text: str) -> int:
-    """About how many tokens *text* has for a model, rather too many than too few."""
-    dense = len(_DENSE.findall(text))
-    return dense + (len(text) - dense) // 3
 
 
 def _bare(name: str) -> str:

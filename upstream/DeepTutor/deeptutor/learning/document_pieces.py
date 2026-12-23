@@ -90,12 +90,12 @@ def text_pieces(text: str, *, size: int = PIECE_CHARS) -> list[dict[str, Any]]:
     return [piece for piece in pieces if piece["text"].strip()]
 
 
-def _headline(text: str, limit: int = 120) -> str:
+def headline(text: str, limit: int = 120, *, only_headings: bool = False) -> str:
     """What a piece is about: its headings, or else its first real line."""
     lines = [" ".join(line.split()) for line in text.splitlines()]
     lines = [line for line in lines if len(line) > 1 and not line.isdigit()]
     headings = [line for line in lines if _is_heading(line)]
-    return " / ".join(headings or lines[:1])[:limit]
+    return " / ".join(headings or ([] if only_headings else lines[:1]))[:limit]
 
 
 def overview(
@@ -121,7 +121,7 @@ def overview(
             rest += 1
             break
     room = limit - sum(len(piece["text"]) + overhead for piece in chosen)
-    lines = [(piece, _headline(str(piece.get("text") or ""))) for piece in pieces[rest:]]
+    lines = [(piece, headline(str(piece.get("text") or ""))) for piece in pieces[rest:]]
     lines = [(piece, line) for piece, line in lines if line]
     if not lines or room < 1:
         # One piece that is the whole document has the whole room.
@@ -146,4 +146,4 @@ def overview(
     return chosen
 
 
-__all__ = ["PIECE_CHARS", "overview", "pieces_of", "text_pieces"]
+__all__ = ["PIECE_CHARS", "headline", "overview", "pieces_of", "text_pieces"]

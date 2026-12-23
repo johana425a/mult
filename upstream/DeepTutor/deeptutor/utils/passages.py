@@ -4,6 +4,15 @@ from __future__ import annotations
 
 import re
 
+#: Chinese, Japanese and Korean: about one token for each character.
+_DENSE = re.compile(r"[\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uffef]")
+
+
+def tokens_in(text: str) -> int:
+    """About how many tokens *text* has for a model, rather too many than too few."""
+    dense = len(_DENSE.findall(text))
+    return dense + (len(text) - dense) // 3
+
 
 def best_passage(text: str, query: str, limit: int) -> str:
     """The stretch of *text* that shares the most words with *query*."""
@@ -42,4 +51,4 @@ def shares(lengths: list[int], limit: int) -> list[int]:
     return given
 
 
-__all__ = ["best_passage", "shares"]
+__all__ = ["best_passage", "shares", "tokens_in"]
