@@ -1298,6 +1298,7 @@ export default memo(function ChatComposer({
                   value={llmSelection}
                   loading={llmOptionsLoading}
                   error={llmOptionsError}
+                  chosenLabel={t("This conversation")}
                   onChange={onSelectLLM}
                   onRefresh={onRefreshLLMOptions}
                 />

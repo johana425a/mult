@@ -724,6 +724,7 @@
     "keepGoing": "その調子！",
     "needsReview": "復習が必要です",
     "correct": "正解",
+    "partial": "一部正解",
     "incorrect": "不正解",
     "answering": "回答中",
     "submitAnswers": "回答を提出",

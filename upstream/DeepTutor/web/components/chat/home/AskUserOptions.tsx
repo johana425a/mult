@@ -1606,7 +1606,9 @@ const InteractiveAskUserCard = memo(function InteractiveAskUserCard({
               {t("Skip")}
             </button>
           ) : null}
-          {totalQuestions > 1 && activeIdx < totalQuestions - 1 ? (
+          {/* With every question answered there is nothing to go on to, on
+              whichever question the card stands. */}
+          {!allAnswered && activeIdx < totalQuestions - 1 ? (
             <button
               type="button"
               onClick={() =>
