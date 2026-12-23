@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { getDefaultResultOrder } from 'node:dns';
-import { connect, getDefaultAutoSelectFamily, getDefaultAutoSelectFamilyAttemptTimeout } from 'node:net';
+import { connect, getDefaultAutoSelectFamily, getDefaultAutoSelectFamilyAttemptTimeout, Socket } from 'node:net';
 import { mkdtemp, mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -146,6 +146,17 @@ test('a service that is far away has time to answer the first packet', () => {
   // the trial with a lost first packet is in docs/adr-0100-the-host-calls-the-model.md.
   assert.ok(!getDefaultAutoSelectFamily() || getDefaultAutoSelectFamilyAttemptTimeout() >= 2000);
   assert.equal(getDefaultResultOrder(), 'ipv4first');
+});
+
+test('a quiet connection is soon asked whether it is still there, also the one to a proxy', async t => {
+  const signs = t.mock.method(Socket.prototype, 'setKeepAlive');
+  const provider = await serve(t, (_, res) => { stream(res, piece({ content: 'ok' }), piece({}, 'stop')); res.end(); });
+  const connections = new ModelConnections({ retry: { delays: [] } });
+  for (const network of [undefined, { proxy: provider.url, verify: true, ca_file: null }]) {
+    signs.mock.resetCalls();
+    await connections.ask(plan(provider.url, network), QUESTION);
+    assert.deepEqual(signs.mock.calls.map(call => call.arguments), [[true, 15_000]]);
+  }
 });
 
 test('only the execution that owns a plan can use it', () => {

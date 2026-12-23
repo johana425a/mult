@@ -21,12 +21,16 @@ const CONNECT_MS = 15_000;
 const ATTEMPT_MS = 2_000;
 setDefaultAutoSelectFamilyAttemptTimeout(ATTEMPT_MS);
 setDefaultResultOrder('ipv4first');
+/** A quiet connection is asked for a sign of life after this time, and counts as gone after ten seconds without one. When the
+ * learner changes the Wi-Fi or a VPN in the middle of an answer, nobody says that the old connection is dead: with the
+ * library's own minute the answer stood still for 70 seconds before it was asked for again. */
+const QUIET_MS = 15_000;
 const ways = new Map();
 
 export function wayOut({ proxy = null, verify = true, ca_file = null }) {
   const key = JSON.stringify([proxy, verify, ca_file]);
   if (!ways.has(key)) {
-    const tls = { rejectUnauthorized: verify, ...(ca_file ? { ca: [...rootCertificates, readFileSync(ca_file, 'utf8')] } : {}) };
+    const tls = { rejectUnauthorized: verify, keepAliveInitialDelay: QUIET_MS, ...(ca_file ? { ca: [...rootCertificates, readFileSync(ca_file, 'utf8')] } : {}) };
     const limits = { headersTimeout: 0, bodyTimeout: 0 };
     ways.set(key, proxy
       ? new ProxyAgent({ ...limits, uri: proxy.replace(/^socks5h:/, 'socks5:'), requestTls: { ...tls, timeout: CONNECT_MS }, proxyTls: tls, connectTimeout: CONNECT_MS })
