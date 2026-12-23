@@ -25,11 +25,12 @@ import shutil
 import sqlite3
 import threading
 import time
-from typing import Any
+from typing import Any, TypeVar
 
 from scripts.storage_paths import when_released
 
 logger = logging.getLogger(__name__)
+T = TypeVar("T")
 
 _DAMAGE = (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB)
 #: No row number is higher.
@@ -77,6 +78,19 @@ def noticing_damage(path: Path) -> Iterator[None]:
             with _seen_lock:
                 _seen.setdefault(str(path), 0.0)
         raise
+
+
+def repeated(step: Callable[[], T]) -> T:
+    """Run a step, and once more when it met a damaged place.
+
+    The owner opens the file through ``prepared``, which mends it in between.
+    """
+    try:
+        return step()
+    except sqlite3.DatabaseError as error:
+        if not is_damaged(error):
+            raise
+        return step()
 
 
 def is_waiting(path: Path) -> bool:
@@ -386,5 +400,6 @@ def _copy_counters(old: sqlite3.Connection, new: sqlite3.Connection) -> None:
 
 
 __all__ = [
-    "REPORTS", "add_report", "forget_reports", "is_damaged", "is_waiting", "noticing_damage", "prepared", "reports",
+    "REPORTS", "add_report", "forget_reports", "is_damaged", "is_waiting", "noticing_damage", "prepared",
+    "repeated", "reports",
 ]

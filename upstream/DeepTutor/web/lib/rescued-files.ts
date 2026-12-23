@@ -2,7 +2,7 @@ import { apiFetch, apiUrl } from "@/lib/api";
 
 /** What was saved from a damaged file (integration/database_rescue.py). */
 export interface RescuedFile {
-  what: "conversations" | "workspaces" | "learning" | "classroom" | "reading" | "usage";
+  what: "conversations" | "workspaces" | "learning" | "classroom" | "reading" | "tasks" | "usage";
   /** Where the damaged file was kept. */
   kept: string;
   /** Rows that could be read, by table. */
@@ -45,6 +45,10 @@ const TEXTS: Record<RescuedFile["what"], [string, string]> = {
   reading: [
     "The list of your reading materials was damaged. What could be read is back; some may be missing.",
     "The list of your reading materials was damaged and could not be read, so it starts empty. The files themselves are still there.",
+  ],
+  tasks: [
+    "The file with your tasks was damaged. What could be read is back; some may be missing.",
+    "The file with your tasks was damaged and could not be read, so the list starts empty.",
   ],
   usage: [
     "The record of your model usage was damaged. What could be read is back, so earlier totals may be too low.",

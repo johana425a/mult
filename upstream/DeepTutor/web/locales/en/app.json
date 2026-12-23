@@ -6240,5 +6240,7 @@
   "The list of your reading materials was damaged. What could be read is back; some may be missing.": "The list of your reading materials was damaged. What could be read is back; some may be missing.",
   "The list of your reading materials was damaged and could not be read, so it starts empty. The files themselves are still there.": "The list of your reading materials was damaged and could not be read, so it starts empty. The files themselves are still there.",
   "The record of your model usage was damaged. What could be read is back, so earlier totals may be too low.": "The record of your model usage was damaged. What could be read is back, so earlier totals may be too low.",
-  "The record of your model usage was damaged and could not be read, so the totals start at zero.": "The record of your model usage was damaged and could not be read, so the totals start at zero."
+  "The record of your model usage was damaged and could not be read, so the totals start at zero.": "The record of your model usage was damaged and could not be read, so the totals start at zero.",
+  "The file with your tasks was damaged. What could be read is back; some may be missing.": "The file with your tasks was damaged. What could be read is back; some may be missing.",
+  "The file with your tasks was damaged and could not be read, so the list starts empty.": "The file with your tasks was damaged and could not be read, so the list starts empty."
 }
