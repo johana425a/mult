@@ -136,7 +136,13 @@ class UnifiedModelRuntime:
         key = 'dsexec_' + secrets.token_urlsafe(24)
         self.leases[key] = ExecutionLease(deepcopy(config), deepcopy(concrete), deepcopy(snapshot),
             (self.user_loader or get_current_user)(), secrets.token_urlsafe(32), now, surface)
-        return self.execution(key)
+        execution = self.execution(key)
+        if prefer_harness and surface == 'workspace':
+            from integration.model_connection import host_connection
+            # Only the authenticated portal asks this way, and hands it to the Host.
+            if plan := host_connection(config):
+                execution['host_connection'] = plan
+        return execution
 
     def lease(self, key):
         lease = self.leases.get(key)
@@ -511,6 +517,13 @@ def install_unified_model_routes(app, authenticate, *, runtime=None):
         body = await body_of(request, ('llm_selection', 'surface'))
         _, selection, snapshot = runtime.resolve(body.get('llm_selection'), body.get('surface', 'chat'))
         return {'selection': selection, 'resolved_model': snapshot, 'available': True}
+
+    @app.post('/api/contest/internal/model-read-calls')
+    async def read_calls(request: Request):
+        from integration.model_text_protocols import calls_for_host
+        authenticate(request)
+        body = await body_of(request, ('text', 'tools', 'calls'))
+        return calls_for_host(body.get('text') or '', body.get('tools') or [], body.get('calls') or [])
 
     @app.post('/api/contest/internal/model/v1/chat/completions')
     async def complete(request: Request):

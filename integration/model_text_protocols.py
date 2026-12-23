@@ -215,3 +215,24 @@ def host_response(response, calls, tools):
                                for name, arguments in calls]
         response.finish_reason = 'tool_calls'
     return response
+
+
+def calls_for_host(text, tools, calls):
+    """What the Host asks for after an answer that it read from the provider itself (ADR 0100).
+
+    ``calls`` carry the arguments as the model wrote them, and ``text`` is the
+    held end of the answer that may be markup. A structured call is the better copy.
+    """
+    import json
+    written, rest = read_tool_calls(text, tools) if text else ([], '')
+    if calls:
+        from deeptutor.services.llm.provider_core.tool_arguments import load_tool_arguments
+        written = []
+        for call in calls:
+            arguments = load_tool_arguments(call['arguments']) if call.get('arguments') else {}
+            written.append((call['name'], arguments if isinstance(arguments, dict) else {'raw': call['arguments']}))
+    result = []
+    for name, arguments in written:
+        name, arguments = for_host(name, arguments, tools)
+        result.append({'name': name, 'arguments': json.dumps(arguments, ensure_ascii=False)})
+    return {'text': rest, 'calls': result}

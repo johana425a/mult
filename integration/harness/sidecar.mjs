@@ -12,6 +12,7 @@ import { interactionRequest } from './interaction_http.mjs';
 import sharp from 'sharp';
 import { deploymentProtectedPaths } from './deployment_policy.mjs';
 import { executionError } from './execution_errors.mjs';
+import { answerModelRequest, ModelConnections } from './model_connections.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 // A new process has a fresh in-memory route table even on the same port.
@@ -38,6 +39,8 @@ async function rpc(path, body, signal) {
   }
   return response.json();
 }
+const MODEL_PATH = '/model/v1';
+const connections = new ModelConnections({ readCalls: (body, signal) => rpc('/api/harness/internal/model-read-calls', body, signal) });
 const host = await createHost({ profile, sessions: join(profile, 'sessions'), port,
   python: process.env.DEEPSTEAM_HARNESS_PYTHON, credentialHelper: join(here, 'credential_store.py'),
   documentHelper: join(dirname(dirname(here)), 'scripts', 'workspace_document_reader.py'),
@@ -45,8 +48,10 @@ const host = await createHost({ profile, sessions: join(profile, 'sessions'), po
   protectedPaths: deploymentProtectedPaths(dirname(dirname(here)), process.env.DEEPSTEAM_STATE_ROOT, tokenFile),
   async resolveWorkspaceRoute(llm_selection = null, signal) {
     const selected = await rpc('/api/harness/internal/workspace-provider', { llm_selection }, signal);
+    // The plan holds the provider's keys. It stays here; the route only names the endpoint (ADR 0100).
+    if (selected.connection) connections.open(selected.model, selected.api_key, selected.connection);
     return { provider: selected.provider, model: selected.model, route_id: selected.route_id,
-      base_url: selected.base_url, vision_verified: selected.vision_verified, vision_supported: selected.vision_supported,
+      base_url: selected.connection ? `http://127.0.0.1:${port}${MODEL_PATH}` : selected.base_url, vision_verified: selected.vision_verified, vision_supported: selected.vision_supported,
       context_window: selected.context_window, max_output_tokens: selected.max_output_tokens,
       context_window_source: selected.context_window_source,
       resolved_model: selected.resolved_model, llm_selection: selected.llm_selection ?? llm_selection,
@@ -95,12 +100,28 @@ async function visionProbe(provider, model, signal) {
 function accountView(state) {
   return { ...state, authenticated: state.status === 'credential-stored', login_pending: Boolean(state.attempt && ['initializing', 'waiting-browser', 'exchanging', 'committing'].includes(state.attempt.phase)), attempt_id: state.attempt?.id ?? null, authorization_url: state.attempt?.authorizeUrl, expires_at: state.attempt?.expiresAt, error_code: state.attempt?.errorCode };
 }
+/** The agent's own endpoint for a provider that the Host calls itself. */
+async function modelRequest(req, res, guard) {
+  const controller = new AbortController(); controllers.add(controller);
+  const disconnect = () => { if (!res.writableEnded) controller.abort(); };
+  res.once('close', disconnect);
+  try {
+    const body = await bodyOf(req, TASK_BODY_LIMIT);
+    const plan = connections.authorized(body.model, guard);
+    if (!plan) return json(res, { error: { code: 'model_execution_expired', message: 'The model task expired. Start again; no other model will be substituted.' } }, 409);
+    if (!Array.isArray(body.messages) || !body.messages.length) return json(res, { error: { code: 'INVALID_REQUEST' } }, 422);
+    await answerModelRequest(connections, plan, body, res, controller.signal);
+  } catch (error) {
+    if (!res.headersSent && !res.destroyed) json(res, { error: executionError(error, 'host_request') }, error.status ?? 502);
+  } finally { controllers.delete(controller); res.removeListener('close', disconnect); }
+}
 async function route(req, res) {
   const path = new URL(req.url, 'http://127.0.0.1').pathname;
   if (path === '/health' && req.method === 'GET') return json(res, { healthy: !closing, instance_id: instanceId, protocol: 2, implementation: 'official-harness-plugins', version: '0.2.1-alpha.2', source_commit: COMMIT, port, active: ['cordis', 'deepseek-account-platform', 'llm-deepseek-account', 'llm-deepseek-api-key', 'llm-pi-ai', 'agent-loop', 'session-persistence-jsonl', 'workspace-files-search-shell', 'authorized-tasks', 'durable-execution-tasks', 'source-ledger', 'lazy-capabilities', 'tool-web', 'web-fetch-http', 'web-search-deepseek', 'user-questions', 'tool-ask-user', 'plan-mode', 'tool-present', 'workspace-changes'] });
   if (req.headers.origin !== undefined) return json(res, { error: { code: 'BROWSER_ORIGIN_DENIED', message: 'Use the local application gateway' } }, 403);
   let selected;
   const presented = bearer(req);
+  if (path === MODEL_PATH + '/chat/completions' && req.method === 'POST') return modelRequest(req, res, presented);
   if (path.startsWith('/v1/')) selected = [...routes.values()].find(value => same(presented, value.guard));
   if (!same(presented, token) && !selected) return json(res, { error: { code: 'UNAUTHORIZED', message: 'Internal authentication required' } }, 401);
   if (closing) return json(res, { error: { code: 'HOST_CLOSING' } }, 503);

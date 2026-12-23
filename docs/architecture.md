@@ -28,6 +28,8 @@ flowchart TD
 | 学習支援ツールとの接続 | [`surface_tools.mjs`](../integration/harness/surface_tools.mjs) |
 | 許可のいらない計算 | [`calculator.mjs`](../integration/harness/calculator.mjs) |
 | 一覧にするだけの命令の見分け | [`listing_commands.mjs`](../integration/harness/listing_commands.mjs) |
+| モデルの提供元への接続（OpenAI 互換） | [`model_connections.mjs`](../integration/harness/model_connections.mjs) |
+| 提供元のクラスから読み取る接続計画 | [`model_connection.py`](../integration/model_connection.py) |
 | 学習者の質問を最後に置く順番 | [`question_last.mjs`](../integration/harness/question_last.mjs) |
 | 道具の結果と一緒に返す、モデル自身の思考 | [`kept_thoughts.py`](../integration/kept_thoughts.py) |
 | OpenMAIC のイベント変換 | [`harness-agent.ts`](../upstream/OpenMAIC/lib/agent/runtime/harness-agent.ts) |
@@ -218,5 +220,6 @@ Partner が回答を保存する際には、公開形式の結果辞書と正式
 | 0095 | [参考答案と解説は、学習者に渡す前にもう一度読む](adr-0095-a-question-is-read-again.md) |
 | 0096 | [途中経過はすぐ届け、読んだ記録だけを既読にする](adr-0096-live-progress-and-read-marks.md) |
 | 0097 | [記憶のページと小さな表示を学習者の言葉にする](adr-0097-pages-in-the-learners-words.md) |
+| 0100 | [モデルの提供元には Harness Host が直接つなぐ](adr-0100-the-host-calls-the-model.md) |
 | 0103 | [資料は一つの入口で一度だけ読み、全機能が同じ結果を使う](adr-0103-one-reading-of-a-document.md) |
 | 0104 | [裏で動く作業は、Harness の一つの台帳が順番と状態を管理する](adr-0104-one-scheduler-for-background-work.md) |

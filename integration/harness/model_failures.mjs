@@ -1,0 +1,142 @@
+/** Name what went wrong with a model call, in one way for every provider (ADR 0101).
+ *
+ * The same codes and sentences as integration/model_failures.py, which still
+ * serves the connections that the backend calls. Both run the same examples:
+ * tests/fixtures/model_failures.json.
+ */
+
+/** What a provider or the network answered: `status` when there was one, `text` as it was sent. */
+export class ProviderError extends Error {
+  constructor(text, { status = null, headers = null, network = false, cause } = {}) {
+    super(String(text || 'Model request failed').slice(0, 2000), { cause });
+    this.name = 'ProviderError';
+    this.status = status;
+    this.text = String(text ?? '');
+    this.retryAfter = seconds(headers?.get?.('retry-after'));
+    this.network = network;
+  }
+}
+
+/** A failure under its public name. The message never repeats the provider's own text. */
+export class ModelFailure extends Error {
+  constructor(details, cause) { super(details.message, { cause }); this.name = 'ModelFailure'; this.details = details; this.code = details.code; }
+}
+
+const seconds = value => { const number = Number.parseFloat(value); return Number.isFinite(number) && number >= 0 ? number : null; };
+const any = (text, words) => words.some(word => text.includes(word));
+const CERTIFICATE = /^(?:CERT_|DEPTH_ZERO_|SELF_SIGNED_|UNABLE_TO_(?:GET|VERIFY)_|ERR_TLS_)/;
+const CONTEXT_LIMITS = [
+  /maximum context length(?: of| is)?\s*\(?([\d,]+)/i,
+  /\bn_ctx\W{1,5}([\d,]+)/i,
+  /(?:maximum prompt length|maximum allowed input length|maximum number of tokens allowed|context (?:length|window|size)|token limit|exceeds the limit)(?: of| is|:)?\s*\(?([\d,]+)/i,
+  /input length should be \[\d+,\s*([\d,]+)\]/i,
+  /([\d,]+)(?: tokens?)? maximum\b/i,
+];
+
+/** The window that a provider names when it refuses a text that is too long. */
+export function statedContextLimit(text) {
+  for (const pattern of CONTEXT_LIMITS) {
+    const digits = pattern.exec(text)?.[1].replaceAll(',', '');
+    if (digits) return Number(digits);
+  }
+  return null;
+}
+
+const missingModel = text => /\bmodel\b[^\n]{0,160}?\b(?:not exist|not found|not available)\b|not found the model|模型不存在/i.test(text);
+const tooLong = text => any(text, ['context length', 'context_length', 'context window', 'maximum context', 'too many tokens',
+  'prompt is too long', 'too large', 'too long', '413'])
+  && !any(text, ['image', 'vision', 'multimodal', 'multi-modal', 'picture']);
+const STATUS_IN_TEXT = [
+  /\bhttp(?:\/\d+(?:\.\d+)?)?\s+([1-5]\d{2})\b/i,
+  /\b(?:error\s+code|http_status|status(?:\s+code)?|status_code)\s*[:=]\s*['"]?([1-5]\d{2})\b|['"](?:code|status|status_code|http_status)['"]\s*:\s*['"]?([1-5]\d{2})\b/i,
+  /^\s*(?:error(?: calling llm)?[: ]\s*)?([1-5]\d{2})\s+(?:bad request|unauthorized|forbidden|not found|too many requests|internal server error|bad gateway|service unavailable|gateway timeout)\b/i,
+];
+
+/** The first status that a message names itself, for an error inside a stream that has begun. */
+function statusInText(text) {
+  const found = STATUS_IN_TEXT.map(pattern => pattern.exec(text)).filter(Boolean).sort((a, b) => a.index - b.index)[0];
+  return found ? Number(found[1] ?? found[2]) : null;
+}
+
+/** Whether the same request can succeed: at once, after a while, or not before something changes. */
+const AGAIN = { model_connection_interrupted: 'soon', model_overloaded: 'later' };
+/** What the failure says about other work: nothing on this connection, on this model, or only this request. */
+const SCOPE = { model_authentication_required: 'connection', model_tls_failed: 'connection', model_rate_or_quota_limit: 'connection',
+  model_connection_interrupted: 'connection', model_not_found: 'model', model_overloaded: 'model' };
+
+export function failureDetails(error) {
+  if (error instanceof ModelFailure) return { ...error.details };
+  const causes = []; for (let item = error; item && causes.length < 6 && !causes.includes(item); item = item.cause) causes.push(item);
+  const words = causes.map(item => `${item.text ?? item.message ?? item}`).join(' ').toLowerCase();
+  const network = causes.some(item => item.network || item.name === 'TimeoutError');
+  const status = causes.find(item => Number.isInteger(item.status))?.status ?? statusInText(words);
+  const wait = causes.find(item => item.retryAfter != null)?.retryAfter;
+  const details = (code, phase, number, message, retryable = false) => ({ code, status: number, phase, retryable, message,
+    again: retryable && code === 'model_rate_or_quota_limit' ? 'later' : AGAIN[code] ?? 'never', scope: SCOPE[code] ?? 'request', ...(wait != null ? { retry_after_ms: wait * 1000 } : {}) });
+  if ([401, 403].includes(status) || any(words, ['login expired', 'sign in', 'sign-in', 'authentication required']))
+    return details('model_authentication_required', 'authentication', status || 401,
+      'The selected model account needs authorization. Reconnect it in model settings.');
+  if (causes.some(item => CERTIFICATE.test(item.code ?? '')) || any(words, ['certificate_verify_failed', 'tls certificate verification failed']))
+    return details('model_tls_failed', 'connection', 502,
+      'The model TLS certificate could not be verified. Check the system clock and trusted network or proxy certificate.');
+  if ([402, 429].includes(status) || any(words, ['usage quota exceeded', 'insufficient quota', 'insufficient balance', 'credit balance', 'rate limit'])) {
+    // A plain rate limit clears by itself; an exhausted quota does not.
+    const passing = status !== 402 && !any(words, ['quota', 'balance', 'billing', '余额']);
+    return details('model_rate_or_quota_limit', 'provider', 429, passing ? 'The model service is busy. Wait a moment and try again.'
+      : 'The selected provider reports a usage limit for this account. Check that account quota.', passing);
+  }
+  if (status === 404 || [400, 422].includes(status) && missingModel(words))
+    return details('model_not_found', 'configuration', status,
+      'MODEL_NOT_FOUND: The provider does not offer the selected model. Check its name and address in model settings.');
+  if (status === 413 || [null, 400, 422].includes(status) && tooLong(words)) {
+    // The Host recognizes "exceeds the context window" and shortens the conversation before it asks again.
+    const limit = statedContextLimit(words);
+    return details('model_context_exceeded', 'request', status || 400, 'The request exceeds the context window of the selected model.'
+      + (limit ? ` Its maximum context length is ${limit} tokens.` : ''));
+  }
+  if ([400, 413, 422].includes(status) || any(words, ['invalid_request', 'invalid request', 'context_length_exceeded']))
+    return details('model_request_rejected', 'request', [400, 413, 422].includes(status) ? status : 400,
+      'The model could not accept this request as sent. It was not retried unchanged.');
+  if ([500, 503, 529].includes(status) || status === null && any(words, ['overloaded', 'server is busy', 'server_error', 'api_error', 'internal server error', 'had an error']))
+    return details('model_overloaded', 'provider', status || 503, 'The model service is overloaded right now. Wait a moment and try again.', true);
+  if ([408, 502, 504, 520, 522, 524].includes(status) || network || any(words, ['connection failed', 'connection error', 'connection reset',
+    'peer closed connection', 'transport request failed', 'timed out', 'timeout', 'stream stalled']))
+    return details('model_connection_interrupted', 'connection', status || 502,
+      'The model connection was interrupted. Check the network or proxy and retry; the selected model has not been changed.', true);
+  return details('model_execution_failed', 'model', status || 502,
+    'The model request did not complete. Retry once; if it persists, use the diagnostic reference.');
+}
+
+/** The longest wait that a provider may ask for before a retry here. */
+const LONGEST_WAIT_S = 20;
+/** After a failure that took longer the learner has already waited: the turn decides. */
+const RETRY_WINDOW_MS = 120_000;
+
+/** Repeat `call(delivered)` after a failure that passes, but never once a part of the answer has arrived. */
+export async function withRecovery(call, { signal, delays = [600, 1400], sleep = pause, now = Date.now } = {}) {
+  const started = now(), delivered = { any: false };
+  for (let attempt = 0; ; attempt += 1) {
+    try { return await call(delivered); }
+    catch (error) {
+      signal?.throwIfAborted();
+      const details = { ...failureDetails(error), attempts: attempt + 1, partial_output: delivered.any };
+      const asked = (details.retry_after_ms ?? 0) / 1000;
+      if (details.retryable && !delivered.any && attempt < delays.length && now() - started <= RETRY_WINDOW_MS && asked <= LONGEST_WAIT_S) {
+        await sleep(Math.max(delays[attempt], asked * 1000), signal);
+        continue;
+      }
+      // No request text, address, key or provider answer goes into the log.
+      console.warn(`Model failure code=${details.code} status=${details.status} attempts=${details.attempts} partial=${delivered.any}`);
+      if (delivered.any) details.message += ' A partial response was retained; it was not automatically replayed.';
+      throw new ModelFailure(details, error);
+    }
+  }
+}
+
+function pause(ms, signal) {
+  return new Promise((resolve, reject) => {
+    const stop = () => { clearTimeout(timer); reject(signal.reason); };
+    const timer = setTimeout(() => { signal?.removeEventListener('abort', stop); resolve(); }, ms);
+    signal?.addEventListener('abort', stop, { once: true });
+  });
+}
