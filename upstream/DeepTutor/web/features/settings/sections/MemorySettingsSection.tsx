@@ -1,12 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { apiFetch, apiUrl } from "@/lib/api";
 import { EXTENSION_ENDPOINTS } from "@/lib/settings-extensions";
 import {
+  AdvancedSettings,
   SettingRow,
   SettingSection,
   SettingsPageHeader,
@@ -126,166 +128,154 @@ export default function MemorySettingsPage() {
     <div data-tour="tour-memory">
       <SettingsPageHeader
         title={t("Memory")}
-        description={t(
-          "Tune the chunk-based consolidator: how many LLM rounds per Update / Audit / Dedup, how aggressively to chunk, and how strictly to validate references.",
-        )}
+        description={t("How your learning records are turned into memory. What has been remembered can be read and changed under Memory in the learning space.")}
+        actions={
+          <Link href="/memory" className="text-[13px] underline underline-offset-4">
+            {t("Open memory")}
+          </Link>
+        }
       />
-      <SettingSection
-        title={t("Update mode")}
-        description={t(
-          "Default LLM rounds for chunk-based incremental fact extraction. Per-doc overrides live in the workbench.",
-        )}
-      >
-        <NumberRow
-          label={t("L2 budget (per surface)")}
-          help={t("Maximum chunks the chunker emits for an L2 update.")}
-          value={settings.update.l2_budget}
-          onChange={(n) => patch("update", { l2_budget: n })}
-          min={1}
-          max={200}
-        />
-        <NumberRow
-          label={t("L3 budget (per slot)")}
-          help={t("Maximum chunks for an L3 update across the 7 L2 docs.")}
-          value={settings.update.l3_budget}
-          onChange={(n) => patch("update", { l3_budget: n })}
-          min={1}
-          max={200}
-        />
-      </SettingSection>
-
-      <SettingSection
-        title={t("Audit mode")}
-        description={t(
-          "Default LLM rounds for line-level edits against raw evidence.",
-        )}
-      >
-        <NumberRow
-          label={t("L2 budget (per surface)")}
-          value={settings.audit.l2_budget}
-          onChange={(n) => patch("audit", { l2_budget: n })}
-          min={1}
-          max={200}
-        />
-        <NumberRow
-          label={t("L3 budget (per slot)")}
-          value={settings.audit.l3_budget}
-          onChange={(n) => patch("audit", { l3_budget: n })}
-          min={1}
-          max={200}
-        />
-      </SettingSection>
-
-      <SettingSection
-        title={t("Dedup")}
-        description={t(
-          "Iterative dedup over the full doc. Stops early when an iteration emits zero edits.",
-        )}
-      >
-        <NumberRow
-          label={t("Iterations")}
-          value={settings.dedup.iterations}
-          onChange={(n) => patch("dedup", { iterations: n })}
-          min={1}
-          max={20}
-        />
+      <SettingSection title={t("Keeping memory tidy")}>
         <ToggleRow
-          label={t("Run dedup automatically after Update")}
+          label={t("Remove repeated content after each update")}
+          help={t("The same point learned in several places is then kept once.")}
           value={settings.dedup.auto_after_update}
           onChange={(v) => patch("dedup", { auto_after_update: v })}
         />
-      </SettingSection>
-
-      <SettingSection
-        title={t("Merge footnotes")}
-        description={t(
-          "No-LLM consolidation: collapse duplicate ref rows into one footnote each, then renumber. Idempotent, safe to run any time.",
-        )}
-      >
         <ToggleRow
-          label={t("Merge automatically after Update")}
-          value={settings.merge.auto_after_update}
-          onChange={(v) => patch("merge", { auto_after_update: v })}
-        />
-        <ToggleRow
-          label={t("Merge automatically after Audit")}
-          value={settings.merge.auto_after_audit}
-          onChange={(v) => patch("merge", { auto_after_audit: v })}
-        />
-        <ToggleRow
-          label={t("Merge automatically after Dedup")}
-          value={settings.merge.auto_after_dedup}
-          onChange={(v) => patch("merge", { auto_after_dedup: v })}
-        />
-      </SettingSection>
-
-      <SettingSection
-        title={t("Chunking")}
-        description={t("Lower-level knobs that shape how content is split.")}
-      >
-        <NumberRow
-          label={t("Overlap ratio")}
-          help={t("Fraction of chunk size carried into the next chunk. 0–0.5.")}
-          value={settings.chunking.overlap_ratio}
-          onChange={(n) => patch("chunking", { overlap_ratio: n })}
-          min={0}
-          max={0.5}
-          step={0.05}
-          isFloat
-        />
-        <SelectRow
-          label={t("Boundary")}
-          help={t("Where the chunker prefers to cut.")}
-          value={settings.chunking.boundary}
-          options={[
-            { value: "paragraph", label: t("Paragraph") },
-            { value: "sentence", label: t("Sentence") },
-          ]}
-          onChange={(v) =>
-            patch("chunking", { boundary: v as "paragraph" | "sentence" })
-          }
-        />
-        <NumberRow
-          label={t("Min chunk chars")}
-          help={t("Floor for individual chunk size.")}
-          value={settings.chunking.min_chunk_chars}
-          onChange={(n) => patch("chunking", { min_chunk_chars: n })}
-          min={200}
-          max={64000}
-          step={100}
-        />
-        <NumberRow
-          label={t("Max chunk chars")}
-          help={t("Ceiling for individual chunk size.")}
-          value={settings.chunking.max_chunk_chars}
-          onChange={(n) => patch("chunking", { max_chunk_chars: n })}
-          min={200}
-          max={64000}
-          step={100}
-        />
-      </SettingSection>
-
-      <SettingSection
-        title={t("References")}
-        description={t(
-          "How strictly facts must cite the chunk they were extracted from.",
-        )}
-      >
-        <ToggleRow
-          label={t("Require ref on every fact")}
-          help={t("Drops facts that come back without a ref.")}
+          label={t("Keep only what has a source")}
+          help={t("Everything remembered must point to the record it came from; anything without one is dropped.")}
           value={settings.reference.enforce_required}
           onChange={(v) => patch("reference", { enforce_required: v })}
         />
-        <ToggleRow
-          label={t("Drop invalid refs (vs reject the whole fact)")}
-          help={t(
-            "On: keep the fact, drop only out-of-pool refs. Off: any bad ref rejects the fact.",
-          )}
-          value={settings.reference.drop_invalid_refs}
-          onChange={(v) => patch("reference", { drop_invalid_refs: v })}
-        />
       </SettingSection>
+
+      <AdvancedSettings>
+        <SettingSection
+          title={t("Updating memory")}
+          description={t("How many passages of your records are read when looking for something worth remembering. More takes longer and uses more of your model credit.")}
+        >
+          <NumberRow
+            label={t("Passages for one area")}
+            help={t("For example, only what you did in chats.")}
+            value={settings.update.l2_budget}
+            onChange={(n) => patch("update", { l2_budget: n })}
+            min={1}
+            max={200}
+          />
+          <NumberRow
+            label={t("Passages for the overall summary")}
+            help={t("When the areas are brought together.")}
+            value={settings.update.l3_budget}
+            onChange={(n) => patch("update", { l3_budget: n })}
+            min={1}
+            max={200}
+          />
+        </SettingSection>
+
+        <SettingSection
+          title={t("Checking memory")}
+          description={t("How many passages are read when memory is compared line by line with the original records.")}
+        >
+          <NumberRow
+            label={t("Passages for one area")}
+            value={settings.audit.l2_budget}
+            onChange={(n) => patch("audit", { l2_budget: n })}
+            min={1}
+            max={200}
+          />
+          <NumberRow
+            label={t("Passages for the overall summary")}
+            value={settings.audit.l3_budget}
+            onChange={(n) => patch("audit", { l3_budget: n })}
+            min={1}
+            max={200}
+          />
+        </SettingSection>
+
+        <SettingSection
+          title={t("Removing repeated content")}
+          description={t("The whole memory is read again until nothing repeats, at most this many times.")}
+        >
+          <NumberRow
+            label={t("Times at most")}
+            value={settings.dedup.iterations}
+            onChange={(n) => patch("dedup", { iterations: n })}
+            min={1}
+            max={20}
+          />
+        </SettingSection>
+
+        <SettingSection
+          title={t("Tidying sources")}
+          description={t("Sources listed twice are joined and numbered again. This does not use the model and is safe at any time.")}
+        >
+          <ToggleRow
+            label={t("After updating")}
+            value={settings.merge.auto_after_update}
+            onChange={(v) => patch("merge", { auto_after_update: v })}
+          />
+          <ToggleRow
+            label={t("After checking")}
+            value={settings.merge.auto_after_audit}
+            onChange={(v) => patch("merge", { auto_after_audit: v })}
+          />
+          <ToggleRow
+            label={t("After removing repeated content")}
+            value={settings.merge.auto_after_dedup}
+            onChange={(v) => patch("merge", { auto_after_dedup: v })}
+          />
+          <ToggleRow
+            label={t("When a source is wrong, drop only that source")}
+            help={t("When off, one wrong source drops the whole item.")}
+            value={settings.reference.drop_invalid_refs}
+            onChange={(v) => patch("reference", { drop_invalid_refs: v })}
+          />
+        </SettingSection>
+
+        <SettingSection
+          title={t("Splitting long records")}
+          description={t("Long records are read passage by passage.")}
+        >
+          <NumberRow
+            label={t("Overlap between passages")}
+            help={t("The share of a passage repeated in the next one, 0–0.5.")}
+            value={settings.chunking.overlap_ratio}
+            onChange={(n) => patch("chunking", { overlap_ratio: n })}
+            min={0}
+            max={0.5}
+            step={0.05}
+            isFloat
+          />
+          <SelectRow
+            label={t("Where to split")}
+            value={settings.chunking.boundary}
+            options={[
+              { value: "paragraph", label: t("Paragraph") },
+              { value: "sentence", label: t("Sentence") },
+            ]}
+            onChange={(v) =>
+              patch("chunking", { boundary: v as "paragraph" | "sentence" })
+            }
+          />
+          <NumberRow
+            label={t("Shortest passage (characters)")}
+            value={settings.chunking.min_chunk_chars}
+            onChange={(n) => patch("chunking", { min_chunk_chars: n })}
+            min={200}
+            max={64000}
+            step={100}
+          />
+          <NumberRow
+            label={t("Longest passage (characters)")}
+            value={settings.chunking.max_chunk_chars}
+            onChange={(n) => patch("chunking", { max_chunk_chars: n })}
+            min={200}
+            max={64000}
+            step={100}
+          />
+        </SettingSection>
+      </AdvancedSettings>
     </div>
   );
 }

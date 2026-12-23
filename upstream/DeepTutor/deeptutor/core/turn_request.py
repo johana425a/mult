@@ -209,6 +209,9 @@ class TurnRequest(BaseModel):
     # This turn runs in `capability` without making it the conversation's mode
     # (a reading "Quiz me" asks the quiz engine once; the next message is chat).
     capability_once: bool = False
+    # The due task that started this turn. Only the scheduler sets it (ADR
+    # 0041); such a turn cannot schedule further tasks.
+    scheduled_task_id: str | None = Field(default=None, max_length=64)
     # SQLite message rowids are integers; PocketBase message record ids are
     # opaque strings. Preserve either form in the SESSION event for clients.
     regenerated_from_message_id: int | str | None = None

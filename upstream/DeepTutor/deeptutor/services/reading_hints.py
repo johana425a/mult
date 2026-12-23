@@ -17,6 +17,7 @@ from typing import Any
 
 from deeptutor.services.prompt.language import is_chinese as _is_zh
 from deeptutor.services.singleflight_cache import AsyncSingleFlightTTLCache
+from deeptutor.utils.plain_math import plain_math
 
 logger = logging.getLogger(__name__)
 
@@ -374,7 +375,7 @@ def _sanitize(raw: str, language: str, last_answer: str = "") -> str:
         ("\u300c", "\u300d"),
     }:
         text = text[1:-1].strip()
-    text = " ".join(text.split())
+    text = " ".join(plain_math(text).split())
     if not text or not text.endswith(("?", "\uff1f")):
         return ""
     if text.count("?") + text.count("\uff1f") != 1:

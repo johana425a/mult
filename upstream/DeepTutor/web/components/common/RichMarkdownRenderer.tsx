@@ -12,6 +12,7 @@ import {
   convertSequenceFenceToMermaid,
   processMarkdownContent,
 } from "@/lib/latex";
+import { normalizeMathMarkup } from "@/lib/latex-normalize";
 import { findCitationAnchor } from "@/lib/markdown-anchors";
 import {
   citationAnchorIdFor,
@@ -27,9 +28,14 @@ import {
   parseAttachmentHref,
   useInlineFileCardContext,
 } from "@/components/common/InlineFileCard";
+import { PartBoundary } from "@/shared/ui/PartBoundary";
+import { FilePathLink } from "@/components/common/FilePathLink";
+import { parseFileLink } from "@/lib/markdown-file-link";
+import { loadMathPlugins } from "@/lib/markdown-math";
 import type { MarkdownRendererProps } from "./markdown-renderer-types";
 import {
   extractMarkdownText as extractText,
+  FORM_CONTROLS,
   hasRenderableDetailsBody,
   hasRenderableMarkdownChildren as hasRenderableChildren,
   markdownHeadingId as headingId,
@@ -59,6 +65,23 @@ const GeogebraOpenCTA = dynamic(
   () => import("@/components/common/GeogebraOpenCTA"),
   { ssr: false, loading: () => null },
 );
+
+/** Code or a diagram that cannot be drawn is shown as it was written (ADR 0066). */
+function DrawnCode({ raw, children }: { raw: string; children: React.ReactNode }) {
+  return (
+    <PartBoundary
+      part="code block"
+      content={raw}
+      fallback={
+        <pre className="my-4 overflow-x-auto rounded-xl border border-[var(--border)] bg-[var(--muted)]/40 p-4 text-[13px]">
+          <code>{raw}</code>
+        </pre>
+      }
+    >
+      {children}
+    </PartBoundary>
+  );
+}
 
 type PluginBundle = {
   remarkMath?: unknown;
@@ -145,12 +168,7 @@ export default function RichMarkdownRenderer({
       const nextPlugins: PluginBundle = {};
 
       if (enableMath) {
-        const [remarkMathModule, rehypeKatexModule] = await Promise.all([
-          import("remark-math"),
-          import("rehype-katex"),
-        ]);
-        nextPlugins.remarkMath = remarkMathModule.default;
-        nextPlugins.rehypeKatex = rehypeKatexModule.default;
+        Object.assign(nextPlugins, await loadMathPlugins());
       }
 
       if (allowHtml) {
@@ -173,12 +191,16 @@ export default function RichMarkdownRenderer({
   const processedContent = useMemo(() => {
     // `processMarkdownContent` aggressively rewrites the source: it expands
     // `[TOC]`, converts `flow`/`seq` fences into multi-line mermaid blocks,
-    // turns `\(...\)` / `\[...\]` into multi-line `$$...$$`, and collapses
-    // runs of blank lines. Every one of those transformations changes line
-    // numbers, which would invalidate the source line attributes we expose
-    // for scroll sync. So when `trackSourceLines` is on we render the raw
-    // markdown verbatim and rely on standard fences (` ```mermaid `, `$$`).
-    if (trackSourceLines) return normalizedContent;
+    // puts formulas on lines of their own, and collapses runs of blank lines.
+    // Every one of those transformations changes line numbers, which would
+    // invalidate the source line attributes we expose for scroll sync. So
+    // when `trackSourceLines` is on only the maths is rewritten, and every
+    // line stays where it is.
+    if (trackSourceLines) {
+      return enableMath
+        ? normalizeMathMarkup(normalizedContent, { keepLines: true })
+        : normalizedContent;
+    }
     return enableMath || enableMermaid
       ? processMarkdownContent(normalizedContent)
       : normalizedContent;
@@ -216,7 +238,7 @@ export default function RichMarkdownRenderer({
       <span className="underline underline-offset-2">{children}</span>
     ),
     blockquote: ({ node, children }: any) => (
-      <div className="border-l border-current/20 pl-3 opacity-80">
+      <div className="border-l border-[color-mix(in_srgb,currentColor_20%,transparent)] pl-3 opacity-80">
         {children}
       </div>
     ),
@@ -271,10 +293,7 @@ export default function RichMarkdownRenderer({
       ) : null,
     progress: () => null,
     meter: () => null,
-    button: () => null,
-    select: () => null,
-    option: () => null,
-    textarea: () => null,
+    ...FORM_CONTROLS,
     details: ({ node, children }: any) =>
       hasRenderableDetailsBody(children) ? <div>{children}</div> : null,
     summary: ({ node, children }: any) =>
@@ -433,7 +452,9 @@ export default function RichMarkdownRenderer({
       if (lang === "mermaid" && enableMermaid) {
         return (
           <div {...lineProps}>
-            <LazyMermaid chart={raw} className={gap} />
+            <DrawnCode raw={raw}>
+              <LazyMermaid chart={raw} className={gap} />
+            </DrawnCode>
           </div>
         );
       }
@@ -452,7 +473,9 @@ export default function RichMarkdownRenderer({
         if (converted) {
           return (
             <div {...lineProps}>
-              <LazyMermaid chart={converted} className={gap} />
+              <DrawnCode raw={raw}>
+                <LazyMermaid chart={converted} className={gap} />
+              </DrawnCode>
             </div>
           );
         }
@@ -487,13 +510,19 @@ export default function RichMarkdownRenderer({
       if (isMultiline && enableCode) {
         return (
           <div {...lineProps}>
-            <LazyCodeBlock raw={raw} lang={lang || "text"} className={gap} />
+            <DrawnCode raw={raw}>
+              <LazyCodeBlock raw={raw} lang={lang || "text"} className={gap} />
+            </DrawnCode>
           </div>
         );
       }
 
       if (lang && enableCode) {
-        return <LazyCodeBlock raw={raw} lang={lang} className={gap} />;
+        return (
+          <DrawnCode raw={raw}>
+            <LazyCodeBlock raw={raw} lang={lang} className={gap} />
+          </DrawnCode>
+        );
       }
 
       if (isMultiline) {
@@ -528,6 +557,8 @@ export default function RichMarkdownRenderer({
       if (attachmentName) {
         return <InlineFileCard name={attachmentName} fallback={children} />;
       }
+      const path = parseFileLink(href);
+      if (path) return <FilePathLink path={path}>{children}</FilePathLink>;
       const isCitation = title === "citation";
       const isHashLink = href?.startsWith("#");
       const external =
@@ -582,7 +613,7 @@ export default function RichMarkdownRenderer({
 
       return (
         <a
-          href={href}
+          href={href || undefined}
           {...(external
             ? { target: "_blank", rel: "noopener noreferrer" }
             : {})}
@@ -614,6 +645,8 @@ export default function RichMarkdownRenderer({
           />
         );
       }
+      const path = parseFileLink(src);
+      if (path) return <FilePathLink path={path}>{alt || path}</FilePathLink>;
       return (
         <img
           src={src}
@@ -651,10 +684,7 @@ export default function RichMarkdownRenderer({
       ) : null,
     progress: () => null,
     meter: () => null,
-    button: () => null,
-    select: () => null,
-    option: () => null,
-    textarea: () => null,
+    ...FORM_CONTROLS,
     details: ({ node, children, ...props }: any) =>
       hasRenderableDetailsBody(children) ? (
         <details

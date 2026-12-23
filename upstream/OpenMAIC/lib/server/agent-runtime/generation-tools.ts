@@ -418,7 +418,7 @@ export function buildGenerationTools(deps: GenerationToolDeps): AgentTool<never,
       let content: Awaited<ReturnType<typeof generateSceneContent>>;
       let contentFailure: SceneContentFailureCode | undefined;
       try {
-        content = await generateSceneContent(outline, wrapGroundedAiCall(aiCallFor(sceneContentStage(params.type)), sourceContract, [], 'content'), {
+        content = await generateSceneContent(outline, wrapGroundedAiCall(aiCallFor(sceneContentStage(params.type)), sourceContract, 'content'), {
           agents,
           languageDirective: doc.stage.languageDirective ?? '',
           allowProceduralSkill: true,
@@ -476,7 +476,7 @@ export function buildGenerationTools(deps: GenerationToolDeps): AgentTool<never,
         );
       }
       const actions = filterKnownActions(
-        await actionGenerator(outline, content, wrapGroundedAiCall(aiCallFor('scene-actions'), sourceContract, [], 'actions'), {
+        await actionGenerator(outline, content, wrapGroundedAiCall(aiCallFor('scene-actions'), sourceContract, 'actions'), {
           agents,
           languageDirective: doc.stage.languageDirective ?? '',
         }),
@@ -560,7 +560,7 @@ export function buildGenerationTools(deps: GenerationToolDeps): AgentTool<never,
         await actionGenerator(
           outline,
           toGenerationContent(scene.content),
-          wrapGroundedAiCall(aiCallFor('scene-actions'), contractFromMaterial((doc.stage as Stage).sourceMaterial), [], 'actions'),
+          wrapGroundedAiCall(aiCallFor('scene-actions'), contractFromMaterial((doc.stage as Stage).sourceMaterial), 'actions'),
           {
             ctx: actionContext(doc.scenes, scene),
             agents: doc.stage.generatedAgentConfigs,

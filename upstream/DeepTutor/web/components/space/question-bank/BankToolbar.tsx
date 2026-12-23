@@ -131,7 +131,8 @@ export default function BankToolbar({
               key={`${item.source}:${item.material_id}`}
               value={item.material_id}
             >
-              {item.material_title}
+              {/* Two goals or books can have the same name. */}
+              {`${item.material_title} · ${item.entry_count}`}
             </option>
           ))}
       </select>

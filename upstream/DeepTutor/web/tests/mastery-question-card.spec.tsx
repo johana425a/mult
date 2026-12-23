@@ -68,6 +68,15 @@ describe("MasteryQuestionCard", () => {
     expect(screen.queryByText(/Source notes/)).toBeNull();
     expect(screen.getByText("No passage of your materials matches this lesson.")).toBeVisible();
   });
+  it("does not call a question a review when the tutor wrote no lead-in", () => {
+    const props = { grade: null, answered: false, submittedAnswer: "", onSubmit: () => true };
+    const { rerender } = render(<MasteryQuestionCard {...props} question={question({ leadInVersion: 1 })} />);
+    expect(screen.getByText("Here is the question.")).toBeVisible();
+    expect(screen.queryByText(/review this one/)).toBeNull();
+    rerender(<MasteryQuestionCard {...props} question={question({ leadInVersion: 1, leadIn: "Now the harder half." })} />);
+    expect(screen.getByText("Now the harder half.")).toBeVisible();
+    expect(screen.queryByText("Here is the question.")).toBeNull();
+  });
   it("tells why a written answer got its verdict and what the reference says", () => {
     const props = { question: question({ questionType: "open" }), answered: true, submittedAnswer: "", onSubmit: () => true };
     const grade = {
@@ -190,5 +199,80 @@ describe("MasteryQuestionCard", () => {
     render(<MasteryQuestionCard question={choice} grade={null} answered={false} replaced submittedAnswer="" onSubmit={() => true} />);
     expect(screen.getByText("A newer question replaced this one. No attempt was recorded.")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Submit" })).toBeNull();
+  });
+});
+
+describe("answering without the mouse, and knowing how the last answer did", () => {
+  const choice = question({
+    questionId: "q-next",
+    questionType: "choice",
+    options: [
+      { label: "A", body: "Cytosol" },
+      { label: "B", body: "Mitochondrial matrix" },
+    ],
+  });
+  const wrong = {
+    questionId: "q-last",
+    isCorrect: false,
+    learnerAnswer: "A",
+    correctLabel: "B",
+    correctBody: "",
+    explanation: "",
+  };
+
+  it("takes Enter on the option already picked as the answer", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn(() => true);
+    render(<MasteryQuestionCard question={choice} grade={null} answered={false} submittedAnswer="" onSubmit={onSubmit} />);
+    await user.tab();
+    await user.keyboard("{Enter}");
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(screen.getByText("Enter submits it too.")).toBeVisible();
+    await user.keyboard("{Enter}");
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ text: "A" }));
+  });
+
+  it("takes Ctrl+Enter in the text field, and leaves Enter to new lines and input methods", async () => {
+    const onSubmit = vi.fn(() => true);
+    render(<MasteryQuestionCard question={question()} grade={null} answered={false} submittedAnswer="" onSubmit={onSubmit} />);
+    const field = screen.getByRole("textbox");
+    fireEvent.change(field, { target: { value: "Precision counts false positives." } });
+    expect(fireEvent.keyDown(field, { key: "Enter" })).toBe(true);
+    fireEvent.keyDown(field, { key: "Enter", ctrlKey: true, isComposing: true });
+    expect(onSubmit).not.toHaveBeenCalled();
+    fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ text: "Precision counts false positives." }),
+    );
+  });
+
+  it("says on the new question how the last one was judged, and leads back to it", async () => {
+    const user = userEvent.setup();
+    const show = vi.fn();
+    const props = { grade: null, submittedAnswer: "", onSubmit: () => true };
+    const { rerender } = render(
+      <>
+        <MasteryQuestionCard {...props} question={question({ questionId: "q-last" })} grade={wrong} answered />
+        <MasteryQuestionCard {...props} question={choice} answered={false} previous={wrong} />
+      </>,
+    );
+    document.querySelector('[data-mastery-question-id="q-last"]')!.scrollIntoView = show;
+    const line = screen.getByText("Your last answer").parentElement!;
+    expect(line).toHaveTextContent("Not quite");
+    expect(line).toHaveTextContent("Answer: B");
+    await user.click(screen.getByRole("button", { name: "Look at it again" }));
+    expect(show).toHaveBeenCalledOnce();
+
+    // Once this question has its own verdict, the older one is old news.
+    rerender(<MasteryQuestionCard {...props} question={choice} answered previous={wrong} grade={{ ...wrong, questionId: "q-next" }} />);
+    expect(screen.queryByText("Your last answer")).toBeNull();
+  });
+
+  it("names no answer key where the last answer was judged in words", () => {
+    render(<MasteryQuestionCard question={choice} grade={null} answered={false} submittedAnswer="" onSubmit={() => true}
+      previous={{ ...wrong, result: "partial", note: "You left out the table.", correctLabel: "It lists two columns of the employees table." }} />);
+    const line = screen.getByText("Your last answer").parentElement!;
+    expect(line).toHaveTextContent("Partly right");
+    expect(line).not.toHaveTextContent("employees table");
   });
 });

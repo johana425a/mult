@@ -33,4 +33,7 @@ assert.equal(normalized.data[0][0].padding,'8px 8px 8px 8px');
 for(const bad of [{padding:{}},{style:{fontsize:{}}},{padding:-4}]){
   assert.throws(()=>layoutGeneratedSlidePages({type:'slide',elements:[{...numeric,data:[[cell('bad','value',bad)]]}]}),/SLIDE_LAYOUT_UNSUPPORTED/);
 }
+// A page is laid out again after a correction and when two short pages are joined; nothing may grow by that.
+const again=layoutGeneratedSlidePages({type:'slide',elements:pages[0].elements});
+assert.deepEqual(again.map(p=>p.elements),pages.map(p=>p.elements));
 console.log('PASS: real generated table, unchanged content, readable cells, merged spans, invalid geometry, overflow');

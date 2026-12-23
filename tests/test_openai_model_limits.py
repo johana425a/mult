@@ -13,7 +13,8 @@ from deeptutor.runtime.agentic.client import LLMClientConfig, _build_openai_clie
 from deeptutor.services.llm import request_limits
 from deeptutor.services.llm.context_window import known_context_window
 from deeptutor.services.llm.openai_models import (
-    accepted_openai_effort, is_openai_reasoning_model, openai_reasoning_body, openai_reasoning_efforts)
+    accepted_openai_effort, is_openai_reasoning_model, openai_output_limit, openai_reasoning_body,
+    openai_reasoning_efforts)
 from deeptutor.services.llm.provider_core import OpenAICompatProvider
 from deeptutor.services.llm.provider_core.azure_openai_provider import AzureOpenAIProvider
 from deeptutor.services.llm.reasoning_params import build_openai_compatible_reasoning_kwargs
@@ -159,3 +160,14 @@ def test_the_provider_and_the_agents_use_it():
     served._client = NS(chat=NS(completions=NS(create=create)), responses=NS(create=create))
     asyncio.run(served._create_with_key_rotation(create, {'model': 'house-model', 'temperature': 0.7}))
     assert [row.get('temperature') for row in sent] == [0.7, None]
+
+
+def test_thinking_does_not_use_up_the_room_of_the_answer():
+    """OpenAI counts it as output, and callers mean their limit for the answer."""
+    assert openai_output_limit('gpt-6-luna', 'max', 32_000) == 128_000
+    assert openai_output_limit('gpt-6-luna', 'low', 32_000) == 40_000
+    assert openai_output_limit('gpt-6-luna', 'none', 400) == 400
+    # This one cannot answer without thinking first.
+    assert openai_output_limit('gpt-6.1-sol', 'none', 400) > 4_000
+    assert openai_output_limit('gpt-4o', 'high', 400) == 400
+    assert openai_output_limit('gpt-6-luna', 'low', 131_072) == 131_072  # never less than was asked for

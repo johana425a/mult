@@ -2,6 +2,7 @@
 import * as React from 'react';
 import { ACCOUNT_SCOPE, useRetained, has as hasRetained } from '@/lib/sidebar-view-state.cjs';
 
+import { askConfirm } from "@/lib/ask-confirm";
 import { navigateTask, selectWorkspace } from "@/lib/workspace-scope";
 import { sessionWorkspaceId } from "@/lib/session-api";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -59,6 +60,7 @@ export default function WorkspaceSidebar() {
     ReadingCollectionLabel[]
   >(React, 'readingCollections', [], scope);
   const [loadingSessions, setLoadingSessions] = useState(false);
+  const [sessionsFailed, setSessionsFailed] = useState(false);
   const hasLoadedSessionsRef = useRef(hasRetained('sessions', ACCOUNT_SCOPE));
 
   const refreshSessions = useCallback(async () => {
@@ -81,7 +83,9 @@ export default function WorkspaceSidebar() {
       setMasteryTopics(nextTopics);
       setReadingCollections(nextCollections);
       hasLoadedSessionsRef.current = true;
+      setSessionsFailed(false);
     } catch (error) {
+      setSessionsFailed(true);
       console.error("Failed to load sessions", error);
     } finally {
       setLoadingSessions(false);
@@ -190,7 +194,7 @@ export default function WorkspaceSidebar() {
 
   const handleDeleteSession = useCallback(
     async (sessionId: string) => {
-      if (!window.confirm(t("Permanently delete this chat and its tutor threads? This cannot be undone."))) return;
+      if (!(await askConfirm(t("Permanently delete this chat and its tutor threads? This cannot be undone.")))) return;
       const deleted = sessions.find(item => item.session_id === sessionId);
       await deleteSession(sessionId, sessionWorkspaceId(deleted));
       setSessions((prev) =>
@@ -249,6 +253,8 @@ export default function WorkspaceSidebar() {
       readingCollections={readingCollections}
       activeSessionId={selectedSessionId}
       loadingSessions={loadingSessions}
+      sessionsFailed={sessionsFailed}
+      onReloadSessions={refreshSessions}
       onNewChat={handleNewChat}
       workspaceRefreshToken={sidebarRefreshToken}
       onNewWorkspaceChat={(workspaceId) => { void selectWorkspace(workspaceId, workspaceChatHref(workspaceId)); }}

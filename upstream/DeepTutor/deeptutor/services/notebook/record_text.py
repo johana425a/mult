@@ -12,10 +12,21 @@ _MIN_SHARE = 400
 #: The heading and the blank lines around a record.
 _OVERHEAD = 40
 
-_ROLE = re.compile(r"^#{1,6}\s*(user|assistant|system|用户|助手|提问|回答)\s*$", re.IGNORECASE | re.MULTILINE)
-_ANSWERS = {"assistant", "助手", "回答"}
+#: How a saved conversation marks who speaks: in English from older pages, in
+#: the learner's language from the chat tool and today's pages.
+_SPEAKERS = {
+    "user": "user", "用户": "user", "提问": "user",
+    "assistant": "assistant", "助手": "assistant", "回答": "assistant",
+    "system": "system", "系统": "system",
+}  # fmt: skip
+ROLE_HEADING = re.compile(rf"^#{{1,6}}\s*({'|'.join(_SPEAKERS)})\s*$", re.IGNORECASE | re.MULTILINE)
 _MARKS = re.compile(r"!\[[^\]]*\]\([^)]*\)|```[\w+-]*|^\s*(?:#{1,6}|>|[-*+]|\d{1,2}[.、)])\s+|\*\*|__|`|\$\$", re.MULTILINE)
 _LINK = re.compile(r"\[([^\]]+)\]\([^)]*\)")
+
+
+def role_of(heading: str) -> str:
+    """``user``, ``assistant`` or ``system`` for a heading that names a speaker."""
+    return _SPEAKERS.get(heading.strip().lstrip("#").strip().lower(), "")
 
 
 def records_text(
@@ -63,13 +74,13 @@ def plain_summary(output: str, *, limit: int = 200) -> str:
     Of a saved conversation that is the first answer, not the question that is
     already its title.
     """
-    parts = _ROLE.split(str(output or ""))
+    parts = ROLE_HEADING.split(str(output or ""))
     said = [
         text
         for role, text in zip(parts[1::2], parts[2::2], strict=False)
-        if role.strip().lower() in _ANSWERS and text.strip()
+        if role_of(role) == "assistant" and text.strip()
     ]
-    text = " ".join(_LINK.sub(r"\1", _MARKS.sub("", said[0] if said else _ROLE.sub("", output or ""))).split())
+    text = " ".join(_LINK.sub(r"\1", _MARKS.sub("", said[0] if said else ROLE_HEADING.sub("", output or ""))).split())
     text = text.strip("- ")
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
@@ -84,4 +95,4 @@ def _head(record: dict[str, Any]) -> str:
     return f"{title} ({notebook})" if notebook else title
 
 
-__all__ = ["plain_summary", "records_text"]
+__all__ = ["ROLE_HEADING", "plain_summary", "records_text", "role_of"]

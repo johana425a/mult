@@ -33,6 +33,7 @@ import { deepsteamService, deepsteamServiceFetch } from '@/lib/deepsteam-api'
 import { isKnownServiceMessage, serviceMessage } from '@/lib/service-message'
 import { classroomForm, languageSettingsPatch, narrationSettingsPatch, type ClassroomSettings, type ModelConnection } from '@/lib/model-connection'
 import { ConnectionSummary } from './ConnectionSummary'
+import InlineMarkdown from '@/components/common/InlineMarkdown'
 import { UnifiedModelControl } from '@/components/common/UnifiedModelControl'
 import { ResolvedModelBadge } from '@/components/common/ResolvedModelBadge'
 import type { LLMSelection } from '@/features/chat/model/protocol'
@@ -42,7 +43,7 @@ import { useLLMOptions } from '@/hooks/useLLMOptions'
 import { sameLLMSelection } from '@/lib/llm-options'
 import { PermanentDeleteMenu } from '@/components/ui/PermanentDeleteMenu'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
-import { activeWorkspaceId } from '@/lib/workspace-scope'
+import { activeWorkspaceId, selectWorkspace } from '@/lib/workspace-scope'
 import { sourceRangeLabel } from '@/lib/source-range'
 import { WorkspaceMaterialPicker } from './WorkspaceMaterialPicker'
 import { interfaceLocale } from '@/lib/datetime'
@@ -261,10 +262,23 @@ function Field({ title, children, hint }: { title: string; children: ReactNode; 
   )
 }
 
+/** The panel for choosing a file or a reading range opens beside the control that asked for it. */
+interface SourcePicker {
+  kind: 'workspace' | 'range'
+  /** The lesson form, the head of the material list, or one material in that list. */
+  at: 'form' | 'list' | { material: string }
+}
+
+/**
+ * Choosing a workspace replaces the page, because every material and lesson on
+ * it belongs to one workspace. What the learner already typed goes along.
+ */
+let carriedOver: { workspaceId: string; tab: Tab; title: string; goal: string; picker: SourcePicker } | null = null
+
 export function EducationStudio() {
   useStandaloneCopy()
   const [workspaceId, setWorkspaceId] = useState('')
-  const [sourcePicker, setSourcePicker] = useState<'workspace' | 'range' | null>(null)
+  const [sourcePicker, setSourcePicker] = useState<SourcePicker | null>(null)
   const [rangeMaterialId, setRangeMaterialId] = useState('')
   const [maxMaterialBytes, setMaxMaterialBytes] = useState(200 * 1024 * 1024)
   useEffect(() => {
@@ -282,6 +296,7 @@ export function EducationStudio() {
   const classroomPage = (id = '') =>
     `${serviceOrigins.classroom}/${id && `classroom/${encodeURIComponent(id)}`}?lang=${i18n.language}`
   const [tab, setTab] = useState<Tab>('classroom')
+  const openTab = (next: Tab) => { setTab(next); setSourcePicker(null) }
   const [materials, setMaterials] = useState<Material[]>([])
   const [selectedMaterialIds, setSelectedMaterialIds] = useState<Set<string>>(new Set())
   const [confirmMaterialDelete, setConfirmMaterialDelete] = useState(false)
@@ -315,6 +330,12 @@ export function EducationStudio() {
   const [objectiveLink, setObjectiveLink] = useState<ObjectiveLink | null>(() =>
     typeof window === 'undefined' ? null : objectiveLinkFromUrl(window.location.search)
   )
+  useEffect(() => {
+    if (carriedOver?.workspaceId === activeWorkspaceId()) {
+      setTab(carriedOver.tab); setTitle(carriedOver.title); setGoal(carriedOver.goal); setSourcePicker(carriedOver.picker)
+    }
+    carriedOver = null
+  }, [])
   const uploadRef = useRef<HTMLInputElement>(null)
   const selectedMaterial = materials.find(item => item.id === materialId)
   const selectedLesson = lessons.find(item => item.id === lessonId)
@@ -399,7 +420,7 @@ export function EducationStudio() {
     setLessonId(item.id)
     setPracticeId(item.id)
     setMaterialId(item.material_id)
-    setTab('classroom')
+    openTab('classroom')
     setShowVideo(false)
   }
   const deleteLesson = async (item: Lesson) => {
@@ -462,9 +483,29 @@ export function EducationStudio() {
       await refresh()
       setMaterialId(result.id)
       setNotice(standaloneCopy("Material imported. Preview it and select the reading range for this classroom."))
-      setRangeMaterialId(result.id); setSourcePicker('range')
+      setRangeMaterialId(result.id); setSourcePicker({ kind: 'range', at: tab === 'materials' ? 'list' : 'form' })
     })
   }
+  const chooseWorkspace = (id: string) => {
+    if (!sourcePicker) return
+    carriedOver = { workspaceId: id, tab, title, goal, picker: sourcePicker }
+    const query = new URLSearchParams(window.location.search)
+    query.delete('workspace'); query.set('dt_workspace', id)
+    void selectWorkspace(id, `/education?${query}`)
+  }
+  const pickerIsAt = (kind: SourcePicker['kind'], at: SourcePicker['at']) => sourcePicker?.kind === kind &&
+    (typeof at === 'string' ? sourcePicker.at === at : typeof sourcePicker.at === 'object' && sourcePicker.at.material === at.material)
+  const togglePicker = (kind: SourcePicker['kind'], at: SourcePicker['at'], material = '') => {
+    if (pickerIsAt(kind, at)) { setSourcePicker(null); return }
+    setRangeMaterialId(material); setSourcePicker({ kind, at })
+  }
+  const pickerAt = (kind: SourcePicker['kind'], at: SourcePicker['at']) => pickerIsAt(kind, at) && <WorkspaceMaterialPicker
+    key={kind === 'range' ? rangeMaterialId : 'workspace'} workspaceId={workspaceId}
+    materialId={kind === 'range' ? rangeMaterialId : undefined} onChooseWorkspace={chooseWorkspace}
+    onCancel={() => setSourcePicker(null)} onSelected={id => {
+      setSourcePicker(null)
+      void act('select-source', async () => { await refresh(); setMaterialId(id); setNotice(standaloneCopy("Source range selected. The file version will be checked again when generating the classroom.")) })
+    }} />
   const createLesson = (pictures: 'read' | 'leave_out' = 'read') => {
     void act('generate', async () => {
       const item = await request<Lesson>(
@@ -599,12 +640,6 @@ export function EducationStudio() {
           e.target.value = ''
         }}
       />
-      {sourcePicker && <div className="mb-5"><WorkspaceMaterialPicker workspaceId={workspaceId}
-        materialId={sourcePicker === 'range' ? rangeMaterialId : undefined}
-        onCancel={() => setSourcePicker(null)} onSelected={id => {
-          setSourcePicker(null)
-          void act('select-source', async () => { await refresh(); setMaterialId(id); setNotice(standaloneCopy("Source range selected. The file version will be checked again when generating the classroom.")) })
-        }} /></div>}
       <nav
         aria-label={standaloneCopy("Interactive classroom page")}
         className="mb-6 flex gap-1 overflow-x-auto border-b border-[var(--border)]"
@@ -614,7 +649,7 @@ export function EducationStudio() {
             key={item.id}
             type="button"
             aria-current={tab === item.id ? 'page' : undefined}
-            onClick={() => setTab(item.id)}
+            onClick={() => openTab(item.id)}
             className={`shrink-0 border-b-2 px-4 py-3 text-[13px] transition-colors ${tab === item.id ? 'border-[var(--primary)] font-medium text-[var(--foreground)]' : 'border-transparent text-[var(--muted-foreground)] hover:text-[var(--foreground)]'}`}
           >
             {item.label}
@@ -781,7 +816,7 @@ export function EducationStudio() {
                     >
                       {standaloneCopy("Learn in a new window")} <ArrowUpRight size={14} />
                     </a>
-                    <button type="button" className={primary} onClick={() => setTab('records')}>
+                    <button type="button" className={primary} onClick={() => openTab('records')}>
                       <Send size={14} />
                       {standaloneCopy("Answers and feedback")}
                     </button>
@@ -868,7 +903,7 @@ export function EducationStudio() {
                           </option>
                         ))}
                       </select>
-                      <button type="button" className={secondary} disabled={Boolean(busy)} onClick={() => setSourcePicker('workspace')}>{standaloneCopy("Choose from workspace")}</button>
+                      <button type="button" className={secondary} disabled={Boolean(busy)} aria-expanded={pickerIsAt('workspace', 'form')} onClick={() => togglePicker('workspace', 'form')}>{standaloneCopy("Choose from workspace")}</button>
                       <button
                         type="button"
                         className={secondary}
@@ -884,11 +919,13 @@ export function EducationStudio() {
                       </button>
                     </div>
                   </Field>
+                  {pickerAt('workspace', 'form')}
                   {selectedMaterial && <div className="space-y-2 text-xs text-[var(--muted-foreground)]">
                     <p>{standaloneCopy("Classroom source range:")} {sourceRangeLabel(selectedMaterial.source_locators)}{selectedMaterial.preview_truncated ? standaloneCopy("; only the selected range is included.") : ''}</p>
-                    <button type="button" className="underline" disabled={Boolean(busy)} onClick={() => { setRangeMaterialId(selectedMaterial.id); setSourcePicker('range') }}>{standaloneCopy("Preview and adjust the reading range")}</button>
+                    <button type="button" className="underline" disabled={Boolean(busy)} aria-expanded={pickerIsAt('range', 'form')} onClick={() => togglePicker('range', 'form', selectedMaterial.id)}>{standaloneCopy("Preview and adjust the reading range")}</button>
                     {selectedMaterial.source_status === 'needs_ocr' && <p>{standaloneCopy("This range lacks usable text. First complete OCR or select another range.")}</p>}
                   </div>}
+                  {pickerAt('range', 'form')}
                   {!unifiedClassroom && <p className="text-xs text-[var(--muted-foreground)]">{standaloneCopy("Classroom-specific selection:")} {form.connection_mode === 'unconfigured' ? standaloneCopy("Select a model first") : form.model || connection?.model || standaloneCopy("Model not configured")} · <button type="button" className="underline" onClick={() => selectClassroomModel(null)}>{standaloneCopy("Follow the global default")}</button></p>}
                   <Field title={standaloneCopy("Learning goals")}>
                     <textarea
@@ -928,7 +965,15 @@ export function EducationStudio() {
                   <div className="flex flex-wrap items-center justify-between gap-4 border-t border-[var(--border)] pt-5">
                     <p className="max-w-sm text-xs leading-relaxed text-[var(--muted-foreground)]">
                       {configured
-                        ? standaloneCopy("Generation sends the selected materials and learning goals to the model above. The model is fixed when the task starts.")
+                        ? standaloneCopy(
+                            // The button is off until both are there, so say which one is missing.
+                            !materialId
+                              ? sourcePicker?.kind === 'workspace'
+                                ? "First choose a file above and press “Use the current reading range”."
+                                : "First choose a material."
+                              : !goal.trim()
+                                ? "Now write what you want to learn."
+                                : "Generation sends the selected materials and learning goals to the model above. The model is fixed when the task starts.")
                         : standaloneCopy("Try the example or configure your own model to generate a classroom.")}
                     </p>
                     {configured ? (
@@ -945,7 +990,7 @@ export function EducationStudio() {
                         {standaloneCopy("Generate classroom")}
                       </button>
                     ) : (
-                      <button type="button" className={primary} onClick={() => setTab('settings')}>
+                      <button type="button" className={primary} onClick={() => openTab('settings')}>
                         <Settings2 size={15} />
                         {standaloneCopy("Configure classroom connection")}
                       </button>
@@ -1047,7 +1092,7 @@ export function EducationStudio() {
                 {standaloneCopy("Supports PDF, DOCX, PPTX, Markdown, TXT and XLSX. Maximum file size:")} {Math.floor(maxMaterialBytes / 1024 / 1024)} {standaloneCopy("MB. Use files in the current workspace without uploading them again. Save legacy DOC/PPT files in a modern format first.")}
               </p>
             </div>
-            <div className="flex flex-wrap gap-2"><button type="button" className={secondary} disabled={Boolean(busy)} onClick={() => setSourcePicker('workspace')}>{standaloneCopy("Choose from workspace")}</button><button
+            <div className="flex flex-wrap gap-2"><button type="button" className={secondary} disabled={Boolean(busy)} aria-expanded={pickerIsAt('workspace', 'list')} onClick={() => togglePicker('workspace', 'list')}>{standaloneCopy("Choose from workspace")}</button><button
               type="button"
               className={primary}
               disabled={Boolean(busy)}
@@ -1058,6 +1103,8 @@ export function EducationStudio() {
             </button>
             </div>
           </div>
+          {pickerAt('workspace', 'list')}
+          {pickerAt('range', 'list')}
           {materials.length > 0 && (
             <div className={`${panelClass} flex flex-wrap items-center gap-3 p-3`} aria-label={standaloneCopy("Bulk material management")}>
               <label className="flex items-center gap-2 text-sm">
@@ -1124,7 +1171,7 @@ export function EducationStudio() {
                     onClick={() => {
                       setMaterialId(item.id)
                       setLessonId('')
-                      setTab('classroom')
+                      openTab('classroom')
                     }}
                   >
                     {standaloneCopy("Create a classroom from this")}
@@ -1143,7 +1190,7 @@ export function EducationStudio() {
                   >
                     {standaloneCopy("View text")}
                   </button>
-                  <button type="button" className={secondary} disabled={Boolean(busy)} onClick={() => { setRangeMaterialId(item.id); setSourcePicker('range') }}>{standaloneCopy("Choose reading range")}</button>
+                  <button type="button" className={secondary} disabled={Boolean(busy)} aria-expanded={pickerIsAt('range', { material: item.id })} onClick={() => togglePicker('range', { material: item.id }, item.id)}>{standaloneCopy("Choose reading range")}</button>
                   {item.source_kind !== 'workspace' && <a
                     className={secondary}
                     href={`${API}/materials/${encodeURIComponent(item.id)}/file`}
@@ -1154,6 +1201,7 @@ export function EducationStudio() {
                     {standaloneCopy("Original file")}
                   </a>}
                 </div>
+                {pickerIsAt('range', { material: item.id }) && <div className="mt-4">{pickerAt('range', { material: item.id })}</div>}
               </article>
             ))
           ) : (
@@ -1258,7 +1306,7 @@ export function EducationStudio() {
                   {standaloneCopy("Save and get feedback")}
                 </button>
               ) : (
-                <button type="button" className={secondary} onClick={() => setTab('settings')}>
+                <button type="button" className={secondary} onClick={() => openTab('settings')}>
                   {standaloneCopy("Configure the classroom connection first")}
                 </button>
               )}
@@ -1282,7 +1330,7 @@ export function EducationStudio() {
                 <details key={item.id} className={`${panelClass} p-4`}>
                   <summary className="flex cursor-pointer list-none items-start gap-3">
                     <div className="min-w-0 flex-1">
-                      <p className="line-clamp-2 text-sm font-medium">{item.question}</p>
+                      <p className="line-clamp-2 text-sm font-medium"><InlineMarkdown content={item.question} /></p>
                       <p className="mt-1 text-xs text-[var(--muted-foreground)]">
                         {item.lesson_title} · {date(item.created_at)}
                       </p>
@@ -1301,7 +1349,7 @@ export function EducationStudio() {
                         <h3 className="mb-1 text-xs font-semibold text-[var(--muted-foreground)]">
                           {standaloneCopy("Teacher feedback")}
                         </h3>
-                        <p className="whitespace-pre-wrap break-words">{item.feedback}</p>
+                        <p className="whitespace-pre-wrap break-words"><InlineMarkdown content={item.feedback} /></p>
                       </div>
                     )}
                     {item.error && (
@@ -1518,16 +1566,8 @@ export function EducationStudio() {
           </form>
         </section>
       )}
-      <footer className="mt-10 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] pt-4 text-[11px] text-[var(--muted-foreground)]">
+      <footer className="mt-10 border-t border-[var(--border)] pt-4 text-[11px] text-[var(--muted-foreground)]">
         <span>{standaloneCopy("DeepSteam · This project was AIassisted generation · Primary tools: Codex")}</span>
-        <a
-          href={`${serviceOrigins.portal}/legacy`}
-          target="_blank"
-          rel="noreferrer"
-          className="hover:underline"
-        >
-          {standaloneCopy("Alternative workbench")}
-        </a>
       </footer>
     </FeaturePage>
   )

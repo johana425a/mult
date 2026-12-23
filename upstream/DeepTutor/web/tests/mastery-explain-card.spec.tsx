@@ -8,7 +8,7 @@ vi.mock("@/components/common/MarkdownRenderer", () => ({
   default: ({ content }: { content: string }) => <div>{content}</div>,
 }));
 vi.mock("@/components/common/InlineMarkdown", () => ({
-  default: ({ content }: { content: string }) => <span>{content}</span>,
+  default: ({ content }: { content: string }) => <span data-drawn="true">{content}</span>,
 }));
 
 import MasteryExplainCard from "../components/chat/home/MasteryExplainCard";
@@ -42,6 +42,23 @@ describe("MasteryExplainCard structured feedback", () => {
     expect(screen.getByText("Generate variant question")).toBeTruthy();
     fireEvent.click(screen.getByText("Show variant question"));
     expect(screen.getByText("为什么 EMB 用乳糖？")).toBeTruthy();
+  });
+
+  it("says a point went back to learning only when it had been mastered", () => {
+    const card = (backInLearning?: boolean) => (
+      <MasteryExplainCard
+        prompt="p"
+        focus={[]}
+        readOnly
+        feedback={{ verdict: "wrong", summary: "s", backInLearning }}
+        onSubmit={() => undefined}
+      />
+    );
+    const { rerender } = render(card());
+    expect(screen.getByText("Get this point right first, then move on.")).toBeTruthy();
+    expect(screen.queryByText(/back in learning/)).toBeNull();
+    rerender(card(true));
+    expect(screen.getByText(/back in learning/)).toBeTruthy();
   });
 
   it("puts the lesson above the question it prepares", () => {
@@ -84,6 +101,20 @@ describe("MasteryExplainCard structured feedback", () => {
     expect(screen.getByText("Pyruvate enters the matrix before it is oxidised.")).toBeTruthy();
   });
 
+  it("shows the comment on a right explanation once", () => {
+    render(
+      <MasteryExplainCard
+        prompt={"## 点评\nBoth ways count, and the net is zero."}
+        focus={[]}
+        readOnly
+        feedback={{ verdict: "partial", summary: "Both ways count, and the net is zero.", nextActions: ["variant", "continue"] }}
+        onSubmit={() => undefined}
+      />,
+    );
+    expect(screen.getAllByText("Both ways count, and the net is zero.")).toHaveLength(1);
+    expect(screen.queryByText("点评")).toBeNull();
+  });
+
   it("sends the learner's own words and nothing else", async () => {
     const onSubmit = vi.fn();
     const { unmount } = render(
@@ -97,9 +128,45 @@ describe("MasteryExplainCard structured feedback", () => {
     render(
       <MasteryExplainCard prompt="Pick one" focus={[]} options={["alpha", "beta"]} onSubmit={onSubmit} />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "B" }));
+    fireEvent.click(screen.getByRole("button", { name: /^B\./ }));
     fireEvent.click(screen.getByText("Submit"));
     await waitFor(() => expect(onSubmit).toHaveBeenLastCalledWith("B. beta"));
+  });
+
+  it("can be handed in from the keyboard", async () => {
+    const onSubmit = vi.fn();
+    const { unmount } = render(<MasteryExplainCard prompt="Say it" focus={[]} onSubmit={onSubmit} />);
+    const field = screen.getByRole("textbox");
+    fireEvent.change(field, { target: { value: "It stores energy." } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    fireEvent.keyDown(field, { key: "Enter", ctrlKey: true, isComposing: true });
+    expect(onSubmit).not.toHaveBeenCalled();
+    fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledExactlyOnceWith("It stores energy."));
+    unmount();
+
+    render(<MasteryExplainCard prompt="Pick one" focus={[]} options={["alpha", "beta"]} onSubmit={onSubmit} />);
+    const option = screen.getByRole("button", { name: /^B\./ });
+    fireEvent.click(option);
+    fireEvent.keyDown(option, { key: "Enter" });
+    await waitFor(() => expect(onSubmit).toHaveBeenLastCalledWith("B. beta"));
+  });
+
+  it("draws its choices, which may be formulas", () => {
+    render(
+      <MasteryExplainCard
+        prompt="Pick one"
+        focus={[]}
+        options={["A. $K_m=[S]$", "B、$V_{\\max}$ 不变", "plain"]}
+        onSubmit={vi.fn()}
+      />,
+    );
+    const choices = screen.getAllByRole("button", { name: /^[A-D]\./ });
+    expect(choices.map((choice) => choice.querySelector("[data-drawn]")?.textContent)).toEqual([
+      "$K_m=[S]$",
+      "$V_{\\max}$ 不变",
+      "plain",
+    ]);
   });
 
   describe("micro drill", () => {
@@ -139,7 +206,7 @@ describe("MasteryExplainCard structured feedback", () => {
     it("says once what to do, and nothing more after a choice", () => {
       drill([open]);
       expect(screen.getAllByText(/Choose/)).toHaveLength(1);
-      fireEvent.click(screen.getByRole("button", { name: "A" }));
+      fireEvent.click(screen.getByRole("button", { name: /^A\./ }));
       expect(screen.queryByText(/Choose/)).toBeNull();
       expect(screen.getByText(/^Selected/)).toBeTruthy();
     });
@@ -151,7 +218,7 @@ describe("MasteryExplainCard structured feedback", () => {
         covered: 1,
         total: 6,
       });
-      fireEvent.click(screen.getByRole("button", { name: "A" }));
+      fireEvent.click(screen.getByRole("button", { name: /^A\./ }));
       fireEvent.click(screen.getByText("Submit"));
       const next = await screen.findByText("Next error point");
       const call = fetchMock.mock.calls.find((entry) =>
@@ -169,7 +236,7 @@ describe("MasteryExplainCard structured feedback", () => {
 
     it("keeps an answer that the server refused", async () => {
       drill([open], { success: false });
-      fireEvent.click(screen.getByRole("button", { name: "A" }));
+      fireEvent.click(screen.getByRole("button", { name: /^A\./ }));
       fireEvent.click(screen.getByText("Submit"));
       expect(await screen.findByText("Not sent")).toBeTruthy();
       expect(screen.getByText("Submit")).toBeTruthy();

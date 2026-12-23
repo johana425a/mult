@@ -12,6 +12,7 @@ import {
   NotebookRecord,
   SelectedRecord,
   getTypeColor,
+  recordTypeLabel,
 } from "@/lib/notebook-selection-types";
 import { useTranslation } from "react-i18next";
 
@@ -199,7 +200,7 @@ export default function NotebookSelector({
                                         <span
                                           className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-bold uppercase ${getTypeColor(record.type)}`}
                                         >
-                                          {record.type}
+                                          {t(recordTypeLabel(record.type))}
                                         </span>
                                         <span className="truncate text-[12px] text-[var(--foreground)]">
                                           {record.title}

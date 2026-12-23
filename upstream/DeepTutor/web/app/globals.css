@@ -296,7 +296,8 @@
   }
 
   * {
-    @apply border-[color:var(--border)];
+    /* Written out: @apply would copy the opacity placeholder of ADR 0063. */
+    border-color: var(--border);
     scrollbar-width: thin;
     scrollbar-color: var(--border) transparent;
   }
@@ -1860,4 +1861,13 @@ div.animate-pulse:empty:not(.rounded-full)::after {
     scale: none !important;
     translate: none !important;
   }
+}
+
+/* Ordinary reply paragraphs keep the model's line breaks (ADR 0070). Tables,
+   code, explicit breaks and display formulas are laid out as before. */
+[data-chat-message-role="assistant"]
+  [role="article"][aria-live="polite"]
+  > .md-renderer.prose
+  > p:not(:has(br, .katex-display)) {
+  white-space-collapse: preserve-breaks;
 }

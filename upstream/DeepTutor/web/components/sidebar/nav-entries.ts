@@ -6,12 +6,12 @@ import {
   CalendarCheck2,
   GraduationCap,
   HeartHandshake,
-  House,
   LayoutGrid,
   ListTodo,
   PenLine,
   Presentation,
   Settings,
+  SquarePen,
   type LucideIcon,
 } from 'lucide-react'
 
@@ -52,8 +52,8 @@ export const PRIMARY_NAV: NavEntry[] = [
   },
   {
     href: '/chat',
-    label: 'Home',
-    icon: House,
+    label: 'New chat',
+    icon: SquarePen,
     tooltipKey: 'Home tooltip',
     requires: 'llm',
     surfaces: ['chat'],
@@ -113,6 +113,8 @@ export const NAV_BY_HREF = new Map(
 )
 
 export function isNavActive(pathname: string, href: string) {
+  // "New chat" is the empty page; an open conversation is marked in the list.
+  if (href === '/chat') return pathname === href
   return pathname === href || pathname.startsWith(`${href}/`)
 }
 

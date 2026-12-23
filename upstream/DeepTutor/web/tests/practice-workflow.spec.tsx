@@ -47,6 +47,7 @@ beforeEach(() => {
       question: "Which ocean?",
       options: { A: "Pacific", B: "Atlantic" },
       correct_answer: "B",
+      right_options: ["B"],
       explanation: "Reference explanation",
       question_type: "single_choice",
     },
@@ -153,11 +154,11 @@ it("loads and saves equal question IDs in their own workspaces", async () => {
   expect(vi.mocked(api.savePracticeReview).mock.calls.map(call => call[2])).toEqual(["", "other"]);
 });
 
-it("previews import errors without committing any rows", async () => {
+it("offers no import when no row could be read", async () => {
   vi.mocked(api.previewPracticeImport).mockResolvedValue({
     token: null,
-    total: 2,
-    valid: 1,
+    total: 1,
+    valid: 0,
     errors: [{ row: 3, message: "Answer is required" }],
     samples: [],
   });
@@ -168,6 +169,41 @@ it("previews import errors without committing any rows", async () => {
   expect(await screen.findByText(/Answer is required/)).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Confirm import" })).toBeDisabled();
   expect(api.commitPracticeImport).not.toHaveBeenCalled();
+});
+
+it("takes a question file that is dropped on it", async () => {
+  vi.mocked(api.previewPracticeImport).mockResolvedValue({ token: "a".repeat(32), total: 1, valid: 1, errors: [], samples: [] });
+  render(<PracticeImport onClose={vi.fn()} onImported={vi.fn()} initialTarget="mistakes" />);
+  const file = new File(["q,a"], "mistakes.csv");
+  const area = screen.getByRole("button", { name: /Drop a question file here/ }).parentElement!;
+  fireEvent.dragOver(area);
+  expect(area).toHaveClass("border-primary");
+  fireEvent.drop(area, { dataTransfer: { files: [file] } });
+  expect(await screen.findByText(/mistakes\.csv/)).toHaveTextContent("1 of 1 rows are valid");
+  expect(api.previewPracticeImport).toHaveBeenLastCalledWith(file, "mistakes", "");
+  expect(area).not.toHaveClass("border-primary");
+});
+
+it("imports the readable rows and says which ones are left out", async () => {
+  vi.mocked(api.previewPracticeImport).mockResolvedValue({
+    token: "a".repeat(32),
+    total: 3,
+    valid: 2,
+    errors: [
+      { row: 4, message: "Question and correct answer are required" },
+      { sheet: "判断", row: 4, message: "Question and correct answer are required" },
+    ],
+    samples: [],
+  });
+  vi.mocked(api.commitPracticeImport).mockResolvedValue({ created: 2, duplicates: 0 });
+  const onImported = vi.fn();
+  render(<PracticeImport onClose={vi.fn()} onImported={onImported} initialTarget="bank" />);
+  fireEvent.change(screen.getByLabelText(/Choose a question file/), {
+    target: { files: [new File(["q,a"], "questions.csv")] },
+  });
+  expect((await screen.findByText(/^These rows are left out/)).parentElement).toHaveTextContent(/Row 4: .+判断, row 4: /);
+  fireEvent.click(screen.getByRole("button", { name: "Import the 2 valid questions" }));
+  await waitFor(() => expect(onImported).toHaveBeenCalledOnce());
 });
 
 it("keeps a successful preview available when import saving fails", async () => {
@@ -256,4 +292,38 @@ it("says in the reader's language what to change in a refused question file", as
   } finally {
     await act(async () => void (await i18n.changeLanguage("en")));
   }
+});
+
+it("offers true and false as a choice when a saved question has no options", async () => {
+  const saved = await vi.mocked(api.getPracticeQuestion)(8);
+  vi.mocked(api.getPracticeQuestion).mockResolvedValue({
+    ...saved,
+    entry: {
+      ...saved.entry,
+      question_type: "concept",
+      options: {},
+      correct_answer: "true",
+      right_options: [],
+    },
+  });
+  render(<PracticeSession ids={[8]} onClose={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("radio", { name: "True" }));
+  expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Check and reveal answer" }));
+  await screen.findByText("Correct");
+  expect(api.checkPracticeAnswer).toHaveBeenCalledWith(8, "true", undefined);
+});
+
+it("lets several options be chosen when several are right", async () => {
+  const saved = await vi.mocked(api.getPracticeQuestion)(8);
+  vi.mocked(api.getPracticeQuestion).mockResolvedValue({
+    ...saved,
+    entry: { ...saved.entry, correct_answer: "A、B", right_options: ["A", "B"] },
+  });
+  render(<PracticeSession ids={[8]} onClose={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("checkbox", { name: "A Pacific" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "B Atlantic" }));
+  fireEvent.click(screen.getByRole("button", { name: "Check and reveal answer" }));
+  await screen.findByText("Correct");
+  expect(api.checkPracticeAnswer).toHaveBeenCalledWith(8, "A,B", undefined);
 });

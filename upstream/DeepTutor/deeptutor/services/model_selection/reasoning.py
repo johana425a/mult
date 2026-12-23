@@ -7,11 +7,37 @@ returned choices for both validation and its selectors.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+import re
 from typing import Any
 
+from deeptutor.services.llm.anthropic_models import claude_efforts
+from deeptutor.services.llm.effort_levels import nearest_effort
 from deeptutor.services.llm.openai_models import openai_reasoning_efforts
-from deeptutor.services.llm.reasoning_params import build_openai_compatible_reasoning_kwargs
+from deeptutor.services.llm.reasoning_params import (
+    THINKING_OFF_EFFORTS,
+    build_openai_compatible_reasoning_kwargs,
+)
 from deeptutor.services.provider_registry import find_by_name
+
+#: The models of DeepSeek's own service that take a strength besides on and off
+#: (https://api-docs.deepseek.com/guides/thinking_mode, read on 2026-12-22).
+_DEEPSEEK_GRADED = re.compile(r"deepseek-(?:flash|pro|v\d)")
+#: GLM-5.3 always thinks (https://docs.bigmodel.cn/cn/guide/models/text/glm-5.3).
+_GLM_GRADED = re.compile(r"(?:^|/)glm-5\.3$")
+
+
+def accepted_effort(effort: str, choices: Sequence[str]) -> str | None:
+    """The choice nearest to a stored strength, or None when the model has none.
+
+    A wish for some thinking never turns it off: a model that only knows on
+    and off thinks at "low" too.
+    """
+    thinking = [level for level in choices if level not in THINKING_OFF_EFFORTS]
+    level = nearest_effort(
+        thinking if thinking and effort not in THINKING_OFF_EFFORTS else choices, effort
+    )
+    return level if level in choices else None
 
 
 def supported_reasoning_efforts(
@@ -32,8 +58,17 @@ def supported_reasoning_efforts(
         "anthropic_compatible": "custom_anthropic",
     }.get(provider, provider)
     spec = find_by_name(provider)
+    name = model.lower()
+    graded: list[str] = []
+    if provider == "deepseek" and _DEEPSEEK_GRADED.search(name):
+        graded = ["none", "low", "high", "max"]
+    elif (
+        provider in {"zhipu", "custom", "openai", "azure_openai", "openai_codex", "github_copilot"}
+        and _GLM_GRADED.search(name)
+    ):
+        graded = ["low", "high", "max"]
     binary_choices = None
-    if spec is None or spec.backend in {"openai_compat", "azure_openai"}:
+    if not graded and (spec is None or spec.backend in {"openai_compat", "azure_openai"}):
         # Use the actual wire mapper, including custom model-family inference.
         # Its binary controls express off as minimal and on as high; it cannot
         # preserve none or distinct low/medium choices on these paths.
@@ -51,9 +86,10 @@ def supported_reasoning_efforts(
         ]
     if capabilities.get("reasoning") is False:
         return []
+    if graded:
+        return graded
     if binary_choices is not None:
         return binary_choices
-    name = model.lower()
     levels: list[str] = []
     if provider == "gemini" or "gemini" in name:
         if "gemini-3" in name or "gemini-2.5-pro" in name:
@@ -63,22 +99,7 @@ def supported_reasoning_efforts(
         else:
             levels = ["low", "medium", "high"]
     elif provider in {"anthropic", "custom_anthropic"} or "claude" in name:
-        if any(
-            part in name
-            for part in ("opus-4-7", "opus-4-8", "opus-5", "sonnet-5", "fable-5", "mythos-5")
-        ):
-            levels = ["none", "adaptive"]
-        elif any(
-            part in name
-            for part in (
-                "claude-3-7",
-                "claude-4",
-                "claude-sonnet-4",
-                "claude-opus-4",
-                "claude-haiku-4",
-            )
-        ):
-            levels = ["none", "low", "medium", "high"]
+        levels = list(claude_efforts(name))
     elif provider == "custom":
         levels = ["none", "low", "medium", "high"]
     elif provider in {

@@ -108,6 +108,6 @@ python -m pytest tests/test_turn_recovery.py tests/test_history_preview.py tests
 node --test tests/learner-failure.test.mjs
 ```
 
-`upstream/DeepTutor/web` で `npx vitest run tests/chat-kept-answer.spec.tsx tests/chat-turn-failure-line.spec.tsx tests/chat-failed-submission-recovery.spec.tsx tests/composer-draft-restore-failure.spec.tsx` を実行します。
+`upstream/DeepTutor/web` で `npx vitest run tests/chat-kept-answer.spec.tsx tests/chat-turn-failure-line.spec.tsx tests/chat-failed-submission-recovery.spec.tsx tests/composer-draft.spec.tsx` を実行します。
 
 実機の Windows、インストール済みのアプリ、実際のモデルでの確認は別途必要です。

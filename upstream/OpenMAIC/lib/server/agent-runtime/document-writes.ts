@@ -36,7 +36,7 @@ export async function putSceneBringingCurrent(
   scene: Scene,
 ): Promise<void> {
   const before = typeof store.loadDocument === 'function' ? await store.loadDocument(stageId) : null;
-  const invalidate = before?.stage.sourceFidelity?.status === 'verified' &&
+  const invalidate = !!before?.stage.sourceFidelity && before.stage.sourceFidelity.status !== 'edited' &&
     hasSourceRelevantSceneChange(before.scenes.find(item => item.id === scene.id), scene);
   try {
     await store.putScene(stageId, scene);

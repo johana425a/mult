@@ -62,6 +62,8 @@ export interface BookSidebarProps {
   onRebuild?: () => void;
   onDelete?: () => Promise<unknown>;
   rebuilding?: boolean;
+  /** Chapters are written as they are opened, so the book itself is not at work. */
+  onDemand?: boolean;
   visitedPageIds?: string[];
   bookmarkedPageIds?: string[];
 }
@@ -75,6 +77,7 @@ export default function BookSidebar({
   onRebuild,
   onDelete,
   rebuilding = false,
+  onDemand = false,
   visitedPageIds,
   bookmarkedPageIds,
 }: BookSidebarProps) {
@@ -170,7 +173,7 @@ export default function BookSidebar({
             {book.title || t("Untitled book")}
           </div>
           <div className="mt-0.5 text-[10px] uppercase tracking-wider text-[var(--muted-foreground)]">
-            {t(book.status)} ·{" "}
+            {t(onDemand ? "Written as you read" : book.status)} ·{" "}
             {t("{{count}} chapters", { count: book.chapter_count || 0 })}
           </div>
         </div>

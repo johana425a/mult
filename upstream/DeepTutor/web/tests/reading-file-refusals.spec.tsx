@@ -14,7 +14,9 @@ const mock = vi.hoisted(() => ({ upload: vi.fn(), create: vi.fn() }));
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
-vi.mock("i18next", () => ({ default: { t: (key: string) => key, language: "zh" } }));
+vi.mock("i18next", () => ({
+  default: { t: (key: string) => key, exists: () => false, language: "zh" },
+}));
 vi.mock("@/components/watching/WatchingBrowser", () => ({ WatchingBrowser: () => null }));
 vi.mock("@/lib/reading-api", () => ({ uploadMaterial: mock.upload }));
 vi.mock("@/lib/reading-workspace-api", () => ({

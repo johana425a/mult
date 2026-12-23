@@ -44,6 +44,7 @@ from deeptutor.reading.models import (
     UnitReference,
 )
 from deeptutor.reading.office_layout import OFFICE_EXTRACTOR, lay_out, reading_notes
+from deeptutor.reading.titles import own_title
 from deeptutor.utils.document_images import (
     EmbeddedImage,
     build_marker,
@@ -228,7 +229,7 @@ def _extract_bundled_document(source: Path) -> Extraction:
         try:
             with pymupdf.open(source) as doc:
                 outline = _pdf_outline(doc, page_count=len(units))
-                title = str((doc.metadata or {}).get('title') or '').strip()
+                title = own_title((doc.metadata or {}).get('title'))
         except Exception as exc:
             raise ReadingError('The original PDF view could not be preserved. Import it again.') from exc
         units, media = _pdf_pages_with_image_markers(units, source)
@@ -286,7 +287,7 @@ def _extract_pdf(source: Path) -> Extraction:
                 raise ReadingError(f"{source.name} is encrypted and cannot be read")
             units = tuple((page.get_text() or "") for page in doc)
             outline = _pdf_outline(doc, page_count=len(units))
-            title = str((doc.metadata or {}).get("title") or "").strip()
+            title = own_title((doc.metadata or {}).get("title"))
     except ReadingError:
         raise
     except Exception as exc:

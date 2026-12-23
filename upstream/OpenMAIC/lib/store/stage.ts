@@ -123,7 +123,7 @@ export function markStagePersistenceDirty(changes: PendingChange[]): void {
 /** Patch metadata in place: setStage is navigation and would clear the current deck. */
 export function invalidateStageSourceFidelity(): void {
   const stage = useStageStore.getState().stage;
-  if (!stage?.sourceFidelity || stage.sourceFidelity.status !== 'verified') return;
+  if (!stage?.sourceFidelity || ['edited', 'needs_review'].includes(stage.sourceFidelity.status)) return;
   useStageStore.setState({ stage: invalidateSourceFidelity(stage) });
   markStagePersistenceDirty([{ kind: 'stage' }]);
 }

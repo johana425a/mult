@@ -15,7 +15,6 @@ import {
 } from "@/lib/co-writer-api";
 import { notifyCoWriterChanged } from "@/lib/co-writer-events";
 import { activeWorkspaceId, scopedUrl } from "@/lib/workspace-scope";
-import { CO_WRITER_SAMPLE_TEMPLATE } from "./sampleTemplate";
 import Tooltip from "@/shared/ui/Tooltip";
 
 function relativeTime(seconds: number): string {
@@ -70,9 +69,11 @@ export default function CoWriterHomePage() {
       setError("");
       const workspaceId = activeWorkspaceId();
       try {
-        const document = await createCoWriterDocument({
-          content: withTemplate ? CO_WRITER_SAMPLE_TEMPLATE : "",
-        });
+        // The sample text is long and few pages start from it (ADR 0023).
+        const content = withTemplate
+          ? (await import("./sampleTemplate")).CO_WRITER_SAMPLE_TEMPLATE
+          : "";
+        const document = await createCoWriterDocument({ content });
         notifyCoWriterChanged();
         router.push(scopedUrl(`/co-writer/${document.id}`, workspaceId));
       } catch (err) {

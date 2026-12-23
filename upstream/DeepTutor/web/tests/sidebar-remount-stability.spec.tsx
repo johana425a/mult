@@ -138,7 +138,7 @@ it("moves the column only after the toggle, never because it was mounted", () =>
 it("keeps every feature reachable from the collapsed rail", () => {
   fixture.collapsed = true;
   render(<SidebarShell />);
-  for (const name of ["Home", "Today", "Personalized Learning", "Learning Space", "Task Board"])
+  for (const name of ["New chat", "Today", "Personalized Learning", "Learning Space", "Task Board"])
     expect(screen.getByRole("link", { name })).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Learning Space" })).toHaveAttribute(
     "href",

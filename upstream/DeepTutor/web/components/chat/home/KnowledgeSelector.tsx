@@ -1,6 +1,6 @@
 "use client";
 
-import { knowledgeBaseRef } from "@/lib/knowledge-helpers";
+import { knowledgeBaseName, knowledgeBaseRef } from "@/lib/knowledge-helpers";
 import { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, Database } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -66,7 +66,7 @@ export default function KnowledgeSelector({
       ? t("Knowledge")
       : count === 1
         ? (knowledgeBases.find((kb) => knowledgeBaseRef(kb) === selected[0])
-            ?.name ?? selected[0])
+            ?.name ?? knowledgeBaseName(selected[0]))
         : `${count} ${t("knowledge bases")}`;
   const menuPlacementClass =
     placement === "bottom" ? "top-full mt-1.5" : "bottom-full mb-1.5";

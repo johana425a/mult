@@ -21,6 +21,8 @@ const LIBRARIES: Record<string, Library> = {
     file: (path) =>
       /(^|\/)auto-render(\.min)?\.js$/.test(path)
         ? "auto-render.min.js"
+        : /(^|\/)mhchem(\.min)?\.js$/.test(path)
+        ? "mhchem.min.js"
         : /(^|\/)katex(\.min)?\.css$/.test(path)
           ? "katex.min.css"
           : path === "" || /(^|\/)katex(\.min)?\.js$/.test(path)

@@ -36,7 +36,7 @@ import { sameLLMSelection } from "@/lib/llm-options";
 import { useWorkspaceChatActions } from "@/hooks/useWorkspaceChatActions";
 import {
   hasPendingAskUser,
-  REPLY_SENT_AS_NEW_MESSAGE,
+  newMessageNotice,
   keptReplyNotice,
 } from "@/lib/ask-user-state";
 import { notify } from "@/lib/notifications";
@@ -45,6 +45,7 @@ export function MasteryComposer({
   placeholder,
   askHint,
   disabled,
+  conversationId,
   prefillInputRef,
 }: {
   placeholder: string;
@@ -52,6 +53,8 @@ export function MasteryComposer({
   askHint?: string;
   /** The session is still opening — nothing can be sent yet. */
   disabled?: boolean;
+  /** The conversation this page shows, once it is known. */
+  conversationId?: string | null;
   /** Lets the screen drop a handed-off opening line into the textarea. */
   prefillInputRef?: React.MutableRefObject<((text: string) => void) | null>;
 }) {
@@ -124,23 +127,26 @@ export function MasteryComposer({
       // composer has already cleared the box, so stopping on a refusal
       // discarded what they wrote.
       if (awaitingUserReply && submission.content.trim()) {
-        void submitUserReply({ text: submission.content }).then((sent) => {
-          if (sent) return;
+        return submitUserReply({ text: submission.content }).then((sent) => {
+          if (sent) return false;
           // Still waiting (a permission review, a newer question, a Stop on
           // its way): the text was meant for it, so it goes back in the box.
-          const kept = keptReplyNotice(takeReplyRefusal());
+          const refusal = takeReplyRefusal();
+          const kept = keptReplyNotice(refusal);
           if (kept) {
             notify(t(kept), { tone: "info" });
             replyInputRef.current?.(submission.content);
-            return;
+            return false;
           }
-          notify(t(REPLY_SENT_AS_NEW_MESSAGE));
+          const notice = newMessageNotice(refusal);
+          if (notice) notify(t(notice));
           sendAsNewMessage();
+          return true;
         }).catch(() => {
           notify(learnerNotice("answer_confirm", i18n?.language), { tone: "info" });
           replyInputRef.current?.(submission.content);
+          return false;
         });
-        return;
       }
       sendAsNewMessage();
     },
@@ -172,6 +178,7 @@ export function MasteryComposer({
       inputPlaceholder={askHint || placeholder}
       inputPlaceholderCompletion={askHint}
       prefillInputRef={replyInputRef}
+      conversationId={conversationId}
       // A tutoring transcript fills a window faster than a chat one — a topic's
       // materials, the map, and the whole history of questions all ride along —
       // so the reading belongs here at least as much as on the chat page.

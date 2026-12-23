@@ -90,7 +90,7 @@ type ToolSection = {
 // capability id. Falls back to the raw id for any unmapped capability.
 const CAPABILITY_LABELS: Record<string, { zh: string; en: string }> = {
   solve: { zh: "深度解题", en: "Deep Solve" },
-  mastery: { zh: "精通路径", en: "Mastery Path" },
+  mastery: { zh: "个性化学习", en: "Mastery Path" },
 };
 
 export default function ToolsSettingsPage() {

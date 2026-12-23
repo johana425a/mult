@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useTranslation } from "react-i18next";
 import Tooltip from "@/shared/ui/Tooltip";
 import { Loader2, Sparkles } from "lucide-react";
@@ -259,6 +260,11 @@ export default function StarterSuggestions({
           <span role="status" className="text-[11.5px] text-[var(--muted-foreground)]">
             {t(NOTES[view.note])}
           </span>
+        )}
+        {view.kind === "idle" && view.note === "no-model" && (
+          <Link href="/connect" prefetch={false} className="text-[11.5px] font-medium text-[var(--primary)] hover:underline">
+            {t("Connect model")}
+          </Link>
         )}
       </div>
     </div>

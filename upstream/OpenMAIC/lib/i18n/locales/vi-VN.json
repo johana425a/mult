@@ -2189,5 +2189,17 @@
     "mediaHint": "Có thể chọn riêng dịch vụ tạo hình ảnh và video trong phần cài đặt.",
     "madeWithAi": "Được tạo với sự hỗ trợ của AI · Công cụ chính: Codex",
     "localDocuments": "Tài liệu được đọc trên máy này, không cần API phân tích. Trang quét dùng OCR có sẵn. Hãy đối chiếu biểu đồ, công thức và bố cục phức tạp với bản gốc. Ghi chú đọc được lưu cùng kết quả."
+  },
+  "playerControls": {
+    "toggleSidebar": "Hiện hoặc ẩn danh sách trang",
+    "toggleChat": "Hiện hoặc ẩn trò chuyện",
+    "previousPage": "Trang trước",
+    "nextPage": "Trang sau",
+    "play": "Phát",
+    "pause": "Tạm dừng",
+    "mute": "Tắt tiếng",
+    "unmute": "Bật tiếng",
+    "openPoints": "Hãy đối chiếu với tài liệu ({{count}})",
+    "openPointsHint": "Điều này chưa thể xác định khi tạo bài học. Hãy đối chiếu với tài liệu của bạn:"
   }
 }

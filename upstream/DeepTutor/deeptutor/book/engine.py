@@ -483,9 +483,14 @@ class BookEngine:
             raise ValueError("Book not found")
         book = book.model_copy(deep=True)
         runtime = self._runtimes.get(book_id)
+        # A book whose chapters are written as they are opened has no run that
+        # could be paused. Only a chapter at work holds its model.
+        whole_run = book.status == BookStatus.COMPILING and not (book.metadata or {}).get(
+            "lazy_compile"
+        )
         if (
             getattr(self, "_model_operations", {}).get(book_id)
-            or book.status == BookStatus.COMPILING
+            or whole_run
             or runtime
             and (
                 (runtime.worker and not runtime.worker.done())
@@ -1912,6 +1917,11 @@ class BookEngine:
             if chapter_start:
                 working = True
                 started_at = chapter_start
+        # Chapters that are written when they are opened leave the book resting
+        # between two of them. Nothing was cut off then.
+        on_demand = (
+            compiling and not working and bool((book.metadata or {}).get("lazy_compile"))
+        )
         return {
             "status": book.status.value,
             "can_resume": book.status
@@ -1920,7 +1930,8 @@ class BookEngine:
             "source_quality": source_quality if isinstance(source_quality, dict) else None,
             # Live now, versus "says compiling but nobody is compiling it".
             "working": working,
-            "interrupted": compiling and not working,
+            "interrupted": compiling and not working and not on_demand,
+            "on_demand": on_demand,
             "started_at": started_at,
         }
 

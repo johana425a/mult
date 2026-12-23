@@ -181,7 +181,7 @@ export async function POST(req: NextRequest) {
 
     const actions = await generateSceneActions(outline, generationContent,
       wrapGroundedAiCall(aiCall, contractFromMaterial(sourceMaterial,
-        sourceMaterial ? classroomContextTokens(imageInputModel) : undefined), [], 'actions'), {
+        sourceMaterial ? classroomContextTokens(imageInputModel) : undefined), 'actions'), {
       ctx,
       agents,
       userProfile,

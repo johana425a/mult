@@ -177,7 +177,10 @@
    "unsavedMessage": "Some changes in Settings have not been applied and will be lost.",
    "unsavedDetail": "Go back to Settings to apply them or save them as a draft.",
    "unsavedLeave": "Discard changes",
-   "unsavedStay": "Back to Settings"
+   "unsavedStay": "Back to Settings",
+   "waitTitle": "Reconnecting",
+   "waitBody": "The learning service on this computer is starting again. This page opens by itself, usually within a few seconds.",
+   "waitSlow": "This is taking longer than usual. If the page still does not open, quit DeepSteam from the tray and open it again. Your learning records are kept."
   }
  },
  "zh": {
@@ -234,7 +237,7 @@
    "details": {
     "engine": [
      "恢复对话与学习记录",
-     "检查知识库与精通路径",
+     "检查知识库与学习目标",
      "载入模型与工具设置"
     ],
     "harness": [
@@ -358,7 +361,10 @@
    "unsavedMessage": "设置里有还没应用的更改，离开后会丢失。",
    "unsavedDetail": "可以返回设置，点击“应用更改”或“存草稿”。",
    "unsavedLeave": "放弃更改",
-   "unsavedStay": "返回设置"
+   "unsavedStay": "返回设置",
+   "waitTitle": "正在重新连接",
+   "waitBody": "本机学习服务正在重新启动，准备好后会自动打开这个页面，通常只要几秒。",
+   "waitSlow": "这次比平时慢。如果一直没有打开，请从托盘退出 DeepSteam，再重新打开。学习记录都已保留。"
   }
  },
  "zh-TW": {
@@ -539,7 +545,10 @@
    "unsavedMessage": "設定中有尚未套用的變更，離開後會遺失。",
    "unsavedDetail": "可以返回設定，套用變更或存成草稿。",
    "unsavedLeave": "放棄變更",
-   "unsavedStay": "返回設定"
+   "unsavedStay": "返回設定",
+   "waitTitle": "正在重新連線",
+   "waitBody": "本機學習服務正在重新啟動，準備好後會自動開啟這個頁面，通常只要幾秒。",
+   "waitSlow": "這次比平時慢。如果一直沒有開啟，請從系統匣結束 DeepSteam，再重新開啟。學習紀錄都已保留。"
   }
  },
  "ja": {
@@ -720,7 +729,10 @@
    "unsavedMessage": "設定にまだ適用していない変更があります。このまま進むと失われます。",
    "unsavedDetail": "設定に戻って、変更を適用するか下書きとして保存できます。",
    "unsavedLeave": "変更を破棄",
-   "unsavedStay": "設定に戻る"
+   "unsavedStay": "設定に戻る",
+   "waitTitle": "再接続しています",
+   "waitBody": "このパソコンの学習サービスを起動し直しています。準備ができると、このページは自動で開きます。通常は数秒です。",
+   "waitSlow": "いつもより時間がかかっています。開かない場合は、トレイから DeepSteam を終了して、もう一度開いてください。学習の記録は残っています。"
   }
  },
  "ko": {
@@ -901,7 +913,10 @@
    "unsavedMessage": "설정에 아직 적용하지 않은 변경 사항이 있으며, 계속하면 사라집니다.",
    "unsavedDetail": "설정으로 돌아가 변경 사항을 적용하거나 초안으로 저장할 수 있습니다.",
    "unsavedLeave": "변경 사항 버리기",
-   "unsavedStay": "설정으로 돌아가기"
+   "unsavedStay": "설정으로 돌아가기",
+   "waitTitle": "다시 연결하는 중",
+   "waitBody": "이 컴퓨터의 학습 서비스를 다시 시작하고 있습니다. 준비되면 이 페이지가 자동으로 열리며, 보통 몇 초면 됩니다.",
+   "waitSlow": "평소보다 오래 걸리고 있습니다. 계속 열리지 않으면 트레이에서 DeepSteam을 종료한 뒤 다시 여세요. 학습 기록은 그대로 있습니다."
   }
  },
  "de": {
@@ -1082,7 +1097,10 @@
    "unsavedMessage": "Einige Änderungen in den Einstellungen sind noch nicht übernommen und gehen verloren.",
    "unsavedDetail": "Gehe zurück zu den Einstellungen, um sie zu übernehmen oder als Entwurf zu speichern.",
    "unsavedLeave": "Änderungen verwerfen",
-   "unsavedStay": "Zurück zu den Einstellungen"
+   "unsavedStay": "Zurück zu den Einstellungen",
+   "waitTitle": "Verbindung wird wiederhergestellt",
+   "waitBody": "Der Lerndienst auf diesem Computer wird neu gestartet. Diese Seite öffnet sich von selbst, meist nach wenigen Sekunden.",
+   "waitSlow": "Das dauert länger als üblich. Wenn sich die Seite nicht öffnet, beende DeepSteam über das Infobereich-Symbol und öffne es erneut. Deine Lerndaten bleiben erhalten."
   }
  },
  "fr": {
@@ -1263,7 +1281,10 @@
    "unsavedMessage": "Certaines modifications des réglages n’ont pas été appliquées et seront perdues.",
    "unsavedDetail": "Revenez aux réglages pour les appliquer ou les enregistrer comme brouillon.",
    "unsavedLeave": "Abandonner les modifications",
-   "unsavedStay": "Revenir aux réglages"
+   "unsavedStay": "Revenir aux réglages",
+   "waitTitle": "Reconnexion en cours",
+   "waitBody": "Le service d’apprentissage de cet ordinateur redémarre. Cette page s’ouvrira d’elle-même, en général en quelques secondes.",
+   "waitSlow": "C’est plus long que d’habitude. Si la page ne s’ouvre pas, quittez DeepSteam depuis la zone de notification, puis rouvrez-le. Vos données d’apprentissage sont conservées."
   }
  },
  "es": {
@@ -1444,7 +1465,10 @@
    "unsavedMessage": "Hay cambios en los ajustes que no se han aplicado y se perderán.",
    "unsavedDetail": "Vuelve a los ajustes para aplicarlos o guardarlos como borrador.",
    "unsavedLeave": "Descartar los cambios",
-   "unsavedStay": "Volver a los ajustes"
+   "unsavedStay": "Volver a los ajustes",
+   "waitTitle": "Volviendo a conectar",
+   "waitBody": "El servicio de aprendizaje de este equipo se está reiniciando. Esta página se abrirá sola, normalmente en unos segundos.",
+   "waitSlow": "Está tardando más de lo habitual. Si la página no se abre, sal de DeepSteam desde la bandeja y vuelve a abrirlo. Tus registros de aprendizaje se conservan."
   }
  },
  "pt": {
@@ -1625,7 +1649,10 @@
    "unsavedMessage": "Há alterações nas configurações que não foram aplicadas e serão perdidas.",
    "unsavedDetail": "Volte às configurações para aplicá-las ou salvá-las como rascunho.",
    "unsavedLeave": "Descartar alterações",
-   "unsavedStay": "Voltar às configurações"
+   "unsavedStay": "Voltar às configurações",
+   "waitTitle": "Reconectando",
+   "waitBody": "O serviço de aprendizagem deste computador está sendo reiniciado. Esta página abre sozinha, em geral em alguns segundos.",
+   "waitSlow": "Está demorando mais que o normal. Se a página não abrir, saia do DeepSteam pela bandeja e abra-o novamente. Seus registros de aprendizagem foram mantidos."
   }
  },
  "ru": {
@@ -1806,7 +1833,10 @@
    "unsavedMessage": "Некоторые изменения в настройках ещё не применены и будут потеряны.",
    "unsavedDetail": "Вернитесь в настройки, чтобы применить их или сохранить как черновик.",
    "unsavedLeave": "Отменить изменения",
-   "unsavedStay": "Вернуться в настройки"
+   "unsavedStay": "Вернуться в настройки",
+   "waitTitle": "Восстанавливаем соединение",
+   "waitBody": "Служба обучения на этом компьютере запускается заново. Страница откроется сама, обычно через несколько секунд.",
+   "waitSlow": "Это занимает больше времени, чем обычно. Если страница так и не откроется, выйдите из DeepSteam через значок в трее и откройте его снова. Учебные записи сохранены."
   }
  },
  "vi": {
@@ -1987,7 +2017,10 @@
    "unsavedMessage": "Một số thay đổi trong phần cài đặt chưa được áp dụng và sẽ bị mất.",
    "unsavedDetail": "Hãy quay lại phần cài đặt để áp dụng hoặc lưu thành bản nháp.",
    "unsavedLeave": "Bỏ các thay đổi",
-   "unsavedStay": "Quay lại cài đặt"
+   "unsavedStay": "Quay lại cài đặt",
+   "waitTitle": "Đang kết nối lại",
+   "waitBody": "Dịch vụ học tập trên máy này đang khởi động lại. Trang này sẽ tự mở, thường chỉ trong vài giây.",
+   "waitSlow": "Lần này lâu hơn bình thường. Nếu trang vẫn chưa mở, hãy thoát DeepSteam từ khay hệ thống rồi mở lại. Dữ liệu học tập của bạn vẫn được giữ."
   }
  },
  "ar": {
@@ -2168,7 +2201,10 @@
    "unsavedMessage": "توجد تغييرات في الإعدادات لم تُطبَّق بعد وستُفقد.",
    "unsavedDetail": "ارجع إلى الإعدادات لتطبيقها أو حفظها كمسودة.",
    "unsavedLeave": "تجاهل التغييرات",
-   "unsavedStay": "العودة إلى الإعدادات"
+   "unsavedStay": "العودة إلى الإعدادات",
+   "waitTitle": "جارٍ إعادة الاتصال",
+   "waitBody": "تتم إعادة تشغيل خدمة التعلّم على هذا الجهاز. ستُفتح هذه الصفحة تلقائيًا، عادةً خلال ثوانٍ قليلة.",
+   "waitSlow": "يستغرق هذا وقتًا أطول من المعتاد. إذا لم تُفتح الصفحة، فأنهِ DeepSteam من علبة النظام ثم افتحه من جديد. سجلات تعلّمك محفوظة."
   }
  }
 }

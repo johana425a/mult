@@ -26,6 +26,7 @@ from deeptutor.learning.corpus_index import (
 )
 from deeptutor.learning.lesson_brief import (
     LessonBrief,
+    brief_of_everything,
     build_lesson_brief,
     expand_lesson_brief,
     place_label,
@@ -57,7 +58,10 @@ def _look_up(
     workspace_root: str,
     objective: Mapping[str, str],
 ) -> tuple[LessonBrief, CorpusManifest | None]:
-    """The chosen materials first; the rest of the workspace when they are silent."""
+    """The chosen materials first; the rest of the workspace when they are silent.
+
+    Short materials that are silent are handed over whole: the tutor reads them.
+    """
 
     def look_in(manifest: CorpusManifest) -> LessonBrief:
         brief = build_lesson_brief(
@@ -68,12 +72,16 @@ def _look_up(
         )
         return expand_lesson_brief(manifest, brief) if brief.coverage == "partial" else brief
 
-    brief = look_in(build_materials_manifest(materials, names))
-    if not workspace_root:
-        return brief, None
-    workspace = build_corpus_manifest(workspace_root)
-    if brief.coverage == "none":
+    chosen = build_materials_manifest(materials, names)
+    brief = look_in(chosen)
+    workspace = build_corpus_manifest(workspace_root) if workspace_root else None
+    if brief.coverage == "none" and workspace:
         brief = look_in(workspace)
+    if brief.coverage == "none" and not any(map(material_gap, materials.values())):
+        whole = brief_of_everything(
+            chosen, objective_id=objective["id"], objective_name=objective["name"]
+        )
+        brief = whole or brief
     return brief, workspace
 
 

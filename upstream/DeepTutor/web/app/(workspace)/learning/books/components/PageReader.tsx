@@ -8,7 +8,6 @@ import {
   Bookmark,
   BookmarkCheck,
   Loader2,
-  Pencil,
   RefreshCcw,
   Plus,
   ChevronDown,
@@ -29,11 +28,13 @@ import {
 } from "@/lib/book-reader-navigation";
 import { useOutsideClick } from "@/hooks/use-outside-click";
 import { useUnavailableBlockTypes } from "@/hooks/useUnavailableBlockTypes";
+import { textFromDomSelection } from "@/lib/selection-tutor";
 import { browserStorage } from "@/shared/storage";
 import Tooltip from "@/shared/ui/Tooltip";
 import BlockRenderer from "./blocks/BlockRenderer";
 import type { QuizAttemptArgs } from "./blocks/QuizBlock";
 import PageOutlineNav from "./PageOutlineNav";
+import SelectionCapture from "./SelectionCapture";
 
 const INSERTABLE_TYPES: BlockType[] = [
   "text",
@@ -304,16 +305,9 @@ export default function PageReader({
       return;
     }
     const selection = window.getSelection();
-    if (!selection || selection.isCollapsed) {
-      window.alert(t("Please select some text before saving."));
-      return;
-    }
-
-    const sourceText = normalizeText(selection.toString());
-    if (!sourceText) {
-      window.alert(t("Selected text is empty."));
-      return;
-    }
+    // Formulas as they were written: what is on screen copies as loose glyphs.
+    const sourceText = textFromDomSelection(selection);
+    if (!selection || !sourceText) return;
 
     const anchor = selection.anchorNode;
     const anchorEl =
@@ -352,7 +346,7 @@ export default function PageReader({
       source_locator: sourceLocator,
     });
     selection.removeAllRanges();
-  }, [onCaptureSelection, normalizeText, page, t]);
+  }, [onCaptureSelection, normalizeText, page]);
 
   const navigateSequentially = useCallback(
     (direction: SequentialReadDirection): boolean => {
@@ -728,21 +722,18 @@ export default function PageReader({
                     ))}
                   </div>
                 )}
-                {canCaptureSelection && (
-                  <button
-                    type="button"
-                    onClick={captureSelection}
-                    className="inline-flex items-center justify-center rounded-full border border-dashed border-[var(--border)] bg-[var(--card)] px-3 py-1.5 text-xs font-medium text-[var(--muted-foreground)] hover:border-[var(--primary)]/50 hover:text-[var(--primary)]"
-                  >
-                    <Pencil className="mr-1.5 h-3.5 w-3.5" />
-                    {t("Save selection")}
-                  </button>
-                )}
               </div>
             )}
           </article>
         )}
       </div>
+
+      {canCaptureSelection && (
+        <SelectionCapture
+          container={scrollContainer}
+          onCapture={captureSelection}
+        />
+      )}
 
       {(previousPage || nextPage) && onNavigate && (
         <footer className="border-t border-[var(--border)] bg-[var(--card)]/60 px-8 py-2.5">

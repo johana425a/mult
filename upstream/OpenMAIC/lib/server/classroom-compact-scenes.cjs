@@ -1,8 +1,10 @@
 'use strict';
 // Merge only adjacent pages of the same outline when all original body elements
 // fit together. Narration/audio stays byte-for-byte intact and in its old order.
-const baseTitle=title=>String(title).replace(/\s*\(continued\s+\d+\)$/i,'');
-const baseOutline=id=>String(id).replace(/_page_\d+$/,'');
+const baseTitle=title=>String(title).replace(/\s*(?:\(continued\s+\d+\)|（续 \d+）)$/i,'');
+// A page that continues an outline says so in the language of its title.
+const continuedTitle=(title,number)=>number<2?title:/[\u4e00-\u9fff]/.test(title)&&!/[\u3040-\u30ff]/.test(title)?`${title}（续 ${number}）`:`${title} (continued ${number})`;
+const baseOutline=id=>String(id).replace(/(?:_page_\d+)+$/,'');
 const safeAction=action=>['speech','spotlight'].includes(action.type)||(action.type==='laser'&&typeof action.elementId==='string'&&!['x','y','points','path'].some(key=>key in action));
 const heading=elements=>elements.find(e=>e.type==='text'&&e.top<=130&&Array.from(String(e.content||'').matchAll(/font-size\s*:\s*([\d.]+)px/gi)).some(m=>+m[1]>=28));
 function compactAdjacentSlides(scenes,layout){
@@ -39,12 +41,16 @@ function compactAdjacentSlides(scenes,layout){
     }
     if(merged)output[output.length-1]=merged;else output.push(original);
   }
+  return numberContinuedPages(output);
+}
+// Pages of one outline are numbered in the order in which they stand now.
+function numberContinuedPages(scenes){
   const counts=new Map();
-  return output.map((scene,index)=>{
+  return scenes.map((scene,index)=>{
     if(scene.type!=='slide'||!scene.outlineId)return {...scene,order:index+1};
     const key=baseOutline(scene.outlineId),number=(counts.get(key)||0)+1;counts.set(key,number);
-    const title=baseTitle(scene.title)+(number>1?' (continued '+number+')':'');
+    const title=continuedTitle(baseTitle(scene.title),number);
     return {...scene,title,order:index+1};
   });
 }
-module.exports={compactAdjacentSlides};
+module.exports={compactAdjacentSlides,continuedTitle,numberContinuedPages};

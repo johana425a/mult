@@ -45,6 +45,7 @@ from deeptutor.runtime.agentic.tool_call_stream import ToolCallAccumulator
 from deeptutor.runtime.registry.tool_registry import get_tool_registry
 from deeptutor.runtime.stream_bus import StreamBus
 from deeptutor.services.config.loader import get_capability_params
+from deeptutor.services.llm.provider_core.base import FIRST_OUTPUT_TIMEOUT_S
 from deeptutor.services.llm import clean_thinking_tags, get_llm_config, get_token_limit_kwargs
 from deeptutor.services.llm import stream as llm_stream
 from deeptutor.services.llm.capabilities import threads_session_id
@@ -99,7 +100,9 @@ _KIND_BY_PREFIX: dict[str, tuple[str, str]] = {
 # loop, as a ``pre_loop`` hook, so without its own bound a stalled CLI parks
 # the whole turn in ``running`` — the lease keeps renewing, recovery sees a
 # live owner, and only an explicit cancel frees it.
-_STREAM_IDLE_TIMEOUT_SECONDS = 90.0
+# A provider client has its own, finer limit and knows whether the model still
+# thinks; this one ends what escapes it.
+_STREAM_IDLE_TIMEOUT_SECONDS = FIRST_OUTPUT_TIMEOUT_S + 30.0
 
 
 async def _bounded_stream_chunks(stream: Any):

@@ -30,6 +30,15 @@ it('shows a failed move without claiming that the conversation moved', async () 
   expect(await screen.findByRole('alert')).toHaveTextContent("This step didn't finish this time. Try once more.")
   expect(screen.getByText('Learning algebra')).toBeInTheDocument()
 })
+it('stays open while the conversation scrolls by itself, and closes when its own list scrolls', () => {
+  const chat = document.body.appendChild(document.createElement('div'))
+  show([workspace])
+  fireEvent.scroll(chat)
+  expect(screen.getByRole('menuitem', { name: 'Rename chat' })).toBeInTheDocument()
+  fireEvent.scroll(screen.getByRole('button', { name: 'Conversation actions' }).parentElement!)
+  expect(screen.queryByRole('menuitem', { name: 'Rename chat' })).not.toBeInTheDocument()
+  chat.remove()
+})
 it('keeps the title hint out of the way while a conversation menu is open', async () => {
   // The hint sits above every menu and covered the lower actions, Delete included.
   const hint = () => document.body.querySelector('[role="tooltip"].fixed')

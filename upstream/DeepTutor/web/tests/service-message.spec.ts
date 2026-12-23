@@ -34,7 +34,8 @@ describe("messages from the desktop's own services", () => {
 
   it.each([
     ["The classroom is ready to study. Create a video through its export menu.", "课堂已经可以学习。需要视频时，请使用课堂里的导出菜单。"],
-    ["Generating scene 2/7: 糖酵解: 三步", "正在编写第 2 页，共 7 页：糖酵解: 三步"],
+    ["Generating outline 2/7, page 1/3: 糖酵解: 三步", "正在编写第 2 部分，共 7 部分（第 1/3 页）：糖酵解: 三步"],
+    ["Checking the lesson against your material and goal (2/3)", "正在对照资料和学习目标检查整节课（第 2/3 遍）"],
     ["Retrying scene 1/4 content (4/6): ATP", "第 1 页的内容没有写好，正在重试（第 4/6 次）：ATP"],
     ["Completed 2/7 outlines; 3 pages generated", "已完成 2/7 部分，共 3 页"],
     ["TTS generation INCOMPLETE: 3 written, 8 speech actions left silent", "配音没有全部完成：已生成 3 段，还有 8 段没有声音，可以先看文字学习"],

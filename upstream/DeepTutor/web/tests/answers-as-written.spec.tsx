@@ -1,0 +1,83 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import { expect, it } from "vitest";
+
+import RichMarkdownRenderer from "@/components/common/RichMarkdownRenderer";
+import { initI18n } from "@/i18n/init";
+import { processMarkdownContent } from "@/lib/latex";
+import { normalizeMarkdownForDisplay, repairChineseEmphasis } from "@/lib/markdown-display";
+
+initI18n("en");
+
+/** What the renderer parses. */
+const shown = (text: string) => processMarkdownContent(normalizeMarkdownForDisplay(repairChineseEmphasis(text, "zh")));
+
+const PAGE = [
+  "<!doctype html>", '<div id="root"></div>', '<input type="text" name="a">', "<textarea></textarea>",
+  '<button id="go"></button>', "<my-tag>x</my-tag>", "<p></p>", "<table><tr><td></td></tr></table>",
+];
+const PYTHON = [
+  "import os", "", "", "#comment", "def f(**kw):", '    s = "\\u4f60\\u597d\\u554a"', "    return 2**3**2, x[1], '$5 $6'",
+  "", "", "[TOC]", "**a: **b", "| a |", "|---|", "|  |",
+];
+const fenced = (lines: string[], fence = "```", before = "") =>
+  [`${fence}code`, ...lines, fence].map((line) => before + line).join("\n");
+
+it.each([
+  ["a page", fenced(PAGE)],
+  ["a program", fenced(PYTHON)],
+  ["tildes", fenced(PAGE, "~~~")],
+  ["a fence that shows a fence", fenced(["```html", ...PAGE, "```"], "````")],
+  ["a list item", `1. First\n\n${fenced(PAGE, "```", "   ")}\n2. Second`],
+  ["a nested list item", `- a\n    - b\n\n${fenced(PAGE, "```", "        ")}`],
+  ["a quote", fenced(PAGE, "```", "> ")],
+  ["code that is still arriving", `Start:\n\n${["```html", ...PAGE, ...PYTHON].join("\n")}`],
+  ["code in a sentence", 'Use `<input>`, `<div id="root"></div>` and ``a ` <b-c>``.'],
+])("code reaches the renderer as it was written: %s", (_name, text) => {
+  expect(shown(text)).toBe(text);
+});
+
+it("shows a tag outside code instead of dropping it", () => {
+  expect(shown('Write <input type="text"> here.')).toBe('Write `<input type="text">` here.');
+  expect(shown("<select><option>A</option></select>")).toBe("`<select><option>`A`</option></select>`");
+  expect(shown("`a`<foo>`b`")).toBe("`a` `<foo>` `b`");
+  expect(shown("- <input type=\"checkbox\" checked> done")).toBe('- <input type="checkbox" checked> done');
+});
+
+it("takes a list of numbers in code for a citation only where references are listed", () => {
+  expect(shown("`[1, 2, 3]` is a list.")).toBe("`[1, 2, 3]` is a list.");
+  expect(shown("Shown before `[1]`.\n\n## References\n\n1. A")).toContain('[1](#references "citation")');
+  expect(shown("Shown before `[web-1]`.")).toContain('[web-1](#references "citation")');
+});
+
+it("does not let an answer cover or hide the page", async () => {
+  const { container } = render(
+    <RichMarkdownRenderer
+      allowHtml
+      content={'<div class="fixed inset-0 bg-white"><p className="hidden">Text</p><button class="x" onclick="go()">Label</button></div>'}
+    />,
+  );
+  await waitFor(() => expect(container.querySelector("div p")).toBeTruthy());
+  expect(container.innerHTML).not.toMatch(/fixed|hidden|onclick/);
+  expect(container.textContent).toContain("Text");
+  expect(container.textContent).toContain("Label");
+});
+
+it.each(["$\\ce{H2O -> H+ + OH-}$", "Water is \\ce{H2O}.", "$$\n\\ce{ATP + H2O ->[ATPase] ADP + P_i}\n$$", "$\\pu{30.5 kJ/mol}$"])(
+  "draws the chemical formula in %s",
+  async (content) => {
+    const { container } = render(<RichMarkdownRenderer content={content} enableMath />);
+    await waitFor(() => expect(container.querySelector(".katex")).toBeTruthy(), { timeout: 5000 });
+    expect(container.querySelector(".katex-error")).toBeNull();
+    expect(container.querySelector(".katex-html")?.textContent).not.toContain("\\");
+  },
+);
+
+it("does not take a folder for a chemical formula", () => {
+  expect(shown("The folder D:\\ce\\a.txt is empty.")).toBe("The folder D:\\ce\\a.txt is empty.");
+});
+
+it("names a picture on this computer instead of showing a broken image", () => {
+  const { container } = render(<RichMarkdownRenderer content="![the chart](out/chart.png)" />);
+  expect(container.querySelector("img")).toBeNull();
+  expect(screen.getByRole("button", { name: "the chart" })).toBeTruthy();
+});

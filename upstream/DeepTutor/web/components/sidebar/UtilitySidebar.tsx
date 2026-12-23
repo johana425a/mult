@@ -2,6 +2,7 @@
 import * as React from 'react';
 import { ACCOUNT_SCOPE, useRetained, has as hasRetained } from '@/lib/sidebar-view-state.cjs';
 
+import { askConfirm } from "@/lib/ask-confirm";
 import { navigateTask } from "@/lib/workspace-scope";
 import { sessionWorkspaceId } from "@/lib/session-api";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -43,6 +44,7 @@ export default function UtilitySidebar() {
     ReadingCollectionLabel[]
   >(React, 'readingCollections', []);
   const [loadingSessions, setLoadingSessions] = useState(false);
+  const [sessionsFailed, setSessionsFailed] = useState(false);
   const hasLoadedSessionsRef = useRef(hasRetained('sessions', ACCOUNT_SCOPE));
 
   const refreshSessions = useCallback(async () => {
@@ -63,7 +65,9 @@ export default function UtilitySidebar() {
       setMasteryTopics(nextTopics);
       setReadingCollections(nextCollections);
       hasLoadedSessionsRef.current = true;
+      setSessionsFailed(false);
     } catch (error) {
+      setSessionsFailed(true);
       console.error("Failed to load sessions", error);
     } finally {
       setLoadingSessions(false);
@@ -113,7 +117,7 @@ export default function UtilitySidebar() {
 
   const handleDeleteSession = useCallback(
     async (sessionId: string) => {
-      if (!window.confirm(t("Permanently delete this chat and its tutor threads? This cannot be undone."))) return;
+      if (!(await askConfirm(t("Permanently delete this chat and its tutor threads? This cannot be undone.")))) return;
       await deleteSession(sessionId, sessionWorkspaceId(sessions.find(item => item.session_id === sessionId)));
       setSessions((prev) =>
         prev.filter((session) => session.session_id !== sessionId),
@@ -153,6 +157,8 @@ export default function UtilitySidebar() {
       readingCollections={readingCollections}
       activeSessionId={activeSessionId}
       loadingSessions={loadingSessions}
+      sessionsFailed={sessionsFailed}
+      onReloadSessions={refreshSessions}
       onNewChat={() => setActiveSessionId(null)}
       onSelectSession={handleSelectSession}
       onRenameSession={handleRenameSession}

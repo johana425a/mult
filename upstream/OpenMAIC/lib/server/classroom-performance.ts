@@ -4,13 +4,22 @@
 
 type Settled<T> = { ok: true; value: T } | { ok: false; error: unknown };
 
+const ON_THIS_COMPUTER = /^https?:\/\/(?:localhost|127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|\[::1\])/i;
+/** DeepSteam's names for services that a learner runs at home. */
+const LOCAL_SERVICES = new Set(['vllm', 'ollama', 'lm_studio', 'llama_cpp', 'lemonade', 'ovms']);
+
+/** Two pages at a time from a cloud service. A model on the learner's own computer
+ * or network answers one request after the other, so a second one only waits.
+ * A model of DeepSteam is reached through DeepSteam's own address on this
+ * computer, so for it the name of the service decides and not the address. */
 export function classroomPrefetchWindow(
-  model: string | undefined,
+  model: { service?: string; baseUrl?: string },
   outlines: readonly { type: string }[],
   hasStageRoutes: boolean,
   configuredWindow = process.env.DEEPSTEAM_CLASSROOM_CONTENT_PREFETCH,
 ): number {
-  return configuredWindow !== '1' && model === 'gpt-6.1-sol' &&
+  const local = model.service ? LOCAL_SERVICES.has(model.service) : ON_THIS_COMPUTER.test(model.baseUrl ?? '');
+  return configuredWindow !== '1' && !local &&
     !hasStageRoutes && outlines.length > 1 &&
     outlines.every(outline => ['slide', 'quiz', 'interactive'].includes(outline.type)) ? 2 : 1;
 }

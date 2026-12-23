@@ -13,8 +13,12 @@ import {
 const GAP = 12;
 /** How long a verdict stays in view after the reply that follows it has ended. */
 const READ_VERDICT_MS = 1600;
-/** Formulas and pictures still change the height after the text is there. */
-const SETTLE_MS = 500;
+/**
+ * Formulas, pictures and the bar above the input still change the height after
+ * the text is there. A long lesson opened at a place that was right too early.
+ */
+const SETTLE_MS = 250;
+const SETTLE_STEPS = 16;
 
 const MESSAGE = "[data-chat-message-role]";
 const VERDICT = '[data-mastery-grade-card="true"]';
@@ -60,6 +64,8 @@ function topOf(container: HTMLElement, element: HTMLElement): number {
  *  - The verdict on the answer just given is shown while the reply is written.
  *
  * As soon as the learner scrolls, the rest of the turn leaves the view alone.
+ * A click or a key in the transcript ends the settling: what it unfolds must not
+ * move.
  */
 export function useCourseScroll({
   sessionId,
@@ -85,6 +91,21 @@ export function useCourseScroll({
         ? Math.max(0, topOf(container, message))
         : container.scrollHeight;
   }, []);
+
+  const settle = useCallback(
+    (delay: number) => {
+      let left = SETTLE_STEPS;
+      const step = () => {
+        showReply();
+        left -= 1;
+        if (left > 0 && !movedRef.current) {
+          timerRef.current = window.setTimeout(step, SETTLE_MS);
+        }
+      };
+      timerRef.current = window.setTimeout(step, delay);
+    },
+    [showReply],
+  );
 
   useLayoutEffect(() => {
     const container = containerRef.current;
@@ -121,10 +142,7 @@ export function useCourseScroll({
       return;
     }
     if (!verdictShownRef.current) showReply();
-    timerRef.current = window.setTimeout(
-      showReply,
-      verdictShownRef.current ? READ_VERDICT_MS : SETTLE_MS,
-    );
+    settle(verdictShownRef.current ? READ_VERDICT_MS : SETTLE_MS);
     verdictShownRef.current = false;
   }, [
     isStreaming,
@@ -133,6 +151,7 @@ export function useCourseScroll({
     messageCount,
     ready,
     sessionId,
+    settle,
     showReply,
   ]);
 
@@ -154,11 +173,13 @@ export function useCourseScroll({
       onWheel: release,
       onTouchMove: release,
       onKeyDown: (event: KeyboardEvent<HTMLElement>) => {
+        window.clearTimeout(timerRef.current);
         const field = (event.target as HTMLElement).closest("input, textarea, [contenteditable]");
         if (!field && /^(Arrow(Up|Down)|Page(Up|Down)|Home|End| )$/.test(event.key)) release();
       },
       // Only the scrollbar belongs to the container itself.
       onPointerDown: (event: PointerEvent<HTMLElement>) => {
+        window.clearTimeout(timerRef.current);
         if (event.target === event.currentTarget) release();
       },
     }),

@@ -27,6 +27,8 @@
 
 - 設定にはすべて初期値があり、いま見えている値を次の送信で使います。確定の手順はありません。
 - 文に書いた問題数は設定欄より優先します。形式ごとの内訳を設定したときは、内訳を優先します。
+- 文に全体の数と内訳の両方があるときは、足し合わせません。「4 道题：两道选择题、一道判断题、一道计算题」は 4 問です。内訳のほうが多いときは、内訳の合計を使います。「再出三道」のように追加を頼む言葉があるときだけ足します。
+- 質問カードの「その他」の行は、選択肢があるときだけ出します。選択肢のない質問では、記述欄を最初から開きます（`components/chat/home/AskUserOptions.tsx`）。
 - 保存した会話は `done` で終わりますが、進行中の画面はそれを会話に加えません。そこで、レポート本体の `result` と、終わりを示す `error` も終了とみなします。
 - 計画は、説明の一文と題目の一覧だけを見せます。書いている途中や途中で切れた JSON は見せません。JSON でない文はそのままです。
 - 画面が正誤を決めるのは、選択・正誤・参考と一致した穴埋めだけです。残りは「未採点」（`ungraded`）として保存し、学習者の「正解した／間違えた」か AI の採点で決まります。判定は問題ごとに保存し、会話への成績の記録は一度だけです。
@@ -35,5 +37,5 @@
 
 ## 確認
 
-- 単体テスト: `tests/research-settings.test.ts`、`quiz-count.test.ts`、`deep-research-end.test.ts`、`plan-text.test.ts`、`quiz-verdict.test.ts`、`quiz-verdict-card.spec.tsx`、`capability-settings.spec.tsx`、`own-surface.spec.tsx`（いずれも `upstream/DeepTutor/web/tests`）。
+- 単体テスト: `tests/research-settings.test.ts`、`quiz-count.test.ts`、`deep-research-end.test.ts`、`plan-text.test.ts`、`quiz-verdict.test.ts`、`quiz-verdict-card.spec.tsx`、`capability-settings.spec.tsx`、`own-surface.spec.tsx`、`ask-user-card-form.spec.tsx`（いずれも `upstream/DeepTutor/web/tests`）。
 - 実際の画面（Linux、模擬モデル）での結果は、このADRを含む Pull Request に記します。実際のモデルと Windows の実機では確認していません（NOT RUN）。

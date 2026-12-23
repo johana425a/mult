@@ -143,6 +143,34 @@ describe("declining a question", () => {
   });
 });
 
+describe("a question without choices", () => {
+  it("has its box open, and offers nothing else", async () => {
+    const submit = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <AskUserOptions
+        data={card([question("why", "Why does Km rise?", []), question("how", "How is it undone?", [])])}
+        onSubmit={submit}
+      />,
+    );
+
+    expect(screen.queryByText("Something else…")).toBeNull();
+    // A card that arrives while the learner types elsewhere takes no focus.
+    expect(screen.getByPlaceholderText("Type your reply…")).not.toHaveFocus();
+    await user.type(screen.getByPlaceholderText("Type your reply…"), "It competes.");
+    await user.click(screen.getByRole("button", { name: /Next/ }));
+    expect(screen.getByPlaceholderText("Type your reply…")).toHaveValue("");
+    await user.type(screen.getByPlaceholderText("Type your reply…"), "More substrate.");
+    await user.click(screen.getByRole("button", { name: "Submit answers" }));
+    expect(submit).toHaveBeenCalledWith(expect.objectContaining({
+      answers: [
+        { questionId: "why", text: "It competes." },
+        { questionId: "how", text: "More substrate." },
+      ],
+    }));
+  });
+});
+
 describe("the shape of the card", () => {
   it("draws one rule, between the answering area and the controls", () => {
     const { container } = render(

@@ -1,5 +1,6 @@
 "use client";
 
+import { askConfirm } from "@/lib/ask-confirm";
 import { resourceUsage } from "@/lib/workspaces-api";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -128,7 +129,7 @@ export function useMcpServers(surface: McpSurface) {
         const origin = surface.writes === "per-server" ? "account" : "deployment";
         const workspaces = await resourceUsage("mcp", `${origin}:${name}`);
         const impact = workspaces.length ? "\n\n" + t("Used by workspaces: {{names}}", { names: workspaces.join(", ") }) : "";
-        if (typeof window !== "undefined" && !window.confirm(t('Delete MCP server "{{name}}"?', { name }) + impact)) return;
+        if (!(await askConfirm(t('Delete MCP server "{{name}}"?', { name }) + impact))) return;
       } catch (err) {
         setSaveError(describeMcpError(err, t));
         return;
@@ -152,12 +153,7 @@ export function useMcpServers(surface: McpSurface) {
   const removeRejected = useCallback(
     async (name: string) => {
       if (saving || surface.writes !== "per-server") return;
-      if (
-        typeof window !== "undefined" &&
-        !window.confirm(t('Delete MCP server "{{name}}"?', { name }))
-      ) {
-        return;
-      }
+      if (!(await askConfirm(t('Delete MCP server "{{name}}"?', { name })))) return;
       setSaving(true);
       setSaveError(null);
       try {

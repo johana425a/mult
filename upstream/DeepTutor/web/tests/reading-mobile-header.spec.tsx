@@ -110,7 +110,10 @@ describe("reader header below 768px", () => {
     expect(title.className).toContain("flex-1");
     expect(title.className).toContain("truncate");
 
-    const position = screen.getByText(/1\s*\/\s*10/);
+    const place = screen.getByRole("button", { name: /1\s*\/\s*10/ });
+    expect(place.className).toContain("max-w-full");
+    expect(place.className).toContain("truncate");
+    const position = place.closest("header > span")!;
     expect(position.className).toContain("min-w-0");
     expect(position.className).toContain("truncate");
     expect(position.className).toContain("max-w-[45%]");

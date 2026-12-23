@@ -1,5 +1,7 @@
 "use client";
 
+import { ChevronRight } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import { serviceEndpointLabel } from "@/lib/deepsteam-transport";
 
 import { PageHeader } from '@/components/layout/FeaturePage'
@@ -199,6 +201,33 @@ export function SettingSection({
         {children}
       </div>
     </section>
+  );
+}
+
+// Fine-tuning that already has good values and needs technical knowledge to
+// change. It stays one click away, so the page itself holds only what a learner
+// has a reason to touch.
+export function AdvancedSettings({
+  description,
+  children,
+}: {
+  description?: string;
+  children: React.ReactNode;
+}) {
+  const { t } = useTranslation();
+  return (
+    <details className="group mb-10">
+      <summary className="flex cursor-pointer list-none items-start gap-2 rounded-lg border border-[color-mix(in_srgb,var(--border)_70%,transparent)] px-4 py-3 outline-none hover:bg-[var(--accent)] focus-visible:ring-2 focus-visible:ring-[var(--ring)] [&::-webkit-details-marker]:hidden">
+        <ChevronRight size={16} aria-hidden className="mt-0.5 shrink-0 text-[var(--muted-foreground)] transition-transform group-open:rotate-90" />
+        <span>
+          <span className="block text-[14px] font-medium">{t("Advanced")}</span>
+          <span className="mt-0.5 block text-[13px] leading-relaxed text-[var(--muted-foreground)]">
+            {description ?? t("These values are already tuned. Most people never need to change them.")}
+          </span>
+        </span>
+      </summary>
+      <div className="pt-8">{children}</div>
+    </details>
   );
 }
 

@@ -188,18 +188,6 @@ def canonical_provider_name(name: str | None) -> str | None:
     return PROVIDER_ALIASES.get(key, key)
 
 
-# These Claude families reject explicit temperature and use adaptive thinking.
-# Keep one family list for direct Anthropic calls and OpenAI-compatible gateways.
-# Older Opus/Sonnet families still accept temperature and budget-token thinking.
-ANTHROPIC_EFFORT_BASED_FAMILIES: tuple[str, ...] = (
-    "claude-opus-4-7",
-    "claude-opus-4-8",
-    "claude-opus-5",
-    "claude-sonnet-5",
-    "claude-fable-5",
-    "claude-mythos-5",
-)
-
 # OpenAI reasoning models accept only their default temperature and answer
 # HTTP 400 to any other value, on Azure deployments as on OpenAI itself. The
 # services providers' ``_supports_temperature`` skips it for the same names;
@@ -437,11 +425,6 @@ PROVIDERS: tuple[ProviderSpec, ...] = (
         backend="anthropic",
         default_api_base="https://api.anthropic.com/v1",
         supports_prompt_caching=True,
-        # This model rule also applies when Claude is reached through a
-        # generic OpenAI-compatible binding or gateway.
-        model_overrides=tuple(
-            (family, {"temperature": None}) for family in ANTHROPIC_EFFORT_BASED_FAMILIES
-        ),
     ),
     ProviderSpec(
         name="openai",
@@ -1095,6 +1078,13 @@ def model_overrides_for(model: str | None, spec: ProviderSpec | None) -> dict[st
         configured = _matching_overrides(spec, model_lower)
         if configured:
             return configured
+
+    # The services package imports this module.
+    from deeptutor.services.llm.anthropic_models import claude_rules
+
+    claude = claude_rules(model_lower)
+    if claude is not None:
+        return {} if claude.temperature else {"temperature": None}
 
     vendor = find_by_model(model_lower)
     if vendor is None or vendor is spec:

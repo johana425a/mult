@@ -1,6 +1,7 @@
 "use client";
 
 import Tooltip from "@/shared/ui/Tooltip";
+import { askConfirm } from "@/lib/ask-confirm";
 import { navigateTask } from "@/lib/workspace-scope";
 import { sessionWorkspaceId } from "@/lib/session-api";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -129,16 +130,14 @@ export default function ArchivedChatsSettingsSection() {
         <button
           type="button"
           disabled={loading || !!busy || !count}
-          onClick={() => {
-            if (
-              !window.confirm(
-                t(
-                  "Permanently delete all {{count}} archived chats and their tutor threads? This cannot be undone.",
-                  { count },
-                ),
-              )
-            )
-              return;
+          onClick={async () => {
+            const sure = await askConfirm(
+              t(
+                "Permanently delete all {{count}} archived chats and their tutor threads? This cannot be undone.",
+                { count },
+              ),
+            );
+            if (!sure) return;
             const ids = Object.values(buckets)
               .flat()
               .map(({ session }) => session.session_id);
@@ -239,15 +238,8 @@ export default function ArchivedChatsSettingsSection() {
               await updateSessionOrganization(id, { archived: false }, sessionWorkspaceId(sessions.find(item => item.session_id === id)));
             })
           }
-          onDelete={(id) => {
-            if (
-              !window.confirm(
-                t(
-                  "Permanently delete this chat and its tutor threads? This cannot be undone.",
-                ),
-              )
-            )
-              return;
+          onDelete={async (id) => {
+            if (!(await askConfirm(t("Permanently delete this chat and its tutor threads? This cannot be undone.")))) return;
             void mutate(`delete:${id}`, () => remove(id));
           }}
         />

@@ -1581,6 +1581,28 @@ function getQuietPhaseStatusLabel(
   return null;
 }
 
+/** A model that has said nothing for this long gets a word of explanation. */
+const SLOW_MODEL_SECONDS = 45;
+
+/**
+ * The model was asked and nothing has come back yet. The clock alone reads as
+ * a frozen page after a while. Text, reasoning and a running tool speak for
+ * themselves, and their merged events keep the time of the first piece.
+ */
+function getSlowModelStatusLabel(
+  events: StreamEvent[],
+  t: (key: string) => string,
+  isStreaming: boolean,
+  nowSeconds: number,
+) {
+  const last = events.at(-1);
+  if (!isStreaming || !last || !(last.timestamp > 0)) return null;
+  if (["content", "thinking", "tool_call"].includes(last.type)) return null;
+  return nowSeconds - last.timestamp >= SLOW_MODEL_SECONDS
+    ? t("The model is slower than usual. Still waiting for it…")
+    : null;
+}
+
 export function StreamingStatus({
   events,
   isStreaming,
@@ -1593,10 +1615,13 @@ export function StreamingStatus({
   agentName,
   showMark = true,
   traceBounds,
+  questionOpen = false,
 }: {
   events: StreamEvent[];
   isStreaming?: boolean;
   content?: string;
+  /** The turn is over, but the learner can still answer its question. */
+  questionOpen?: boolean;
   /** The turn's real span, when ``events`` is only a preview of it. */
   traceBounds?: { started_at?: number | null; ended_at?: number | null } | null;
   // Extra layout classes from the call site (e.g. ``mt-3`` when the row
@@ -1680,13 +1705,14 @@ export function StreamingStatus({
     }
   }
 
-  const waiting = isWaitingForAnswer(events);
+  const waiting = questionOpen || isWaitingForAnswer(events);
   const label =
     terminalLabel ??
     (waiting ? t("Waiting for your answer") : null) ??
     getExploreContextStatusLabel(events, t, Boolean(isStreaming)) ??
     getDeepResearchStatusLabel(events, t, Boolean(isStreaming)) ??
     getQuietPhaseStatusLabel(events, t, Boolean(isStreaming)) ??
+    getSlowModelStatusLabel(events, t, Boolean(isStreaming), nowSeconds) ??
     modeLabel;
 
   // Single turn-level clock. Ticks every second while the turn is in
@@ -1870,6 +1896,7 @@ export function AssistantActivity({
   hasStoredTrace = false,
   processContent,
   processSummary,
+  questionOpen = false,
 }: {
   events: StreamEvent[];
   /**
@@ -1921,6 +1948,8 @@ export function AssistantActivity({
   processContent?: ReactNode;
   /** One line naming what ``processContent`` holds, for the folded header. */
   processSummary?: ReactNode;
+  /** The turn is over, but the learner can still answer its question. */
+  questionOpen?: boolean;
 }) {
   const shownTraceEvents = traceEvents ?? events;
   const hasTrace = useMemo(
@@ -1972,6 +2001,7 @@ export function AssistantActivity({
         showMark={showMark}
         className={headerClassName}
         traceBounds={traceBounds}
+        questionOpen={questionOpen}
       />
       {expandable ? (
         <ActivityFold open={open}>

@@ -126,13 +126,13 @@ ANCHORS = {
          "if (userEnabledTools !== null) {"]),
     "page: text meant for a question stays in the composer": (
         "features/chat/components/ChatWorkspace.tsx",
-        ["const kept = keptReplyNotice(takeReplyRefusal());", "prefillInputRef.current?.(content);"]),
+        ["const refusal = takeReplyRefusal();", "const kept = keptReplyNotice(refusal);", "prefillInputRef.current?.(content);"]),
     "reading and mastery composers keep text meant for a waiting question": (
         "components/reading/workspace/ReadingComposer.tsx",
-        ["const kept = keptReplyNotice(takeReplyRefusal());"]),
+        ["const refusal = takeReplyRefusal();", "const kept = keptReplyNotice(refusal);"]),
     "mastery composer keeps text meant for a waiting question": (
         "components/space/learning/MasteryComposer.tsx",
-        ["const kept = keptReplyNotice(takeReplyRefusal());"]),
+        ["const refusal = takeReplyRefusal();", "const kept = keptReplyNotice(refusal);"]),
     "message list: card bound to its waiting version": (
         "components/chat/home/AskUserOptions.tsx",
         ["...waitingReceipt(event)", "waiting_turn_id: waitingTurn"]),

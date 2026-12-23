@@ -14,7 +14,7 @@ import { RuntimeAppendConflictError } from '@openmaic/storage';
 import { Type, type Static, type TSchema } from 'typebox';
 import { Value } from 'typebox/value';
 import { createHash } from 'node:crypto';
-import katex from 'katex';
+import katex from '@/lib/katex';
 
 import type { AgentConfig } from '@/lib/orchestration/registry/types';
 import {

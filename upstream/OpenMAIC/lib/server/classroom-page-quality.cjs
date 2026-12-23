@@ -1,16 +1,24 @@
 "use strict";
-// DeepSteam: do not narrate a continuation page containing only decoration.
-// This gate rejects a draft for regeneration; it never deletes source material.
 exports.SLIDE_LAYOUT_GUIDANCE = `
-Readable teaching-slide layout:
-Use a plain, compact teaching layout, not a decorative poster. Do not add standalone accent bars, divider rules, ornamental shapes, or metadata-only panels. Keep meaningful scientific diagrams, formulas and original source figures.
-Use a single title paragraph at 32px with natural wrapping. Use body text at 24px or larger. Combine a short subheading and its explanation in one text element, instead of separate heading-only elements. Use coherent paragraphs; avoid forcing each short phrase into a separate paragraph.
-Keep related short points in a single text box. A short heading, its explanation and its citation need not each occupy a separate block. When a source image and concise explanatory text can fit legibly beside one another, use two columns with at least 16px separation and preserve the full image aspect ratio. Leave enough real height for wrapped text. A whole-page source image may need a dedicated readable reference page; do not crop or hide it.
-All text boxes, including axis labels and diagram labels, need room for 20px total padding and at least two characters at their actual font size. Use at least 100px width and 70px height for short 24px labels; longer labels need more room. Connecting lines must not cross text boxes. Keep tables as native tables with explicit positive column widths, rows and cells.
-Put each table cell's complete value or calculation in that cell's text. Do not leave empty cells and overlay separate floating formula elements on them: the table and its contents must move together during readable pagination. Prefer one calculation table to separately repeated formulas and a redundant chart of the same three values. Use a native chart only when it adds a distinct teaching purpose, reserving at least 480px width and 260px height. Keep figure captions outside node labels and connectors. Use groupId to explicitly associate a diagram's nodes, arrows and short labels, without grouping a nearby paragraph or citation into the diagram.
-Teach this outline's assigned concepts and figure evidence. Full-source coverage is across the lesson, not repeated on every slide. Keep provenance and page references beside the relevant teaching content. Preserve original figures and their aspect ratios. Never shrink text, crop source figures, omit essential conditions or replace scientific diagrams with decoration to save space. Continuation pages are allowed when substantive content requires them.
+Readable teaching page:
+Plain and compact, no poster: no accent bars, divider rules, ornamental shapes or panels without content. One title at 32px that wraps naturally, everything else at 24px or larger.
+Keep a short heading and its explanation in one text box, and related short points in one text box. Prefer whole sentences or meaningful phrases to single words.
+Place a figure of the material beside its explanation: the figure on one side with its whole width and height (never cropped, stretched or hidden), the text in the other column, at least 16px apart. Put on the page only figures that its text explains.
+Text boxes, axis labels and diagram labels need 20px of padding: at least 100px wide and 70px high for a short 24px label, more for a longer one. Lines must not cross text boxes. Give a diagram's nodes, arrows and labels one groupId, and leave nearby paragraphs out of it.
+Tables are native tables with positive column widths and the complete value in each cell. Prefer one table to repeated formulas. A native chart needs 480px by 260px at least; use one where the learner reads something off it, such as a plot of the data, with its axes named.
+Room: the body of the page is 900px wide and 400px high, from top 125 to 525. A line of 24px letters is 36px high and holds 36 Chinese characters or 60 Latin letters across the page, 17 or 28 in a column 440px wide; count every line that wraps. A text box adds 30px, a fraction needs 70px. A full page is a box of two lines above two columns of five lines each, or a figure beside seven lines.
+Teach what this outline assigns to this page, on one page. Show what the learner must see: terms, relations, data, steps and results, in short phrases. The narration says the sentences around them, and nothing stands on the page twice. What does not fit goes to a second page and tears the explanation apart, so write shorter; never crop a figure or drop a condition for it.
+`;
+exports.SIMPLE_SLIDE_GUIDANCE = `
+Make this page simple so that it certainly fits: a title, two to four text boxes across the full width, and at most one formula, one table or one offered figure. No shapes, lines, charts or groups.
 `;
 
+/** For a page that needs a second one: the writer knows best what can be said in fewer words. */
+exports.tooFullGuidance = pages => `
+
+Your last version of this page holds more than one page can show: even in the smallest readable letters it takes ${pages} pages, and the explanation is torn apart. Write the complete page again so that it fits on one. Keep every formula, number with its unit, condition, step and result. Turn sentences into short phrases, name each symbol once, leave out what the narration can say and what stands there twice, and use the whole width.`;
+
+// A page that holds only decoration is written again, never narrated.
 exports.findOrnamentOnlyPages = function findOrnamentOnlyPages(content) {
   const pages = [content, ...(content?.continuationSlides || [])];
   return pages.flatMap((page, index) => {

@@ -9,7 +9,7 @@ import {
 
 import { learningLibrary, libraryItemKey } from "@/lib/learning-library";
 import { activeWorkspaceId, scopedUrl } from "@/lib/workspace-scope";
-import { useLearningCreation, requestedLearningCreation, useLibraryFilter } from "@/components/learning/LibraryWorkspace";
+import { SaveDestination, useLearningCreation, requestedLearningCreation, useLibraryFilter } from "@/components/learning/LibraryWorkspace";
 import { readingCollectionRoute, readingFolderRoute } from "@/lib/learning-routes";
 
 import Link from "next/link";
@@ -141,7 +141,6 @@ export function MaterialLibraryPage() {
       actionLabel={t("Upload material")}
       onAction={creation.begin}
     >
-      {creation.dialog}
       <div className="mt-5 flex flex-col gap-3 border-b border-[var(--border)] pb-3 sm:flex-row sm:items-center">
         <label className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg border border-[var(--border)] px-2.5 sm:max-w-[330px]">
           <Search
@@ -261,6 +260,7 @@ export function MaterialLibraryPage() {
       {showUpload && (
         <AddMaterialsDialog
           mode="upload"
+          destination={<SaveDestination />}
           onClose={() => setShowUpload(false)}
           onDone={() => {
             setShowUpload(false);

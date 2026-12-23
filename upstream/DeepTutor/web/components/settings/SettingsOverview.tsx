@@ -99,24 +99,24 @@ export default function SettingsOverview() {
       </SettingSection>
       {catalogEditable && <SettingSection
         title={t("Set up chat first")}
-        description={t("Connect a provider and choose a language model. Other services are optional.")}
+        description={t("Connect one model service. Other services are optional.")}
       >
         <AgentSetupHelp />
         {[
           {
+            href: "/settings/connections?add=1",
+            title: t("1. Connect a model service"),
+            description: t("Choose the service you use, enter its key and test the connection."),
+          },
+          {
             href: "/settings/connections",
-            title: t("1. Connect a provider"),
-            description: t("Add your provider and credentials, then test the connection."),
+            title: t("2. Choose a model"),
+            description: t("After the test, the service's models are listed in the same place. Choose one and use it."),
           },
           {
-            href: "/settings/llm",
-            title: t("2. Choose a chat model"),
-            description: t("Add a language model, test it, and select it as the default for conversations."),
-          },
-          {
-            href: "/settings/status",
-            title: t("3. Apply and check"),
-            description: t("Apply your changes using the bottom bar, then check service status before starting a conversation."),
+            href: "/chat",
+            title: t("3. Start a conversation"),
+            description: t("The model you chose answers in chats, lessons and classrooms."),
           },
         ].map((item) => (
           <Link

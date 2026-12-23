@@ -140,13 +140,25 @@ export function useChatAutoScroll({
     // Comparing against our own last write (rather than raw ``scrollTop``)
     // is what makes this immune to the pin-vs-user fight: content growth
     // never lowers ``scrollTop`` (the container opts into
-    // ``overflow-anchor: none``), so a decrease is always user intent.
+    // ``overflow-anchor: none``).
     let lastPinned: number | null = null;
+
+    // Only shorter content does that without the user: a finished step folds
+    // away, or the composer gives its height back, and the browser moves the
+    // view up to the new end. Following goes on from there.
+    const movedUp = () => {
+      if (lastPinned === null || container.scrollTop >= lastPinned - 4)
+        return false;
+      const end = container.scrollHeight - container.clientHeight;
+      if (end >= lastPinned - 4) return true;
+      lastPinned = container.scrollTop;
+      return false;
+    };
 
     const pin = () => {
       rafId = 0;
       if (!shouldAutoScrollRef.current) return;
-      if (lastPinned !== null && container.scrollTop < lastPinned - 4) {
+      if (movedUp()) {
         shouldAutoScrollRef.current = false;
         return;
       }
@@ -159,9 +171,7 @@ export function useChatAutoScroll({
     // The user's own scrolls fire this too; our pins write
     // ``scrollTop === lastPinned`` so they never trip the release check.
     const onScroll = () => {
-      if (lastPinned !== null && container.scrollTop < lastPinned - 4) {
-        shouldAutoScrollRef.current = false;
-      }
+      if (movedUp()) shouldAutoScrollRef.current = false;
     };
 
     const mo = new MutationObserver(schedule);

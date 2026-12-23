@@ -18,20 +18,14 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
-  useMemo,
   useRef,
 } from "react";
 import { GraduationCap, Sparkles } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import MarkdownRenderer from "@/components/common/MarkdownRenderer";
-import FollowupChatComposer from "@/components/quiz/FollowupChatComposer";
-import {
-  AskUserOptions,
-  extractMessageSegments,
-  leadingTraceEvents,
-} from "@/components/chat/home/AskUserOptions";
-import { StreamingStatus, TraceFlow } from "@/features/chat/trace";
-import { useSmoothStreamText } from "@/hooks/useSmoothStreamText";
+import FollowupChatComposer, { followupConfig, followupHint } from "@/components/quiz/FollowupChatComposer";
+import { SideChatAnswer, SideChatEndLine } from "@/features/chat/side-chat/SideChatAnswer";
+import { savedSideChat, type SideChatReply } from "@/features/chat/side-chat/SideChatRunner";
 import {
   type QuizFollowupTabContext,
   useFollowupThread,
@@ -39,6 +33,7 @@ import {
 } from "@/context/QuizFollowupContext";
 import { apiUrl } from "@/lib/api";
 import { QUIZ_TYPE_LABEL_KEYS } from "@/lib/quiz-types";
+import { openQuestionAnswer } from "@/lib/ask-user-state";
 import { getSession } from "@/lib/session-api";
 
 /** Resolve a possibly-relative AttachmentStore URL to an absolute one. */
@@ -98,15 +93,9 @@ export default function QuizFollowupTabBody({
       try {
         const detail = await getSession(followupSessionId);
         if (cancelled || !detail) return;
-        const hydrated = (detail.messages ?? []).map((m) => ({
-          role: m.role,
-          content: m.content || "",
-          events: m.events ?? [],
-        }));
         controller.hydrateThread(
           context.questionKey,
-          followupSessionId,
-          hydrated,
+          savedSideChat(followupSessionId, detail),
         );
       } catch {
         /* best-effort — leave the thread empty so the user can re-ask */
@@ -125,6 +114,23 @@ export default function QuizFollowupTabBody({
   ]);
 
   const visibleMessages = thread.messages.filter((m) => m.role !== "system");
+
+  /** The card of a turn that is over sends its answer as the next message. */
+  const answerCard = async (reply: SideChatReply): Promise<boolean> => {
+    const text = thread.isStreaming ? null : openQuestionAnswer(
+      visibleMessages[visibleMessages.length - 1]?.events,
+      reply.answers ?? [],
+      t("Skip this question and go on."),
+    );
+    if (!text) return controller.submitAskUserReply(context.questionKey, reply);
+    return controller.sendMessage({
+      questionKey: context.questionKey,
+      content: text,
+      attachments: [],
+      config: followupConfig(context),
+      language: context.language,
+    });
+  };
   const isCoding = context.question.question_type === "coding";
   const isSelectionTutor = Boolean(context.tutorSelection);
 
@@ -255,11 +261,7 @@ export default function QuizFollowupTabBody({
           <div className="flex flex-col gap-3 py-1">
             {visibleMessages.length === 0 ? (
               <div className="rounded-md border border-dashed border-[var(--border)] bg-[var(--background)]/40 px-3 py-3 text-[12px] text-[var(--muted-foreground)]">
-                {t(
-                  isSelectionTutor
-                    ? "Ask anything about the selected text."
-                    : "Ask anything about this question, your answer, or the AI judgment.",
-                )}
+                {t(followupHint(context))}
               </div>
             ) : (
               visibleMessages.map((message, index) => {
@@ -272,30 +274,32 @@ export default function QuizFollowupTabBody({
                     </div>
                   );
                 }
-                // Assistant message: render the same inline trace rows the
-                // main chat uses (TraceFlow) followed by the message body
-                // and the bottom-pinned StreamingStatus row. If
-                // the turn paused on ``ask_user``, splice the picker card
-                // into the body in stream order — text emitted before the
-                // pause sits above the card, text from the resumed
-                // iteration sits below.
-                const isLast = index === visibleMessages.length - 1;
-                const isStreamingThis = isLast && thread.isStreaming;
                 return (
-                  <AssistantThreadMessage
+                  <SideChatAnswer
                     key={`assistant-${index}`}
                     message={message}
-                    isStreaming={isStreamingThis}
-                    onSubmitUserReply={(reply) =>
-                      controller.submitAskUserReply(context.questionKey, reply)
-                    }
+                    isStreaming={index === visibleMessages.length - 1 && thread.isStreaming}
+                    isLast={index === visibleMessages.length - 1}
+                    renderText={(text) => (
+                      <div className="text-[13px] leading-[1.6] text-[var(--foreground)]">
+                        <MarkdownRenderer content={text} variant="compact" />
+                      </div>
+                    )}
+                    onSubmitUserReply={answerCard}
                   />
                 );
               })
             )}
-            {thread.error && (
+            {!thread.isStreaming && (
+              <SideChatEndLine
+                end={thread.end}
+                language={context.language}
+                onRetry={thread.canRetry ? () => controller.retry(context.questionKey) : undefined}
+              />
+            )}
+            {thread.notice && (
               <div className="rounded-md border border-red-200 bg-red-50 px-2 py-1 text-[11px] text-red-700 dark:border-red-950/50 dark:bg-red-950/20 dark:text-red-300">
-                {thread.error}
+                {thread.notice}
               </div>
             )}
             <div ref={threadEndRef} />
@@ -309,93 +313,6 @@ export default function QuizFollowupTabBody({
       <div className="shrink-0 border-t border-[var(--border)]/50 bg-[var(--card)] px-4 pt-3">
         <FollowupChatComposer context={context} />
       </div>
-    </div>
-  );
-}
-
-/**
- * Per-assistant-message renderer for the follow-up thread. Splits the
- * event stream into ordered text + ``ask_user`` segments so the picker
- * card lives inline with the surrounding narration — mirroring the
- * default chat surface's behaviour from ``ChatMessages``.
- */
-function AssistantThreadMessage({
-  message,
-  isStreaming,
-  onSubmitUserReply,
-}: {
-  message: {
-    role: "user" | "assistant" | "system";
-    content: string;
-    events?: import("@/features/chat/model/protocol").StreamEvent[];
-  };
-  isStreaming: boolean;
-  onSubmitUserReply: (reply: {
-    text?: string;
-    answers?: Array<{ questionId: string; text: string }>;
-  }) => void | boolean | Promise<void | boolean>;
-}) {
-  const segments = useMemo(
-    () =>
-      extractMessageSegments(message.events, message.content, {
-        streaming: isStreaming,
-      }),
-    [message.events, message.content, isStreaming],
-  );
-  const hasInlineAskUser = segments.some((s) => s.kind === "ask_user");
-  // Same split as the main chat surface: rounds that ran after a card
-  // render below it, so this top trace keeps only what came before.
-  const headerTraceEvents = useMemo(
-    () => leadingTraceEvents(message.events, segments),
-    [message.events, segments],
-  );
-  // Smooth the trailing-text growth via the shared rAF typewriter so
-  // the markdown renderer sees a steadily-growing string instead of
-  // bursty deltas. Off when ``isStreaming`` is false — the hook
-  // short-circuits to a pure pass-through in that case.
-  const smoothedContent = useSmoothStreamText(message.content, isStreaming);
-
-  return (
-    <div className="flex flex-col gap-1.5">
-      <TraceFlow events={headerTraceEvents} isStreaming={isStreaming} />
-      {hasInlineAskUser ? (
-        segments.map((seg) =>
-          seg.kind === "text" ? (
-            seg.text ? (
-              <div
-                key={seg.key}
-                className="text-[13px] leading-[1.6] text-[var(--foreground)]"
-              >
-                <MarkdownRenderer content={seg.text} variant="compact" />
-              </div>
-            ) : null
-          ) : seg.kind === "trace" ? (
-            <TraceFlow
-              key={seg.key}
-              events={seg.events}
-              isStreaming={isStreaming}
-            />
-          ) : seg.kind === "ask_user" ? (
-            <AskUserOptions
-              key={seg.key}
-              data={seg.data}
-              onSubmit={onSubmitUserReply}
-            />
-          ) : // A mastery question cannot be posed on this surface: the quiz
-          // follow-up chat does not mount the course tools.
-          null,
-        )
-      ) : smoothedContent ? (
-        <div className="text-[13px] leading-[1.6] text-[var(--foreground)]">
-          <MarkdownRenderer content={smoothedContent} variant="compact" />
-        </div>
-      ) : null}
-      {/* Status row pinned to the bottom of the assistant output. */}
-      <StreamingStatus
-        events={message.events ?? []}
-        isStreaming={isStreaming}
-        content={message.content}
-      />
     </div>
   );
 }

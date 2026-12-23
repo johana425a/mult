@@ -8,6 +8,7 @@ import { useOutsideClick } from "@/hooks/use-outside-click";
 import Tooltip from "@/shared/ui/Tooltip";
 import ProviderIcon from "@/components/common/ProviderIcon";
 import type { LLMSelection } from "@/features/chat/model/protocol";
+import { reasoningEffortLabel } from "@/lib/reasoning-effort";
 import { setGlobalDefaultModel } from "@/lib/resolved-model";
 import { isDesktopManagedOption, llmOptionPresentation } from "@/lib/llm-option-presentation";
 import {
@@ -88,7 +89,7 @@ function ModelOptionRow({
           {contextWindow}
         </span>
       ) : null}
-      {option.reasoning_effort && <span className="shrink-0 text-[10px] text-[var(--muted-foreground)]">{option.reasoning_effort}</span>}
+      {option.reasoning_effort && <span className="shrink-0 text-[10px] text-[var(--muted-foreground)]">{t("Reasoning")} {t(reasoningEffortLabel(option.reasoning_effort))}</span>}
       {selected && (
         <Check
           size={14}
@@ -103,6 +104,29 @@ function ModelOptionRow({
       )}
     </button>
   );
+}
+
+/** The width that the list asks for; its class says the same. */
+const LIST_WIDTH = 380;
+
+/**
+ * Whether the list has to begin at the left edge of its button. It usually ends
+ * at the right edge, but a page that cuts off what leaves it (a book, the
+ * workspace assistant) then hid the names of the models.
+ */
+export function opensFromTheLeft(button: HTMLElement): boolean {
+  const box = button.getBoundingClientRect();
+  const width = Math.min(LIST_WIDTH, window.innerWidth - 32);
+  let left = 0;
+  let right = window.innerWidth;
+  for (let parent = button.parentElement; parent; parent = parent.parentElement) {
+    if (getComputedStyle(parent).overflowX === "visible") continue;
+    const edge = parent.getBoundingClientRect();
+    left = Math.max(left, edge.left);
+    right = Math.min(right, edge.right);
+  }
+  const hiddenLeft = left - (box.right - width);
+  return hiddenLeft > 0 && hiddenLeft > box.left + width - right;
 }
 
 export default function ModelSelector({
@@ -139,6 +163,7 @@ export default function ModelSelector({
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
+  const [fromLeft, setFromLeft] = useState(false);
   const [savingDefault, setSavingDefault] = useState(false);
   const [saveError, setSaveError] = useState("");
   const rootRef = useRef<HTMLDivElement>(null);
@@ -209,6 +234,7 @@ export default function ModelSelector({
               onRefresh?.();
               return;
             }
+            if (!open && triggerRef.current) setFromLeft(opensFromTheLeft(triggerRef.current));
             setOpen((current) => !current);
           }}
           aria-label={canRefresh ? t("Refresh models") : t("Select model")}
@@ -248,7 +274,7 @@ export default function ModelSelector({
           id={popupId}
           role="dialog"
           aria-label={t("Select model")}
-          className={`absolute right-0 z-50 ${menuPlacementClass} w-[min(380px,calc(100vw-32px))] overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--popover)] shadow-lg backdrop-blur-md`}
+          className={`absolute ${fromLeft ? "left-0" : "right-0"} z-50 ${menuPlacementClass} w-[min(380px,calc(100vw-32px))] overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--popover)] shadow-lg backdrop-blur-md`}
         >
           {helperText ? (
             <div className="border-b border-[var(--border)]/50 px-3 py-1.5 text-[11px] text-[var(--muted-foreground)]">

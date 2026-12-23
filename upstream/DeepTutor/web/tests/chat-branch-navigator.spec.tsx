@@ -61,6 +61,20 @@ function renderList(
   return { view, onSwitchBranch }
 }
 
+describe('editing a sent question', () => {
+  it('takes the width of the column, not of the window', async () => {
+    // Beside an open panel three quarters of the window are wider than the
+    // conversation: the start of every line was cut off.
+    renderList()
+    await userEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    const field = screen.getByDisplayValue('Edited question')
+    for (let box = field.parentElement; box; box = box.parentElement) {
+      expect(box.className).not.toMatch(/\bw-\[[^\]]*vw/)
+    }
+    expect(field.closest('[data-turn-key]')).toHaveClass('w-full')
+  })
+})
+
 describe('branch navigator discoverability (#1410)', () => {
   it('keeps the navigator on the Copy/Edit row, outside their hover reveal', () => {
     renderList()

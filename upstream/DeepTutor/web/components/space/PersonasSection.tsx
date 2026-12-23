@@ -1,5 +1,7 @@
 "use client";
 
+import { askConfirm } from "@/lib/ask-confirm";
+import { shownDescription } from "@/lib/builtin-descriptions";
 import { calmActionError } from "@/lib/learner-copy";
 import { pageGridClass } from '@/components/layout/FeaturePage'
 import Tooltip from "@/shared/ui/Tooltip";
@@ -220,7 +222,7 @@ export default function PersonasSection() {
 
   const handleDelete = useCallback(
     async (name: string) => {
-      if (!window.confirm(t('Delete persona "{{name}}"?', { name }))) return;
+      if (!(await askConfirm(t('Delete persona "{{name}}"?', { name })))) return;
       setDeleting(name);
       try {
         await deletePersona(name);
@@ -333,7 +335,7 @@ export default function PersonasSection() {
                         </div>
                         {persona.description ? (
                           <p className="mt-0.5 line-clamp-2 text-[12px] leading-relaxed text-[var(--muted-foreground)]">
-                            {persona.description}
+                            {shownDescription(persona.description, t)}
                           </p>
                         ) : (
                           <p className="mt-0.5 text-[12px] italic text-[var(--muted-foreground)]/60">
@@ -443,7 +445,7 @@ export default function PersonasSection() {
             <div className="flex-1 overflow-y-auto px-5 py-4">
               {viewer.description ? (
                 <p className="mb-3 text-[13px] leading-relaxed text-[var(--muted-foreground)]">
-                  {viewer.description}
+                  {shownDescription(viewer.description, t)}
                 </p>
               ) : null}
               {viewer.loading ? (

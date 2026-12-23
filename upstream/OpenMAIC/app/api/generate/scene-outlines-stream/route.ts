@@ -468,8 +468,8 @@ export async function POST(req: NextRequest) {
     const sourceContract = createSourceContract(pdfText, pdfImages ?? [],
       (pdfText?.trim() || pdfImages?.length) ? classroomContextTokens(imageInputModel) : undefined);
     if (sourceContract) {
-      prompts.user += sourcePrompt(sourceContract);
-      assertPromptFits(prompts.system, prompts.user, visionImages?.length ?? 0, sourceContract.contextTokens);
+      prompts.user = sourcePrompt(sourceContract) + prompts.user;
+      assertPromptFits(prompts.system, prompts.user, visionImages ?? [], sourceContract.contextTokens);
     }
     const maxOutputTokens = classroomOutputTokens(imageInputModel, prompts.system, prompts.user, visionImages);
 

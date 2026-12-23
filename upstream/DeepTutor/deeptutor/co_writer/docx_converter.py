@@ -14,6 +14,8 @@ import re
 from typing import Any, Iterator
 import zipfile
 
+from deeptutor.utils.plain_math import plain_math, written_formula
+
 logger = logging.getLogger(__name__)
 
 _OOXML_MAGIC = b"PK\x03\x04"
@@ -63,6 +65,13 @@ _MD_QUOTE_RE = re.compile(r"^>\s?(.*)$")
 _MD_HR_RE = re.compile(r"^(-{3,}|\*{3,}|_{3,})$")
 _MD_TABLE_SEP_RE = re.compile(r"^\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$")
 _MD_FENCE_RE = re.compile(r"^```")
+#: A code block up to its closing fence, or code within a line.
+_MD_CODE_RE = re.compile(
+    r"(^[ \t]*```.*?(?:^[ \t]*```[ \t]*$|\Z)|`[^`\n]+`)", re.DOTALL | re.MULTILINE
+)
+#: What only arranges the rows of a formula.
+_TEX_LAYOUT_RE = re.compile(r"\\(?:begin|end)\s*\{[^{}]*\}(?:\{[^{}]*\})?|(?<!\\)&")
+_TEX_ROW_RE = re.compile(r"\\\\(?:\[[^\]]*\])?")
 
 _UNPARSEABLE_ROW_CELL = "(unparseable row)"
 _INLINE_RE = re.compile(
@@ -454,11 +463,27 @@ def _escape_md(text: str) -> str:
 # --------------------------------------------------------------------------
 
 
+def _formula_rows(tex: str) -> str:
+    rows = (
+        written_formula(row) for row in _TEX_ROW_RE.split(_TEX_LAYOUT_RE.sub(" ", tex))
+    )
+    return "\n\n".join(_escape_md(row) for row in rows if row)
+
+
+def _formulas_as_text(markdown: str) -> str:
+    """Formulas as characters: Word shows their source, and its ``_`` would start italics."""
+    parts = _MD_CODE_RE.split(markdown)
+    return "".join(
+        part if place % 2 else plain_math(part, _formula_rows) for place, part in enumerate(parts)
+    )
+
+
 def markdown_to_docx(content: str, title: str = "") -> bytes:
     del title  # any heading already lives in the markdown body
     docx = _docx_module()
     document = docx.Document()
-    lines = (content or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    text = (content or "").replace("\r\n", "\n").replace("\r", "\n")
+    lines = _formulas_as_text(text).split("\n")
     index = 0
     while index < len(lines):
         line = lines[index]

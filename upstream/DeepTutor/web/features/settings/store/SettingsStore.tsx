@@ -33,7 +33,9 @@ import { setTheme as applyThemePreference } from "@/lib/theme";
 import {
   carryModelTests,
   detachProfileConnection,
+  editedCatalog,
   modelTestKey,
+  profileConnectionId,
   reconcileProviderSave,
   modelTestFingerprint,
   type ModelTestState,
@@ -41,10 +43,18 @@ import {
 import { modelTestAdvice } from "@/lib/model-test-failure";
 import {
   reconcileRegistrySave,
+  stageProviderModel,
+  type ProviderModelPlace,
+  type ProviderSource,
   type RegistryEdit,
 } from "@/lib/provider-registry";
 import { browserStorage } from "@/shared/storage";
 import type { AppLanguage } from "@/i18n/init";
+
+export {
+  RESPONSE_LANGUAGE_OPTIONS,
+  type ResponseLanguageOption,
+} from "@/features/settings/response-languages";
 
 import {
   CONNECTABLE_SERVICES,
@@ -97,29 +107,6 @@ export type UiSettings = {
   code_block_show_line_numbers: boolean;
   code_block_wrap_long_lines: boolean;
 };
-
-export type ResponseLanguageOption = {
-  value: ResponseLanguage;
-  label: string;
-};
-
-export const RESPONSE_LANGUAGE_OPTIONS: readonly ResponseLanguageOption[] = [
-  { value: "en", label: "English" },
-  { value: "zh", label: "简体中文" },
-  { value: "zh-tw", label: "繁體中文" },
-  { value: "ja", label: "日本語" },
-  { value: "ko", label: "한국어" },
-  { value: "es", label: "Español" },
-  { value: "fr", label: "Français" },
-  { value: "de", label: "Deutsch" },
-  { value: "ru", label: "Русский" },
-  { value: "pt", label: "Português" },
-  { value: "it", label: "Italiano" },
-  { value: "ar", label: "العربية" },
-  { value: "pl", label: "Polski" },
-  { value: "uk", label: "Українська" },
-  { value: "ms", label: "Bahasa Melayu" },
-];
 
 type CodeBlockUiSettings = Pick<
   UiSettings,
@@ -585,6 +572,13 @@ export type SettingsContextValue = {
   applyService: (service: ServiceName) => Promise<boolean>;
   saveRegistry: (edit: RegistryEdit) => Promise<boolean>;
   saveProvider: (service: ServiceName, profileId: string) => Promise<boolean>;
+  /** Test one of an account's models; once it answers, save the account and make
+   * the model the default. A model that does not answer changes nothing. */
+  startUsingModel: (
+    source: ProviderSource,
+    model: string,
+    place: ProviderModelPlace,
+  ) => Promise<boolean>;
   discardDraft: () => Promise<void>;
   /** Stage a named Settings preset as a reviewable draft. */
   stagePreset: (presetId: string) => Promise<boolean>;
@@ -833,7 +827,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
             setSavedSignature(
               JSON.stringify({
                 catalog: payload.catalog
-                  ? (stored.draft.catalog ?? payload.catalog)
+                  ? editedCatalog(stored.draft.catalog ?? payload.catalog)
                   : null,
                 extensions: JSON.stringify(
                   Object.fromEntries(
@@ -1653,20 +1647,24 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     [draft, t],
   );
 
-  const saveProvider = useCallback(
-    async (service: ServiceName, profileId: string): Promise<boolean> => {
-      const profile = draft.services[service].profiles.find(
+  const saveProviderFrom = useCallback(
+    async (
+      submitted: Catalog,
+      service: ServiceName,
+      profileId: string,
+    ): Promise<boolean> => {
+      const profile = submitted.services[service].profiles.find(
         (item) => item.id === profileId,
       );
       if (!profile) return false;
-      const connection = draft.connections?.find(
-        (item) => item.id === profile.connection_id,
+      const connection = submitted.connections?.find(
+        (item) => item.id === profileConnectionId(profile),
       );
       const activate =
-        draft.services[service].active_profile_id === profileId &&
+        submitted.services[service].active_profile_id === profileId &&
         (service !== "task" ||
           !["inherit", "reference"].includes(
-            draft.services.task.mode ?? "profiles",
+            submitted.services.task.mode ?? "profiles",
           ));
       setApplying(true);
       try {
@@ -1680,7 +1678,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
               profile,
               connection,
               activate,
-              active_model_id: draft.services[service].active_model_id,
+              active_model_id: submitted.services[service].active_model_id,
             }),
           },
         );
@@ -1694,18 +1692,18 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         const live = payload.catalog as Catalog;
         setCatalog(live);
         setDraft((current) =>
-          reconcileProviderSave(current, draft, live, service, profileId),
+          reconcileProviderSave(current, submitted, live, service, profileId),
         );
         // Saving masks credentials and normalizes fields. Keep tests valid for
         // that exact submission; subsequent user edits still invalidate them.
         const normalized = reconcileProviderSave(
-          draft,
-          draft,
+          submitted,
+          submitted,
           live,
           service,
           profileId,
         );
-        setModelTests((current) => carryModelTests(current, draft, normalized));
+        setModelTests((current) => carryModelTests(current, submitted, normalized));
         setStoredDraft(payload.draft ?? null);
         setSavedSignature(null);
         invalidateLLMOptionsCache();
@@ -1722,7 +1720,11 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         setApplying(false);
       }
     },
-    [draft, t],
+    [t],
+  );
+  const saveProvider = useCallback(
+    (service: ServiceName, profileId: string) => saveProviderFrom(draft, service, profileId),
+    [draft, saveProviderFrom],
   );
 
   /** Apply — move everything into the live files and clear the draft. */
@@ -1846,7 +1848,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         // it unsaved while the new draft signature is still propagating.
         setSavedSignature(
           JSON.stringify({
-            catalog: catalogEditable ? (stored?.catalog ?? draft) : null,
+            catalog: catalogEditable ? editedCatalog(stored?.catalog ?? draft) : null,
             extensions: JSON.stringify(Object.fromEntries(pending.entries())),
           }),
         );
@@ -1918,13 +1920,16 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     });
   }, [llmActiveProfileId, llmActiveModelId]);
 
-  const runDetailedTest = useCallback(
+  /** Resolves once the test is under way; `onEnd` hears how it ended. */
+  const testModel = useCallback(
     async (
+      settings: Catalog,
       service: ServiceName,
       selection?: { profileId: string; modelId?: string },
-    ) => {
-      if (!catalogEditable || testBusyRef.current) return;
-      const diagnosticCatalog = cloneCatalog(draft);
+      onEnd?: (answered: boolean) => void,
+    ): Promise<void> => {
+      if (!catalogEditable || testBusyRef.current) return onEnd?.(false);
+      const diagnosticCatalog = cloneCatalog(settings);
       const target = diagnosticCatalog.services[service];
       const runProfileId = selection?.profileId ?? target.active_profile_id;
       const runModelId =
@@ -1939,13 +1944,13 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
             (item) => item.id === runModelId && item.model.trim(),
           ))
       )
-        return;
+        return onEnd?.(false);
       if (service === "task") target.mode = "profiles";
       target.active_profile_id = runProfileId;
       if (service !== "search") target.active_model_id = runModelId;
       const key = modelTestKey(service, profile.id, runModelId);
       const fingerprint = modelTestFingerprint(
-        draft,
+        settings,
         service,
         profile.id,
         runModelId,
@@ -1985,6 +1990,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
             modelId: runModelId ?? null,
           },
         }));
+        onEnd?.(state === "success");
       };
       try {
         const response = await apiFetch(
@@ -2065,7 +2071,28 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         finish("failed", t("Could not start diagnostics."));
       }
     },
-    [catalogEditable, draft, t],
+    [catalogEditable, t],
+  );
+  const runDetailedTest = useCallback(
+    (service: ServiceName, selection?: { profileId: string; modelId?: string }) =>
+      testModel(draft, service, selection),
+    [draft, testModel],
+  );
+
+  const startUsingModel = useCallback(
+    async (source: ProviderSource, model: string, place: ProviderModelPlace) => {
+      const stage = (next: Catalog) =>
+        stageProviderModel(next, source, model, place, connectionTargets, providers);
+      const submitted = cloneCatalog(draft);
+      stage(submitted);
+      const answered = await new Promise<boolean>((resolve) => {
+        void testModel(submitted, "llm", place, resolve);
+      });
+      if (!answered) return false;
+      mutateCatalog(stage);
+      return saveProviderFrom(submitted, "llm", place.profileId);
+    },
+    [connectionTargets, draft, mutateCatalog, providers, saveProviderFrom, testModel],
   );
 
   // ── Tour ────────────────────────────────────────────────────────────────
@@ -2114,7 +2141,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   const envelopeSignature = useMemo(
     () =>
       JSON.stringify({
-        catalog: catalogEditable ? draft : null,
+        catalog: catalogEditable ? editedCatalog(draft) : null,
         extensions: pendingSignature,
       }),
     [catalogEditable, draft, pendingSignature],
@@ -2124,7 +2151,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     () =>
       pendingSignature !== "{}" ||
       (catalogEditable === true &&
-        JSON.stringify(catalog) !== JSON.stringify(draft)),
+        editedCatalog(catalog) !== editedCatalog(draft)),
     [catalog, catalogEditable, draft, pendingSignature],
   );
 
@@ -2208,6 +2235,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       saveDraft,
       applyCatalog,
       saveProvider,
+      startUsingModel,
       saveRegistry,
       applyService,
       discardDraft,
@@ -2240,6 +2268,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       applyDetectedContextWindow,
       applyCatalog,
       saveProvider,
+      startUsingModel,
       saveRegistry,
       applyService,
       applying,

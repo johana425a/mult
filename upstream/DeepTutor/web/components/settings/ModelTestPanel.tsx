@@ -148,23 +148,25 @@ export function ModelTestPanel({
                     </p>
                   )}
                 </div>
-                <button
-                  type="button"
-                  onClick={adopt}
-                  disabled={
-                    context?.source === 'default' ||
-                    adopted ||
-                    result.state !== 'success' ||
-                    Boolean(profile.read_only || model?.managed_by)
-                  }
-                  className="rounded-md border border-[var(--border)] px-2.5 py-1.5 disabled:opacity-50"
-                >
-                  {context?.source === 'default'
-                    ? t('Set context capacity manually')
-                    : adopted
-                      ? t('Already applied')
-                      : t('Use detected value')}
-                </button>
+                {/* Nothing was detected, so there is nothing to adopt: say where to enter it. */}
+                {context?.source === 'default' ? (
+                  <p className="text-[var(--muted-foreground)]">
+                    {t('If you know the real capacity, enter it under “Context length (tokens)” above.')}
+                  </p>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={adopt}
+                    disabled={
+                      adopted ||
+                      result.state !== 'success' ||
+                      Boolean(profile.read_only || model?.managed_by)
+                    }
+                    className="rounded-md border border-[var(--border)] px-2.5 py-1.5 disabled:opacity-50"
+                  >
+                    {adopted ? t('Already applied') : t('Use detected value')}
+                  </button>
+                )}
               </div>
             )}
           </div>

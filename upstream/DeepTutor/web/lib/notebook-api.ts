@@ -1,4 +1,7 @@
+import i18n from "i18next";
+
 import { apiFetch, apiUrl } from "@/lib/api";
+import { LearnerFacingError } from "@/lib/learner-failure";
 
 // ── Notebooks (file-backed under data/user/workspace/notebook) ──
 //
@@ -18,7 +21,21 @@ export type NotebookRecordType =
   | "co_writer"
   | "reading"
   | "tutorbot"
-  | "video_learning";
+  | "video_learning"
+  /** Written by the learner in the notebook itself. */
+  | "note";
+
+/** What the save dialog is asked to keep. */
+export interface NotebookSavePayload {
+  recordType: Exclude<NotebookRecordType, "video_learning" | "note">;
+  title: string;
+  /** The title names the subject; do not take one from the first message. */
+  keepTitle?: boolean;
+  userQuery: string;
+  output: string;
+  metadata?: Record<string, unknown>;
+  kbName?: string | null;
+}
 
 export interface NotebookSummary {
   id: string;
@@ -135,6 +152,32 @@ export async function deleteNotebookRecord(
  * field from an explicit `null`, so spreading a whole record in here would
  * rewrite values the user never touched.
  */
+/** Keep what the learner wrote as a record of its own. */
+export async function addNotebookNote(
+  notebookId: string,
+  note: { title: string; text: string },
+): Promise<NotebookRecordItem> {
+  const response = await apiFetch(apiUrl("/api/notebooks/actions/add-record"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      notebook_ids: [notebookId],
+      record_type: "note",
+      title: note.title,
+      user_query: "",
+      output: note.text,
+    }),
+  });
+  if (!response.ok) throw new Error(`Request failed: ${response.status}`);
+  const data = (await response.json()) as {
+    success: boolean;
+    record: NotebookRecordItem;
+  };
+  // A notebook that is gone or damaged takes no record and says so only here.
+  if (!data.success) throw new Error("The notebook did not take the note.");
+  return data.record;
+}
+
 export async function updateNotebookRecord(
   notebookId: string,
   recordId: string,
@@ -214,9 +257,12 @@ export interface NotebookEntry {
   question_type: string;
   options: Record<string, string>;
   correct_answer: string;
+  /** The options that the two answers name; empty when they name none. */
+  right_options?: string[];
   explanation: string;
   difficulty: string;
   user_answer: string;
+  picked_options?: string[];
   user_answer_images?: NotebookAnswerImage[];
   source: AssessmentSource;
   material_id: string;
@@ -244,6 +290,8 @@ export interface NotebookEntry {
   categories?: NotebookCategory[];
   practice?: {
     is_mistake: boolean | number;
+    /** Marked resolved: kept in the bank, but in no review. */
+    paused?: boolean | number;
     due_at: number;
     review_count: number;
     last_answer: string | null;
@@ -279,7 +327,9 @@ export type AssessmentResult =
   | "correct"
   | "incorrect"
   | "partial"
-  | "ungraded";
+  | "ungraded"
+  /** The tutor withdrew the question because it was faulty. */
+  | "voided";
 
 export type ScoreTrend = "new" | "improved" | "declined" | "unchanged";
 
@@ -640,13 +690,20 @@ export async function listCategories(
   return expectJson<NotebookCategory[]>(response);
 }
 
+/** The one refusal that trying again cannot change, so it says what to change. */
+async function expectTag<T>(response: Response): Promise<T> {
+  if (response.status === 409)
+    throw new LearnerFacingError(String(i18n.t("There is already a tag with this name.")));
+  return expectJson<T>(response);
+}
+
 export async function createCategory(name: string): Promise<NotebookCategory> {
   const response = await apiFetch(apiUrl("/api/question-notebook/categories"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ name }),
   });
-  return expectJson<NotebookCategory>(response);
+  return expectTag<NotebookCategory>(response);
 }
 
 export async function renameCategory(
@@ -661,7 +718,7 @@ export async function renameCategory(
       body: JSON.stringify({ name }),
     },
   );
-  await expectJson<{ updated: boolean }>(response);
+  await expectTag<{ updated: boolean }>(response);
 }
 
 export async function deleteCategory(categoryId: number): Promise<void> {

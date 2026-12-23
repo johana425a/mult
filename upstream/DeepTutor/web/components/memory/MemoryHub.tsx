@@ -184,9 +184,6 @@ function GraphCallout() {
             <h3 className="text-[15px] font-semibold text-[var(--foreground)]">
               {t("Memory graph")}
             </h3>
-            <span className="rounded-full border border-[var(--border)] bg-[var(--background)]/60 px-2 py-0.5 text-[10.5px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
-              {t("New")}
-            </span>
           </div>
           <p className="mt-1 text-[13px] leading-relaxed text-[var(--muted-foreground)]">
             {t(

@@ -27,8 +27,8 @@ import {
 
 import type { SourceChildren, SourceCandidate, SourceLibrary } from '@/hooks/useTopicSourceLibrary'
 
-import { useLibraryFilter, WorkspaceLabel } from '@/components/learning/LibraryWorkspace'
-import type { Translate } from './format'
+import { AddSourceFolder, useLibraryFilter, WorkspaceLabel } from '@/components/learning/LibraryWorkspace'
+import { ChosenMaterials } from './ChosenMaterials'
 import { useTranslation } from 'react-i18next'
 
 /**
@@ -116,6 +116,8 @@ export function SourcesStep({
   library,
   loading,
   selected,
+  chosen = [],
+  leftOut = 0,
   onToggle,
   childLists,
   onExpand,
@@ -124,6 +126,10 @@ export function SourcesStep({
   library: SourceLibrary
   loading: boolean
   selected: Set<string>
+  /** The chosen ones by name: a file in a closed folder is not in any list below. */
+  chosen?: SourceCandidate[]
+  /** Files of the workspace chosen before, which this one cannot use. */
+  leftOut?: number
   onToggle: (key: string) => void
   /** Child lists per opened row, fetched on demand. */
   childLists: Record<string, SourceChildren>
@@ -153,7 +159,14 @@ export function SourcesStep({
     { key: 'drafts', label: 'Co-Writer drafts', icon: PenLine },
     { key: 'partners', label: 'Partners', icon: Users },
   ] as const
-  const [tab, setTab] = useState<string>(library.workspaceFiles !== undefined ? 'workspaceFiles' : 'knowledgeBases')
+  const tabs = groups.filter(
+    item =>
+      (item.key !== 'partners' || library.partners.length) &&
+      (item.key !== 'workspaceFiles' || library.workspaceFiles !== undefined)
+  )
+  // Opens on the first tab that holds something, until the learner picks one.
+  const [picked, setPicked] = useState<string | null>(null)
+  const tab = picked ?? (tabs.find(item => library[item.key]?.length) ?? tabs[0]).key
   const tabId = useId()
   const [search, setSearch] = useState('')
   const all = groups.flatMap(group => library[group.key] ?? [])
@@ -178,6 +191,12 @@ export function SourcesStep({
           'Choose from all workspaces. Sources stay where they are; new content is saved to your chosen workspace.'
         )}
       </p>
+      <ChosenMaterials title={t('Chosen materials')} items={chosen} onRemove={onToggle} />
+      {leftOut > 0 && (
+        <p role="status" className="text-xs leading-5 text-muted-foreground">
+          {t('{{count}} files of the workspace chosen before were left out. Only files of the workspace you save to can be used.', { count: leftOut })}
+        </p>
+      )}
       <div className="flex flex-wrap items-center gap-3">
         {control}
         <input
@@ -195,9 +214,7 @@ export function SourcesStep({
         aria-label={t('Knowledge sources')}
         className="flex gap-1 overflow-x-auto border-b border-border"
       >
-        {groups
-          .filter(item => (item.key !== 'partners' || library.partners.length) && (item.key !== 'workspaceFiles' || library.workspaceFiles !== undefined))
-          .map(item => (
+        {tabs.map(item => (
             <button
               type="button"
               role="tab"
@@ -206,7 +223,7 @@ export function SourcesStep({
               tabIndex={tab === item.key ? 0 : -1}
               aria-selected={tab === item.key}
               key={item.key}
-              onClick={() => setTab(item.key)}
+              onClick={() => setPicked(item.key)}
               onKeyDown={event => {
                 if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
                 event.preventDefault()
@@ -226,7 +243,7 @@ export function SourcesStep({
                 tabs[next].focus()
                 tabs[next].click()
               }}
-              className={`inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-2.5 text-xs ${tab === item.key ? 'border-primary font-medium text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'}`}
+              className={`inline-flex shrink-0 items-center gap-1.5 border-b-2 px-2.5 py-2.5 text-xs ${tab === item.key ? 'border-primary font-medium text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'}`}
             >
               <item.icon size={14} />
               {t(item.label)}
@@ -242,7 +259,7 @@ export function SourcesStep({
         </p>
       )}
       {tab === 'workspaceFiles' && <p className="text-xs leading-5 text-muted-foreground">{automaticDiscovery ? t('Workspace files are available without uploading. Pick specific files to focus the learning plan; otherwise the tutor can find relevant files when needed.') : t('Pick the workspace files this book should use. Files stay in their original folder; no upload is needed.')}{library.workspaceTruncated && ` ${t('The file list is limited. Open a subfolder to narrow it down.')}`}</p>}
-      {library.workspaceFiles === undefined && <p className="text-xs leading-5 text-muted-foreground">{t('To use textbooks from this computer, press “Add workspace” in the sidebar, choose their folder, and save the new content to that workspace.')}</p>}
+      {library.workspaceFiles === undefined && <AddSourceFolder />}
       <div
         role="tabpanel"
         id={`${tabId}-panel`}

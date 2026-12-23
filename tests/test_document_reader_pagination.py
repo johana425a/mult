@@ -68,8 +68,10 @@ class ReaderPaginationTests(unittest.TestCase):
             def __call__(self, png):
                 with Image.open(io.BytesIO(png)) as image:
                     page_number = image.convert('RGB').getpixel((0, 0))[0] - 20
+                    middle = image.height / 2
                 self.pages.append(page_number)
-                return SimpleNamespace(txts=[f'SCANNED PAGE {page_number:02d}'])
+                return SimpleNamespace(txts=(f'SCANNED PAGE {page_number:02d}',), scores=(0.99,),
+                                       boxes=[[[20, middle], [200, middle], [200, middle + 12], [20, middle + 12]]])
 
         backend = ModuleType('rapidocr')
         backend.__file__ = str(package / '__init__.py')

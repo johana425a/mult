@@ -8,6 +8,7 @@ import Link from "next/link";
 import { Check, Plus, SlidersHorizontal, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { formatConfiguredProviderName } from "@/lib/provider-branding";
+import { providerMatches } from "@/lib/provider-search";
 import ProviderIcon from "@/components/common/ProviderIcon";
 import {
   useSettings,
@@ -52,7 +53,10 @@ import {
 } from "./WorkspaceShell";
 
 import { randomUuid } from "@/lib/random-uuid";
-import { reasoningEffortLabel } from "@/lib/reasoning-effort";
+import {
+  reasoningEffortOptions,
+  reasoningEffortOptionsFromSupportedLevels,
+} from "@/lib/reasoning-effort";
 import { ModelSetupStatus } from '@/components/education/ModelSetupStatus';
 import { visibleModelId } from '@/lib/model-connection';
 import { isNewProvider, providerSetupOptions } from '@/lib/provider-setup-options';
@@ -200,13 +204,12 @@ export function ModelsWorkspace({
         {t("Only administrators can manage models.")}
       </p>
     );
-  const filtered = rows.filter(
-    (row) =>
-      (filter === "all" || row.service === filter) &&
-      `${row.model?.name || row.profile.display_name || row.profile.name} ${row.model?.model || ""} ${modelProvider(draft, row.service, row.profile, row.model)?.name || ""}`
-        .toLowerCase()
-        .includes(query.toLowerCase()),
-  );
+  const filtered = rows.filter((row) => {
+    if (filter !== "all" && row.service !== filter) return false;
+    const owner = modelProvider(draft, row.service, row.profile, row.model);
+    return providerMatches(query, owner?.provider ?? "",
+      row.model?.name || row.profile.display_name || row.profile.name, row.model?.model ?? "", owner?.name ?? "");
+  });
   const addLabel = t(
     page === "search" ? "Add search configuration" : "Add model",
   );
@@ -215,12 +218,12 @@ export function ModelsWorkspace({
       {(page === 'llm' || page === 'embedding') && <ModelSetupStatus service={page} />}
       {!sources.length && (
         <div className="rounded-xl border border-[var(--border)] p-5 text-sm">
-          <p>{t("Select an available provider below to configure your first model.")}</p>
+          <p>{t("No model service is connected yet. Add one first; its models can then be chosen right there.")}</p>
           <Link
-            href="/settings/connections"
+            href="/settings/connections?add=1"
             className="mt-3 inline-block underline underline-offset-4"
           >
-            {t("Go to providers")}
+            {t("Add provider")}
           </Link>
         </div>
       )}
@@ -797,7 +800,7 @@ function ModelEditor({
         {model && (service === "tts" || service === "stt") ? (
           <VoiceModelFields service={service} provider={speechProvider} model={model}
             options={speechOptions} preset={speechPreset} update={update} disabled={managed} />
-        ) : model && <ModelParameters service={service} model={model} update={update} managed={managed} />}
+        ) : model && <ModelParameters service={service} model={model} binding={profile.provider_ref?.binding || provider?.provider || profile.binding} update={update} managed={managed} />}
         {service === "tts" && model ? <VoicePreviewPanel profileId={profile.id} modelId={model.id} maxChars={Math.min(500, speechPreset?.max_input_chars ?? 500)} /> : (service === "search" || service === "stt" || service === "imagegen" || service === "videogen") ? <ServicePreviewPanel service={service} profile={profile} model={model} /> : <ModelTestPanel service={service} profile={profile} model={model} />}
         {(service === "search" || service === "imagegen" || service === "videogen") && <p className="text-[13px] leading-relaxed text-[var(--muted-foreground)]">
           {t("settings.serviceConfig.tools")} {" "}
@@ -841,17 +844,31 @@ function ModelEditor({
 function ModelParameters({
   service,
   model,
+  binding,
   update,
   managed,
 }: {
   service: ServiceName;
   model: CatalogModel;
+  binding?: string;
   update: (field: keyof CatalogModel, value: unknown) => void;
   managed: boolean;
 }) {
   const { t } = useTranslation();
   const contextId = useId();
   const language = service === "llm" || service === "task";
+  // Only what this model takes: another level would be saved and never sent.
+  const efforts = model.codex_supported_reasoning_levels
+    ? reasoningEffortOptionsFromSupportedLevels([
+        ...model.codex_supported_reasoning_levels,
+        model.reasoning_effort ?? "",
+      ])
+    : reasoningEffortOptions(
+        model.provider_ref?.binding || binding,
+        model.model,
+        model.reasoning_effort,
+        model.capabilities?.reasoning,
+      );
   const fields: [keyof CatalogModel, string][] =
     service === "embedding"
       ? [
@@ -935,28 +952,25 @@ function ModelParameters({
                 aria-label={t("Reasoning effort")}
                 className={selectClass}
                 value={model.reasoning_effort || ""}
+                disabled={!efforts.length}
                 onChange={(e) => update("reasoning_effort", e.target.value)}
               >
                 <option value="">{t("Default")}</option>
-                {[
-                  ...new Set([
-                    ...(model.codex_supported_reasoning_levels || [
-                      "none",
-                      "minimal",
-                      "low",
-                      "medium",
-                      "high",
-                      "xhigh",
-                      "max",
-                    ]),
-                    ...(model.reasoning_effort ? [model.reasoning_effort] : []),
-                  ]),
-                ].map((v) => (
-                  <option key={v} value={v}>
-                    {t(reasoningEffortLabel(v))}
-                  </option>
-                ))}
+                {efforts
+                  .filter((option) => option.value)
+                  .map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {t(option.label)}
+                    </option>
+                  ))}
               </select>
+              {!efforts.length && (
+                <p className="text-[13px] leading-relaxed text-[var(--muted-foreground)]">
+                  {t(
+                    "DeepSteam knows no strengths for this model. If its provider lists some, set Reasoning to Supported under Model capabilities.",
+                  )}
+                </p>
+              )}
             </div>
           </div>
           <details className={`p-3.5 ${subPanelClass}`}>

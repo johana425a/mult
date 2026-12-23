@@ -16,11 +16,13 @@ from deeptutor.services.llm.context_window import (
     resolve_effective_context_window,
 )
 from deeptutor.services.llm.image_replay import deduplicate_user_images
+from deeptutor.services.llm.utils import clean_thinking_tags
 from deeptutor.services.prompt.language import language_label
 
 from .ask_user_trace import (
     extract_ask_user_clarification_blocks,
-    extract_ask_user_clarifications,
+    extract_lesson_cards,
+    extract_unanswered_question,
 )
 from .model_history import history_groups, model_turn, replay_history
 from .protocol import SessionStoreProtocol
@@ -123,7 +125,12 @@ def expand_message_context(message: dict[str, Any]) -> list[dict[str, Any]]:
     role = str(message.get("role", "user"))
     content = str(message.get("content", "") or "")
     blocks = extract_ask_user_clarification_blocks(message)
-    if role != "assistant" or not blocks:
+    asked = ""
+    if role == "assistant":
+        asked = "\n\n".join(
+            filter(None, (extract_lesson_cards(message), extract_unanswered_question(message)))
+        )
+    if role != "assistant" or not (blocks or asked):
         return [{"role": role, "content": content}] if content.strip() else []
 
     expanded: list[dict[str, str]] = []
@@ -136,6 +143,8 @@ def expand_message_context(message: dict[str, Any]) -> list[dict[str, Any]]:
         expanded.append({"role": "user", "content": clarification})
         cursor = offset
     suffix = content[cursor:]
+    if asked:
+        suffix = f"{suffix.rstrip()}\n\n{asked}".strip()
     if suffix.strip():
         expanded.append({"role": "assistant", "content": suffix})
     return expanded
@@ -336,9 +345,9 @@ class ContextBuilder:
         for group in reversed(groups):
             tokens = 0
             for item in group:
-                content = str(item.get("content", "") or "")
-                clarification = extract_ask_user_clarifications(item)
-                tokens += count_tokens(f"{content}\n{clarification}" if clarification else content)
+                tokens += count_tokens(
+                    "\n".join(part["content"] for part in expand_message_context(item))
+                )
                 tokens += _provider_response_state_tokens(item)
             if selected and total + tokens > recent_budget:
                 break
@@ -536,8 +545,10 @@ class ContextBuilder:
                 **replay_kwargs,
             ):
                 _chunks.append(_c)
-            summary = "".join(_chunks).strip()
-            if count_tokens(summary) >= int(summary_budget * TRUNCATION_GUARD_RATIO):
+            written = "".join(_chunks)
+            # A thinking model's notes are no part of the summary.
+            summary = clean_thinking_tags(written)
+            if count_tokens(written) >= int(summary_budget * TRUNCATION_GUARD_RATIO):
                 summary = trim_incomplete_tail(summary)
             return summary, events
         finally:
@@ -723,6 +734,5 @@ __all__ = [
     "build_history_text",
     "count_tokens",
     "format_messages_as_transcript",
-    "extract_ask_user_clarifications",
     "trim_incomplete_tail",
 ]

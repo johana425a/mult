@@ -13,7 +13,7 @@
  * very first send.
  */
 
-import { memo, useCallback, useMemo } from "react";
+import { memo, useCallback, useMemo, useRef } from "react";
 import { MessageSquare } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -25,7 +25,13 @@ import {
   useFollowupThread,
   useQuizFollowupController,
 } from "@/context/QuizFollowupContext";
-import { hasPendingAskUser } from "@/lib/ask-user-state";
+import {
+  hasPendingAskUser,
+  REPLY_KEPT_FOR_NEWER_QUESTION,
+  REPLY_SENT_AS_NEW_MESSAGE,
+} from "@/lib/ask-user-state";
+import { learnerNotice } from "@/lib/learner-failure";
+import { notify } from "@/lib/notifications";
 import { buildQuizFollowupConfig } from "@/lib/quiz-types";
 import { buildSelectionTutorConfig } from "@/lib/selection-tutor";
 
@@ -40,16 +46,40 @@ const FOLLOWUP_CAPABILITIES = [
   },
 ];
 
+/** What a send tells the tutor about the question or passage of the tab. */
+export function followupConfig(context: QuizFollowupTabContext): Record<string, unknown> {
+  if (context.tutorSelection) return buildSelectionTutorConfig(context.tutorSelection);
+  return buildQuizFollowupConfig(
+    context.question,
+    context.userAnswer,
+    context.verdict,
+    context.parentQuizSessionId,
+    {
+      userAnswerImageFilenames: context.answerImages.map((image) => image.filename),
+      aiJudgment: context.aiJudgment,
+    },
+  );
+}
+
+/** What this conversation is for, before anything is asked. */
+export function followupHint(context: QuizFollowupTabContext): string {
+  return context.tutorSelection
+    ? "Ask anything about the selected text."
+    : "Ask anything about this question, your answer, or the AI judgment.";
+}
+
 interface FollowupChatComposerProps {
   context: QuizFollowupTabContext;
 }
 
 function FollowupChatComposerImpl({ context }: FollowupChatComposerProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const prefillInputRef = useRef<((text: string) => void) | null>(null);
   const controller = useQuizFollowupController();
   const thread = useFollowupThread(context.questionKey);
 
-  const isFirstSend = !thread.sessionId && thread.messages.length === 0;
+  // Until the server has the conversation, nothing of the question has arrived.
+  const isFirstSend = !thread.sessionId;
 
   // A turn paused on an ask_user card is still "streaming", but typing an
   // answer is exactly how it moves forward — the composer stays live.
@@ -59,18 +89,6 @@ function FollowupChatComposerImpl({ context }: FollowupChatComposerProps) {
 
   const handleSubmit = useCallback(
     (submission: StandaloneComposerSubmission) => {
-      // A turn paused on a question: what the user typed is their answer,
-      // not a new message. See page.tsx's handleSend for the same routing.
-      if (awaitingUserReply) {
-        if (submission.content.trim()) {
-          controller.submitAskUserReply(context.questionKey, {
-            text: submission.content,
-          });
-        }
-        return;
-      }
-      if (thread.isStreaming) return;
-
       // The learner's own answer images belong to the question, not to the
       // composer — they ride along once, on the send that opens the thread.
       const answerImageAttachments = isFirstSend
@@ -99,29 +117,14 @@ function FollowupChatComposerImpl({ context }: FollowupChatComposerProps) {
             )
         : [];
 
-      const baseConfig = context.tutorSelection
-        ? buildSelectionTutorConfig(context.tutorSelection)
-        : buildQuizFollowupConfig(
-            context.question,
-            context.userAnswer,
-            context.verdict,
-            context.parentQuizSessionId,
-            {
-              userAnswerImageFilenames: context.answerImages.map(
-                (image) => image.filename,
-              ),
-              aiJudgment: context.aiJudgment,
-            },
-          );
-
       // Memory references ride on ``config`` — same convention as the
       // main chat sendMessage path.
-      const config: Record<string, unknown> = { ...baseConfig };
+      const config = followupConfig(context);
       if (submission.memoryReferences.length > 0) {
         config.memory_references = submission.memoryReferences;
       }
 
-      controller.sendMessage({
+      const send = () => controller.sendMessage({
         questionKey: context.questionKey,
         content: submission.content,
         attachments: [...answerImageAttachments, ...submission.attachments],
@@ -135,15 +138,38 @@ function FollowupChatComposerImpl({ context }: FollowupChatComposerProps) {
         persona: submission.persona ?? undefined,
         llmSelection: submission.llmSelection,
       });
+
+      // A turn paused on a question: what the learner typed is their answer,
+      // not a new message. See ChatWorkspace's handleSend for the same routing,
+      // including what happens to the text when the question is gone.
+      if (awaitingUserReply) {
+        return controller
+          .submitAskUserReply(context.questionKey, { text: submission.content })
+          .then((sent) => {
+            if (sent) return false;
+            if (send()) {
+              notify(t(REPLY_SENT_AS_NEW_MESSAGE));
+              return true;
+            }
+            notify(t(REPLY_KEPT_FOR_NEWER_QUESTION), { tone: "info" });
+            prefillInputRef.current?.(submission.content);
+            return false;
+          })
+          .catch(() => {
+            notify(learnerNotice("answer_confirm", i18n?.language), { tone: "info" });
+            prefillInputRef.current?.(submission.content);
+            return false;
+          });
+      }
+      if (!send()) prefillInputRef.current?.(submission.content);
     },
-    [awaitingUserReply, context, controller, isFirstSend, thread.isStreaming],
+    [awaitingUserReply, context, controller, i18n?.language, isFirstSend, t],
   );
 
-  const handleCancelStreaming = useCallback(() => {
-    // The follow-up runner is owned by the controller; we don't expose
-    // a hard cancel from the public surface. Treat this as a no-op for
-    // now — the user can refresh or close the tab to recover.
-  }, []);
+  const handleCancelStreaming = useCallback(
+    () => controller.stop(context.questionKey),
+    [context.questionKey, controller],
+  );
 
   const hasMessages = useMemo(
     () => thread.messages.some((m) => m.role !== "system"),
@@ -158,9 +184,9 @@ function FollowupChatComposerImpl({ context }: FollowupChatComposerProps) {
       awaitingUserReply={awaitingUserReply}
       onSubmit={handleSubmit}
       onCancelStreaming={handleCancelStreaming}
-      inputPlaceholder={t(
-        "Ask anything about this question, your answer, or the AI judgment.",
-      )}
+      prefillInputRef={prefillInputRef}
+      conversationId={`side:${context.questionKey}`}
+      inputPlaceholder={t(followupHint(context))}
     />
   );
 }

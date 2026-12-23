@@ -48,6 +48,7 @@ import {
   type JumpRequest,
   type SelectionPayload,
 } from "./PdfDocumentView";
+import { PlaceInput } from "./PlaceInput";
 import { ReadingExtensionBar } from "./ReadingExtensionBar";
 import {
   useReadingActions,
@@ -244,6 +245,8 @@ export function ReaderPane({
   }, [material]);
   const nonceRef = useRef(0);
   const headingLocatorRef = useRef(1);
+  /** The document that was last put at its beginning. */
+  const landedMaterialRef = useRef<string | null>(null);
   const jumpMaterialIdRef = useRef<string | null>(null);
   const [locationHistory, setLocationHistory] =
     useState<ReadingLocationHistory>(EMPTY_READING_HISTORY);
@@ -324,6 +327,8 @@ export function ReaderPane({
   const positionSaveTimerRef = useRef<number | null>(null);
   /** Materials whose stored position has already been honoured. */
   const resumedMaterialRef = useRef("");
+  /** The material whose stored page has been asked for and is not on screen yet. */
+  const resumingMaterialRef = useRef("");
   const headingJumpNonceRef = useRef(0);
   const historyReady = historySessionId === (sessionId ?? null);
 
@@ -352,31 +357,48 @@ export function ReaderPane({
 
   // -- viewport reporting --------------------------------------------------
 
+  // Remember where the reader got to, so opening this material again
+  // starts here instead of at page 1. EPUB writes its own position — a
+  // CFI it needs to land inside a reflowed page — so leaving that alone
+  // is the difference between resuming a paragraph and resuming a
+  // chapter; the media stage does the same with a timestamp.
+  const rememberPosition = useCallback(
+    (locator: number) => {
+      if (!material || material.render_mode === "epub") return;
+      const materialId = material.material_id;
+      const total = material.unit_count;
+      if (positionSaveTimerRef.current) {
+        clearTimeout(positionSaveTimerRef.current);
+      }
+      positionSaveTimerRef.current = window.setTimeout(() => {
+        void saveReadingPosition(materialId, {
+          locator,
+          source_anchor: "",
+          percentage: total > 0 ? locator / total : 0,
+        }).catch(() => {
+          // Reading continues when a background progress write fails.
+        });
+      }, 400);
+    },
+    [material],
+  );
+
   const handleVisibleLocator = useCallback(
     (locator: number) => {
       setCurrentLocator(locator);
       onLocatorChange?.(locator);
       reportViewport({ locator });
-      // Remember where the reader got to, so opening this material again
-      // starts here instead of at page 1. EPUB writes its own position — a
-      // CFI it needs to land inside a reflowed page — so leaving that alone
-      // is the difference between resuming a paragraph and resuming a
-      // chapter; the media stage does the same with a timestamp.
-      if (material && material.render_mode !== "epub") {
-        const materialId = material.material_id;
-        const total = material.unit_count;
-        if (positionSaveTimerRef.current) {
-          clearTimeout(positionSaveTimerRef.current);
-        }
-        positionSaveTimerRef.current = window.setTimeout(() => {
-          void saveReadingPosition(materialId, {
-            locator,
-            source_anchor: "",
-            percentage: total > 0 ? locator / total : 0,
-          }).catch(() => {
-            // Reading continues when a background progress write fails.
-          });
-        }, 400);
+      // Every view begins at page 1. Until the stored page has been asked for
+      // and shown, that is not where the reader got to, and it must not take
+      // its place.
+      const materialId = material?.material_id ?? "";
+      const beginning =
+        locator === 1 &&
+        (resumedMaterialRef.current !== materialId ||
+          resumingMaterialRef.current === materialId);
+      if (!beginning) {
+        resumingMaterialRef.current = "";
+        rememberPosition(locator);
       }
       if (material && historyReady) {
         const pending = pendingNavigationRef.current;
@@ -395,7 +417,7 @@ export function ReaderPane({
         });
       }
     },
-    [historyReady, material, onLocatorChange, reportViewport],
+    [historyReady, material, onLocatorChange, rememberPosition, reportViewport],
   );
 
   useEffect(() => {
@@ -501,7 +523,11 @@ export function ReaderPane({
     const restored = scopedSessionId
       ? loadReadingHistory(scopedSessionId)
       : EMPTY_READING_HISTORY;
-    setLocationHistory(restored);
+    // The first question gives this reading its conversation: the way back to
+    // earlier places goes on with it.
+    const begunHere =
+      historySessionId === null && scopedSessionId && !restored.entries.length;
+    if (!begunHere) setLocationHistory(restored);
     setUnavailableMaterials(new Set());
     setHistorySessionId(sessionId ?? null);
     const entry = restored.entries[restored.index];
@@ -518,11 +544,20 @@ export function ReaderPane({
   }, [historyReady, historySessionId, locationHistory, sessionId]);
 
   useEffect(() => {
+    if (!material) {
+      landedMaterialRef.current = null;
+      jumpMaterialIdRef.current = null;
+      resumedMaterialRef.current = "";
+    }
     if (!historyReady || !material) return;
     const pending = pendingNavigationRef.current;
     if (pending?.materialId === material.material_id) {
       pendingNavigationRef.current = null;
+      landedMaterialRef.current = material.material_id;
       setCurrentLocator(pending.locator);
+      // Claimed before the effect below: it would go back to the page where
+      // this material was last left.
+      resumedMaterialRef.current = material.material_id;
       if (pending.mode === "push") {
         setLocationHistory((current) =>
           pushReadingLocation(
@@ -534,7 +569,23 @@ export function ReaderPane({
       return;
     }
     if (pending) return;
-    setJump(null);
+    // The stored page of this material can be known before the history of its
+    // conversation is. That jump is for here; only one for another goes.
+    if (jumpMaterialIdRef.current !== material.material_id) setJump(null);
+    if (landedMaterialRef.current === material.material_id) {
+      // Another conversation about the same document, as after the first
+      // question: the page on screen has not moved, so its number stays.
+      setLocationHistory((current) =>
+        current.entries.length
+          ? current
+          : pushReadingLocation(
+              current,
+              locationEntry(material, headingLocatorRef.current),
+            ),
+      );
+      return;
+    }
+    landedMaterialRef.current = material.material_id;
     setCurrentLocator(1);
     setLocationHistory((current) =>
       pushReadingLocation(current, locationEntry(material, 1)),
@@ -560,19 +611,23 @@ export function ReaderPane({
     // Claimed before awaiting: this render is not the last one before the
     // request comes back.
     resumedMaterialRef.current = materialId;
-    let cancelled = false;
+    resumingMaterialRef.current = materialId;
     void getReadingPosition(materialId)
       .then((position) => {
-        if (cancelled || position.locator <= 1) return;
-        requestJump(position.locator);
+        // Another material has claimed it, or the reader has moved by now.
+        if (resumingMaterialRef.current !== materialId) return;
+        if (position.locator > 1) {
+          requestJump(position.locator);
+          return;
+        }
+        resumingMaterialRef.current = "";
+        rememberPosition(1);
       })
       .catch(() => {
-        // Never opened before, or the read failed: page 1 is a fine start.
+        // The page could not be read: begin at page 1 and keep what is stored
+        // until the reader moves.
       });
-    return () => {
-      cancelled = true;
-    };
-  }, [material?.material_id, material?.render_mode, requestJump]);
+  }, [material?.material_id, material?.render_mode, rememberPosition, requestJump]);
 
   useEffect(
     () => () => {
@@ -620,8 +675,10 @@ export function ReaderPane({
           setError(
             calmActionError(caught, "open"),
           );
-          return true;
         }
+        // The other document is at its passage now. What follows belongs to
+        // the one this callback was made for.
+        return true;
       } else if (!(await follow(material))) {
         return true;
       }
@@ -1039,10 +1096,18 @@ export function ReaderPane({
                   {epubProgress !== null && <span>{` · ${epubProgress}%`}</span>}
                 </>
               ) : (
-                t("{{place}} / {{total}}", {
-                  place: unitPlace(t, material.unit, currentLocator),
-                  total: material.unit_count,
-                })
+                <PlaceInput
+                  label={t("{{place}} / {{total}}", {
+                    place: unitPlace(t, material.unit, currentLocator),
+                    total: material.unit_count,
+                  })}
+                  current={currentLocator}
+                  total={material.unit_count}
+                  onGo={(locator) => {
+                    rememberExplicitLocation(locator);
+                    requestJump(locator);
+                  }}
+                />
               )}
             </span>
             {onToggleBookmark && (

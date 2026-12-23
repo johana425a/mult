@@ -36,6 +36,9 @@ flowchart TD
 | 認証付きの内部 API とファイルリンク | [`portal/app.py`](../portal/app.py) |
 | 埋め込み授業画面のデータ保存 | [`deepsteam-local-pool.ts`](../upstream/OpenMAIC/lib/persistence/deepsteam-local-pool.ts) |
 | 本文に書かれたツールの呼び出しと思考の読み取り | [`model_text_protocols.py`](../integration/model_text_protocols.py) |
+| 記述の答えの意味による判定 | [`written_answer.py`](../upstream/DeepTutor/deeptutor/learning/written_answer.py) |
+| 授業に使う教材の段落の選択 | [`lesson_brief.py`](../upstream/DeepTutor/deeptutor/learning/lesson_brief.py)、[`corpus_index.py`](../upstream/DeepTutor/deeptutor/learning/corpus_index.py) |
+| OpenAI のモデルが受け付ける設定の判断 | [`openai_models.py`](../upstream/DeepTutor/deeptutor/services/llm/openai_models.py)、[`request_limits.py`](../upstream/DeepTutor/deeptutor/services/llm/request_limits.py) |
 | この環境で使える機能の判断 | [`capability_availability.py`](../upstream/DeepTutor/deeptutor/runtime/capability_availability.py) |
 | 再生成が終わるまでの元の回答の保管 | [`replaced_answer.py`](../upstream/DeepTutor/deeptutor/services/session/replaced_answer.py) |
 | サービスが返す文の翻訳 | [`service-message.ts`](../upstream/DeepTutor/web/lib/service-message.ts) |
@@ -124,8 +127,8 @@ Partner が回答を保存する際には、公開形式の結果辞書と正式
 | 0016 | [ターンが失敗したときに学習者に見せる内容は一つのモジュールが管理する](adr-0016-learner-failure-owner.md) |
 | 0017 | [利用者に代わる操作の承認は一つのモジュールが決める](adr-0017-host-permission-owner.md) |
 | 0018 | [公開版の地域設定とパッケージ取得先](adr-0018-public-defaults.md) |
-| 0019 | [インストーラーと起動画面の表示言語](adr-0019-launcher-languages.md) |
 | 0019 | [学習記録と復習アルゴリズムを一つにまとめる](adr-0019-one-learning-record.md) |
+| 0019 | [インストーラーと起動画面の表示言語](adr-0019-launcher-languages.md) |
 | 0020 | [旧版の学習データを新しい版へ移す](adr-0020-previous-install-migration.md) |
 | 0020 | [最初の画面を「今日」にする](adr-0020-today-home.md) |
 | 0021 | [授業の最後に小テストを置き、回答を学習記録に入れる](adr-0021-lesson-closing-quiz.md) |
@@ -148,12 +151,15 @@ Partner が回答を保存する際には、公開形式の結果辞書と正式
 | 0038 | [回答待ちの問題を、会話の中に一枚の完全なカードで出す](adr-0038-open-question-card.md) |
 | 0039 | [モデルが本文に書いた記法の読み取り](adr-0039-model-output-forms.md) |
 | 0040 | [出題と調査レポートで、モデルの返答の乱れに耐える](adr-0040-quiz-and-research-replies.md) |
+| 0041 | [予約した作業を、頼んだ会話の中で実行する](adr-0041-scheduled-tasks-in-conversations.md) |
 | 0042 | [読む形に組み直す教材ファイル](adr-0042-reading-file-layout.md) |
 | 0043 | [本を最後まで書き、読む人の手を消さない](adr-0043-book-generation.md) |
 | 0044 | [選んだ資料を最後まで読む](adr-0044-local-documents-read-in-full.md) |
 | 0045 | [モデルが書いたままの図を描く](adr-0045-drawings-as-models-write-them.md) |
 | 0046 | [読めない資料と、応答しないベクトルサービスに耐える知識ベース](adr-0046-knowledge-base-reliability.md) |
 | 0047 | [ノートを必ず残し、最後まで読む](adr-0047-notes-kept-and-read-in-full.md) |
+| 0048 | [会話の横にある小さな会話は、一つの部品で実行する](adr-0048-side-conversations.md) |
+| 0049 | [アプリを閉じても、答えていない質問に答えられる](adr-0049-open-questions.md) |
 | 0050 | [チャット画面の設定、調査の終わり、会話が属する画面](adr-0050-settings-and-surfaces-in-chat.md) |
 | 0051 | [読む画面の文字の並びと、スタイルを作る範囲](adr-0051-reader-text-layout.md) |
 | 0052 | [授業を作る資料の図・範囲・容量](adr-0052-pictures-and-range-of-a-lesson.md) |
@@ -163,4 +169,30 @@ Partner が回答を保存する際には、公開形式の結果辞書と正式
 | 0056 | [チャットの Web 検索は、設定で選んだ検索サービスを使う](adr-0056-chat-web-search-with-the-learners-service.md) |
 | 0057 | [OpenAI のモデルが受け付ける設定は、名前の版番号で判断する](adr-0057-what-openai-models-accept.md) |
 | 0058 | [記述の答えは、言葉ではなく意味で判定する](adr-0058-written-answers-are-judged-by-meaning.md) |
+| 0059 | [互動授業は、最後まで読み直した 1 本の授業として渡す](adr-0059-lessons-made-to-be-learned-from.md) |
 | 0060 | [授業は選んだ教材から始め、カードには実際に読んだ箇所だけを載せる](adr-0060-lesson-sources.md) |
+| 0061 | [短い補助呼び出しと活動欄の表示](adr-0061-small-calls-and-the-activity-list.md) |
+| 0062 | [調査レポートのやり直し](adr-0062-research-report-retry.md) |
+| 0063 | [テーマ色の半透明の指定を、画面に反映する](adr-0063-theme-colour-tints.md) |
+| 0064 | [文字を変換している間のキーを、画面の操作にしない](adr-0064-keys-of-an-input-method.md) |
+| 0065 | [問題バンクの答えと復習を、記録のとおりに示す](adr-0065-question-bank-answers-and-reviews.md) |
+| 0066 | [表示の失敗を、その場所だけにとどめる](adr-0066-a-fault-stays-where-it-is.md) |
+| 0067 | [消す前の確認を、アプリの中の画面で行う](adr-0067-questions-inside-the-app.md) |
+| 0068 | [学習者の目で一通り使って見つけた、小さな困りごとをまとめて直す](adr-0068-a-learners-walk.md) |
+| 0070 | [個別学習も Harness で実行し、会話の画面を一つの動作にそろえる](adr-0070-study-turns-in-the-harness.md) |
+| 0071 | [送っていない文章は、会話ごとに残す](adr-0071-unsent-messages.md) |
+| 0072 | [学習の回答は、次にすることを必ず残して終わる](adr-0072-owed-question-cards.md) |
+| 0073 | [会話の画面は、足りないものと直し方を示す](adr-0073-what-is-missing-in-the-chat.md) |
+| 0074 | [途中で終わった文章を、完成した文章として扱わない](adr-0074-unfinished-text.md) |
+| 0075 | [接続したエージェントの発言を失わない](adr-0075-connected-agents.md) |
+| 0076 | [資料の状態で会話を止めない](adr-0076-documents-beside-a-conversation.md) |
+| 0077 | [回答の中のファイルへのリンクで、会話から離れない](adr-0077-links-to-files-in-answers.md) |
+| 0078 | [回答は、書かれたとおりに見せる](adr-0078-answers-as-written.md) |
+| 0080 | [エラーにならない使いにくさの担当](adr-0080-small-annoyances.md) |
+| 0081 | [設定と授業の「次の一歩」をその場に置く](adr-0081-settings-where-the-learner-is.md) |
+| 0082 | [Claude が受け付ける設定は、系統と版番号で判断する](adr-0082-what-claude-models-accept.md) |
+| 0083 | [スキャンの文字は、紙面での位置も使って読む](adr-0083-scanned-pages-by-place.md) |
+| 0084 | [アプリの決まりを、どのモデルにも必ず届ける](adr-0084-rules-reach-every-model.md) |
+| 0085 | [名前とタイトルの数式は普通の文字で書く](adr-0085-plain-names.md) |
+| 0086 | [DeepSeek の思考の強さは「なし、低、高、最高」で、画面には効く値だけを並べる](adr-0086-what-deepseek-models-accept.md) |
+| 0087 | [学習者の資料を、調査レポートの出典として扱う](adr-0087-lectures-are-sources.md) |

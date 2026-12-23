@@ -1,5 +1,5 @@
-import { render, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import RichCodeBlock from "@/components/common/RichCodeBlock";
 import {
@@ -13,6 +13,9 @@ import {
   CODE_BLOCK_WRAP_LONG_LINES_STORAGE_KEY,
   LANGUAGE_STORAGE_KEY,
 } from "@/context/app-shell-storage";
+
+const copyText = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/clipboard", () => ({ copyText }));
 
 function setCodeBlockPreferences({
   theme,
@@ -173,5 +176,35 @@ describe("RichCodeBlock preferences", () => {
     expect(code!.innerHTML).not.toMatch(
       /<span[^>]*style="[^"]*display:\s*flex[^"]*"/,
     );
+  });
+});
+
+describe("RichCodeBlock copy button", () => {
+  beforeEach(() => {
+    localStorage.setItem(LANGUAGE_STORAGE_KEY, "en");
+    copyText.mockReset();
+  });
+
+  it.each([
+    ["python", "R = 0.082\nprint(R)\n"],
+    ["", "C6H12O6 + 6 O2"],
+  ])("copies the source as written (language %j)", async (lang, raw) => {
+    copyText.mockResolvedValue(undefined);
+    setCodeBlockPreferences({
+      theme: "oneDark",
+      showLineNumbers: true,
+      wrapLongLines: true,
+    });
+    renderCodeBlock(raw, lang);
+    fireEvent.click(screen.getByRole("button", { name: "Copy code" }));
+    await screen.findByRole("button", { name: "Copied" });
+    expect(copyText).toHaveBeenCalledWith(raw);
+  });
+
+  it("says so when the text did not reach the clipboard", async () => {
+    copyText.mockRejectedValue(new Error("denied"));
+    renderCodeBlock("x = 1", "python");
+    fireEvent.click(screen.getByRole("button", { name: "Copy code" }));
+    await screen.findByRole("button", { name: "Could not copy" });
   });
 });

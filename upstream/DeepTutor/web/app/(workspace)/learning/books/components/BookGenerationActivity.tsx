@@ -139,17 +139,19 @@ export default function BookGenerationActivity({
   /**
    * The strip exists to report work. If none is happening it goes away.
    *
-   * Three states earn it: something is running, generation is paused, or a
-   * compile was lost and needs restarting — the last two because they are the
-   * only way back. Everything else (a finished book, a book sitting at the
-   * spine waiting to be confirmed) got a strip that said "Preparing your
-   * book" with a turning orb over a page where nothing was happening at all.
+   * Four states earn it: something is running, generation is paused, a compile
+   * was lost and needs restarting, or chapters are written as they are opened —
+   * the last three because they are the only way on. Everything else (a
+   * finished book, a book sitting at the spine waiting to be confirmed) got a
+   * strip that said "Preparing your book" with a turning orb over a page where
+   * nothing was happening at all.
    */
   if (activity.empty) return null;
   if (
     !activity.live &&
     activity.phase !== "paused" &&
-    activity.phase !== "interrupted"
+    activity.phase !== "interrupted" &&
+    activity.phase !== "on_demand"
   ) {
     return null;
   }
@@ -202,7 +204,9 @@ export default function BookGenerationActivity({
         )}
         {!activity.live &&
           onResume &&
-          (activity.phase === "paused" || activity.phase === "interrupted") && (
+          (activity.phase === "paused" ||
+            activity.phase === "interrupted" ||
+            activity.phase === "on_demand") && (
             <ControlButton
               onClick={onResume}
               busy={resuming}
@@ -216,7 +220,9 @@ export default function BookGenerationActivity({
               label={
                 activity.phase === "interrupted"
                   ? t("Continue generating")
-                  : t("Resume generation")
+                  : activity.phase === "on_demand"
+                    ? t("Generate all chapters")
+                    : t("Resume generation")
               }
               busyLabel={t("Resuming…")}
             />

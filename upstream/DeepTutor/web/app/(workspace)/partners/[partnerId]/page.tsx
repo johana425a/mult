@@ -5,6 +5,7 @@
  * Header carries identity + run state; everything else lives in the tabs.
  */
 
+import { askConfirm } from "@/lib/ask-confirm";
 import { calmActionError } from "@/lib/learner-copy";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
@@ -394,14 +395,10 @@ function PartnerDetail() {
   };
 
   const handleDestroy = async () => {
-    if (
-      !window.confirm(
-        t(
-          "Delete this partner and ALL its data (workspace, sessions, channels)? This cannot be undone.",
-        ),
-      )
-    )
-      return;
+    const sure = await askConfirm(
+      t("Delete this partner and ALL its data (workspace, sessions, channels)? This cannot be undone."),
+    );
+    if (!sure) return;
     try {
       await destroyPartner(partnerId);
       router.push("/partners");
@@ -715,10 +712,7 @@ function PartnerDetail() {
         payload={savePayload}
         messages={saveMessages}
         onClose={() => setShowSaveModal(false)}
-        onSaved={() => {
-          setShowSaveModal(false);
-          setToast(t("Saved to notebook."));
-        }}
+        onSaved={() => setShowSaveModal(false)}
       />
 
       {toast && (

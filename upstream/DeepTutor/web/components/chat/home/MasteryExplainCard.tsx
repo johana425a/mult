@@ -24,6 +24,7 @@ import InlineMarkdown from "@/components/common/InlineMarkdown";
 import MarkdownRenderer from "@/components/common/MarkdownRenderer";
 import { LessonSources } from "@/components/chat/home/LessonSources";
 import { apiFetch } from "@/lib/api";
+import { submitsAnswer } from "@/lib/composer-keyboard";
 import type { LearningFeedback } from "@/lib/mastery-explain";
 
 const STATUS_LABELS: Record<string, string> = {
@@ -157,12 +158,13 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
   }, [disabled, pointId, progress, sent]);
   const summaryText = feedback?.summary ?? "";
   const answerText = feedback?.correctAnswer ?? "";
+  const inOneLine = (value: string) => value.replace(/\s+/g, " ").trim();
   const summaryDuplicatesAnswer =
     Boolean(summaryText && answerText) &&
-    summaryText.replace(/\s+/g, " ").trim() ===
-      answerText.replace(/\s+/g, " ").trim();
+    inOneLine(summaryText) === inOneLine(answerText);
   const lessonInPrompt =
     Boolean(feedback && prompt) &&
+    !(summaryText && inOneLine(prompt).includes(inOneLine(summaryText))) &&
     !answerText &&
     !feedback?.reasoningSteps?.length &&
     !feedback?.rubric?.length &&
@@ -264,7 +266,7 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
       : failed
         ? t("Not sent")
       : text.trim()
-        ? ""
+        ? t(effectiveOptions.length ? "Enter submits it too." : "Ctrl+Enter submits it too.")
         : effectiveOptions.length
           ? t("Choose an answer to continue.")
           : t("Write your answer to continue.");
@@ -321,9 +323,9 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
             </div>
             {feedback.verdict === "wrong" ? (
               <div className="rounded-md border border-[var(--border)] px-2.5 py-1.5 text-[12px] text-[var(--muted-foreground)]">
-                {t("This objective is back in learning; finish it before moving on.", {
-                  defaultValue: "该目标已退回学习中，先补这一项。",
-                })}
+                {feedback.backInLearning
+                  ? t("This objective is back in learning; finish it before moving on.")
+                  : t("Get this point right first, then move on.")}
               </div>
             ) : null}
             {feedback.missing?.length ? (
@@ -503,21 +505,28 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
         <div className="mb-2 flex flex-col gap-1">
           {effectiveOptions.map((option, index) => {
             const letter = "ABCD"[index] ?? String(index + 1);
-            const body = option.replace(/^[A-D][.)]\s*/, "");
+            const body = option.replace(/^[A-D][.)、．）]\s*/, "");
             return (
               <button
                 key={option}
                 type="button"
                 disabled={microLocked || done}
-                aria-label={letter}
                 onClick={() => setText(letter)}
-                className={`rounded-md border px-2.5 py-1 text-left text-[13px] ${
+                onKeyDown={(event) => {
+                  if (event.key !== "Enter" || event.repeat || text !== letter) return;
+                  event.preventDefault();
+                  handleSubmit();
+                }}
+                className={`flex gap-1.5 rounded-md border px-2.5 py-1 text-left text-[13px] ${
                   text.trim() === letter
                     ? "border-[var(--primary)] bg-[var(--accent)]"
                     : "border-[var(--border)] hover:bg-[var(--accent)]"
                 } disabled:opacity-40`}
               >
-                {letter}. {body}
+                <span className="shrink-0">{letter}.</span>
+                <span className="min-w-0 flex-1">
+                  <InlineMarkdown content={body} />
+                </span>
               </button>
             );
           })}
@@ -534,6 +543,11 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
           id={textareaId}
           value={text}
           onChange={(event) => setText(event.target.value)}
+          onKeyDown={(event) => {
+            if (!submitsAnswer(event)) return;
+            event.preventDefault();
+            handleSubmit();
+          }}
           placeholder={t("Write your answer…")}
           rows={4}
           disabled={microLocked}
@@ -551,7 +565,7 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
               : "text-[var(--muted-foreground)]")
           }
         >
-          {status}
+          <InlineMarkdown content={status} />
         </span>
         {done && progress && !submitted && !replaced ? (
           <button

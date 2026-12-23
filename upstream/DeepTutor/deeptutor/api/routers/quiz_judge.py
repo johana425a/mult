@@ -15,10 +15,12 @@ from typing import Any
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
+from deeptutor.runtime.agentic.think_stream import AnswerOnly
 from deeptutor.services.config import PROJECT_ROOT, load_config_with_main
 from deeptutor.services.llm import stream as llm_stream
+from deeptutor.services.llm.reasoning_params import WAITED_FOR_RETRIES
 from deeptutor.services.settings.interface_settings import get_response_language
-from deeptutor.utils.error_utils import format_exception_message
+from integration.model_failures import failure_details
 
 logger = logging.getLogger(__name__)
 _config = load_config_with_main("main.yaml", PROJECT_ROOT)
@@ -413,25 +415,33 @@ async def websocket_quiz_judge(websocket: WebSocket):
                 len(image_records),
             )
 
+    answer, said = AnswerOnly(), False
     try:
         async with asyncio.timeout(2 * 60):
             async for chunk in llm_stream(
                 prompt=user_prompt,
                 system_prompt=system_prompt,
+                max_retries=WAITED_FOR_RETRIES,
                 **stream_kwargs,
             ):
-                if not chunk:
-                    continue
-                if not await safe_send({"type": "text", "content": chunk}):
-                    break
-        await safe_send({"type": "done"})
+                text = answer.feed(chunk or "")
+                if text and not await safe_send({"type": "text", "content": text}):
+                    return
+                said = said or bool(text)
+            if text := answer.flush():
+                said = True
+                await safe_send({"type": "text", "content": text})
+        # Thoughts without a verdict are no verdict.
+        await safe_send(
+            {"type": "done"} if said else {"type": "error", "content": "AI judge failed."}
+        )
     except TimeoutError:
         await safe_send({"type": "error", "content": "AI judge timed out. Please try again."})
     except WebSocketDisconnect:
         logger.debug("AI judge client disconnected mid-stream")
     except Exception as exc:
         logger.exception("AI judge stream failed")
-        await safe_send({"type": "error", "content": format_exception_message(exc)})
+        await safe_send({"type": "error", "content": failure_details(exc)["message"]})
     finally:
         try:
             await websocket.close()

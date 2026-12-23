@@ -17,6 +17,7 @@ import {
   type KeyboardEvent,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -38,6 +39,7 @@ import type { SelectedHistorySession } from "@/components/chat/HistorySessionPic
 import type { SelectedQuestionEntry } from "@/components/chat/QuestionBankPicker";
 import ChatComposer from "@/components/chat/home/ChatComposer";
 import { ChatMessageList } from "@/features/chat/messages";
+import { ConnectModelLink } from "@/features/chat/messages/TurnEndLine";
 import { TurnNavigator } from "@/components/chat/home/TurnNavigator";
 import SessionLoadingView from "@/components/chat/home/SessionLoadingView";
 import {
@@ -72,7 +74,7 @@ import {
 } from "@/features/chat/ChatStateAdapter";
 import { useAppShell } from "@/context/AppShellContext";
 import { readStoredResponseLanguage } from "@/context/app-shell-storage";
-import { RESPONSE_LANGUAGE_OPTIONS } from "@/features/settings/store";
+import { RESPONSE_LANGUAGE_OPTIONS } from "@/features/settings/response-languages";
 
 import type { FilePreviewSource } from "@/components/chat/preview/previewerFor";
 import type { LLMSelection, StreamEvent } from "@/features/chat/model/protocol";
@@ -93,7 +95,8 @@ import {
   hasPendingAskUser,
   hasPendingUserCard,
   keptReplyNotice,
-  REPLY_SENT_AS_NEW_MESSAGE,
+  newMessageNotice,
+  REPLY_LEFT_ATTACHMENTS,
 } from "@/lib/ask-user-state";
 import {
   CHAT_PAGE_SOURCE_MARKER,
@@ -108,13 +111,14 @@ import { useChatAutoScroll } from "@/hooks/useChatAutoScroll";
 import { useContextBudget } from "@/hooks/useContextBudget";
 import { sameLLMSelection } from "@/lib/llm-options";
 import { useMeasuredHeight } from "@/hooks/useMeasuredHeight";
+import { useNextLine } from "@/hooks/useNextLine";
 import { useOwnSurface } from "@/hooks/useOwnSurface";
+import { useReturnToChat } from "@/hooks/useReturnToChat";
 import { useSetupSync } from "@/hooks/useSetupSync";
 import { listCourses, type StudyCourse } from "@/lib/courses-api";
 import { consumePendingPrompt } from "@/lib/pending-prompt";
 import {
   SESSION_TITLE_MAX,
-  fetchSessionAskHint,
   updateSessionOrganization,
 } from "@/lib/session-api";
 import {
@@ -134,7 +138,7 @@ import {
   type DeepResearchFormConfig,
   type OutlineItem,
 } from "@/lib/research-types";
-import { listKnowledgeBases } from "@/features/knowledge/api/catalog";
+import { listKnowledgeBases } from "@/features/knowledge/api/list";
 import { getSubagentSettings } from "@/lib/subagents-api";
 import { useLLMOptions } from "@/hooks/useLLMOptions";
 import {
@@ -314,7 +318,8 @@ export default function ChatWorkspace() {
     setCourseId,
   } = useChatStateAdapter();
 
-  const entrySessionId = useRef(state.sessionId);
+  // What was open before this page; its own conversation is another one.
+  const [entrySessionId] = useState(state.sessionId);
   const [replyLanguageSavingKey, setReplyLanguageSavingKey] = useState<string | null>(null);
   const replyLanguageSaveRef = useRef<{ key: string; pending: Promise<void> } | null>(null);
   const handleReplyLanguageChange = useCallback((value: string) => {
@@ -771,26 +776,12 @@ export default function ChatWorkspace() {
     () => selectAttachmentProcessing(state.messages, state.isStreaming),
     [state.isStreaming, state.messages],
   );
-  // A line the user might type next, written by the task model against the
-  // conversation's own tail — general prediction, not a question to ask,
-  // unlike the mastery/reading composers' hint. Empty conversations already
-  // get their own richer suggestions from StarterSuggestions below, so this
-  // only ever runs once there is something to continue. Cleared on session
-  // switch so a prior chat's guess never lingers as this one's placeholder.
-  const [askHint, setAskHint] = useState("");
-  useEffect(() => {
-    setAskHint("");
-  }, [state.sessionId]);
-  useEffect(() => {
-    if (state.isStreaming || !hasMessages || !state.sessionId) return;
-    let cancelled = false;
-    void fetchSessionAskHint(state.sessionId).then((hint) => {
-      if (!cancelled) setAskHint(hint);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [state.isStreaming, hasMessages, state.sessionId, state.messages.length]);
+  const nextLine = useNextLine({
+    sessionId: state.sessionId,
+    messages: state.messages,
+    selectedBranches: state.selectedBranches,
+    isStreaming: state.isStreaming,
+  });
   // Time-of-day greeting: seeded once on mount from the user's local clock so
   // the heading stays stable while they're on the page. State (not useMemo)
   // because the random pick would otherwise mismatch SSR ↔ client hydration.
@@ -838,7 +829,7 @@ export default function ChatWorkspace() {
   );
   const persistedSessionTitle = state.sessionTitle.trim();
   const displaySessionTitle = isPlaceholderSessionTitle(persistedSessionTitle)
-    ? firstUserTitle || t("New chat")
+    ? firstUserTitle || t(sessionLoading || sessionLoadFailed ? "Conversation" : "New chat")
     : persistedSessionTitle;
   const canRenameSession = Boolean(state.sessionId);
   const titleInputRef = useRef<HTMLInputElement | null>(null);
@@ -1228,17 +1219,37 @@ export default function ChatWorkspace() {
     if (
       state.sessionId &&
       !sessionIdParam &&
-      state.sessionId !== entrySessionId.current
+      state.sessionId !== entrySessionId
     ) {
       router.replace(scopedUrl(`/chat/${encodeURIComponent(state.sessionId)}`, state.workspaceId || ""), {
         scroll: false,
       });
     }
-  }, [state.sessionId, state.workspaceId, sessionIdParam, router]);
+  }, [entrySessionId, state.sessionId, state.workspaceId, sessionIdParam, router]);
 
   useEffect(() => {
     setActiveSessionId(state.sessionId || sessionIdParam || null);
   }, [state.sessionId, sessionIdParam, setActiveSessionId]);
+
+  const returnToChat = useCallback(() => {
+    configureSession({
+      workspaceMode: null,
+      masteryPathId: null,
+      masterySessionMode: null,
+      ...(state.activeCapability === "mastery_path" ? { capability: null } : {}),
+    }, state.sessionKey);
+  }, [configureSession, state.activeCapability, state.sessionKey]);
+  useReturnToChat({
+    opened: Boolean(sessionIdParam && state.sessionKey) &&
+      !sessionSubmissionBlocked(sessionIdParam, state.sessionId, sessionLoading, sessionLoadFailed),
+    studying: state.workspaceMode === "mastery_path" ||
+      (!state.workspaceMode &&
+        Boolean(state.masteryPathId || state.activeCapability === "mastery_path")),
+    isStreaming: state.isStreaming,
+    messages: state.messages,
+    selectedBranches: state.selectedBranches,
+    returnToChat,
+  });
 
   const refreshKnowledgeBases = useCallback(
     async (options?: { force?: boolean }) => {
@@ -1882,10 +1893,14 @@ export default function ChatWorkspace() {
       // a new message. Routing it here means the card is one way to answer,
       // not the only one — and a card that never rendered no longer strands
       // the learner with a turn they can only cancel.
+      let replyRefused = false;
       if (awaitingUserReplyRef.current) {
         if (!content.trim()) return;
         try {
-          if (await submitUserReply({ text: content })) return;
+          if (await submitUserReply({ text: content })) {
+            if (attachments.length > 0) notify(t(REPLY_LEFT_ATTACHMENTS), { tone: "info" });
+            return;
+          }
         } catch {
           notify(learnerNotice("answer_confirm", i18n?.language), { tone: "info" });
           prefillInputRef.current?.(content);
@@ -1894,7 +1909,8 @@ export default function ChatWorkspace() {
         // Refused while the question is still there (a permission review only
         // its buttons can settle, a newer question, a Stop on its way): the
         // text was meant for that question, so keep it in the box.
-        const kept = keptReplyNotice(takeReplyRefusal());
+        const refusal = takeReplyRefusal();
+        const kept = keptReplyNotice(refusal);
         if (kept) {
           notify(t(kept), { tone: "info" });
           prefillInputRef.current?.(content);
@@ -1905,7 +1921,9 @@ export default function ChatWorkspace() {
         // they typed — while the error told them to "send a new message",
         // which is exactly what this branch was preventing them from doing.
         // Fall through and send it as one.
-        notify(t(REPLY_SENT_AS_NEW_MESSAGE));
+        const notice = newMessageNotice(refusal);
+        if (notice) notify(t(notice));
+        replyRefused = true;
       }
       if (
         (!content &&
@@ -1916,7 +1934,8 @@ export default function ChatWorkspace() {
           !selectedHistorySessions.length &&
           !selectedQuestionEntries.length &&
           !selectedMemoryFiles.length) ||
-        state.isStreaming
+        // This render still shows the turn that has just refused the reply.
+        (state.isStreaming && !replyRefused)
       ) {
         // The composer has already emptied its box.
         if (content) prefillInputRef.current?.(content);
@@ -2731,6 +2750,7 @@ export default function ChatWorkspace() {
                           ? t("Message text was saved, but its attachments or settings could not be restored. Copy it and send again.")
                           : copy.text}
                       </span>
+                      <ConnectModelLink kind={submissionFailureKind(state.submissionFailureCode)} />
                       {!state.submissionNeedsReview ? (
                         <button
                           type="button"
@@ -2820,6 +2840,9 @@ export default function ChatWorkspace() {
                 onToggleKB={handleToggleKB}
                 onSelectLLM={setLLMSelection}
                 taskSessionId={state.sessionId}
+                conversationId={
+                  sessionIdParam || (state.sessionId !== entrySessionId ? state.sessionId : null)
+                }
                 draftTaskIds={draftTaskIds}
                 onDraftTaskIdsChange={ids => setDraftTaskSelections(value => ({ ...value, [state.sessionKey]: ids }))}
                 onTasksLinked={ensureActivityPanelOpen}
@@ -2866,8 +2889,8 @@ export default function ChatWorkspace() {
                 onSelectCapability={handleSelectCapability}
                 onCancelStreaming={cancelStreamingTurn}
                 prefillInputRef={prefillInputRef}
-                inputPlaceholder={askHint || undefined}
-                inputPlaceholderCompletion={askHint}
+                inputPlaceholder={nextLine || undefined}
+                inputPlaceholderCompletion={nextLine}
               />
               {/* Starter chips sit between the composer and the spacer, so they
                 ride up with the composer on the empty screen and disappear the

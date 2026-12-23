@@ -56,6 +56,7 @@ from typing import Any
 
 from deeptutor.services.file_io import atomic_write_json
 from deeptutor.services.prompt.language import is_chinese as _is_zh
+from deeptutor.utils.plain_math import plain_math
 
 logger = logging.getLogger(__name__)
 
@@ -516,8 +517,8 @@ def _sanitize(raw: str, language: str = "en") -> tuple[Suggestion, ...]:
     for entry in decoded:
         if not isinstance(entry, dict):
             continue
-        label = " ".join(str(entry.get("label") or "").split()).strip("\"'“”‘’ ")
-        prompt = " ".join(str(entry.get("prompt") or "").split()).strip("\"'“”‘’ ")
+        label = " ".join(plain_math(str(entry.get("label") or "")).split()).strip("\"'“”‘’ ")
+        prompt = " ".join(plain_math(str(entry.get("prompt") or "")).split()).strip("\"'“”‘’ ")
         if not label or not prompt:
             continue
         if len(label) > max_label or len(prompt) > max_prompt:
@@ -587,6 +588,10 @@ async def _generate(language: str, material: _Material) -> SuggestionSet:
                     # not to; they can spend 500 tokens before the first word.
                     max_tokens=1500,
                     reasoning_effort="none",
+                    # Somebody may be watching the slot. A model that is not
+                    # connected or not reachable says so at once.
+                    max_retries=1,
+                    retry_delay=1.0,
                 ),
                 timeout=_LLM_TIMEOUT,
             )

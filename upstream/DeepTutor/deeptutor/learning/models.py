@@ -6,6 +6,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from deeptutor.utils.plain_math import PlainLine
+
 _KNOWLEDGE_TYPE_LEGACY: dict[str, str] = {
     "记忆型": "memory",
     "概念型": "concept",
@@ -81,7 +83,7 @@ class KnowledgePoint(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     id: str
-    name: str
+    name: PlainLine
     type: KnowledgeType
     module_id: str
     # Required objectives, not a presentation order. Empty on legacy paths.
@@ -98,7 +100,7 @@ class LearningModule(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     id: str
-    name: str
+    name: PlainLine
     order: int
     pass_threshold: float = 0.7
     # What this module is *for*, in one sentence, written when the outline was
@@ -107,7 +109,7 @@ class LearningModule(BaseModel):
     # knowledge points in ways this sentence still covers. Empty means an
     # outline built before the field existed — every reader degrades to the
     # module name, so no migration is needed.
-    objective: str = ""
+    objective: PlainLine = ""
     knowledge_points: list[KnowledgePoint] = Field(default_factory=list)
 
 
@@ -564,7 +566,7 @@ class LearningProgress(BaseModel):
     # display name is then derived (``policy.path_display_name``), which is how
     # every path behaved before this field existed — so an aggregate persisted
     # without it needs no migration.
-    name: str = ""
+    name: PlainLine = ""
     diagnostic: DiagnosticResult | None = None
     #: none | running | done. Old paths default to done so they are never
     #: forced through a diagnostic they predate.

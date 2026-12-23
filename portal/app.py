@@ -1268,6 +1268,37 @@ def lesson_warning(*parts):
     return '; '.join(dict.fromkeys(part for part in kept if part)) or None
 
 
+def lesson_request(item, source, parsed):
+    """What the learner asked for, as the author of the lesson reads it (ADR 0059).
+
+    A model repeats what stands here, so it holds the goal and the range, and
+    nothing about versions, files or how the material was read.
+    """
+    from integration.formula_review import lesson_notes
+    scope = material_sources.scope_words(parsed.get('locators') or [], chinese=False)
+    lines = [f"Learning goal: {item['goal']}", f"Lesson title: {item['title']}",
+             f"Material: {source['filename']}" + (f' ({scope})' if scope else ''),
+             'Cover only the attached selected scope; do not claim full-book coverage.',
+             'Write the lesson in Chinese unless the goal asks for another language.',
+             'Close with questions that check the goal.']
+    if parsed.get('pictures_left_out'):
+        lines.append(f"The material also holds pictures ({parsed['pictures_left_out']}) that are not supplied, because the learner chose a lesson from its text. "
+                     'Say so once at the beginning. Never describe these pictures; where the text refers to one, name it and send the learner to the material.')
+    return '\n'.join(filter(None, (*lines, lesson_notes(parsed))))
+
+
+REVIEW_NOTES = {
+    'open_points': 'Some pages of this lesson name points to compare with your material.',
+    'unchecked': 'This lesson was not checked to its end. Compare it with your material while you study.',
+}
+
+
+def review_warning(classroom):
+    """What the check of a finished lesson left open. The pages themselves name the points."""
+    fidelity = ((classroom or {}).get('stage') or {}).get('sourceFidelity') or {}
+    return REVIEW_NOTES.get(fidelity.get('status'))
+
+
 def lesson_public(item):
     item = dict(item)
     if item.get('status') == 'ready' and str(item.get('progress') or '').startswith(READY_PROGRESS):
@@ -1330,11 +1361,12 @@ def sees_pictures(execution):
     return ((execution.get('resolved_model') or {}).get('capabilities') or {}).get('vision_verified') is True
 
 
-async def lesson_model(value, pictures):
+async def lesson_model(value, pictures, needed):
     """The model of one lesson. Pictures go only to a model that has shown it can see (ADR 0052).
 
     No screen asked for that proof, so a learner's own model could never give
     it. The first lesson with pictures now asks, with one small generated image.
+    `needed` counts the pictures that hold more than the text of their page.
     """
     selection = {'llm_selection': value.llm_selection} if 'llm_selection' in value.model_fields_set else {}
     execution = await harness_bridge().execution_config(**selection)
@@ -1344,7 +1376,9 @@ async def lesson_model(value, pictures):
         execution = await harness_bridge().execution_config(**selection)
         if sees_pictures(execution):
             return execution
-    raise HTTPException(409, {'code': 'model_vision_not_verified', 'pictures': pictures,
+    if not needed:
+        return execution
+    raise HTTPException(409, {'code': 'model_vision_not_verified', 'pictures': needed,
         'message': 'The selected model could not read a test picture, and this material has pictures. Choose a model that accepts images, or use the text only.'})
 
 
@@ -1359,13 +1393,20 @@ async def create_lesson(value: LessonInput):
             snapshot = await material_sources.classroom_snapshot(source, UPLOADS)
         except (ValueError, RuntimeError) as exc:
             raise HTTPException(409, 'The material scope is not ready: ' + safe_error(exc)) from None
-    if snapshot and snapshot.get('images') and value.pictures == 'leave_out':
+    pictures = (snapshot or {}).get('images') or []
+    # A page of text alone is sent as a picture too, for its layout. Nothing is lost without it.
+    needed = len(pictures) - sum(entry.get('has_figure') is False for entry in (snapshot or {}).get('image_sources') or [])
+    if needed and value.pictures == 'leave_out':
         if not snapshot['text'].strip():
             raise HTTPException(409, {'code': 'material_only_pictures',
                 'message': 'This part of the material has only pictures. Choose a model that accepts images, or another part.'})
-        snapshot = {**snapshot, 'images': [], 'image_sources': [], 'pictures_left_out': len(snapshot['images']),
-                    'warning': '; '.join(filter(None, (PICTURES_LEFT_OUT, snapshot.get('warning'))))}
-    execution = await lesson_model(value, len((snapshot or {}).get('images') or []))
+        snapshot = {**snapshot, 'images': [], 'image_sources': [], 'pictures_left_out': needed,
+                    'warning': '; '.join(filter(None, (PICTURES_LEFT_OUT, material_sources.UNREAD_SCAN if snapshot.get('recognised_text') else None,
+                                                       snapshot.get('warning'))))}
+        pictures, needed = [], 0
+    execution = await lesson_model(value, len(pictures), needed)
+    if pictures and not sees_pictures(execution):
+        snapshot = {**snapshot, 'images': [], 'image_sources': []}
     config = {**execution['provider'], 'execution_id': execution.get('execution_id'), 'model_snapshot': execution.get('model_snapshot')}
     if not config.get('model') or not config.get('base_url'):
         raise HTTPException(409, 'Enter the model name and API address in Settings. Saving does not call a model; selected materials are sent only when you generate.')
@@ -1465,8 +1506,9 @@ async def generate_lesson(lesson_id, resume=False, frozen_provider=None, retry_f
                 return
             # Review only selected formula regions with a bounded extra wait.
             # Reuse this lesson's frozen model and retain every original image.
-            from integration.formula_review import review_snapshot, teaching_notes
-            store.update('lessons', lesson_id, progress='Checking selected formulas; uncertain expressions keep their original images.', updated_at=now())
+            from integration.formula_review import review_snapshot
+            from integration.lesson_figures import cut_out_figures
+            store.update('lessons', lesson_id, progress='Reading the formulas and figures of the material', updated_at=now())
             try:
                 parsed = await review_snapshot(parsed, provider, model_snapshot=provider.get('model_snapshot'), source=source)
             except asyncio.CancelledError:
@@ -1475,31 +1517,19 @@ async def generate_lesson(lesson_id, resume=False, frozen_provider=None, retry_f
                 parsed = {**parsed, 'formula_review': {'version': 1, 'status': 'partial_source_preserved',
                     'candidates': [], 'unscanned_images': list(range(1, len(parsed.get('images', [])) + 1)),
                     'all_original_images_retained': True}}
+            parsed = await cut_out_figures(parsed, provider)
             store.update('lessons', lesson_id, source_snapshot=json.dumps(parsed, ensure_ascii=False), updated_at=now())
             if lesson_deleting(lesson_id):
                 return
-            formula_report = parsed.get('formula_review') or {}
-            note = ''
-            if (formula_report.get('counts') or {}).get('source_only'):
-                note = 'Some formulas remain unverified. Their original images are retained; missing expressions are not reconstructed.'
-            elif formula_report.get('unscanned_images'):
-                # Nothing looked for formulas in these pictures, so none is known to be there.
-                note = 'The pictures were not checked for formulas. Compare any formula in them with the original.'
-            if note:
-                parsed['warning'] = '; '.join(filter(None, (parsed.get('warning'), note)))
+            if ((parsed.get('formula_review') or {}).get('counts') or {}).get('source_only'):
+                parsed['warning'] = '; '.join(filter(None, (parsed.get('warning'),
+                    'Some formulas remain unverified. Their original images are retained; missing expressions are not reconstructed.')))
             if parsed.get('truncated') or parsed.get('warning'):
                 store.update('lessons', lesson_id, warning=str(parsed.get('warning') or 'Parsing results were truncated. Complete source coverage has not been confirmed.'))
             text = parsed.get('text', '')
             if not text.strip() and not parsed.get('images'):
                 raise ValueError('No usable text or original page images were extracted. Check the document reader and selected page range.')
-            source_scope = json.dumps(parsed.get('locators', []), ensure_ascii=False)
-            image_scope = json.dumps([{'image_index': entry['image_index'], 'locator': entry['locator']}
-                                      for entry in parsed.get('image_sources', [])], ensure_ascii=False)
-            requirement = f"Lesson title: {item['title']}\nLearning goal: {item['goal']}\nSelected material: {source['filename']}\nMaterial version: {parsed.get('document', {}).get('sha256', '')}\nReading scope: {source_scope}\nAttached image order and source mapping: {image_scope}\nCover only the attached selected scope; do not claim full-book coverage. Generate a Chinese visual lesson (use another language only when explicitly requested) from the attached materials and preserve relevant source images. Distinguish source content from supplementary explanation and never invent source references. End with questions that check understanding."
-            if parsed.get('pictures_left_out'):
-                requirement += (f"\nThe selected scope also holds {parsed['pictures_left_out']} picture(s) that were not supplied, because the learner chose a text-only lesson. "
-                                "Say so once at the beginning. Never describe these pictures or claim to have seen them; where the text refers to one, name it and send the learner to the original material.")
-            requirement += '\n' + teaching_notes(parsed)
+            requirement = lesson_request(item, source, parsed)
             if config.get('tts_mode', 'local') == 'local':
                 tts = {'provider': 'windows-system-tts', 'model': 'system-speech', 'voice': 'auto'}
             else:
@@ -1577,14 +1607,14 @@ async def generate_lesson(lesson_id, resume=False, frozen_provider=None, retry_f
                 if not cid:
                     raise ValueError('Generation ended without a classroom ID. Playback cannot be confirmed.')
                 try:
-                    await bridge.classroom(cid)
+                    classroom = await bridge.classroom(cid)
                 except Exception as exc:
                     store.update('lessons', lesson_id, status='awaiting_reconnect', classroom_id=cid, error=safe_error(exc), progress='The upstream task completed, but the classroom is temporarily unavailable. Continue checking to verify again.', updated_at=now())
                     return
                 native_result = result.get('result') or {}
                 warning = result.get('warning') or native_result.get('warning')
                 coverage = result.get('ttsCoverage') or native_result.get('ttsCoverage')
-                warning_text = lesson_warning(store.get('lessons', lesson_id).get('warning'), warning)
+                warning_text = lesson_warning(store.get('lessons', lesson_id).get('warning'), warning, review_warning(classroom))
                 store.update('lessons', lesson_id, status='ready', classroom_id=cid, classroom_url=OM_URL + '/classroom/' + cid, progress=READY_PROGRESS, warning=warning_text, tts_coverage=json.dumps(coverage, ensure_ascii=False) if coverage is not None else None, review_required=0, source_fidelity=None, error=None, updated_at=now())
                 return
             await asyncio.sleep(5)

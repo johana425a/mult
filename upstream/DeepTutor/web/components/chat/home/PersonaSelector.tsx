@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronDown, Search, Sparkles, UserRound } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useLingerExpand } from "@/hooks/use-linger-expand";
+import { shownDescription } from "@/lib/builtin-descriptions";
 import { listPersonas, type PersonaInfo } from "@/lib/personas-api";
 
 /**
@@ -110,9 +111,9 @@ export default function PersonaSelector({
     return personas.filter(
       (p) =>
         p.name.toLowerCase().includes(q) ||
-        p.description.toLowerCase().includes(q),
+        shownDescription(p.description, t).toLowerCase().includes(q),
     );
-  }, [personas, query]);
+  }, [personas, query, t]);
 
   const defaultLabel = t("Default");
   const label = value || defaultLabel;
@@ -270,7 +271,7 @@ export default function PersonaSelector({
                     </div>
                     {persona.description ? (
                       <div className="truncate text-[11px] leading-snug text-[var(--muted-foreground)]">
-                        {persona.description}
+                        {shownDescription(persona.description, t)}
                       </div>
                     ) : null}
                   </div>

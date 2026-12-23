@@ -38,9 +38,9 @@ def _row_language(turn: dict[str, Any] | None, text: str = "") -> str:
     language = str((turn or {}).get("language") or "").strip()
     if language:
         return language
-    if any("\u4e00" <= ch <= "\u9fff" or "\u3040" <= ch <= "\u30ff" for ch in text or ""):
-        return "ja" if any("\u3040" <= ch <= "\u30ff" for ch in text) else "zh"
-    return "en"
+    from deeptutor.services.llm.turn_recovery import script_language
+
+    return script_language(text) or "en"
 
 
 class TurnLifecycle:

@@ -18,24 +18,29 @@ import { apiFetch, apiUrl } from "@/lib/api";
 import {
   createNotebook,
   listNotebooks,
+  type NotebookSavePayload,
   type NotebookSummary as RealNotebookSummary,
 } from "@/lib/notebook-api";
+import { plainTextPreview } from "@/lib/chat-outline";
+import { shouldSubmitOnEnter } from "@/lib/composer-keyboard";
+import { notify } from "@/lib/notifications";
+import { notebookRecordRoute, notebookRoute } from "@/lib/resource-routes";
+import { roleName } from "@/lib/transcript-roles";
+import { scopedUrl } from "@/lib/workspace-scope";
+import { browserStorage } from "@/shared/storage";
 
-type RecordType =
-  | "solve"
-  | "question"
-  | "research"
-  | "chat"
-  | "co_writer"
-  | "tutorbot";
+export type { NotebookSavePayload };
 
-export interface NotebookSavePayload {
-  recordType: RecordType;
-  title: string;
-  userQuery: string;
-  output: string;
-  metadata?: Record<string, unknown>;
-  kbName?: string | null;
+/** The notebook of the last save, offered again the next time. */
+const LAST_NOTEBOOK_KEY = "deeptutor.notebook.last-saved-to";
+
+/** One line of a message, as it reads and not as it is written in Markdown. */
+function messagePreview(content: string): string {
+  return (
+    plainTextPreview(content, 240) ||
+    // Only code or a picture: better its source than "empty".
+    content.replace(/\s+/g, " ").trim().slice(0, 240)
+  );
 }
 
 export interface NotebookSaveMessage {
@@ -84,23 +89,12 @@ function parseSseEvents(
   return events;
 }
 
-function roleLabelKey(role: NotebookSaveMessage["role"]): string {
-  if (role === "user") return "User";
-  if (role === "assistant") return "Assistant";
-  return "System";
-}
-
-function buildTranscript(messages: NotebookSaveMessage[]): string {
+function buildTranscript(
+  messages: NotebookSaveMessage[],
+  t: (key: string) => string,
+): string {
   return messages
-    .map((msg) => {
-      const role =
-        msg.role === "user"
-          ? "User"
-          : msg.role === "assistant"
-            ? "Assistant"
-            : "System";
-      return `## ${role}\n${msg.content}`;
-    })
+    .map((msg) => `## ${t(roleName(msg.role))}\n\n${msg.content}`)
     .join("\n\n");
 }
 
@@ -116,7 +110,7 @@ function deriveTitle(
   fallback: string,
 ): string {
   const firstUser = messages.find((msg) => msg.role === "user");
-  const candidate = firstUser?.content.trim();
+  const candidate = firstUser?.content.replace(/\s+/g, " ").trim();
   if (!candidate) return fallback;
   return candidate.slice(0, 80);
 }
@@ -173,11 +167,29 @@ export default function SaveToNotebookModal({
   const [newNotebookName, setNewNotebookName] = useState("");
   const [isCreatingNotebook, setIsCreatingNotebook] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
+  /** What to say once the dialog is gone: where the record is now. */
+  const savedNoticeRef = useRef<{ message: string; href: string } | null>(null);
 
   const hasMessageSelection = Array.isArray(messages) && messages.length > 0;
   // payload may be null while the parent is preparing the save context.
   // Treat that as "not open" so the shell never renders without content.
   const isOpen = open && !!payload;
+
+  // However the dialog closes after a save, the learner hears where the record
+  // went and can open it. Before, it only disappeared.
+  useEffect(() => {
+    if (!isOpen) return;
+    return () => {
+      const saved = savedNoticeRef.current;
+      savedNoticeRef.current = null;
+      if (!saved) return;
+      notify(saved.message, {
+        tone: "success",
+        link: { label: t("View"), href: saved.href },
+      });
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -193,7 +205,9 @@ export default function SaveToNotebookModal({
     setNewNotebookName("");
     if (hasMessageSelection && messages) {
       setSelectedMessageIdx(new Set(messages.map((_, idx) => idx)));
-      setTitle(deriveTitle(messages, payload?.title || ""));
+      setTitle(
+        payload?.keepTitle ? payload.title : deriveTitle(messages, payload?.title || ""),
+      );
     } else {
       setSelectedMessageIdx(new Set());
       setTitle(payload?.title || "");
@@ -204,7 +218,18 @@ export default function SaveToNotebookModal({
         const list = await listNotebooks();
         // Damaged notebooks cannot accept a record — the backend skips them
         // — so they are not offered as a destination.
-        setNotebooks(list.filter((notebook) => !notebook.unreadable));
+        const usable = list.filter((notebook) => !notebook.unreadable);
+        setNotebooks(usable);
+        // The only notebook, or the one of the last save. Anything else is the
+        // learner's choice, and what they chose meanwhile stays.
+        const last = browserStorage.readRaw("local", LAST_NOTEBOOK_KEY);
+        const likely =
+          usable.length === 1
+            ? usable[0]
+            : usable.find((notebook) => notebook.id === last);
+        if (likely) {
+          setSelectedIds((chosen) => (chosen.length ? chosen : [likely.id]));
+        }
       } catch {
         setNotebooks([]);
       } finally {
@@ -246,7 +271,7 @@ export default function SaveToNotebookModal({
   // with the first selected user message so it stays meaningful as the
   // selection changes.
   useEffect(() => {
-    if (!open || !hasMessageSelection || titleEdited) return;
+    if (!open || !hasMessageSelection || titleEdited || payload?.keepTitle) return;
     const next = deriveTitle(orderedSelectedMessages, payload?.title || "");
     setTitle(next);
   }, [
@@ -254,15 +279,16 @@ export default function SaveToNotebookModal({
     hasMessageSelection,
     titleEdited,
     orderedSelectedMessages,
+    payload?.keepTitle,
     payload?.title,
   ]);
 
   const effectiveOutput = useMemo(() => {
     if (hasMessageSelection) {
-      return buildTranscript(orderedSelectedMessages);
+      return buildTranscript(orderedSelectedMessages, t);
     }
     return payload?.output || "";
-  }, [hasMessageSelection, orderedSelectedMessages, payload?.output]);
+  }, [hasMessageSelection, orderedSelectedMessages, payload?.output, t]);
 
   const effectiveUserQuery = useMemo(() => {
     if (hasMessageSelection) {
@@ -349,15 +375,29 @@ export default function SaveToNotebookModal({
         );
       }
       stored = true;
+      const first = accepted[0];
+      const nameOf = (id: string) =>
+        notebooks.find((notebook) => notebook.id === id)?.name ?? id;
+      const recordId = (event.record as { id?: unknown } | undefined)?.id;
+      savedNoticeRef.current = {
+        message:
+          accepted.length === 1
+            ? t('Saved to "{{name}}"', { name: nameOf(first) })
+            : t("Saved to {{count}} notebooks", { count: accepted.length }),
+        href: scopedUrl(
+          typeof recordId === "string"
+            ? notebookRecordRoute(first, recordId)
+            : notebookRoute(first),
+        ),
+      };
+      browserStorage.writeRaw("local", LAST_NOTEBOOK_KEY, first);
       const rejected = selectedIds.filter((id) => !accepted.includes(id));
       complete = !rejected.length;
       setIsSaved(complete);
       if (rejected.length) {
         // Partial success: the save happened, but say what missed, and let
         // "Save" try only those again.
-        const names = rejected
-          .map((id) => notebooks.find((n) => n.id === id)?.name ?? id)
-          .join(", ");
+        const names = rejected.map(nameOf).join(", ");
         setError(t("Could not save to: {{names}}", { names }));
         setSelectedIds(rejected);
       }
@@ -454,6 +494,21 @@ export default function SaveToNotebookModal({
     }
   };
 
+  // Why "Save" cannot be pressed yet, in the order of the fields.
+  const missing = !title.trim()
+    ? t("Give it a title first.")
+    : hasMessageSelection && orderedSelectedMessages.length === 0
+      ? t("Choose at least one message.")
+      : isLoadingNotebooks || selectedIds.length > 0
+        ? ""
+        : notebooks.length === 0
+          ? t("Make a notebook to save it in.")
+          : t("Choose the notebook to save it in.");
+
+  const previews = useMemo(
+    () => (messages ?? []).map((msg) => messagePreview(msg.content)),
+    [messages],
+  );
   const totalMessages = messages?.length ?? 0;
   const selectedMessageCount = selectedMessageIdx.size;
   const allMessagesSelected =
@@ -554,7 +609,7 @@ export default function SaveToNotebookModal({
                       : msg.role === "assistant"
                         ? Sparkles
                         : MessageSquare;
-                  const preview = msg.content.replace(/\s+/g, " ").trim();
+                  const preview = previews[idx];
                   const empty = preview.length === 0;
                   return (
                     <button
@@ -579,7 +634,7 @@ export default function SaveToNotebookModal({
                       <div className="min-w-0 flex-1">
                         <div className="mb-0.5 flex items-center gap-1.5 text-[11px] font-medium text-[var(--muted-foreground)]">
                           <Icon className="h-3 w-3" />
-                          <span>{t(roleLabelKey(msg.role))}</span>
+                          <span>{t(roleName(msg.role))}</span>
                           <span className="text-[var(--muted-foreground)]/60">
                             ·
                           </span>
@@ -629,7 +684,7 @@ export default function SaveToNotebookModal({
                         setNewNotebookName(event.target.value)
                       }
                       onKeyDown={(event) => {
-                        if (event.key === "Enter") void handleCreateNotebook();
+                        if (shouldSubmitOnEnter(event)) void handleCreateNotebook();
                       }}
                       placeholder={t("Name your first notebook")}
                       className="flex-1 rounded-lg border border-[var(--border)] bg-[var(--background)] px-2.5 py-1.5 text-[12.5px] text-[var(--foreground)] outline-none focus:border-[var(--primary)]/50"
@@ -728,6 +783,11 @@ export default function SaveToNotebookModal({
             >
               <Check className="h-4 w-4 text-[var(--primary)]" />
               {t("Saved. The summary is being written; you can close this window.")}
+            </span>
+          )}
+          {!isSaved && !isLoading && missing && (
+            <span className="mr-auto text-sm text-[var(--muted-foreground)]">
+              {missing}
             </span>
           )}
           <button

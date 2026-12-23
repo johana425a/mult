@@ -11,19 +11,33 @@ from deeptutor.services.session.provider_response_state import (
 )
 
 _CHAT_TOKEN_LIMIT_ALIASES = ("max_completion_tokens", "max_tokens")
+# Settings without a counterpart in the Responses protocol.
+_CHAT_ONLY_SETTINGS = frozenset(
+    {"stop", "seed", "n", "frequency_penalty", "presence_penalty", "logit_bias", "stream_options"}
+)
 
 
 def convert_messages(messages: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
-    """Convert Chat Completions messages to Responses API input items."""
-    system_prompt = ""
+    """Convert Chat Completions messages to ``(instructions, input items)``.
+
+    Every rule in front of the conversation goes into the instructions, in
+    order. What the app says to the model later on keeps its place.
+    """
+    rules: list[str] = []
     input_items: list[dict[str, Any]] = []
 
     for idx, msg in enumerate(messages):
         role = msg.get("role")
         content = msg.get("content")
 
-        if role == "system":
-            system_prompt = content if isinstance(content, str) else ""
+        if role in {"system", "developer"}:
+            text = _plain_text(content)
+            if text and input_items:
+                input_items.append(
+                    {"role": "developer", "content": [{"type": "input_text", "text": text}]}
+                )
+            elif text:
+                rules.append(text)
             continue
 
         if role == "user":
@@ -76,7 +90,20 @@ def convert_messages(messages: list[dict[str, Any]]) -> tuple[str, list[dict[str
                 {"type": "function_call_output", "call_id": call_id, "output": output_text}
             )
 
-    return system_prompt, input_items
+    return "\n\n".join(rules), input_items
+
+
+def _plain_text(content: Any) -> str:
+    """The text of a message that is a string or a list of text parts."""
+    if isinstance(content, str):
+        return content
+    if not isinstance(content, list):
+        return ""
+    return "\n".join(
+        part["text"]
+        for part in content
+        if isinstance(part, dict) and isinstance(part.get("text"), str) and part["text"]
+    )
 
 
 def convert_user_message(content: Any) -> dict[str, Any]:
@@ -187,7 +214,9 @@ def adapt_chat_kwargs_to_responses(extra_kwargs: Mapping[str, Any]) -> dict[str,
     result = {
         key: value
         for key, value in extra_kwargs.items()
-        if value is not None and key not in _CHAT_TOKEN_LIMIT_ALIASES
+        if value is not None
+        and key not in _CHAT_TOKEN_LIMIT_ALIASES
+        and key not in _CHAT_ONLY_SETTINGS
     }
     if "max_output_tokens" in result:
         return result
@@ -198,3 +227,38 @@ def adapt_chat_kwargs_to_responses(extra_kwargs: Mapping[str, Any]) -> dict[str,
             result["max_output_tokens"] = value
             break
     return result
+
+
+def add_chat_settings(body: dict[str, Any], extra_kwargs: Mapping[str, Any]) -> None:
+    """Put the Chat Completions settings of a caller into a Responses request.
+
+    ``response_format`` is called ``text.format`` there. The SDK refuses a name
+    it does not know before anything is sent.
+    """
+    settings = adapt_chat_kwargs_to_responses(extra_kwargs)
+    answer_format = settings.pop("response_format", None)
+    body.update(settings)
+    if not answer_format:
+        return
+    body["text"] = {
+        **(body.get("text") or {}),
+        "format": {
+            "type": answer_format.get("type"),
+            **(answer_format.get("json_schema") or {}),
+        },
+    }
+    if answer_format.get("type") == "json_object":
+        # The service refuses this format unless the input itself, not only the
+        # instructions, contains the word JSON.
+        note = {"type": "input_text", "text": "Answer with one JSON object."}
+        body["input"] = [{"role": "developer", "content": [note]}, *body["input"]]
+
+
+def without_answer_format(body: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The same request in free text, or None when it did not ask for a format."""
+    text = body.get("text") or {}
+    if "format" not in text:
+        return None
+    rest = {key: value for key, value in text.items() if key != "format"}
+    result = {key: value for key, value in body.items() if key != "text"}
+    return {**result, "text": rest} if rest else result

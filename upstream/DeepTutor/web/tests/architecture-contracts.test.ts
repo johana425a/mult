@@ -58,6 +58,14 @@ test("raw fetch is limited to the shared API client and media preview", () => {
   assert.deepEqual(violations, []);
 });
 
+test("questions are asked in a window of the app, not of the system (ADR 0067)", () => {
+  const violations = allSources
+    .filter((file) => /\bwindow\.(?:confirm|alert|prompt)\(/.test(fs.readFileSync(file, "utf8")))
+    .map((file) => portablePath(path.relative(root, file)))
+    .filter((file) => file !== "lib/ask-confirm.ts");
+  assert.deepEqual(violations, []);
+});
+
 test("source modules cannot import Next route pages", () => {
   const violations = allSources
     .filter((file) =>

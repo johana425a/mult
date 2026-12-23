@@ -3,6 +3,7 @@
 import { Check, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import InlineMarkdown from "@/components/common/InlineMarkdown";
 import type { ObjectiveReport } from "@/lib/learning-api";
 
 import { formatAbsolute, formatRelative, type Translate } from "./format";
@@ -46,12 +47,6 @@ export function ObjectiveDetail({
               stability: report.review.stability.toFixed(1),
             })}
           </span>
-          <span className="block text-[var(--muted-foreground)]">
-            {t("risk {{risk}}% · {{lapses}} lapses", {
-              risk: Math.round(report.review.forgetting_risk * 100),
-              lapses: report.review.lapse_count,
-            })}
-          </span>
           {report.review.reason && (
             <span className="block text-[var(--muted-foreground)]">
               {reviewReason(report.review.reason, t)}
@@ -62,7 +57,7 @@ export function ObjectiveDetail({
 
       {qualitative && report.explanation && (
         <Row label={t("Your explanation")}>
-          <span className="italic">{report.explanation}</span>
+          <InlineMarkdown className="italic" content={report.explanation} />
         </Row>
       )}
 

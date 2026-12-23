@@ -33,8 +33,34 @@ _EXPLANATION_RE = re.compile(
 # These start the lessons. "Explain cholesterol" may be about the open question.
 _LESSON_FIRST_RE = re.compile(
     r"先(?:给我|帮我|跟我)?(?:讲|教|学)(?![完了到])|从头(?:开始)?(?:讲|教|学)"
-    r"|直接(?:开始)?(?:讲|教|学|上课)|(?:教教?|讲给)我(?:吧|呗)|零基础"
-    r"|\bteach\s+me\b|\bfrom\s+scratch\b|\bstart\s+with\s+(?:a|the)\s+lesson\b",
+    r"|直接(?:开始)?(?:讲|教|学|上课)|(?:教教?|讲给)我(?:吧|呗)"
+    r"|(?<!不是)(?<!并非)(?:零基础|第一次学)"
+    r"|\bteach\s+me(?=\s*$|\s+(?:first|instead|now|please)\b)|\bfrom\s+scratch\b|\bstart\s+with\s+(?:a|the)\s+lesson\b",
+    re.IGNORECASE,
+)
+# What the profile says about earlier study. "没有基础" says it all, while
+# "没学过" may be about one part: "学过膜，没学过信号通路".
+_NEW_TO_SUBJECT_RE = re.compile(
+    r"(?<!不是)(?<!并非)(?<!不算)(?:[零0]\s*(?:基础|起点)|从零(?![散星])|小白|新手|初学"
+    r"|(?:第一|头一|初)次(?:接触|学|上))"
+    r"|(?:完全|从来|根本|压根|基本|一点|什么|啥)(?:也|都)?(?:没有?(?:学|接触)过?|不(?:会|懂|了解))"
+    r"|(?<!有)(?:没有?|无)[^，。,；;、]{0,8}(?:基础|背景|底子)"
+    r"|^\s*(?:无|没有?|零|0|none|nothing|zero)\s*[。.]?\s*$"
+    r"|(?<!not a )(?<!not an )\b(?:(?:complete|total|absolute)\s+)?beginner\b"
+    r"|\bno\s+(?:\w+\s+){0,2}(?:knowledge|background|experience)\b"
+    r"|\bfrom\s+(?:scratch|zero)\b|(?<!not my )(?<!not the )\bfirst\s+time\b|(?<!not )\bnew\s+to\b",
+    re.IGNORECASE,
+)
+_NEVER_STUDIED_RE = re.compile(
+    r"没有?(?:学|接触)过|\b(?:never|haven['’]?t|have\s+not)\s+(?:studied|learn(?:ed|t)|taken)\b",
+    re.IGNORECASE,
+)
+_STUDIED_RE = re.compile(
+    r"(?<![没有])(?:学|看|接触|上|考|修|做)过|(?<!不)(?:了解|熟悉|掌握)|\b(?:know|familiar|but)\b",
+    re.IGNORECASE,
+)
+_TEST_FIRST_RE = re.compile(
+    r"先(?:给我|帮我)?(?:考(?![虑察])|测(?![定量序])|出题|做题|问我|摸底)|\b(?:quiz|test|ask)\s+me\s+(?:\w+\s+)?first\b",
     re.IGNORECASE,
 )
 _NO_TEST_RE = re.compile(
@@ -193,6 +219,21 @@ def asks_for_lessons_first(message: str | None) -> bool:
     return _asks(message, _LESSON_FIRST_RE) or bool(_NO_TEST_RE.search(text))
 
 
+def asks_to_be_tested_first(message: str | None) -> bool:
+    """Whether the learner wants the question before the lesson."""
+    return _asks(message, _TEST_FIRST_RE)
+
+
+def is_new_to_subject(prior_knowledge: str | None) -> bool:
+    """Whether what a learner says they know amounts to "nothing yet"."""
+    text = str(prior_knowledge or "")
+    return bool(
+        _NEW_TO_SUBJECT_RE.search(text)
+        or _NEVER_STUDIED_RE.search(text)
+        and not _STUDIED_RE.search(text)
+    )
+
+
 def just_passes(message: str | None) -> bool:
     """Whether the message only says "I don't know" or "skip this one"."""
     clauses = _clauses(message)
@@ -317,9 +358,11 @@ __all__ = [
     "asks_for_practice",
     "asks_for_question",
     "asks_for_the_next_module",
+    "asks_to_be_tested_first",
     "asks_to_go_on",
     "asks_to_start_studying",
     "asks_to_stop",
+    "is_new_to_subject",
     "just_goes_on",
     "just_leaves",
     "just_passes",

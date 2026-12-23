@@ -49,11 +49,11 @@ import { buildChatOutline, scrollToChatTurn } from "@/lib/chat-outline";
 import { downloadChatMarkdown } from "@/lib/chat-export";
 import { copyText } from "@/lib/clipboard";
 import { buildConversationNotebookSave } from "@/lib/conversation-notebook-save";
+import { READING_SEND_BLOCK_NOTE, type ReadingSendBlock } from "@/lib/reading-send-block";
 import { setReadingViewport } from "@/lib/reading-turn-state";
-import {
-  fetchReadingAskHint,
-  type ReadingConversation,
-  type ReadingLibraryMaterial,
+import type {
+  ReadingConversation,
+  ReadingLibraryMaterial,
 } from "@/lib/reading-workspace-api";
 import { READER_ASK_EVENT } from "@/components/reading/ReaderPane";
 import {
@@ -63,6 +63,7 @@ import {
 } from "@/components/reading/reading-actions-context";
 import { ReadingActionCards } from "./ReadingActionCards";
 import { ReadingComposer } from "./ReadingComposer";
+import { useReadingAskHint } from "./useReadingAskHint";
 import { CompanionWelcome } from "./WorkspaceChrome";
 import {
   useWorkspaceMenuSection,
@@ -92,7 +93,8 @@ export function ReadingCompanion({
   prefillInputRef,
 }: {
   workspaceId: string;
-  submissionBlocked: boolean;
+  /** Why nothing can be sent now; empty when it can. */
+  submissionBlocked: ReadingSendBlock;
   sessionError: boolean;
   onRetrySession: () => void;
   /** The material currently open in the reader, if any. */
@@ -227,42 +229,21 @@ export function ReadingCompanion({
     [messagesContainerRef, shouldAutoScrollRef],
   );
 
-  /* ── The line above the composer ─────────────────────────────────────
-     Written by the task model against this material, this page and the
-     last exchange — a question the learner could ask, never an answer.
-     Empty means "keep the static placeholder", which is also what every
-     failure produces, so nothing on screen ever waits for this. */
-  const [askHint, setAskHint] = useState("");
+  // The line above the composer: a question the learner could ask, never an
+  // answer. Empty keeps the static placeholder.
   const messageCount = state.messages.length;
-  useEffect(() => {
-    if (!workspaceId) return;
-    const controller = new AbortController();
-    let cancelled = false;
-    void fetchReadingAskHint(
-      workspaceId,
-      {
-        sessionId: state.sessionId || "",
-        locator: activeLocator,
-        selection: selection?.quote || "",
-      },
-      { signal: controller.signal },
-    ).then((hint) => {
-      if (!cancelled) setAskHint(hint);
-    });
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
-    // Re-asked when the conversation moves or the reader does: those are
-    // exactly the moments a different question becomes worth offering.
-  }, [
-    activeLocator,
-    messageCount,
-    selection?.quote,
-    state.sessionId,
+  const askHint = useReadingAskHint({
     workspaceId,
-  ]);
+    materialId: material?.material_id ?? "",
+    sessionId: state.sessionId || "",
+    locator: activeLocator,
+    quote: selection?.quote || "",
+    messageCount,
+    paused: Boolean(submissionBlocked) || state.isStreaming,
+  });
 
+  const conversationOpen = submissionBlocked !== "conversation";
+  const blockNote = READING_SEND_BLOCK_NOTE[submissionBlocked];
   const hasMessages = messageCount > 0;
 
   /* ── Session-level actions, the same three /chat puts in its header ── */
@@ -450,10 +431,10 @@ export function ReadingCompanion({
               {t("Retry")}
             </button>
           </div>
-        ) : submissionBlocked ? (
+        ) : !conversationOpen ? (
           <p role="status" className="mb-4 text-sm text-[var(--muted-foreground)]">{t("Reopening this session…")}</p>
         ) : null}
-        {!submissionBlocked && state.messages.length ? (
+        {conversationOpen && state.messages.length ? (
           <ChatMessageList
             messages={state.messages}
             isStreaming={state.isStreaming}
@@ -507,8 +488,13 @@ export function ReadingCompanion({
             })}
           </div>
         )}
+        {blockNote && (
+          <p role="status" className="mx-4 mb-2 text-[11.5px] leading-relaxed text-[var(--muted-foreground)]">
+            {t(blockNote)}
+          </p>
+        )}
         <ReadingComposer
-          submissionBlocked={submissionBlocked}
+          submissionBlocked={Boolean(submissionBlocked)}
           // The offered question *is* the placeholder, and Tab takes it. When
           // there is none, the static line stands.
           placeholder={askHint || t("Ask about this material…")}
@@ -520,6 +506,7 @@ export function ReadingCompanion({
             setReadingViewport({ selection: "" });
           }}
           linkedSessionIds={linkedSessionIds}
+          conversationId={conversationOpen ? state.sessionId : null}
           prefillInputRef={prefillInputRef}
         />
       </div>

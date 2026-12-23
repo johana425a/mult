@@ -139,18 +139,43 @@ def reader_copy(source):
     return name, f'> {note}\n\n{text}'
 
 
+# How a document is read, said to a model that has yet to look at its pictures.
+# A lesson is written from the pictures, so its learner needs none of this.
+_READING_REMARKS = ('Original images are retained for every read', 'Image content is pending.',
+                    'OCR text may contain recognition errors.', 'Native Word formulas were converted',
+                    'PPTX returns text, tables', 'Worksheet reading returns cell values')
+UNREAD_SCAN = 'OCR text may contain recognition errors. Check the corresponding physical page image.'
+
+
+def _picture_role(unit, asset):
+    """Whether a picture is a whole page or a figure of its own; a page of text alone is only for reading."""
+    identifier = str(asset.get('id') or '')
+    if identifier.startswith('pdf-page:'):
+        return {'role': 'page', **({'has_figure': False} if unit.get('visual_review_required') is False else {})}
+    # A photo or scan of a page comes as a picture file with its text recognised.
+    page = identifier.startswith('image:') and len((unit.get('text') or '').strip()) >= 120
+    return {'role': 'page' if page else 'figure'}
+
+
+def _lesson_picture(data):
+    """A scanned page as PNG is so large that a few of them fill a lesson. Others stay as they are."""
+    from integration.lesson_figures import LARGE_PICTURE, data_url, open_picture
+    return data if len(data) < LARGE_PICTURE * 4 / 3 else data_url(open_picture(data))
+
+
 async def classroom_snapshot(source, uploads):
     """Verify the selected version and freeze bounded text plus rendered pictures."""
     verified = await read_source(source, uploads, cursor=source.get('source_cursor'))
     result = decode(source.get('source_snapshot')) or verified
     if result.get('document', {}).get('sha256') != verified.get('document', {}).get('sha256'):
         raise ValueError('The material version changed. Select the reading scope again.')
-    images, image_sources, warnings, locators = [], [], list(result.get('warnings') or []), []
+    images, image_sources, locators = [], [], []
+    warnings = [note for note in result.get('warnings') or [] if not str(note).startswith(_READING_REMARKS)]
     image_bytes = 0
     assets = []
     for unit in result.get('units') or []:
         locators.append(unit.get('locator') or {})
-        assets.extend({**asset, 'locator': asset.get('locator') or unit.get('locator') or {}}
+        assets.extend({**asset, 'locator': asset.get('locator') or unit.get('locator') or {}, **_picture_role(unit, asset)}
                       for asset in unit.get('assets') or [])
     unique = list({asset['id']: asset for asset in assets if asset.get('id')}.values())
     if len(unique) > 20:
@@ -171,11 +196,13 @@ async def classroom_snapshot(source, uploads):
         data = (picture.get('asset') or {}).get('base64')
         if not isinstance(data, str) or not data:
             raise ValueError('Material images could not be read. The classroom was not submitted.')
+        data = await asyncio.to_thread(_lesson_picture, 'data:image/png;base64,' + data)
         image_bytes += len(data)
         if image_bytes > 12 * 1024 * 1024:
             raise ValueError('Images in this scope are large. Reduce the reading scope before generating the classroom.')
-        images.append('data:image/png;base64,' + data)
-        image_sources.append({'image_index': len(images), 'asset_id': asset['id'],
+        images.append(data)
+        image_sources.append({'image_index': len(images), 'asset_id': asset['id'], 'role': asset['role'],
+                              **({'has_figure': False} if asset.get('has_figure') is False else {}),
                               'locator': asset['locator'], 'document_sha256': result['document']['sha256'],
                               'source_document_name': str(source.get('filename') or '')[:160]})
     return {'text': result.get('text') or '', 'images': images, 'image_sources': image_sources, 'locators': locators,
@@ -183,6 +210,7 @@ async def classroom_snapshot(source, uploads):
             'workspace_id': source.get('workspace_id'), 'relative_path': source.get('relative_path'),
             'cursor': source.get('source_cursor'), 'partial': bool(result.get('truncated')),
             'warning': '; '.join(str(item) for item in warnings), 'status': result.get('status'),
+            'recognised_text': any(unit.get('ocr_applied') for unit in result.get('units') or []),
             'requires_image_reading': bool(result.get('requires_image_reading') or result.get('visual_pending')),
             'visual_pending': bool(result.get('visual_pending')), 'vision_pending': result.get('vision_pending') or [],
             'image_reading': result.get('image_reading'), 'next_tool': result.get('next_tool'),

@@ -32,9 +32,14 @@ function createWorkspaceInteractions(React, jsx, api, tr, loadPdf) {
   // host refuses these ids from the model; this keeps the page safe as well.
   const hostCard=record=>record?.host_permission===true&&record.questions.length===1&&record.questions.some(permission);
   const isPlan=q=>q.intent?.kind==='plan-review';
+  // The host puts a command between fences for chats that draw Markdown; this card shows plain text.
+  const unfenced=text=>{const lines=text.split('\n');
+    return lines.length>2&&/^`{3,}$/.test(lines[0])&&lines[0]===lines.at(-1)?lines.slice(1,-1).join('\n'):text;};
   function Question({record,locked,respond}) {
-    const t=language();
+    const t=language(), card=useRef(null);
     const [drafts,setDrafts]=useState([]);
+    // Work waits for this answer, and the card may appear below the edge of the window.
+    useEffect(()=>{card.current?.scrollIntoView?.({block:'nearest'});},[]);
     const review=record.questions.some(isPlan), privileged=hostCard(record);
     const terminal=privileged&&record.questions.some(q=>q.id==='terminal_permission');
     const recovered=record.status==='continued';
@@ -44,9 +49,9 @@ function createWorkspaceInteractions(React, jsx, api, tr, loadPdf) {
     });
     const answer=(q,i)=>{
       const draft=drafts[i]||{}, selected=draft.selected||[], custom=draft.custom||'';
-      if (draft.skip && !permission(q) && !isPlan(q)) return {id:q.id,selected:[]};
+      if (draft.skip && !privileged && !isPlan(q)) return {id:q.id,selected:[]};
       if (!selected.length && !custom.trim()) return null;
-      if (permission(q) && (selected.length!==1 || custom)) return null;
+      if (privileged && (selected.length!==1 || custom)) return null;
       return {id:q.id,selected,...(!custom.trim()?{}:{custom})};
     };
     const answers=record.questions.map(answer);
@@ -56,7 +61,7 @@ function createWorkspaceInteractions(React, jsx, api, tr, loadPdf) {
       review?t('Plan review','计划审核'):t('Pending questions','等待回答');
     const title=terminal?t('Review the terminal command','请审核终端命令'):privileged?t('Desktop access requested','申请桌面控制'):
       review?t('Review the plan','请审核计划'):t('Waiting for your answer','等待你的回答');
-    return h('section', {'aria-label':label,
+    return h('section', {ref:card,'aria-label':label,
       style:{...block,...stack,borderInlineStart:'3px solid '+accent}},
       h('div',{style:row},
         h('strong',{style:slot},title),
@@ -65,7 +70,7 @@ function createWorkspaceInteractions(React, jsx, api, tr, loadPdf) {
       recovered && !privileged && h('p',{style:muted},t('Your reply will continue this conversation as a new message.','回答将作为一条新消息继续当前对话。')),
       record.questions.map((q,i)=>{
         const draft=drafts[i]||{}, choices=draft.selected||[];
-        const multiple=q.multiSelect===true && !isPlan(q) && !permission(q);
+        const multiple=q.multiSelect===true && !isPlan(q) && !privileged;
         const choose=label=>update(i,{selected:multiple ? (choices.includes(label) ? choices.filter(v=>v!==label) : [...choices,label]) : [label],
           custom:multiple?draft.custom||'':''});
         const text=isPlan(q)?t('Approve this plan and switch to execution?','是否批准这份计划并进入执行模式？'):q.question;
@@ -73,7 +78,7 @@ function createWorkspaceInteractions(React, jsx, api, tr, loadPdf) {
           h('legend',{style:{width:'100%',marginBottom:5,whiteSpace:'pre-wrap',overflowWrap:'anywhere',lineHeight:1.55}},
             q.header && !isPlan(q) && h('span',{style:{...muted,display:'block'}},q.header),
             text, multiple && h('span',{style:muted},t(' (choose one or more)','（可多选）'))),
-          q.detail && h('pre',{style:plain,tabIndex:0},q.detail),
+          q.detail && h('pre',{style:plain,tabIndex:0},privileged?unfenced(q.detail):q.detail),
           (q.options||[]).map((option,n)=>{
             const value=option.label, checked=choices.includes(value);
             const label=isPlan(q) && value==='Approve'?t('Approve','批准执行'):
@@ -87,14 +92,14 @@ function createWorkspaceInteractions(React, jsx, api, tr, loadPdf) {
                   isPlan(q)&&value==='Approve'?t('Execution starts on the next step.','从下一步开始执行。'):
                   isPlan(q)&&value==='Keep planning'?t('Give feedback without allowing execution.','暂不执行，继续完善计划。'):option.description)));
           }),
-          !permission(q) && h('textarea',{
+          !privileged && h('textarea',{
             rows:2,maxLength:24000,value:draft.custom||'',disabled,
             style:{display:'block',width:'100%',boxSizing:'border-box',background:'var(--background, transparent)',color:'inherit',resize:'vertical',padding:'7px 10px',border:line,borderRadius:8},
             'aria-label':t('Written reply','文字回答')+' '+(i+1),
             placeholder:isPlan(q)?t('Suggest changes to keep planning','写修改意见即可继续规划'):t('Write your own answer','输入你的回答'),
             onChange:e=>update(i,{custom:e.target.value,selected:multiple?choices:[]})
           }),
-          !permission(q) && !isPlan(q) && h('label',{style:{...row,...muted}},
+          !privileged && !isPlan(q) && h('label',{style:{...row,...muted}},
             h('input',{type:'checkbox',checked:!!draft.skip,disabled,onChange:e=>update(i,{skip:e.target.checked})}),t('Skip this question','跳过此题')));
       }),
       h('div',{style:row},

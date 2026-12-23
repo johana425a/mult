@@ -1,12 +1,8 @@
 "use client";
 
 import { browserStorage } from "@/shared/storage";
-import {
-  SUBMIT_CONNECT_RETRY_INTERVAL_MS,
-  SUBMIT_CONNECT_RETRY_LIMIT,
-} from "@/lib/send-retry";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type {
   ChangeEvent,
   ClipboardEvent,
@@ -15,14 +11,14 @@ import type {
 } from "react";
 import {
   FileText,
-  Loader2,
   MessageSquare,
   Paperclip,
   Send,
+  Square,
   X,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { learnerErrorText } from "@/lib/learner-failure";
+import { learnerErrorText, learnerNotice } from "@/lib/learner-failure";
 import AssistantResponse from "@/components/common/AssistantResponse";
 import { useAppShell } from "@/context/AppShellContext";
 import { getSession } from "@/lib/session-api";
@@ -38,30 +34,31 @@ import {
 } from "@/lib/file-attachments";
 import { shouldSubmitOnEnter } from "@/lib/composer-keyboard";
 import { useImeComposing } from "@/lib/use-ime-composing";
-import { shouldAppendEventContent } from "@/lib/stream";
-import type {
-  StartTurnMessage,
-  StreamEvent,
-} from "@/features/chat/model/protocol";
-import { UnifiedTurnClient } from "@/features/chat/transport/UnifiedTurnClient";
+import {
+  hasPendingAskUser,
+  openQuestionAnswer,
+  REPLY_KEPT_FOR_NEWER_QUESTION,
+  REPLY_LEFT_ATTACHMENTS,
+  REPLY_SENT_AS_NEW_MESSAGE,
+} from "@/lib/ask-user-state";
+import { notify } from "@/lib/notifications";
+import { SideChatAnswer, SideChatEndLine } from "@/features/chat/side-chat/SideChatAnswer";
+import {
+  emptySideChat,
+  savedSideChat,
+  SideChatRunner,
+  type SideChatReply,
+  type SideChatState,
+} from "@/features/chat/side-chat/SideChatRunner";
 import type { MessageAttachment } from "@/features/chat/ChatStateAdapter";
 import type { Page, Book } from "@/lib/book-types";
 import Tooltip from "@/shared/ui/Tooltip";
 import { UnifiedModelControl } from "@/components/common/UnifiedModelControl";
 import { ResolvedModelBadge } from "@/components/common/ResolvedModelBadge";
-import { messageResolvedModel, publicResolvedModel, saveSessionModel } from "@/lib/resolved-model";
+import { messageResolvedModel, saveSessionModel } from "@/lib/resolved-model";
 import type { LLMSelection } from "@/features/chat/model/protocol";
 import { activeWorkspaceId } from "@/lib/workspace-scope";
 import { WorkspaceSourceStatus } from "@/components/workspaces/WorkspaceSourceStatus";
-
-interface ChatMessage {
-  role: "user" | "assistant";
-  content: string;
-  streaming?: boolean;
-  attachments?: MessageAttachment[];
-  events?: StreamEvent[];
-  resolvedModel?: unknown;
-}
 
 interface PendingAttachment {
   type: "image" | "file" | "pdf";
@@ -119,21 +116,24 @@ export default function BookChatPanel({
   const { t, i18n } = useTranslation();
   const { language: appLanguage } = useAppShell();
   const workspaceId = book?.content_workspace_id ?? activeWorkspaceId();
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [chat, setChat] = useState<SideChatState>(emptySideChat);
+  const { isStreaming: busy } = chat;
+  const messages = useMemo(
+    () => chat.messages.filter((message) => message.role !== "system"),
+    [chat.messages],
+  );
   const [input, setInput] = useState("");
-  const [busy, setBusy] = useState(false);
   const [llmSelection, setLLMSelection] = useState<LLMSelection | null>(null);
   const [modelSaving, setModelSaving] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [modelError, setModelError] = useState("");
-  const turnModelRef = useRef<unknown>(null);
   const [width, setWidth] = useState(360);
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
   const attachmentLimits = useAttachmentLimits();
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const sessionIdRef = useRef<string | null>(null);
-  const clientRef = useRef<UnifiedTurnClient | null>(null);
-  const retryTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+  const runnerRef = useRef<SideChatRunner | null>(null);
+  const onSessionResolvedRef = useRef(onSessionResolved);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const dragRef = useRef<{ startX: number; startWidth: number } | null>(null);
@@ -155,35 +155,42 @@ export default function BookChatPanel({
   }, [width]);
 
   useEffect(() => {
-    const retryTimers = retryTimersRef.current;
-    return () => {
-      retryTimers.forEach((timer) => clearTimeout(timer));
-      retryTimers.clear();
-      clientRef.current?.disconnect();
-      clientRef.current = null;
-    };
+    onSessionResolvedRef.current = onSessionResolved;
+  }, [onSessionResolved]);
+
+  const runner = useCallback((): SideChatRunner => {
+    runnerRef.current ??= new SideChatRunner({
+      onChange: setChat,
+      onSession: (sessionId) => {
+        sessionIdRef.current = sessionId;
+        onSessionResolvedRef.current?.(sessionId);
+      },
+    });
+    return runnerRef.current;
+  }, []);
+
+  useEffect(() => () => {
+    runnerRef.current?.dispose();
+    runnerRef.current = null;
   }, []);
 
   useEffect(() => {
     let cancelled = false;
+    let settled = false;
     // The first turn creates its session server-side. Persisting that same id
     // back onto the book rerenders this component, but it is not a session
     // switch: resetting here would disconnect the turn before its reply arrives.
     if (initialSessionId && initialSessionId === sessionIdRef.current) return;
-    retryTimersRef.current.forEach((timer) => clearTimeout(timer));
-    retryTimersRef.current.clear();
-    clientRef.current?.disconnect();
-    clientRef.current = null;
+    runnerRef.current?.dispose();
+    runnerRef.current = null;
     sessionIdRef.current = initialSessionId || null;
     // Reset local chat state when the backing page/session changes.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setMessages([]);
+    setChat(emptySideChat());
     setAttachments([]);
     setAttachmentError(null);
-    setBusy(false);
     setLLMSelection(null);
     setModelError("");
-    turnModelRef.current = null;
     setHistoryLoading(Boolean(open && initialSessionId));
 
     if (!open || !initialSessionId) return;
@@ -191,28 +198,23 @@ export default function BookChatPanel({
       .then((session) => {
         if (cancelled) return;
         setLLMSelection(session.preferences?.llm_selection ?? null);
-        const restored = (session.messages || [])
-          .filter((m) => m.role === "user" || m.role === "assistant")
-          .map((m) => ({
-            role: m.role as "user" | "assistant",
-            content: String(m.content || ""),
-            attachments: m.attachments || [],
-            events: m.events || [],
-            resolvedModel: m.metadata?.resolved_model,
-          }));
-        setMessages(restored);
+        // An answer that is still being written goes on here.
+        runner().restore(savedSideChat(initialSessionId, session));
       })
       .catch(() => {
         if (!cancelled) sessionIdRef.current = null;
       })
       .finally(() => {
+        settled = true;
         if (!cancelled) setHistoryLoading(false);
       });
 
     return () => {
       cancelled = true;
+      // This read is dropped, so the next one may not take it for done.
+      if (!settled) sessionIdRef.current = null;
     };
-  }, [book?.id, page?.id, initialSessionId, open]);
+  }, [book?.id, page?.id, initialSessionId, open, runner]);
 
   // Pin-to-bottom in layout phase (not in a post-paint effect): the
   // assignment lands before the browser commits the frame so the
@@ -223,117 +225,6 @@ export default function BookChatPanel({
       scrollerRef.current.scrollTop = scrollerRef.current.scrollHeight;
     }
   }, [messages]);
-
-  function handleEvent(event: StreamEvent) {
-    const identity = publicResolvedModel(event.metadata?.resolved_model);
-    if (identity) turnModelRef.current = identity;
-    if (event.type === "session") {
-      const metadata = (event.metadata || {}) as Record<string, unknown>;
-      const sessionId =
-        typeof metadata.session_id === "string"
-          ? metadata.session_id
-          : typeof event.session_id === "string"
-            ? event.session_id
-            : "";
-      if (sessionId) {
-        sessionIdRef.current = sessionId;
-        onSessionResolved?.(sessionId);
-      }
-      return;
-    }
-
-    if (event.type === "done") {
-      setMessages((prev) => {
-        const next = [...prev];
-        const last = next[next.length - 1];
-        if (last?.role === "assistant") {
-          next[next.length - 1] = {
-            ...last, streaming: false,
-            resolvedModel: last.resolvedModel ?? turnModelRef.current,
-          };
-        }
-        return next;
-      });
-      setBusy(false);
-      return;
-    }
-
-    if (event.type === "error") {
-      setMessages((prev) => [
-        ...prev,
-        {
-          role: "assistant",
-          content: event.content || t("Error"),
-          streaming: false,
-        },
-      ]);
-      setBusy(false);
-      return;
-    }
-
-    setMessages((prev) => {
-      const next = [...prev];
-      const last = next[next.length - 1];
-      const contentDelta = shouldAppendEventContent(event)
-        ? event.content || ""
-        : "";
-      // The title and other follow-ups arrive after the answer has ended.
-      // They belong to it and are not the start of an empty answer.
-      if (last?.role === "assistant" && !last.streaming && !contentDelta) return prev;
-      if (last && last.role === "assistant" && last.streaming) {
-        next[next.length - 1] = {
-          ...last,
-          content: last.content + contentDelta,
-          events: [...(last.events || []), event],
-          resolvedModel: identity ?? last.resolvedModel ?? turnModelRef.current,
-        };
-      } else if (contentDelta || event.type !== "content") {
-        next.push({
-          role: "assistant",
-          content: contentDelta,
-          streaming: true,
-          events: [event],
-          resolvedModel: identity ?? turnModelRef.current,
-        });
-      }
-      return next;
-    });
-  }
-
-  function ensureClient(): UnifiedTurnClient {
-    if (clientRef.current) return clientRef.current;
-    const client = new UnifiedTurnClient(handleEvent, () => setBusy(false));
-    clientRef.current = client;
-    client.connect();
-    return client;
-  }
-
-  function sendWithRetry(
-    client: UnifiedTurnClient,
-    payload: StartTurnMessage,
-    attempt = 0,
-  ) {
-    if (client.connected) {
-      client.send(payload);
-      return;
-    }
-    if (attempt >= SUBMIT_CONNECT_RETRY_LIMIT) {
-      setBusy(false);
-      setMessages((prev) => [
-        ...prev,
-        {
-          role: "assistant",
-          content: t("Connection failed. Please try again."),
-        },
-      ]);
-      return;
-    }
-    const timer = setTimeout(() => {
-      retryTimersRef.current.delete(timer);
-      sendWithRetry(client, payload, attempt + 1);
-    }, SUBMIT_CONNECT_RETRY_INTERVAL_MS);
-    retryTimersRef.current.add(timer);
-  }
 
   function beginResize(event: ReactPointerEvent<HTMLDivElement>) {
     event.preventDefault();
@@ -407,10 +298,56 @@ export default function BookChatPanel({
     void addFiles(files);
   }
 
-  async function send() {
+  // A turn that waits for an answer is still running, but typing is exactly
+  // how it goes on.
+  const awaitingReply = useMemo(
+    () => busy && hasPendingAskUser(messages[messages.length - 1]?.events),
+    [busy, messages],
+  );
+  const sendable = awaitingReply
+    ? Boolean(input.trim())
+    : !busy && (Boolean(input.trim()) || attachments.length > 0);
+
+  async function reply(text: string) {
+    setInput("");
+    try {
+      if (await runner().reply({ text })) {
+        if (attachments.length > 0) notify(t(REPLY_LEFT_ATTACHMENTS), { tone: "info" });
+        return;
+      }
+    } catch {
+      setInput(text);
+      notify(learnerNotice("answer_confirm", i18n?.language), { tone: "info" });
+      return;
+    }
+    // The question no longer waits. What the reader wrote is not lost.
+    if (ask(text)) {
+      notify(t(REPLY_SENT_AS_NEW_MESSAGE));
+      return;
+    }
+    setInput(text);
+    notify(t(REPLY_KEPT_FOR_NEWER_QUESTION), { tone: "info" });
+  }
+
+  /** The card of a turn that is over sends its answer as the next question. */
+  async function answerCard(answer: SideChatReply): Promise<boolean> {
+    const text = busy ? null : openQuestionAnswer(
+      messages[messages.length - 1]?.events, answer.answers ?? [], t("Skip this question and go on."));
+    return text ? ask(text) : runner().reply(answer);
+  }
+
+  function send() {
     const text = input.trim();
-    if ((!text && attachments.length === 0) || busy || modelSaving || historyLoading || !book || !page) return;
-    turnModelRef.current = null;
+    if (!sendable || modelSaving || historyLoading) return;
+    if (awaitingReply) {
+      void reply(text);
+      return;
+    }
+    if (ask(text)) setInput("");
+  }
+
+  function ask(text: string): boolean {
+    if (!book || !page) return false;
     const userContent =
       text ||
       (attachments.some((item) => item.type === "image")
@@ -418,21 +355,9 @@ export default function BookChatPanel({
             "Please analyze the attached image(s) using this chapter as context.",
           )
         : t("Please use the attached file(s) and this chapter as context."));
-    const sentAttachments = attachments.map(messageAttachment);
-    setMessages((prev) => [
-      ...prev,
-      { role: "user", content: userContent, attachments: sentAttachments },
-    ]);
-    setInput("");
-    setAttachments([]);
-    setAttachmentError(null);
-    setBusy(true);
-
-    const client = ensureClient();
-    const payload: StartTurnMessage = {
+    const sent = runner().ask({
       type: "start_turn",
       content: userContent,
-      session_id: sessionIdRef.current,
       workspace_id: workspaceId,
       llm_selection: llmSelection,
       capability: "chat",
@@ -446,8 +371,11 @@ export default function BookChatPanel({
       // The book, not the UI chrome, decides the language of this conversation.
       language: book.language || appLanguage,
       book_references: [{ book_id: book.id, page_ids: [page.id] }],
-    };
-    sendWithRetry(client, payload);
+    }, { role: "user", content: userContent, attachments: attachments.map(messageAttachment) });
+    if (!sent) return false;
+    setAttachments([]);
+    setAttachmentError(null);
+    return true;
   }
 
   async function changeModel(selection: LLMSelection | null) {
@@ -582,11 +510,18 @@ export default function BookChatPanel({
                   ) : null}
                   {m.role === "assistant" ? (
                     <>
-                    <AssistantResponse
-                      content={m.content}
-                      language={book?.language || appLanguage}
-                      className="text-sm leading-relaxed"
-                      isStreaming={Boolean(m.streaming)}
+                    <SideChatAnswer
+                      message={m}
+                      isStreaming={busy && i === messages.length - 1}
+                      isLast={i === messages.length - 1}
+                      renderText={(text) => (
+                        <AssistantResponse
+                          content={text}
+                          language={book?.language || appLanguage}
+                          className="text-sm leading-relaxed"
+                        />
+                      )}
+                      onSubmitUserReply={answerCard}
                     />
                     <ResolvedModelBadge value={messageResolvedModel(m)} className="mt-2" />
                     </>
@@ -598,6 +533,13 @@ export default function BookChatPanel({
                 </div>
               </div>
             ))}
+            {!busy && (
+              <SideChatEndLine
+                end={chat.end}
+                language={appLanguage}
+                onRetry={runnerRef.current?.canRetry ? () => runner().retry() : undefined}
+              />
+            )}
           </div>
         )}
       </div>
@@ -605,7 +547,7 @@ export default function BookChatPanel({
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          void send();
+          send();
         }}
         // Room below for the small report button in the corner of the window.
         className="border-t border-[var(--border)] p-3 pb-10"
@@ -678,27 +620,33 @@ export default function BookChatPanel({
             onKeyDown={(e: KeyboardEvent<HTMLTextAreaElement>) => {
               if (shouldSubmitOnEnter(e, isComposingRef.current)) {
                 e.preventDefault();
-                void send();
+                send();
               }
             }}
             className="max-h-32 min-h-8 flex-1 resize-none bg-transparent px-1 py-1.5 text-sm text-[var(--foreground)] outline-none placeholder:text-[var(--muted-foreground)]"
           />
-          <button
-            type="submit"
-            disabled={
-              busy ||
-              (!input.trim() && attachments.length === 0) ||
-              !book ||
-              !page
-            }
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] transition-opacity disabled:opacity-50"
-          >
-            {busy ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
+          {busy && (
+            <Tooltip label={t("Stop generating")}>
+              <button
+                type="button"
+                onClick={() => runner().stop()}
+                aria-label={t("Stop generating")}
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)]"
+              >
+                <Square className="h-3.5 w-3.5 fill-current" />
+              </button>
+            </Tooltip>
+          )}
+          {(!busy || awaitingReply) && (
+            <button
+              type="submit"
+              aria-label={t("Send")}
+              disabled={!sendable || modelSaving || historyLoading || !book || !page}
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] transition-opacity disabled:opacity-50"
+            >
               <Send className="h-4 w-4" />
-            )}
-          </button>
+            </button>
+          )}
         </div>
       </form>
     </aside>

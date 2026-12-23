@@ -311,7 +311,7 @@ class SourceExplorer(BaseAgent):
                 outcome=outcome,
             ):
                 chunks.append(piece)
-            if outcome.truncated:
+            if outcome.unfinished:
                 return ""
             return "".join(chunks)
 
@@ -785,7 +785,7 @@ class SourceExplorer(BaseAgent):
                    if visuals.manifest else {}),
             ):
                 buf.append(piece)
-            if outcome.truncated:
+            if outcome.unfinished:
                 return ""
             return "".join(buf)
 

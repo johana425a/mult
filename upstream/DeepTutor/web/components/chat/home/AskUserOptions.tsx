@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 
 import InlineMarkdown from "@/components/common/InlineMarkdown";
 import { useCardSubmission } from "@/hooks/use-card-submission";
-import { endsTurnUnfinished, REPLY_NOT_DELIVERED } from "@/lib/ask-user-state";
+import { endsTurnUnfinished, hasOpenQuestion, REPLY_NOT_DELIVERED } from "@/lib/ask-user-state";
 import { decodeEscapedUnicodeForDisplay } from "@/lib/markdown-display";
 import {
   readPosedQuestion,
@@ -99,6 +99,10 @@ export interface AskUserCardData {
    */
   waitingVersion?: number;
   waitingTurn?: string;
+  /** The conversation went on without an answer here: see the next message. */
+  passed?: boolean;
+  /** The agent closed the card itself; the learner did not skip it. */
+  withdrawn?: boolean;
 }
 
 /** The waiting receipt a dispatched ``ask_user`` result carries. */
@@ -382,6 +386,12 @@ function callIdsOf(event: StreamEvent): string[] {
   ].filter((id): id is string => Boolean(id));
 }
 
+function sameQuestions(a: AskUserPayload, b: AskUserPayload): boolean {
+  const prompts = (payload: AskUserPayload) =>
+    JSON.stringify(payload.questions.map((question) => question.prompt));
+  return prompts(a) === prompts(b);
+}
+
 export function extractMessageSegments(
   events: StreamEvent[] | undefined,
   answerContent = "",
@@ -392,8 +402,10 @@ export function extractMessageSegments(
    * card nobody can answer, so it is dropped rather than left in history.
    * (Previews are not part of a persisted turn's event preview either, so a
    * reloaded message never has one to begin with.)
+   *
+   * ``passed``: messages follow this one, so its open question is history.
    */
-  { streaming = false }: { streaming?: boolean } = {},
+  { streaming = false, passed = false }: { streaming?: boolean; passed?: boolean } = {},
 ): MessageSegment[] {
   if (!events || events.length === 0) return [];
 
@@ -732,6 +744,7 @@ export function extractMessageSegments(
           payload: target.data.payload,
           answers: finalAnswers,
           resolved: true,
+          withdrawn: !Array.isArray(meta.answers) && !replyText,
         },
       };
       // The resolution belongs to the card, not to the trace below it.
@@ -755,17 +768,26 @@ export function extractMessageSegments(
   // The open question of a stopped or failed turn is history: nothing is left
   // that could take its answer.
   const closed = !streaming && events.some(endsTurnUnfinished);
+  const overtaken = !streaming && passed && hasOpenQuestion(events);
   const kept: MessageSegment[] = [];
   const keptOffsets = new Map<number, number>();
   segments.forEach((source, idx) => {
     const segment: MessageSegment =
-      closed && source.kind === "ask_user" && !source.data.resolved && !source.data.streaming
-        ? { ...source, data: { payload: source.data.payload, answers: [], resolved: true } }
+      (closed || overtaken) && source.kind === "ask_user" && !source.data.resolved && !source.data.streaming
+        ? { ...source, data: { payload: source.data.payload, answers: [], resolved: true, passed: overtaken } }
         : source;
     if (segment.kind === "trace" && !hasRenderableCallTrace(segment.events)) {
       return;
     }
     if (!streaming && segment.kind === "ask_user" && segment.data.streaming) {
+      return;
+    }
+    // The agent process was started again and asked the same question anew.
+    if (
+      segment.kind === "ask_user" && segment.data.withdrawn &&
+      segments.slice(idx + 1).some((later) =>
+        later.kind === "ask_user" && sameQuestions(later.data.payload, segment.data.payload))
+    ) {
       return;
     }
     const offset = answerOffsets.get(idx);
@@ -1097,6 +1119,7 @@ export const AskUserOptions = memo(function AskUserOptions({
       <ResolvedAskUserCard
         payload={data.payload}
         answers={data.answers ?? []}
+        passed={data.passed ?? false}
         collapsible={collapsible ?? false}
         defaultCollapsed={defaultCollapsed ?? false}
       />
@@ -1645,6 +1668,8 @@ const QuestionBody = memo(function QuestionBody({
 }) {
   const { t } = useTranslation();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  // Without choices there is nothing "else" to pick: the box is the answer.
+  const writing = customSelected || question.options.length === 0;
 
   useEffect(() => {
     if (customSelected) {
@@ -1722,7 +1747,7 @@ const QuestionBody = memo(function QuestionBody({
           a band of its own behind a second rule. */}
       {question.allow_free_text ? (
         <div className={question.options.length > 0 ? "" : "mt-1.5"}>
-          {customSelected ? (
+          {writing ? (
             <div className="flex min-w-0 items-start gap-2.5 px-0 py-1">
               <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[var(--primary)] text-[var(--primary-foreground)]">
                 <Pencil size={13} strokeWidth={2} />
@@ -1766,11 +1791,13 @@ QuestionBody.displayName = "QuestionBody";
 const ResolvedAskUserCard = memo(function ResolvedAskUserCard({
   payload,
   answers,
+  passed,
   collapsible,
   defaultCollapsed,
 }: {
   payload: AskUserPayload;
   answers: AskUserAnswer[];
+  passed: boolean;
   collapsible: boolean;
   defaultCollapsed: boolean;
 }) {
@@ -1847,7 +1874,7 @@ const ResolvedAskUserCard = memo(function ResolvedAskUserCard({
                     <InlineMarkdown content={value} />
                   ) : (
                     <span className="font-normal italic text-[var(--muted-foreground)]/70">
-                      {t("(skipped)")}
+                      {passed ? t("(see the next message)") : t("(skipped)")}
                     </span>
                   )}
                 </div>

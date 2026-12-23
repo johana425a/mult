@@ -66,3 +66,19 @@ test("skipping from the bar settles the card that shows the question", () => {
   assert.match(skip, /if \(openMasteryQuestion && openQuestionElement\(\)\) \{\s+skipMasteryQuestion\(openMasteryQuestion\.questionId\);\s+return;/);
   assert.ok(skip.indexOf("skipMasteryQuestion(") < skip.indexOf("skipPendingQuestion("));
 });
+
+test("the bar about a waiting question stays away while the question is in view", () => {
+  const study = source("components/space/learning/MasteryStudy.tsx");
+
+  assert.match(study, /useOnScreen\(messagesContainerRef, openQuestionElement\)/);
+  assert.match(study, /has_pending_question && !openQuestionVisible && \(/);
+});
+
+test("a changed mode and a goal without an outline both say how to go on", () => {
+  // Pressing "Learn" moved the conversation there and showed nothing at all.
+  const study = source("components/space/learning/MasteryStudy.tsx");
+
+  assert.match(study, /modeOpenedAt === state\.messages\.length && !state\.isStreaming \?/);
+  assert.match(study, /needsOutline \? \(\s+<button[\s\S]{0,80}onClick=\{\(\) => changeMode\("outline"\)\}/);
+  assert.match(source("components/space/learning/StudyOutline.tsx"), /total === 0 \? \(\s+<p/);
+});

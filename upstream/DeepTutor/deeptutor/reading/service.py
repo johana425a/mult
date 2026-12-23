@@ -286,10 +286,9 @@ def _trim_outline(entries: Sequence[OutlineEntry]) -> tuple[list[OutlineEntry], 
 def material_summary(manifest: MaterialManifest) -> str:
     """One line describing a material, for prompts and pickers."""
     size_kb = max(1, manifest.byte_size // 1024)
-    return (
-        f"{manifest.filename} ({manifest.unit_count} {manifest.unit}s, "
-        f"{manifest.char_count} chars, {size_kb} KB)"
-    )
+    # A PDF opened page by page has no count yet. "0 chars" would read as empty.
+    chars = f"{manifest.char_count} chars, " if manifest.char_count else ""
+    return f"{manifest.filename} ({manifest.unit_count} {manifest.unit}s, {chars}{size_kb} KB)"
 
 
 __all__ = [

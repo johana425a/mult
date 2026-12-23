@@ -34,6 +34,7 @@ const fixture = vi.hoisted(() => ({
     sendMessage: vi.fn(),
     cancelStreamingTurn: vi.fn(),
     submitUserReply: vi.fn(async () => true),
+    takeReplyRefusal: vi.fn((): string | null => null),
     regenerateLastMessage: vi.fn(),
     resendLastMessage: vi.fn(),
     deleteTurn: vi.fn(),
@@ -224,6 +225,7 @@ vi.mock('@/components/watching/WatchingPane', () => ({
   WATCHING_ASK_EVENT: 'dt:watching-ask',
 }))
 
+const { notify } = await import('@/lib/notifications')
 const { default: ChatWorkspace } = await import('@/features/chat/components/ChatWorkspace')
 
 function emptyChatState(): ChatState {
@@ -286,6 +288,47 @@ describe('ChatWorkspace smoke', () => {
     fixture.composerProps = null
     fixture.listProps = null
     fixture.adapter.state = emptyChatState()
+  })
+
+  it('sends typed text that a question could not take any more, and says why', async () => {
+    fixture.adapter.state = {
+      ...emptyChatState(),
+      sessionId: 's1',
+      isStreaming: true,
+      messages: [
+        { id: 1, role: 'user', content: 'Teach me' },
+        {
+          id: 2,
+          role: 'assistant',
+          content: '',
+          events: [
+            streamEvent('tool_result', '', {
+              metadata: {
+                tool_metadata: { ask_user: { questions: [{ id: 'q1', prompt: 'Where?' }] } },
+              },
+            }),
+          ],
+        },
+      ] as MessageItem[],
+    }
+    for (const [refusal, notices] of [
+      // The app was closed: the message still answers the question (ADR 0049).
+      ['question_open', 0],
+      ['no_question', 1],
+    ] as const) {
+      vi.mocked(notify).mockClear()
+      fixture.adapter.sendMessage.mockClear()
+      fixture.adapter.submitUserReply.mockResolvedValueOnce(false)
+      fixture.adapter.takeReplyRefusal.mockReturnValueOnce(refusal)
+      const view = renderWorkspace()
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+      })
+      expect(fixture.adapter.sendMessage).toHaveBeenCalledTimes(1)
+      expect(fixture.adapter.sendMessage.mock.calls[0][0]).toBe('Explain photosynthesis')
+      expect(notify).toHaveBeenCalledTimes(notices)
+      view.unmount()
+    }
   })
 
   it('renders the empty draft home and bootstraps a new session', async () => {

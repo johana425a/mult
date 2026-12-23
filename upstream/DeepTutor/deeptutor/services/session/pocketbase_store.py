@@ -29,7 +29,7 @@ import uuid
 from deeptutor.services.session.protocol import ActiveTurnConflict
 from deeptutor.services.workspace.context import current_workspace_id
 
-from .ask_user_trace import filter_ask_user_events
+from .ask_user_trace import filter_card_events
 from .event_preview import MAX_TRACE_PREVIEW_EVENTS, compact_trace_preview, stored_trace_page
 from .provider_response_state import redact_private_message_metadata
 from .scope import StoreScope
@@ -1197,7 +1197,7 @@ class PocketBaseSessionStore:
                 "id": m["id"],
                 "role": m["role"],
                 "content": m["content"] or "",
-                "events": filter_ask_user_events(m.get("events")),
+                "events": filter_card_events(m.get("events")),
                 "metadata": m.get("metadata") or {},
             }
             for m in messages

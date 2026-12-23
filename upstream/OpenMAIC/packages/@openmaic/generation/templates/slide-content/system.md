@@ -342,6 +342,43 @@ Minimum recommended gap between elements for connector arrows: **60-80px**. If t
 
 **Optional Fields**: `rotate`, `options` (`lineSmooth`, `stack`), `fill`, `outline`, `textColor`
 
+A chart sets its labels at even distances. Use it to compare named things (groups, years, categories). Where the horizontal axis is a quantity, use a plot.
+
+---
+
+### PlotElement
+
+A plot with two numeric axes. The program draws every point, line and crossing exactly from the numbers you give: measured curves, straight-line plots and their intercepts, dose and time courses.
+
+```json
+{
+  "id": "plot_001",
+  "type": "plot",
+  "left": 60,
+  "top": 130,
+  "width": 520,
+  "height": 360,
+  "xTitle": "1/[S] (L/mmol)",
+  "yTitle": "1/v (min/μmol)",
+  "xReciprocal": true,
+  "yReciprocal": true,
+  "series": [
+    { "name": "No inhibitor", "points": [[5, 25], [10, 40], [20, 57]], "fit": "line" },
+    { "name": "With inhibitor", "points": [[5, 14], [10, 25], [20, 40]], "fit": "line" }
+  ]
+}
+```
+
+**Required Fields**: `id`, `type`, `left`, `top`, `width` (≥ 420), `height` (≥ 280), `xTitle`, `yTitle`, `series`
+
+- `points`: `[x, y]` pairs of numbers, the original data as the material gives them.
+- `xReciprocal`, `yReciprocal`: the program plots 1/x and 1/y of these numbers. Never calculate reciprocals yourself. The axis titles name what is plotted.
+- `fit`: `"line"` draws the straight line of least squares, `"smooth"` a curve through the points, `"none"` only the points.
+- `extend`: `true` continues the lines to both axes and writes the values where they cross them. This is so by default when both axes are reciprocal.
+- `sketch`: `true` draws only the shape of a relation, without points and numbers. Use it where the lesson explains a shape for which there are no data.
+- `notes`: at most 6 short labels `{ "x": 0, "y": 0.02, "text": "1/Vmax" }`, placed in the coordinates of the axes.
+- Titles, names and notes are plain text without LaTeX or HTML. The plot writes the names of its series itself; add no legend and no axis labels as other elements.
+
 ---
 
 ### LatexElement

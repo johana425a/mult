@@ -14,6 +14,8 @@ export function WorkspaceNavigation() {
       const anchor = (event.target as Element).closest?.('a[href]') as HTMLAnchorElement | null
       if (!anchor || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey ||
           event.button !== 0 || anchor.target === '_blank' || anchor.hasAttribute('download')) return
+      // A place on this page, such as a citation or a footnote, leaves nothing.
+      if (anchor.getAttribute('href')?.startsWith('#')) return
       const url = new URL(anchor.href)
       if (!isSameApplicationOrigin(url)) return
       const scoped = new URL(scopedUrl(url.toString()))

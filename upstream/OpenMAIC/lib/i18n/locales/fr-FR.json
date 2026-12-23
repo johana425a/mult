@@ -2189,5 +2189,17 @@
     "mediaHint": "La génération d’images et de vidéos se choisit séparément dans les paramètres.",
     "madeWithAi": "Réalisé avec l’aide de l’IA · Outil principal : Codex",
     "localDocuments": "Les documents sont lus sur cet ordinateur, sans API d’analyse. Les pages numérisées utilisent l’OCR intégré. Comparez les schémas, formules et mises en page complexes avec l’original. Les notes de lecture sont conservées avec le résultat."
+  },
+  "playerControls": {
+    "toggleSidebar": "Afficher ou masquer la liste des pages",
+    "toggleChat": "Afficher ou masquer la discussion",
+    "previousPage": "Page précédente",
+    "nextPage": "Page suivante",
+    "play": "Lire",
+    "pause": "Pause",
+    "mute": "Couper le son",
+    "unmute": "Rétablir le son",
+    "openPoints": "À comparer avec le document ({{count}})",
+    "openPointsHint": "Ce point n’a pas pu être tranché lors de la création de la leçon. Comparez-le avec votre document :"
   }
 }

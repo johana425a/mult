@@ -291,7 +291,7 @@ test('unsent messages say "send again", even after an automatic resend', () => {
   // A specific kind on an unsent message still names the action it performs.
   const topic = learnerFailureCopy({ kind: 'topic_changed', language: 'zh', canRetry: true, action: 'resend' });
   assert.equal(topic.actionLabel, '重新发送');
-  assert.match(topic.text, /新的主题/);
+  assert.match(topic.text, /新的目标/);
   assert.match(topic.text, /重新发送/);
   // A kind this build does not know (a newer persisted value) is still calm.
   assert.ok(learnerFailureCopy({ kind: 'from_the_future', language: 'zh' }).text.includes('没完成'));

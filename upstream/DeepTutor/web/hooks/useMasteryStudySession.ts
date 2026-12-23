@@ -24,8 +24,10 @@ import {
   type MasteryDraftRouteGuard,
 } from "@/lib/mastery-study-route";
 import { courseSessionConfiguration } from "@/lib/course-session-scope";
+import { sessionRoute } from "@/lib/mastery-session";
 import type { MasteryMode } from "@/lib/mastery-mode";
 import { MASTERY_WORKSPACE_MODE } from "@/lib/workspace-mode";
+import { activeWorkspaceId } from "@/lib/workspace-scope";
 
 /** How long to wait before reading the map again after a failed read. */
 const TOPIC_RETRY_DELAYS_MS = [600, 2000, 6000];
@@ -319,6 +321,47 @@ export function useMasteryStudySession(
     state.masteryPathId,
     state.sessionId,
     state.sessionKey,
+  ]);
+
+  // The learner asked, in the conversation, for another course or for none, and
+  // the tutor moved the conversation (``mastery_switch``, ``mastery_leave``).
+  // This page belongs to the old course, so it follows once the turn is over.
+  const opened = sessionResolution?.routeKey === currentRouteKey && !sessionResolution.error;
+  useEffect(() => {
+    const sessionId = state.sessionId;
+    const movedTo = state.masteryPathId;
+    if (
+      !opened ||
+      !sessionId ||
+      sessionId !== routeSessionId ||
+      state.isStreaming ||
+      state.workspaceMode !== MASTERY_WORKSPACE_MODE ||
+      !movedTo ||
+      movedTo === pathId
+    )
+      return;
+    router.replace(
+      sessionRoute({
+        session_id: sessionId,
+        preferences: {
+          workspace_mode: MASTERY_WORKSPACE_MODE,
+          workspace_id: activeWorkspaceId(),
+          // A conversation that left its course is on a path of its own name,
+          // which has no study page.
+          mastery_path_id: movedTo === sessionId ? "" : movedTo,
+        },
+      }),
+      { scroll: false },
+    );
+  }, [
+    opened,
+    pathId,
+    routeSessionId,
+    router,
+    state.isStreaming,
+    state.masteryPathId,
+    state.sessionId,
+    state.workspaceMode,
   ]);
 
   const sessionError =

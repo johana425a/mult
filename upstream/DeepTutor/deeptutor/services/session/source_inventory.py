@@ -1164,12 +1164,14 @@ async def _load_history_session(
     try:
         meta = await store.get_session(history_session_id)
     except Exception:
+        logger.warning("A referenced conversation could not be read", exc_info=True)
         meta = None
     if not meta:
         return "", ""
     try:
         messages_in_hs = await store.get_messages_for_context(history_session_id)
     except Exception:
+        logger.warning("A referenced conversation could not be read", exc_info=True)
         messages_in_hs = []
     transcript = serialize_referenced_transcript(meta, messages_in_hs, language=language)
     if not transcript:
@@ -1189,6 +1191,7 @@ async def _load_question_entry(store: SessionStoreProtocol, entry_id: int) -> tu
     try:
         entry = await get_entry(entry_id)
     except Exception:
+        logger.warning("A referenced question could not be read", exc_info=True)
         entry = None
     if not entry:
         return "", ""

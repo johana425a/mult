@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { bitmapScale } from "@/lib/pdf-zoom";
 import { loadPdfjs, outputScale, type PdfDocument } from "@/lib/pdfjs-loader";
 import type { AnnotationItem } from "@/lib/reading-api";
 import { AnnotationLayer } from "./AnnotationLayer";
@@ -47,6 +48,7 @@ export function PdfPage({
   const { t } = useTranslation();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const textLayerRef = useRef<HTMLDivElement | null>(null);
+  const paintedRef = useRef(false);
   const [ratio, setRatio] = useState<number | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -79,13 +81,17 @@ export function PdfPage({
         // paint the page but never settle it, which produced a document that
         // looked perfect and could not be selected at all.
         const paintCanvas = async () => {
-          const canvas = canvasRef.current;
-          if (!canvas) return;
-          const dpr = outputScale();
+          const shown = canvasRef.current;
+          if (!shown) return;
+          shown.style.width = `${Math.floor(viewport.width)}px`;
+          shown.style.height = `${Math.floor(viewport.height)}px`;
+          // A page already on screen stays there, stretched to its new size,
+          // until that size is painted. Setting a canvas size empties it, so
+          // every zoom step would otherwise flash white.
+          const canvas = paintedRef.current ? document.createElement("canvas") : shown;
+          const dpr = bitmapScale(viewport.width, viewport.height, outputScale());
           canvas.width = Math.floor(viewport.width * dpr);
           canvas.height = Math.floor(viewport.height * dpr);
-          canvas.style.width = `${Math.floor(viewport.width)}px`;
-          canvas.style.height = `${Math.floor(viewport.height)}px`;
           // `canvas` only, never alongside `canvasContext`: pdf.js documents the
           // context parameter as backwards-compatibility requiring
           // `canvas: null`, and passing both is an unsupported combination.
@@ -95,6 +101,13 @@ export function PdfPage({
             transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : undefined,
           });
           await (renderTask as unknown as { promise: Promise<void> }).promise;
+          if (cancelled) return;
+          if (canvas !== shown) {
+            shown.width = canvas.width;
+            shown.height = canvas.height;
+            shown.getContext("2d")?.drawImage(canvas, 0, 0);
+          }
+          paintedRef.current = true;
         };
 
         const buildTextLayer = async () => {
@@ -162,6 +175,7 @@ export function PdfPage({
   // 600-page document accumulates every page it ever showed.
   useEffect(() => {
     if (active) return;
+    paintedRef.current = false;
     const canvas = canvasRef.current;
     if (canvas) {
       canvas.width = 0;

@@ -37,14 +37,14 @@ describe('r9 highest regular reasoning and actual classroom capacity', () => {
   it('uses the actual 128k output ceiling instead of the former 4k product limit', () => {
     expect(classroomOutputTokens(model(), 'Source evidence', 'Teach this chapter in detail')).toBe(128_000);
     const text = 'Original source. '.repeat(23_000);
-    const expected = 500_000 - estimatePromptInputTokens('', text, 0);
+    const expected = 500_000 - estimatePromptInputTokens('', text, []);
     expect(classroomOutputTokens(model(), '', text)).toBe(Math.min(128_000, expected));
     expect(classroomOutputTokens(model(32_768, 32_768), '', 'a'.repeat(60_000)))
-      .toBe(32_768 - estimatePromptInputTokens('', 'a'.repeat(60_000), 0));
+      .toBe(32_768 - estimatePromptInputTokens('', 'a'.repeat(60_000), []));
   });
 
   it('does not reserve an arbitrary 3k output block, and refuses true full-window input', () => {
-    expect(() => assertPromptFits('', 'a'.repeat(13_800), 0, 5000)).not.toThrow();
+    expect(() => assertPromptFits('', 'a'.repeat(13_800), [], 5000)).not.toThrow();
     expect(classroomOutputTokens(model(5000, 8192), '', 'a'.repeat(13_800))).toBe(272);
     expect(() => classroomOutputTokens(model(5000, 8192), '', 'a'.repeat(15_000))).toThrow('SOURCE_CONTEXT_LIMIT');
     const unknown = model();

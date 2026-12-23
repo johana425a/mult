@@ -5,7 +5,26 @@ export type WorkspaceDraft = {
   text: string
   attachments: { filename: string; base64?: string; mimeType?: string }[]
 }
-async function key(workspaceId = activeWorkspaceId(), pathname = window.location.pathname): Promise<string> {
+
+/**
+ * What the composers of this window hold for a conversation, up to the last
+ * key. The database answers too late for a composer that replaces another one
+ * between two keys.
+ */
+export type HeldDraft = WorkspaceDraft & {
+  /** The cursor was in it. */
+  focused: boolean
+  /** An older text was still on its way from the database. */
+  storedToo: boolean
+}
+export const heldDrafts = new Map<string, HeldDraft>()
+
+/** A conversation keeps its unsent message wherever it is shown. */
+export function conversationDraftPath(conversationId: string): string {
+  return `/conversation/${encodeURIComponent(conversationId)}`
+}
+
+async function key(workspaceId: string, pathname: string): Promise<string> {
   const location = `${workspaceId}:${pathname}`
   const status = await fetchAuthStatus()
   if (!status || (status.enabled && (!status.authenticated || !status.user_id)))
@@ -61,12 +80,34 @@ async function readDraft(draftKey: string): Promise<WorkspaceDraft | undefined> 
   }
 }
 
-export async function saveWorkspaceDraft(draft: WorkspaceDraft, workspaceId?: string, pathname?: string): Promise<void> {
-  await writeDraft(await key(workspaceId, pathname), draft)
+// One after the other: a text that was just sent must not come back because
+// its earlier save took longer than the removal.
+let settled: Promise<unknown> = Promise.resolve()
+function inOrder<T>(work: () => Promise<T>): Promise<T> {
+  const next = settled.then(work, work)
+  settled = next.catch(() => undefined)
+  return next
 }
 
-export async function readWorkspaceDraft(workspaceId?: string, pathname?: string): Promise<WorkspaceDraft | undefined> {
-  return readDraft(await key(workspaceId, pathname))
+export function saveWorkspaceDraft(
+  draft: WorkspaceDraft,
+  workspaceId = activeWorkspaceId(),
+  pathname = window.location.pathname,
+): Promise<void> {
+  return inOrder(async () => writeDraft(await key(workspaceId, pathname), draft))
+}
+
+export function readWorkspaceDraft(
+  workspaceId = activeWorkspaceId(),
+  pathname = window.location.pathname,
+): Promise<WorkspaceDraft | undefined> {
+  return inOrder(async () => readDraft(await key(workspaceId, pathname)))
+}
+
+/** A deleted conversation takes its unsent message along. */
+export async function forgetConversationDraft(conversationId: string): Promise<void> {
+  heldDrafts.delete(conversationId)
+  await saveWorkspaceDraft({ text: '', attachments: [] }, '', conversationDraftPath(conversationId))
 }
 
 /** Bind identity while online, so an outage cannot change a pending write's owner. */

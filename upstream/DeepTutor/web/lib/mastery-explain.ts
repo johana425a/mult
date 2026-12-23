@@ -23,6 +23,8 @@ export const MASTERY_EXPLAIN_KEY = "mastery_explain";
 
 export interface LearningFeedback {
   verdict: string;
+  /** The objective had been mastered, and a later answer took that back. */
+  backInLearning?: boolean;
   summary: string;
   correctAnswer?: string;
   reasoningSteps?: string[];
@@ -129,6 +131,7 @@ export function readExplainCard(
   const feedback = feedbackRaw
     ? {
         verdict: text(feedbackRaw.verdict).trim(),
+        backInLearning: feedbackRaw.backInLearning === true,
         summary: text(feedbackRaw.summary).trim(),
         correctAnswer: text(feedbackRaw.correctAnswer).trim() || undefined,
         reasoningSteps: Array.isArray(feedbackRaw.reasoningSteps)

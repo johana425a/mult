@@ -66,6 +66,7 @@ import type { GeogebraTabPayload } from "@/context/GeogebraTabContext";
 import { apiUrl } from "@/lib/api";
 import type { MessageAttachment } from "@/features/chat/ChatStateAdapter";
 import type { StreamEvent } from "@/features/chat/model/protocol";
+import { PartBoundary } from "@/shared/ui/PartBoundary";
 import Tooltip from "@/shared/ui/Tooltip";
 import {
   normalizeSelectedText,
@@ -760,57 +761,59 @@ function SessionViewerPanelInner(
         }
       />
       <div className="relative min-h-0 flex-1 overflow-hidden bg-[var(--card)]">
-        {activeTab?.kind === "file" ? (
-          <FileTabBody source={activeTab.source} />
-        ) : activeTab?.kind === "web" ? (
-          <WebTabBody key={activeTab.url} url={activeTab.url} />
-        ) : activeTab?.kind === "markdown-note" ? (
-          <ChatMarkdownNoteTabBody
-            key={`${activeTab.id}:${sessionId ?? "pending"}`}
-            sessionId={sessionId}
-          />
-        ) : activeTab?.kind === "quiz-followup" ? (
-          <QuizFollowupTabBody
-            key={activeTab.context.questionKey}
-            context={activeTab.context}
-          />
-        ) : activeTab?.kind === "selection-tutor" ? (
-          <QuizFollowupTabBody
-            key={activeTab.context.questionKey}
-            context={activeTab.context}
-          />
-        ) : activeTab?.kind === "geogebra" ? (
-          <GeogebraTabBody key={activeTab.id} script={activeTab.script} />
-        ) : activeTab?.kind === "new" ? (
-          <div className="h-full overflow-y-auto px-3 pb-8 pt-1 sm:px-3.5">
-            <ActivityOpener
-              autoFocus
-              onOpenWebTab={(url) => openFromNewTab(() => openWebTab(url))}
-              onOpenLocalFile={(file) =>
-                openFromNewTab(() => openLocalFile(file))
-              }
-              onOpenMarkdownNote={() => openFromNewTab(openMarkdownNoteTab)}
+        <PartBoundary part="viewer" content={activeTabId} className="p-4">
+          {activeTab?.kind === "file" ? (
+            <FileTabBody source={activeTab.source} />
+          ) : activeTab?.kind === "web" ? (
+            <WebTabBody key={activeTab.url} url={activeTab.url} />
+          ) : activeTab?.kind === "markdown-note" ? (
+            <ChatMarkdownNoteTabBody
+              key={`${activeTab.id}:${sessionId ?? "pending"}`}
+              sessionId={sessionId}
             />
-          </div>
-        ) : activeTab?.kind === "subagent" ? (
-          <ConsultationTabBody
-            key={activeTab.id}
-            tabEvents={activeTab.events}
-            sessionId={sessionId}
-          />
-        ) : (
-          <ActivityHome
-            sessionId={sessionId}
-            taskDraftIds={taskDraftIds}
-            onTaskDraftChange={onTaskDraftChange}
-            activity={activity}
-            open={visible}
-            configSection={configSection}
-            onOpenAttachment={openFileTab}
-            onOpenWebTab={openWebTab}
-            onOpenLocalFile={openLocalFile}
-          />
-        )}
+          ) : activeTab?.kind === "quiz-followup" ? (
+            <QuizFollowupTabBody
+              key={activeTab.context.questionKey}
+              context={activeTab.context}
+            />
+          ) : activeTab?.kind === "selection-tutor" ? (
+            <QuizFollowupTabBody
+              key={activeTab.context.questionKey}
+              context={activeTab.context}
+            />
+          ) : activeTab?.kind === "geogebra" ? (
+            <GeogebraTabBody key={activeTab.id} script={activeTab.script} />
+          ) : activeTab?.kind === "new" ? (
+            <div className="h-full overflow-y-auto px-3 pb-8 pt-1 sm:px-3.5">
+              <ActivityOpener
+                autoFocus
+                onOpenWebTab={(url) => openFromNewTab(() => openWebTab(url))}
+                onOpenLocalFile={(file) =>
+                  openFromNewTab(() => openLocalFile(file))
+                }
+                onOpenMarkdownNote={() => openFromNewTab(openMarkdownNoteTab)}
+              />
+            </div>
+          ) : activeTab?.kind === "subagent" ? (
+            <ConsultationTabBody
+              key={activeTab.id}
+              tabEvents={activeTab.events}
+              sessionId={sessionId}
+            />
+          ) : (
+            <ActivityHome
+              sessionId={sessionId}
+              taskDraftIds={taskDraftIds}
+              onTaskDraftChange={onTaskDraftChange}
+              activity={activity}
+              open={visible}
+              configSection={configSection}
+              onOpenAttachment={openFileTab}
+              onOpenWebTab={openWebTab}
+              onOpenLocalFile={openLocalFile}
+            />
+          )}
+        </PartBoundary>
       </div>
     </div>
   );

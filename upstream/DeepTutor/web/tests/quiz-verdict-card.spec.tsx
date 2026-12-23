@@ -102,6 +102,27 @@ it("takes the verdict of the AI judge", async () => {
   expect(screen.getByText("部分正确")).toBeInTheDocument();
 });
 
+it.each([
+  ["The model connection was interrupted. Check the network or proxy and retry; the selected model has not been changed.",
+    "和模型服务的连接中断了。请检查网络或代理后再试。"],
+  ["AI judgment stopped.", "已停止 AI 评判。"],
+  ["AI judge connection error.", "这一步这次没完成，可以再试一次。"],
+])("says in the learner's language why there is no judgment: %s", async (reason, shown) => {
+  api.startQuizJudge.mockImplementation((_request, handlers) => {
+    queueMicrotask(() => {
+      handlers.onChunk("✅ 正确");
+      handlers.onError(reason);
+    });
+    return { close: vi.fn(), cancel: vi.fn() };
+  });
+  show(`s-${shown}`);
+  await answer("因为没有氧气。");
+  fireEvent.click(screen.getByRole("button", { name: "AI 评判" }));
+  expect(await screen.findByText(shown)).toBeInTheDocument();
+  // Half a judgment is not a verdict.
+  expect(saved().at(-1)).toEqual(["ungraded", false]);
+});
+
 it("shows the stored verdict after a reload", async () => {
   api.lookupNotebookEntry.mockResolvedValue({
     id: 7, bookmarked: false, user_answer: "没有氧气。", user_answer_images: [], result: "correct", is_correct: true,

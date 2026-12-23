@@ -643,6 +643,25 @@ it("failed reprobes replace stale discovery instead of retaining a green capabil
   expect(screen.queryByText("settings.providerServices.catalogListed")).toBeNull();
 });
 
+it("offers only the strengths that the model on the page takes", () => {
+  const profile = live.services.llm.profiles[0];
+  const strengths = () => {
+    fireEvent.click(screen.getByRole("button", { name: /My account.*One/ }));
+    const select = screen.getByRole("combobox", { name: "Reasoning effort" }) as HTMLSelectElement;
+    return select.disabled ? null : Array.from(select.options, (option) => option.textContent);
+  };
+  profile.binding = "deepseek";
+  profile.models = [{ id: "one", name: "One", model: "deepseek-flash" }];
+  const { unmount } = render(<Harness page="llm" />);
+  expect(strengths()).toEqual(["Default", "None", "Low", "High", "Maximum"]);
+  unmount();
+  // Nothing is known about this one: the page says so instead of saving a level that is never sent.
+  profile.binding = "xai";
+  profile.models = [{ id: "one", name: "One", model: "somebody-else-1" }];
+  render(<Harness page="llm" />);
+  expect(strengths()).toBeNull();
+  expect(screen.getByText(/knows no strengths for this model/)).toBeTruthy();
+});
 it("points at a missing address on the model page, before anything is tested", () => {
   const catalog = fixture();
   const own = { id: "relay", name: "My relay", provider: "custom", source_service: "imagegen" as const, api_key: "", base_url: "", api_version: "" };

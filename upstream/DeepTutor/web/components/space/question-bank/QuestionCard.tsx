@@ -13,11 +13,21 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import type { NotebookCategory, NotebookEntry } from "@/lib/notebook-api";
-import { optionIsAnswer } from "@/lib/question-bank-answers";
+import { apiUrl } from "@/lib/api";
+import type {
+  NotebookAnswerImage,
+  NotebookCategory,
+  NotebookEntry,
+} from "@/lib/notebook-api";
+import { isPaused, optionMark } from "@/lib/question-bank-answers";
 import { bookRoute, masterySessionRoute } from "@/lib/learning-routes";
 import CategoryMenu from "./CategoryMenu";
-import { practiceMarkdown, practiceOptionText } from "@/lib/practice-content";
+import {
+  answerMarkdown,
+  practiceAnswer,
+  practiceMarkdown,
+  practiceOptionText,
+} from "@/lib/practice-content";
 import Tooltip from "@/shared/ui/Tooltip";
 import { interfaceLocale } from "@/lib/datetime";
 import { DIFFICULTY_LABEL_KEYS } from "@/lib/quiz-types";
@@ -76,13 +86,16 @@ interface QuestionCardProps {
 function AnswerBlock({
   label,
   body,
+  images = [],
   tone,
-  isCode,
+  questionType,
 }: {
   label: string;
   body: string;
+  images?: NotebookAnswerImage[];
   tone: "correct" | "wrong" | "neutral";
-  isCode: boolean;
+  /** Left out for text that is no answer, such as a judgement. */
+  questionType?: string;
 }) {
   const toneClass =
     tone === "wrong"
@@ -105,16 +118,24 @@ function AnswerBlock({
       <div className="text-[13px] text-[var(--foreground)]">
         {body ? (
           <MarkdownRenderer
-            content={
-              isCode && !body.trimStart().startsWith("```") ? `\`\`\`python\n${body}\n\`\`\`` : body
-            }
+            content={answerMarkdown(questionType, body)}
             variant="prose"
             className="text-[13px] leading-relaxed"
             enableMath
           />
-        ) : (
+        ) : images.length === 0 ? (
           <span className="text-[var(--muted-foreground)]">—</span>
-        )}
+        ) : null}
+        {images.map((image, index) => (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            key={image.id || image.url || index}
+            src={/^(https?:|data:|blob:)/i.test(image.url) ? image.url : apiUrl(image.url)}
+            alt={image.filename}
+            loading="lazy"
+            className="mt-2 max-h-96 max-w-full rounded-md border border-[var(--border)] object-contain"
+          />
+        ))}
       </div>
     </div>
   );
@@ -144,14 +165,30 @@ export default function QuestionCard({
 }: QuestionCardProps) {
   const { t } = useTranslation();
   const [answersVisible, setAnswersVisible] = useState(!collapseAnswers);
+  const [now] = useState(() => Date.now());
   const options = entry.options || {};
   const hasOptions = Object.keys(options).length > 0;
-  const isCode = entry.question_type === "coding";
   const filed = entry.categories || [];
   const result = entryVerdict(entry);
-  const badge = VERDICT_BADGES[entryVerdict(entry)];
+  const badge = VERDICT_BADGES[result];
+  const picked = entry.picked_options ?? [];
+  const known = entry.right_options ?? [];
+  const images = entry.user_answer_images ?? [];
+  const paused = isPaused(entry);
+  // "voided": the tutor withdrew the question, so there is nothing to review.
   const showReviewState =
-    !!entry.practice?.is_mistake || mistakesOnly || result === "incorrect" || result === "partial";
+    result !== "voided" &&
+    (!!entry.practice?.is_mistake ||
+      mistakesOnly ||
+      result === "incorrect" ||
+      result === "partial");
+  const nextReview = entry.practice?.is_mistake && !paused ? entry.practice.due_at : null;
+  const showsOwnAnswer =
+    !hasOptions || images.length > 0 || (!!entry.user_answer && picked.length === 0);
+  // An explanation often has no model answer; "—" under that title says nothing.
+  const showsReference = hasOptions
+    ? !!entry.correct_answer && known.length === 0
+    : !!entry.correct_answer || entry.assessment_type !== "qualitative";
   const hasConversationSession =
     !!entry.session_id &&
     !entry.session_id.startsWith("reading-notebook:") &&
@@ -171,7 +208,7 @@ export default function QuestionCard({
   return (
     <li
       data-anim="fold"
-      className={`group rounded-xl border bg-[var(--card)] px-4 py-3.5 transition-all ${
+      className={`group rounded-xl border bg-[var(--card)] px-4 py-3.5 transition-all [&_.md-renderer>:last-child]:mb-0 ${
         selected
           ? "border-[var(--primary)]/50 shadow-sm ring-1 ring-[var(--primary)]/20"
           : "border-[var(--border)] hover:border-[var(--border)] hover:shadow-sm"
@@ -226,15 +263,15 @@ export default function QuestionCard({
                 {t(TREND_LABELS[entry.score_trend] || "First Attempt")}
               </span>
             )}
-            {showReviewState && (
+            {showReviewState && (paused || !entry.is_correct) && (
               <span
                 className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
-                  entry.resolved
+                  paused
                     ? "bg-green-100 text-green-700 dark:bg-green-950/30 dark:text-green-400"
                     : "bg-amber-100 text-amber-700 dark:bg-amber-950/30 dark:text-amber-400"
                 }`}
               >
-                {entry.resolved ? t("Resolved") : t("Needs Review")}
+                {paused ? t("Resolved") : t("Needs Review")}
               </span>
             )}
           </div>
@@ -265,19 +302,19 @@ export default function QuestionCard({
             </button>
           </Tooltip>
           {showReviewState && (
-            <Tooltip label={entry.resolved ? t("Reopen Review") : t("Mark Resolved")}>
+            <Tooltip label={paused ? t("Reopen Review") : t("Mark Resolved")}>
               <button
                 type="button"
                 onClick={onToggleResolved}
                 disabled={disabled}
-                aria-label={entry.resolved ? t("Reopen Review") : t("Mark Resolved")}
+                aria-label={paused ? t("Reopen Review") : t("Mark Resolved")}
                 className={`rounded-lg p-1.5 transition-colors disabled:opacity-40 ${
-                  entry.resolved
+                  paused
                     ? "text-green-600 dark:text-green-400"
                     : "text-[var(--muted-foreground)] hover:bg-[var(--muted)]/60 hover:text-[var(--foreground)]"
                 }`}
               >
-                {entry.resolved ? (
+                {paused ? (
                   <RotateCcw className="h-3.5 w-3.5" />
                 ) : (
                   <CheckCheck className="h-3.5 w-3.5" />
@@ -316,11 +353,9 @@ export default function QuestionCard({
         {hasOptions && (
           <div className="space-y-1">
             {Object.entries(options).map(([key, text]) => {
-              const isUserAnswer =
-                answersVisible && optionIsAnswer(key, text, entry.user_answer || "");
-              const isCorrectAnswer =
-                answersVisible && optionIsAnswer(key, text, entry.correct_answer || "");
-              const isWrongPick = isUserAnswer && result === "incorrect";
+              const mark = answersVisible ? optionMark(entry, key) : null;
+              const isCorrectAnswer = !!mark?.right;
+              const isWrongPick = !!mark?.wrong;
               return (
                 <div
                   key={key}
@@ -362,9 +397,18 @@ export default function QuestionCard({
                       ✓ {t("Correct")}
                     </span>
                   )}
-                  {isWrongPick && (
-                    <span className="mt-px shrink-0 text-[10px] font-medium text-red-600 dark:text-red-400">
-                      ✗ {t("Your pick")}
+                  {mark?.picked && (
+                    <span
+                      className={`mt-px shrink-0 text-[10px] font-medium ${
+                        isWrongPick
+                          ? "text-red-600 dark:text-red-400"
+                          : isCorrectAnswer
+                            ? "text-green-600 dark:text-green-400"
+                            : "text-[var(--muted-foreground)]"
+                      }`}
+                    >
+                      {isWrongPick ? "✗ " : ""}
+                      {t("Your pick")}
                     </span>
                   )}
                 </div>
@@ -381,31 +425,48 @@ export default function QuestionCard({
             {t("Answer and explanation")}
           </summary>
 
-          {!hasOptions && (
-            <div className="grid gap-2 sm:grid-cols-2">
-              <AnswerBlock
-                label={`${t("Your Answer")}${
-                  result === "correct" ? " ✓" : result === "incorrect" ? " ✗" : ""
-                }`}
-                body={entry.user_answer}
-                tone={
-                  result === "correct" ? "correct" : result === "incorrect" ? "wrong" : "neutral"
-                }
-                isCode={isCode}
-              />
-              <AnswerBlock
-                label={t("Reference Answer")}
-                body={entry.correct_answer}
-                tone="correct"
-                isCode={isCode}
-              />
+          {/* The marks on the options say it all, unless an answer names none of
+              them or was photographed. */}
+          {(showsOwnAnswer || showsReference) && (
+            <div
+              className={`grid gap-2 ${showsOwnAnswer && showsReference ? "sm:grid-cols-2" : ""}`}
+            >
+              {showsOwnAnswer && (
+                <AnswerBlock
+                  label={`${t("Your Answer")}${
+                    result === "correct" ? " ✓" : result === "incorrect" ? " ✗" : ""
+                  }`}
+                  body={picked.length ? "" : practiceAnswer(entry, entry.user_answer, [], t)}
+                  images={images}
+                  tone={
+                    result === "correct" ? "correct" : result === "incorrect" ? "wrong" : "neutral"
+                  }
+                  questionType={entry.question_type}
+                />
+              )}
+              {showsReference && (
+                <AnswerBlock
+                  label={t("Reference Answer")}
+                  body={practiceAnswer(entry, entry.correct_answer, [], t)}
+                  tone="correct"
+                  questionType={entry.question_type}
+                />
+              )}
             </div>
+          )}
+
+          {entry.ai_judgment && (
+            <AnswerBlock
+              label={t("AI Judgment")}
+              body={entry.ai_judgment}
+              tone="neutral"
+            />
           )}
 
           {entry.explanation && (
             <div className="rounded-lg border border-blue-200/60 bg-blue-50/30 px-3 py-2 dark:border-blue-900/40 dark:bg-blue-950/15">
               <div className="mb-1 text-[10.5px] font-medium uppercase tracking-wide text-blue-600 dark:text-blue-400">
-                {t("Explanation")}
+                {entry.assessment_type === "qualitative" ? t("Tutor's comment") : t("Explanation")}
               </div>
               <div className="text-[13px] leading-relaxed text-[var(--foreground)]">
                 <MarkdownRenderer
@@ -421,9 +482,16 @@ export default function QuestionCard({
           {!!entry.practice?.review_count && (
             <AnswerBlock
               label={t("Latest practice answer")}
-              body={entry.practice.last_answer || ""}
+              body={
+                practiceAnswer(
+                  entry,
+                  entry.practice.last_answer || "",
+                  (entry.practice.last_answer || "").split(","),
+                  t,
+                ) || t("No answer recorded.")
+              }
               tone={entry.practice.last_rating === "again" ? "wrong" : "neutral"}
-              isCode={isCode}
+              questionType={entry.practice.last_answer ? entry.question_type : undefined}
             />
           )}
         </details>
@@ -500,11 +568,13 @@ export default function QuestionCard({
               </Link>
             )}
           </div>
-          {!!entry.practice?.is_mistake && !entry.resolved && (
+          {nextReview !== null && (
             <span className="text-[var(--muted-foreground)]">
-              {t("Next review: {{date}}", {
-                date: new Date(entry.practice.due_at * 1000).toLocaleDateString(interfaceLocale()),
-              })}
+              {nextReview * 1000 <= now
+                ? t("Due now")
+                : t("Next review: {{date}}", {
+                    date: new Date(nextReview * 1000).toLocaleDateString(interfaceLocale()),
+                  })}
             </span>
           )}
           <span className="text-[var(--muted-foreground)]">

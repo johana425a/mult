@@ -69,6 +69,13 @@ export interface MasteryGradeResult {
   independent?: boolean;
 }
 
+/** The verdict in a few words, as a key for `t`. */
+export function verdictWords(grade: MasteryGradeResult): string {
+  if (grade.result === "ungraded") return "Ungraded — mastery unchanged";
+  if (grade.isCorrect) return "Correct";
+  return grade.result === "partial" ? "Partly right" : "Not quite";
+}
+
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -234,6 +241,11 @@ export function lastMessagePosing(
   return -1;
 }
 
+function readGrade(event: StreamEvent): MasteryGradeResult | null {
+  if (event.type !== "tool_result") return null;
+  return parseGrade(asRecord(toolResultPayload(event.metadata, "mastery_grade"))?.result);
+}
+
 /**
  * Every graded verdict in this conversation, by question id.
  *
@@ -248,15 +260,41 @@ export function collectMasteryGrades(
   const grades = new Map<string, MasteryGradeResult>();
   for (const message of messages) {
     for (const event of message.events ?? []) {
-      if (event.type !== "tool_result") continue;
-      const payload = asRecord(
-        toolResultPayload(event.metadata, "mastery_grade"),
-      );
-      const grade = parseGrade(payload?.result);
+      const grade = readGrade(event);
       if (grade) grades.set(grade.questionId, grade);
     }
   }
   return grades;
+}
+
+/**
+ * The verdict each question follows, by the new question's id: the one given
+ * since the question before it. The graded card has usually left the screen
+ * when the next one arrives, so the next one says how the last answer did.
+ */
+export function collectPrecedingGrades(
+  messages: Array<{ events?: StreamEvent[] }>,
+): Map<string, MasteryGradeResult> {
+  const preceding = new Map<string, MasteryGradeResult>();
+  let latest: MasteryGradeResult | null = null;
+  for (const message of messages) {
+    for (const event of message.events ?? []) {
+      const posed = readPosedQuestion(event);
+      if (posed) {
+        if (latest && latest.questionId !== posed.questionId) {
+          preceding.set(posed.questionId, latest);
+          latest = null;
+        }
+        continue;
+      }
+      // A lesson or a drill in between has taken the mistake up already.
+      if (event.type === "tool_result" && toolResultPayload(event.metadata, "mastery_explain")) {
+        latest = null;
+      }
+      latest = readGrade(event) ?? latest;
+    }
+  }
+  return preceding;
 }
 
 /**

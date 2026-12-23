@@ -29,6 +29,7 @@ from deeptutor.services.llm.exceptions import LLMConfigError
 from deeptutor.services.llm.openai_http_client import openai_sdk_client_kwargs
 from deeptutor.services.llm.openai_models import (
     is_openai_reasoning_model,
+    openai_output_limit,
     openai_reasoning_body,
 )
 from deeptutor.services.llm.provider_core.base import (
@@ -40,12 +41,13 @@ from deeptutor.services.llm.provider_core.base import (
 )
 from deeptutor.services.llm.provider_core.openai_responses import (
     ToolArgsDeltaHook,
-    adapt_chat_kwargs_to_responses,
+    add_chat_settings,
     consume_sdk_stream,
     convert_messages,
     convert_tool_choice,
     convert_tools,
     parse_response_output,
+    without_answer_format,
 )
 from deeptutor.services.llm.provider_core.tool_arguments import load_tool_arguments
 from deeptutor.services.llm.reasoning_params import (
@@ -701,6 +703,10 @@ class OpenAICompatProvider(LLMProvider):
         try:
             return await self._create_with_key_rotation(self._client.responses.create, request_body)
         except Exception as exc:
+            free_text = without_answer_format(request_body)
+            if free_text is not None and self._is_response_format_error(exc):
+                disable_response_format_at_runtime(self._binding_name(), model_name)
+                return await self._create_responses_with_status_retry(free_text)
             item_index = self._rejected_input_item_status_index(exc)
             if item_index is None:
                 raise
@@ -827,7 +833,7 @@ class OpenAICompatProvider(LLMProvider):
             "model": model_name,
             "instructions": instructions or None,
             "input": input_items,
-            "max_output_tokens": max(1, max_tokens),
+            "max_output_tokens": openai_output_limit(model_name, reasoning_effort, max_tokens),
             "store": False,
             "stream": False,
         }
@@ -1019,19 +1025,6 @@ class OpenAICompatProvider(LLMProvider):
             reasoning_content=reasoning_content,
         )
 
-    @staticmethod
-    def _handle_error(e: Exception) -> LLMResponse:
-        body = (
-            getattr(e, "doc", None)
-            or getattr(e, "body", None)
-            or getattr(getattr(e, "response", None), "text", None)
-        )
-        body_text = body if isinstance(body, str) else str(body) if body is not None else ""
-        msg = (
-            f"Error: {body_text.strip()[:500]}" if body_text.strip() else f"Error calling LLM: {e}"
-        )
-        return LLMResponse(content=msg, finish_reason="error")
-
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
@@ -1076,7 +1069,7 @@ class OpenAICompatProvider(LLMProvider):
                         reasoning_effort,
                         tool_choice,
                     )
-                    body.update(adapt_chat_kwargs_to_responses(extra_kwargs))
+                    add_chat_settings(body, extra_kwargs)
                     result = parse_response_output(
                         await self._create_responses_with_status_retry(body)
                     )
@@ -1187,7 +1180,7 @@ class OpenAICompatProvider(LLMProvider):
                         reasoning_effort,
                         tool_choice,
                     )
-                    body.update(adapt_chat_kwargs_to_responses(extra_kwargs))
+                    add_chat_settings(body, extra_kwargs)
                     body["stream"] = True
                     stream = await self._create_responses_with_status_retry(body)
 

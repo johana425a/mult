@@ -90,14 +90,15 @@ explore:
 
     The ``FINISH`` text is shown to the user as a brief preface before questions appear. **It is not seen by the downstream planner or question writer** — they read the structured exploration trace separately. So the FINISH body's job is purely to introduce the upcoming quiz to the learner.
 
-    Write a coherent paragraph in the user's language, covering in order:
+    The learner has **not answered yet**. Do **not** put definitions, formulas, data, working or conclusions into the preface, and do not say what a single question asks for: that gives the answers away. Leave the points of the material to the planner and the question writer, who read them in the exploration trace. Do not mention the generation parameters, tools or this process either.
 
-    1. One sentence acknowledging what they asked for.
-    2. 2–4 sentences summarizing the material the questions will draw on (cite source-ids inline when you used retrieved passages).
-    3. If you ran a diagnosis pass on prior quiz history, one sentence stating how this round will avoid prior questions and (when applicable) target weak areas.
-    4. One closing sentence transitioning into the question set, e.g., "Now let me generate {num_questions} questions for you."
+    Write 2–3 sentences in the user's language, covering in order:
 
-    Use Markdown. Math in LaTeX: inline $...$, block $$...$$. Keep the whole FINISH under ~400 words.
+    1. One sentence saying which parts of which material the questions draw on: only the name of the material, its pages or sections, and the topics by name (cite source-ids inline when you used retrieved passages).
+    2. If you ran a diagnosis pass on prior quiz history, one sentence stating how this round will avoid prior questions and (when applicable) target weak areas.
+    3. One closing sentence that leads to the questions, e.g., "Here are your {num_questions} questions."
+
+    Keep the whole FINISH under ~80 words.
   user_template: |-
     ## User request
     {user_message}
