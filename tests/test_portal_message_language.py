@@ -99,16 +99,22 @@ class PortalMessageLanguageTests(unittest.TestCase):
 
 
 DEEPTUTOR = ROOT / 'upstream/DeepTutor/deeptutor'
-ROUTES = ['book', 'co_writer', 'courses', 'knowledge', 'mastery_path', 'sessions', 'workspace']
-SERVICES = ['services/courses.py', 'services/rag/linked_kb.py', *(f'services/workspace/{name}.py' for name in (
-    'activity', 'catalog', 'data_migration', 'kb_move', 'migration', 'resources', 'session_move', 'session_transfer'))]
+ROUTES = ['book', 'co_writer', 'courses', 'knowledge', 'mastery_path', 'sessions', 'settings', 'voice', 'workspace']
+SERVICES = [f'services/{name}.py' for name in (
+    'config/provider_links', 'courses', 'rag/linked_kb',
+    'settings/provider_edit', 'settings/provider_probe', 'settings/registry_edit', 'settings/service_preview',
+    'voice/discovery', 'voice/preview',
+    'workspace/activity', 'workspace/catalog', 'workspace/data_migration', 'workspace/kb_move', 'workspace/migration',
+    'workspace/resources', 'workspace/session_move', 'workspace/session_transfer')]
 # Requests that the pages never send, and damage that a learner cannot repair.
 NEVER_SENT = re.compile(
-    r'required\.?$|requires both|must be|^(Invalid|Unknown|Unsupported) |^No (fields|records|valid)|^Requested provider |^Resource IDs '
+    r'required\.?$|requires both|must be|^(Invalid|Unknown|Unsupported) |^No (fields|records|valid)'
+    r'|^Requested provider |^Resource IDs '
     r'|^(Access denied|Book creation is not allowed|Workspace identity belongs to another user\.)$'
     r'|^A session cannot be its own parent$|^Search query cannot be empty$|^Module \{\} must|^journal '
     r'|^Move the conversation separately|^Use role_models |^Role models |^Rebuild configuration is only'
-    r'|^PocketBase |^Re-index terminal state |^Source reference |^Route already complete$|^Failed to |upload has no filename')
+    r'|^PocketBase |^Re-index terminal state |^Source reference |^Route already complete$|^Failed to '
+    r'|upload has no filename')
 
 
 def deeptutor_refusals():
@@ -121,8 +127,9 @@ def deeptutor_refusals():
             elif getattr(node.exc.func, 'id', '') != 'HTTPException':
                 shown = node.exc.args[:1]
             else:
-                given = {item.arg: item.value for item in node.exc.keywords}
-                if ast.unparse(given['status_code']) not in ('400', '403', '409', '413', '422'):
+                given = {**dict(zip(('status_code', 'detail'), node.exc.args)),
+                         **{item.arg: item.value for item in node.exc.keywords}}
+                if not re.search(r'400|403|409|413|422', ast.unparse(given['status_code'])):
                     continue
                 shown = [given.get('detail')]
             for value in shown:

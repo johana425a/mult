@@ -28,7 +28,7 @@
 
 ## 制限
 
-- 境界が受けるのは、描くときの失敗だけです。押したときの処理や通信の失敗は、これまでどおり各部品が扱います。
+- 境界が受けるのは、描くときの失敗だけです。押したときの処理や通信の失敗は、次の節のとおりに扱います。
 - 描けなかった部品の中で、まだ送っていない入力は残りません。
 - Turbopack の開発サーバーでは、部品のファイルの取り直しは働きません。製品のビルドは webpack です。
 - Windows に入れたアプリでは確認していません。待つ画面は、転送部分と通常のブラウザーで確認しました。
@@ -36,3 +36,26 @@
 ## 確認
 
 `web/tests/part-boundary.spec.tsx`、`web/tests/chat-broken-message.spec.tsx`、`web/tests/script-loading.spec.ts`、`web/tests/error-pages.test.ts`、`desktop/transport.test.cjs`
+
+## 押したときの失敗（2026-12-23 追記）
+
+### 背景
+
+ボタンの処理が失敗しても、画面が何も言わない場所がありました。一つ一つの部品が扱うことにしていたので、忘れた部品があっても誰も気付きません。
+
+- 会話の一覧のピン留め、アーカイブ、授業への追加、学習目標のやり直しと削除、読み上げの切り替えは、失敗しても黙っていました。
+- ファイルを三つ添付して一つが読めないと、三つとも付かず、理由も出ませんでした。
+- 授業のページは、一つ押すたびに全体が空白になってから戻りました。横の欄に書いていた文は消えました。
+- サービスが断る理由は約 190 種類に訳がなく、「できませんでした」とだけ出るか、英語のまま出ました。
+
+### 決定
+
+- ボタンの処理は `doneOrTold` で包むか、失敗を `tellFailure` に渡します（`web/lib/done-or-told.ts`）。どちらも理由を知らせます。書いた文と、開いている窓は、成功したときだけ片付けます。
+- 設定の画面は `settingsErrorText`（`web/lib/learner-copy.ts`）で理由を出します。パスや Windows のエラー番号のように、直すために必要な言葉は残します。中身のない文は、落ち着いた一文に替えます。
+- 添付するファイルは一つずつ確かめます（`useAttachmentFiles`）。読めるものは付け、読めないものは名前と理由を挙げます。会話、読書、本の相談欄で同じです。
+- 授業のページは、保存して読み直す間も、そのまま残します。チェックはすぐに見せ、保存に失敗したら戻して理由を出します。
+- サービスが断るときの文には、画面の言葉での訳が必要です。訳のない文を加えると `tests/test_portal_message_language.py`（`DeepTutorRefusalLanguageTests`）が失敗します。訳には、何が起きたかと、次に何をすればよいかを書きます。
+
+### 確認
+
+`web/tests/buttons-tell-failures.spec.tsx`、`session-list-failures.spec.tsx`、`goal-without-outline.spec.tsx`、`attach-files.spec.tsx`、`pending-attachments.test.ts`、`course-page-keeps-place.spec.tsx`、`refusals-say-why.spec.tsx`。同じ失敗をブラウザーと模擬モデルで起こし、直す前と後を比べました。Windows に入れたアプリでは確認していません。

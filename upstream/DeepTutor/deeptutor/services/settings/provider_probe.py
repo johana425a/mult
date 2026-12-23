@@ -130,7 +130,8 @@ def test_search_access(
         raise ValueError("Choose a supported search provider.")
     missing = search_missing_credential(binding, api_key or "", base_url)
     if missing:
-        raise ValueError(f"Search provider requires {missing}.")
+        label = {"api_key": "API key", "base_url": "Base URL"}.get(missing, missing)
+        raise ValueError(f"Search provider requires {label}.")
     kwargs = {"api_key": api_key or "", "base_url": base_url, "max_results": max_results}
     if proxy:
         kwargs["proxy"] = proxy

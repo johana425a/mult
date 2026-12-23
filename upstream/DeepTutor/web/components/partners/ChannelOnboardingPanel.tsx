@@ -19,6 +19,7 @@ import {
   type PartnerChannelOnboardingChannel,
   type PartnerChannelOnboardingSession,
 } from "@/lib/partners-api";
+import { settingsErrorText } from "@/lib/learner-copy";
 
 const ACTIVE_STATUSES = new Set(["pending_scan", "ready"]);
 
@@ -64,7 +65,7 @@ export default function ChannelOnboardingPanel({
         onToast(t("Channel connected"));
         await onApplied();
       } catch (err) {
-        setError(err instanceof Error ? err.message : t("Connection failed"));
+        setError(settingsErrorText(err, "connect"));
       } finally {
         applyingRef.current = false;
         setBusy(false);
@@ -82,7 +83,7 @@ export default function ChannelOnboardingPanel({
           void applySession(next.session_id);
         }
       } catch (err) {
-        setError(err instanceof Error ? err.message : t("Status check failed"));
+        setError(settingsErrorText(err, "connect"));
       }
     },
     [applySession, partnerId, t],
@@ -111,7 +112,7 @@ export default function ChannelOnboardingPanel({
     try {
       setSession(await startChannelOnboarding(partnerId, channel));
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("Connection failed"));
+      setError(settingsErrorText(err, "connect"));
     } finally {
       setBusy(false);
     }
@@ -123,7 +124,7 @@ export default function ChannelOnboardingPanel({
     try {
       setSession(await cancelChannelOnboarding(partnerId, session.session_id));
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("Cancel failed"));
+      setError(settingsErrorText(err));
     } finally {
       setBusy(false);
     }

@@ -24,7 +24,7 @@ export function calmActionError(error: unknown, kind: LearnerActionKind = "actio
 }
 
 /** What the pages themselves say when the service gave no reason. */
-const NO_REASON = /^Request failed \(\d{3}\)$/;
+const NO_REASON = /^(?:Request failed \(\d{3}\)|Internal Server Error|Bad Gateway|Service Unavailable|Gateway Timeout)$/;
 
 /**
  * The same on a settings page. There a reason that nobody translated is still
@@ -33,9 +33,11 @@ const NO_REASON = /^Request failed \(\d{3}\)$/;
 export function settingsErrorText(error: unknown, kind: LearnerActionKind = "action"): string {
   const message = error instanceof Error ? error.message : String(error ?? "");
   if (isKnownServiceMessage(message)) return serviceMessage(message);
-  return !NO_REASON.test(message) && !looksRawForLearner(message, i18n?.language, false)
-    ? serviceMessage(message)
-    : learnerActionErrorText(error, kind, i18n?.language);
+  if (i18n?.exists?.(message)) return i18n.t(message);
+  // A SyntaxError is an answer that was no JSON: its text is about brackets.
+  return error instanceof SyntaxError || NO_REASON.test(message) || looksRawForLearner(message, i18n?.language, false)
+    ? learnerActionErrorText(error, kind, i18n?.language)
+    : serviceMessage(message);
 }
 
 /** The calm line for a learner action that did not finish. */

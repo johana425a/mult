@@ -2,8 +2,10 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import i18n from "i18next";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { ProviderModelDiscovery } from "@/components/settings/ProviderModelDiscovery";
 import DataMigrationSettingsSection from "@/features/settings/sections/DataMigrationSettingsSection";
 import WorkspaceSettingsSection from "@/features/settings/sections/WorkspaceSettingsSection";
+import { SettingsProvider, defaultCatalog, useSettings } from "@/features/settings/store/SettingsStore";
 import { initI18n } from "@/i18n/init";
 import { tellFailure } from "@/lib/done-or-told";
 import { calmActionError, settingsErrorText } from "@/lib/learner-copy";
@@ -13,6 +15,8 @@ import { type Notification, subscribeNotifications } from "@/lib/notifications";
 initI18n("zh");
 
 const mocks = vi.hoisted(() => ({ catalog: vi.fn(), pick: vi.fn() }));
+vi.mock("@/context/AppShellContext", () => ({ useAppShell: () => ({}) }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("@/components/workspaces/WorkspaceResourcePicker", () => ({ WorkspaceResourcePicker: () => null }));
 vi.mock("@/components/workspaces/SystemWorkspaceSnapshot", () => ({ SystemWorkspaceSnapshot: () => null }));
 vi.mock("@/hooks/useChatWorkspaces", () => ({ useChatWorkspaces: () => ({ workspaces: [] }) }));
@@ -63,15 +67,23 @@ describe("a refusal", () => {
   });
 
   it("stays the calm line when the service gave no reason a learner could use", () => {
-    for (const text of ["Failed to fetch", "Traceback (most recent call last)", "Request failed (500)"]) {
+    for (const text of ["Failed to fetch", "Traceback (most recent call last)", "Request failed (500)", "HTTP 502"]) {
       expect(calmActionError(new Error(text), "save")).toMatch(/^[^A-Za-z]+$/);
       expect(settingsErrorText(new Error(text), "save")).toMatch(/^[^A-Za-z]+$/);
     }
+    // An error page in place of the service's answer.
+    expect(settingsErrorText(new SyntaxError("Unexpected token '<', \"<html>\" is not valid JSON"))).toMatch(/^[^A-Za-z]+$/);
   });
 
   it("keeps on a settings page what names the program in the way", () => {
     const blocked = "[WinError 32] The process cannot access the file: D:\\Notes\\chat.db";
     expect(settingsErrorText(new Error(blocked))).toContain("chat.db");
+  });
+
+  it("is found there too when its translation stands among the words of the pages", () => {
+    const speech = "Speech authentication failed. Check the API key and its region.";
+    expect(settingsErrorText(new Error(speech))).toBe(i18n.t(speech));
+    expect(i18n.t(speech)).toMatch(/[\u3400-\u9fff]/);
   });
 });
 
@@ -96,6 +108,35 @@ describe("the settings pages in Chinese", () => {
     expect(screen.getByText(BOOKS_ZH)).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "导出所选数据" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(WAIT_ZH);
+  });
+
+  it("say what a provider still needs, and nothing of an answer that nobody can read", async () => {
+    const provider = { binding: "custom", base_url: "https://example.test/v1" };
+    vi.stubGlobal("fetch", () => answer({ detail: "Saved credentials were not found. Enter the key again." }, 400));
+    render(<ProviderModelDiscovery input={provider} />);
+    fireEvent.click(screen.getByRole("button", { name: i18n.t("Test provider connection") }));
+    expect(await screen.findByText("找不到保存过的密钥。请重新输入一次。")).toBeVisible();
+    vi.stubGlobal("fetch", () => Promise.resolve(new Response("<html>502 Bad Gateway</html>", { status: 502 })));
+    fireEvent.click(screen.getByRole("button", { name: i18n.t("Test provider connection") }));
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(/^[^A-Za-z]+$/));
+  });
+
+  it("say why a model was not saved, not the number of the answer", async () => {
+    function SaveTaskModel() {
+      const { applyService, settingsLoading, toast } = useSettings();
+      return <button disabled={settingsLoading} onClick={() => void applyService("task")}>{toast || "save"}</button>;
+    }
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input instanceof Request ? input.url : input), window.location.origin);
+      if (init?.method === "POST") return answer({ detail: "Choose a configured task model first." }, 400);
+      return url.pathname === "/api/settings"
+        ? answer({ catalog: defaultCatalog(), ui: { theme: "cream", language: "zh" } })
+        : answer({ draft: null });
+    });
+    render(<SettingsProvider><SaveTaskModel /></SettingsProvider>);
+    await waitFor(() => expect(screen.getByRole("button")).toBeEnabled());
+    fireEvent.click(screen.getByRole("button"));
+    expect(await screen.findByText("应用失败：请先选一个已经配置好的后台任务模型。")).toBeVisible();
   });
 
   it("say why a folder could not be opened or a workspace not listed", async () => {

@@ -75,6 +75,9 @@ export const SERVICE_MESSAGE_TEMPLATES = [
   'Cannot migrate special file: {{title}}',
   'Migration journal is unreadable: {{title}}. Automatic recovery is unavailable; the journal and snapshots have been preserved for manual repair.',
   'A migration journal is unreadable, so a pending recovery cannot be ruled out: {{title}}. Automatic recovery is unavailable; preserve the journal and snapshots for manual repair before migrating data.',
+  // Settings of models and services (deeptutor/services/settings, deeptutor/services/voice)
+  'Search provider requires {{title}}.',
+  'This speech model accepts at most {{count}} characters.',
   // Moving a knowledge base (deeptutor/services/workspace/kb_move.py)
   'Indexed source is missing: {{title}}',
   'Cannot rebase LlamaIndex paths in {{title}}.',

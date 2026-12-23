@@ -7,9 +7,8 @@ import { useTranslation } from "react-i18next";
 import { useSettings } from "@/features/settings/store/SettingsStore";
 
 // Surface the result of the initial /api/settings + /api/system/status
-// load so Docker / first-run users know *why* the page is empty when the
-// backend is unreachable, instead of seeing a blank screen with the failure
-// only in the dev console.
+// load, so a learner knows *why* the page is empty while the service does not
+// answer, instead of seeing a blank screen with the failure only in the console.
 export function SettingsLoadStatusBanner() {
   const { t } = useTranslation();
   const { settingsLoading, settingsError, reloadSettings } = useSettings();
@@ -43,12 +42,12 @@ export function SettingsLoadStatusBanner() {
       <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
       <div className="min-w-0 flex-1">
         <div className="font-medium">
-          {t("Could not load settings from the backend.")}
+          {t("The settings could not be loaded.")}
         </div>
         <div className="mt-1 text-xs opacity-90">{settingsError}</div>
         <div className="mt-1 text-xs opacity-75">
           {t(
-            "Verify the backend is running and NEXT_PUBLIC_API_BASE points to a reachable host. For Docker, see data/user/settings/system.json.",
+            "DeepSteam may still be starting. Wait a moment, then press Retry. Your saved settings are kept.",
           )}
         </div>
       </div>

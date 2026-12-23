@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Field, InlineAlert } from "@/shared/ui";
 import { validateTurnCoordination, type TurnCoordinationDraft } from "./model";
+import { settingsErrorText } from "@/lib/learner-copy";
 
 export interface TurnCoordinationSettingsProps {
   value: TurnCoordinationDraft;
@@ -38,9 +39,7 @@ export function TurnCoordinationSettings({
       await onSaveRedisUrl(redisUrl.trim());
       setRedisUrl("");
     } catch (error) {
-      setSecretError(
-        error instanceof Error ? error.message : t("Failed to save."),
-      );
+      setSecretError(settingsErrorText(error, "save"));
     } finally {
       setSavingSecret(false);
     }
