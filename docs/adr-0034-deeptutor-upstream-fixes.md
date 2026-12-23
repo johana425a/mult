@@ -34,6 +34,18 @@ v1.7.7 へ丸ごと入れ替えると、DeepSteam が作り直した会話の実
 - `842cad500`：漢字やかなに続けて書いた英単語を、資料の検索で一語として探す。
 - `52e62f65d`：遅れて届いた古い応答で、書き終えた本の章を「作成中」に戻さない。
 - `2ce0ed163`：同じノートブックを二度指定しても、記録は一つだけ保存する。
+- `5400b72ec`：長い発言が一つだけの会話では、まとめる古い部分がないので、まとめをモデルに頼まない。
+- `78f46058d`：モデルが先に書いた数式の波かっこを、そのあとの JSON の始まりとして読まない。
+- `47bac26ff`：モデルが文字で書いたツールの引数を、宣言した型に直す。「false」を「はい」と読まない。
+- `5f8c681a0`：CSV の問題集で、引用符の中のコンマと改行を区切りとして扱わない。
+- `c56edfda6`：始めたばかりの学習の会話で、進め方を変えられるようにする。以前は「開き直しています」の表示のまま止まった。大綱の相談と復習の開始にも同じ直し方を使う。
+- `2ba7d824a`：長く書いた学習目標が、その下の大綱と会話の一覧をつぶさないようにする。
+- `2de07db40`：同じ名前の PDF を二つ添付したとき、それぞれの本文を残す。
+- `2f97b0d0b`：問題集の整理で一度に扱える 200 問を超えたとき、残りをモデルに知らせる。
+- `baac6ab97`：出題の前に開いたページの画像を、モデルに届ける。
+- `80bca0895`、`fcac082eb`：外部サーバー（MCP）のツールの失敗を、失敗として扱う（ADR 0024）。返事が文でなくデータだけのときは、それを渡す。時間のかかるツールを、設定した時間より早く切らない。
+
+知識ベースのアップロード、一覧、移動、選択について取り込んだ `0d4a340c2`、`046a95a5e`、`74b520b61`、`ba378e670`、`bcc4c005a`、`ed4fe475c`、`7212333e5`、`32bd30e97`、`acf4d427e`、`d50e1e10a`、`270b8554f`、`9e5722486`、`bbab7dc8f` は、ADR 0046 に書きます。
 
 PDF を開き直したときの読書位置の修正（`eb270704c`、`2c7735d0f`）は、DeepSteam が同じ不具合を先に直しています。PowerPoint の数式の修正（`688d7b7c6`）は、下に書く DeepSteam の読み取りで直しました。
 
@@ -134,6 +146,8 @@ DeepSteam の起動スクリプト（`scripts/deeptutor_backend.py`）は、Deep
 
 - `3ce2937c8`、`2de95b69c`、`aa6f1dfc0`：復習、知識ベース、出題カードについて DeepSteam の設計と合わないため戻しました。
 - 接続の解放、停止と保存の競合、質問カードの待機：DeepSteam が先に直しています。
+- `caac63fc6`：選んだ選択肢の文を、学習者自身の説明として数えます。習得の判定が甘くなるので取り込みません（ADR 0029）。
+- `570a9ccc8`、`79f9829f8`、`8330c4ec7`：DeepSteam は別の方法で直しているか、その部分がありません。
 
 ## 確認
 
@@ -148,6 +162,8 @@ DeepSteam の起動スクリプト（`scripts/deeptutor_backend.py`）は、Deep
 `tests/test_capability_availability.py` が、使えない機能の表示、音声解説、同梱の ffmpeg を確認します。
 
 `tests/test_deeptutor_attached_files.py` が、添付したファイルの渡し方、読み方、失敗の理由、起動の設定を確認します。
+
+`tests/test_conversation_summary.py`、`tests/test_model_latex.py`、`tests/test_model_text_protocols.py`、`tests/test_question_sheet_import.py`、`tests/test_quiz_lookups.py`、`tests/test_mcp_replies.py`、`web/tests/mastery-study-start.spec.tsx`、`web/tests/goal-without-outline.spec.tsx` が、`dev` から取り込んだ上の修正を確認します。
 
 `tests/test_office_content.py` が Word、PowerPoint、Excel の内容を、`tests/test_pdf_page_text.py` が PDF の指数、記号と引用の照合を確認します。前者は、変更前の読み取りではすべて失敗します。
 
