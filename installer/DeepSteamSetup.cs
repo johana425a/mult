@@ -2879,7 +2879,8 @@ namespace DeepSteamInstaller
             string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             using (FileStream stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             { stream.Write(bytes, 0, bytes.Length); stream.Flush(true); }
-            for (int attempt = 0; ; attempt++)
+            // As long as Package.WhenFree waits. Replacing a file that is open has other reasons as well.
+            for (int waited = 0; ; waited += 50)
             {
                 try
                 {
@@ -2887,8 +2888,9 @@ namespace DeepSteamInstaller
                     else File.Move(temporary, path);
                     return;
                 }
-                catch (IOException) { if (attempt >= 11) throw; Thread.Sleep(50); }
-                catch (UnauthorizedAccessException) { if (attempt >= 11) throw; Thread.Sleep(50); }
+                catch (IOException) { if (waited >= 10000) throw; }
+                catch (UnauthorizedAccessException) { if (waited >= 10000) throw; }
+                Thread.Sleep(50);
             }
         }
         internal static string ManifestText(UninstallContext context)
