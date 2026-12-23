@@ -133,6 +133,8 @@ export function HarnessWorkspaceAgent() {
   const eventGeneration = useRef(0)
   const preparedSessions = useRef<{ workspaceId: string; sessions: HarnessSession[] } | null>(null)
   const actionPending = useRef(false)
+  /** A session is being opened here: sessions that arrive meanwhile do not take its place. */
+  const opening = useRef(false)
   const mounted = useRef(false)
   const refreshGeneration = useRef(0)
   const selectedWorkspaceId = useRef(workspaceId)
@@ -188,7 +190,11 @@ export function HarnessWorkspaceAgent() {
       setSessions(prepared); setSession(prepared[0] || null)
       return
     }
-    void api.sessions(workspaceId).then(value => { if (mounted.current && generation.current === current) { setSessions(value.sessions); setSession(value.sessions[0] || null) } }).catch(failure => { if (mounted.current && generation.current === current) setError(failure.message) })
+    void api.sessions(workspaceId).then(value => {
+      if (!mounted.current || generation.current !== current) return
+      setSessions(opened => [...opened.filter(item => !value.sessions.some(known => known.id === item.id)), ...value.sessions])
+      setSession(opened => opened ?? (opening.current ? null : value.sessions[0] ?? null))
+    }).catch(failure => { if (mounted.current && generation.current === current) setError(failure.message) })
     return () => { if (generation.current === current) ++generation.current }
   }, [workspaceId])
   useEffect(() => {
@@ -241,7 +247,7 @@ export function HarnessWorkspaceAgent() {
     actionPending.current = true
     setBusy(action); setError(''); setNotice('')
     try { await work() } catch (failure) { setError(calmActionError(failure, "action")) }
-    finally { actionPending.current = false; setBusy('') }
+    finally { actionPending.current = false; opening.current = false; setBusy('') }
   }
   const chooseFolder = () => act('folder', async () => { const selectedPath = await pickWorkspaceDirectory(); if (selectedPath) { setPath(selectedPath); if (!name.trim()) setName(folderName(selectedPath)); setCreating(true) } })
   const registerFolder = async (directory: string, title: string) => {
@@ -303,6 +309,7 @@ export function HarnessWorkspaceAgent() {
     return opened
   }
   const startSession = () => act('session', async () => {
+    opening.current = true
     if (selected && !selected.read_only) await openSession(selected.id)
   })
   const submit = (event: FormEvent) => {
@@ -310,6 +317,7 @@ export function HarnessWorkspaceAgent() {
     if (!selected || selected.read_only || busy || !prompt.trim() || running) return
     const workspace = workspaceId, text = prompt.trim(), level = accessLevel
     void act('turn', async () => {
+      opening.current = !session
       // The draft stays in the composer whenever the task is not admitted.
       const problem = workspaceTaskProblem({ accessSaving, accessLevel: level, text })
       if (problem === 'access' || !level) throw new LearnerFacingError(standaloneCopy("Wait for access settings to load."))

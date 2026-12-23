@@ -1,7 +1,7 @@
 "use client";
 
 import { Info, Loader2 } from "lucide-react";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useLayoutEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import FallbackPreview from "./FallbackPreview";
 import { requestPreview } from "./requestPreview";
@@ -49,7 +49,8 @@ export default function OfficeTextPreview({
   const text = state.kind === "ready" ? state.text : extractedText;
   const start = startOf(text ?? "", heading);
   const chapter = useRef<HTMLSpanElement>(null);
-  useEffect(() => {
+  // Before the first paint, or the book shows its first page and then jumps.
+  useLayoutEffect(() => {
     if (start) chapter.current?.scrollIntoView({ block: "start" });
   }, [start, state.kind]);
 
