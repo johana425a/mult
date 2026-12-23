@@ -34,6 +34,7 @@
 17. **章の小テストで、答えを見てから選んでも正解になる。** 答えを表示した後も選択肢を押せて、押すたびに解答として記録し、問題バンクにも送っていました。正誤問題は選べず、自分で採点するしかありませんでした。難易度は `MEDIUM` のまま出ました。
 18. **書き出した Markdown で、問題の答えが見えてしまう。** 答えは折りたたんでいましたが、解説はそのすぐ下に出ていました。複数行の注意書きは一行目だけが引用になり、図は長いソースコードのまま、アプリの中でしか開けない動画はリンク切れのまま出ました。章の数には導入も数えていました。
 19. **章で保存した文章が、どこにも行かない。** 「確認すると MarginNote に書き出します」と表示していましたが、書き出す処理はありませんでした。保存のボタンは章の末尾にだけあり、式を選ぶと文字がばらばらになりました。
+20. **モデルが答えないとき、理由が分からない。** 残高がなくなる、鍵が断られる、モデルの名前が違う、のどれでも、作成の画面は「もう一度お試しください」とだけ言いました。何度試しても結果は同じです。書いている途中なら、プロバイダーの英語の文をそのまま出し、二つ目の章も失敗するまで止まりませんでした。章の途中で残高がなくなると、その章は「一部完成」として飛ばされ、支払った後に続けても、欠けた部分は欠けたままでした。「このページを再生成」は、読める部分まで書き直しました。
 
 ## 決定
 
@@ -49,6 +50,8 @@
 | 下書きの元になった資料と希望 | `deeptutor/api/routers/book.py`（`_draft_inputs`）、`web/lib/book-draft-inputs.ts` |
 | 一行に一つずつ書く欄 | `web/shared/ui/LinesTextarea.tsx` |
 | 版だけが古いときのやり直し | `web/app/(workspace)/learning/books/BooksRoute.tsx` |
+| モデルが答えない理由 | `deeptutor/book/failures.py`、`web/lib/service-message.ts`（`modelFailureReason`） |
+| 本を止めるか、どこから続けるか | `deeptutor/book/compiler.py`（`systemic_failure`、`waits_for_the_model`） |
 
 - 選んだファイルは最後まで読みます（ADR 0044）。一冊で合わせて 600,000 字までです。
 - 指示に入れる抜き書きは、どの資料からも選びます。点数のないページは、文書の全体から均等に選びます。一節の中では、章の題と同じ言葉が最も多い部分を渡します。
@@ -67,6 +70,10 @@
 - 章の小テストは、答えを見る前に選んだものだけを、一度だけ記録します。答えが出ている間は選べず、隠してから選び直したものは記録しません。そう表示します。正誤問題は「正しい・誤り」から選び、プログラムが採点します。
 - 書き出した Markdown では、答えと解説を一緒に折りたたみます。SVG の図は画像として埋め込み、Mermaid はそのまま、ほかのプログラムは折りたたみます。アプリの中でしか動かないものは、そう書きます（`deeptutor/book/export.py`）。
 - 章の文章を選ぶと、そのすぐ横に「保存」を出します（`SelectionCapture.tsx`）。保存した文章は、出典を付けてノートに入れられます。ノートが受け取ったときだけ、確認済みにします。式は、元の LaTeX で保存します。
+- モデルの失敗は、アプリ全体で使う名前と文（`integration/model_failures.py`）で伝えます。本のための言葉は作りません。図が時間切れになった、返答が読めない、といったほかの失敗は、モデルのせいにしません。読書の画面の翻訳、単語、小テストも同じ文を使います。
+- 残高、鍵、モデルの名前のように、読む人にしか直せない失敗では、一つ目で本を止めます。混雑のように時間がたてば直る失敗では、次の章も試してから止めます。どちらも、理由と次にすることを一度だけ出します。プロバイダーの文はログにだけ残します。
+- 章の構成を考えるときに残高がなければ、決まった型で代用しません。章を書かずに残し、支払った後に構成から考えます。
+- 止まった本を続けると、書きかけの章の欠けた部分を先に書き、それから次の章へ進みます。読める部分は書き直しません。章の「足りない部分を書く」も同じです。全部を書き直すのは「強制的に再生成」だけです。
 
 ## 制限
 
@@ -76,4 +83,4 @@
 
 ## 確認
 
-`tests/test_book_generation.py`、`tests/test_local_documents_in_full.py`、`tests/test_visualization_payloads.py`、`web/tests/book-workspace-sources.spec.tsx`、`web/tests/lines-textarea.spec.tsx`、`web/tests/book-quiz-block.spec.tsx`、`web/tests/book-highlights.spec.tsx`
+`tests/test_book_generation.py`、`tests/test_book_model_failures.py`、`tests/test_local_documents_in_full.py`、`tests/test_visualization_payloads.py`、`web/tests/book-workspace-sources.spec.tsx`、`web/tests/lines-textarea.spec.tsx`、`web/tests/book-quiz-block.spec.tsx`、`web/tests/book-highlights.spec.tsx`、`web/tests/model-failure-reasons.spec.tsx`

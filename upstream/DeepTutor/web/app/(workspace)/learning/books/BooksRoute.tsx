@@ -22,7 +22,7 @@ import {
   type MadeBook,
 } from '@/lib/book-orders'
 import { bookHealthKey, isWritten } from '@/lib/book-activity'
-import { bookErrorMessage } from '@/lib/book-errors'
+import { bookErrorMessage, bookStopReason } from '@/lib/book-errors'
 import { learnerActionNotice } from '@/lib/learner-failure'
 import { learningCaptureNote } from '@/lib/learning-capture-note'
 import type {
@@ -1271,6 +1271,7 @@ function BookPageInner() {
                 expectedRevision={expectedRevision}
                 onRevisionChange={applyBookRevision}
                 explorationFailed={!!detail?.book.metadata?.exploration_failed}
+                failuresExplained={Boolean(bookStopReason(detail?.book))}
                 onRecompile={
                   canEditBook
                     ? pageId => {
@@ -1341,6 +1342,11 @@ function BookPageInner() {
                     onRecompile={
                       canEditBook && selectedPage
                         ? () => void compilePage(selectedPage.id, true)
+                        : undefined
+                    }
+                    onWriteMissing={
+                      canEditBook && selectedPage
+                        ? () => void compilePage(selectedPage.id)
                         : undefined
                     }
                     onCaptureSelection={payload =>

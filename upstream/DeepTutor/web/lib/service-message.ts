@@ -96,6 +96,15 @@ export function isKnownServiceMessage(message: string): boolean {
   return translated(safeServiceError(message)) !== null
 }
 
+/**
+ * Why the model did not answer, in the reader's language: an empty account, a
+ * refused key, a busy service (integration/model_failures.py). Empty for
+ * anything that nobody wrote for the reader, such as the provider's raw text.
+ */
+export function modelFailureReason(sentence: unknown): string {
+  return typeof sentence === 'string' && isKnownServiceMessage(sentence) ? serviceMessage(sentence) : ''
+}
+
 /** One service sentence, or several joined by "; ", in the interface language. */
 export function serviceMessage(message: string): string {
   const text = safeServiceError(message)

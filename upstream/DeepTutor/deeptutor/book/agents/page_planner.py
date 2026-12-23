@@ -40,6 +40,7 @@ from ..blocks._llm_writer import llm_json
 from ..blocks._prompts import get_book_prompt, load_book_prompts
 from ..blocks._rag_helpers import noted
 from ..evidence import ChapterSources
+from ..failures import model_failure
 from ..models import (
     Block,
     BlockStatus,
@@ -368,6 +369,10 @@ class SectionArchitect:
                 expected_key="blocks",
             )
         except Exception as exc:
+            if (failure := model_failure(exc)) and failure.lasting:
+                # The chapter cannot be written now either. With the fixed plan it
+                # would keep that plan once the reader has paid or changed the key.
+                raise
             logger.warning(f"SectionArchitect LLM failed → fallback static: {exc}")
             return self.plan_blocks(chapter, depth=depth, allowed=allowed)
 

@@ -16,6 +16,7 @@ import {
   ChevronUp,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { blockFailureReason } from "@/lib/book-errors";
 import { learnerActionNotice } from "@/lib/learner-failure";
 import { ActivityHeader } from "@/components/activity";
 import type { Block, BlockType, Page, QuizAttempt, SourcePlace } from "@/lib/book-types";
@@ -104,6 +105,8 @@ export interface PageReaderProps {
   /** Previous quiz answers, so they survive leaving and returning. */
   attempts?: QuizAttempt[];
   onRecompile?: () => void;
+  /** Writes what the chapter still lacks and leaves the rest as it is. */
+  onWriteMissing?: () => void;
   pendingDeepDiveTopic?: string | null;
   loading?: boolean;
   bookId?: string;
@@ -144,6 +147,7 @@ export default function PageReader({
   onUpdateBody,
   attempts,
   onRecompile,
+  onWriteMissing,
   pendingDeepDiveTopic,
   loading = false,
   bookId,
@@ -436,6 +440,7 @@ export default function PageReader({
   const expandTip = t("Expand header");
   const collapseTip = t("Collapse header");
   const failedBlocks = page.blocks.filter((block) => block.status === "error");
+  const failureReasons = [...new Set(failedBlocks.map(blockFailureReason))].filter(Boolean);
   /**
    * Is this chapter being written right now?
    *
@@ -449,6 +454,9 @@ export default function PageReader({
     loading || page.status === "planning" || page.status === "generating";
   /** Owed a run, with nothing working on it — the reader can start one. */
   const queued = !writing && page.status === "pending";
+  /** The run ended before the chapter had a single part. */
+  const failed =
+    !writing && page.status === "error" && !page.blocks.length && !page.block_count;
   /**
    * Written, but its blocks have not arrived yet.
    *
@@ -582,19 +590,21 @@ export default function PageReader({
               }
             />
           </div>
-        ) : queued && page.blocks.length === 0 ? (
+        ) : failed || (queued && page.blocks.length === 0) ? (
           // Queued is not empty and not broken. Say which it is, and keep the
           // manual way in: opening a chapter promotes it in the compile queue.
           <div className="mx-auto w-full max-w-[78ch] space-y-3">
             <p className="text-sm text-[var(--muted-foreground)]">
-              {t(
-                "This chapter has not been written yet. It will be generated in turn — or start it now.",
-              )}
+              {failed
+                ? t("This chapter could not be written.")
+                : t(
+                    "This chapter has not been written yet. It will be generated in turn — or start it now.",
+                  )}
             </p>
-            {onRecompile && (
+            {onWriteMissing && (
               <button
                 type="button"
-                onClick={onRecompile}
+                onClick={onWriteMissing}
                 className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--card)] px-3 py-1.5 text-xs font-medium text-[var(--muted-foreground)] hover:border-[var(--primary)]/40 hover:text-[var(--primary)]"
               >
                 <RefreshCcw className="h-3.5 w-3.5" />
@@ -616,9 +626,9 @@ export default function PageReader({
                           count: failedBlocks.length,
                         })}
                   </div>
-                  {onRecompile && (
+                  {onWriteMissing && (
                     <button
-                      onClick={onRecompile}
+                      onClick={onWriteMissing}
                       disabled={loading}
                       className="inline-flex items-center gap-1 rounded-md border border-current px-2 py-1 text-xs font-medium hover:bg-white/40 dark:hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-50"
                     >
@@ -627,10 +637,15 @@ export default function PageReader({
                       ) : (
                         <RefreshCcw className="h-3.5 w-3.5" />
                       )}
-                      {loading ? t("Regenerating…") : t("Regenerate page")}
+                      {loading ? t("Regenerating…") : t("Write the missing parts")}
                     </button>
                   )}
                 </div>
+                {failureReasons.map((reason) => (
+                  <p key={reason} className="mb-2 text-xs leading-relaxed">
+                    {reason}
+                  </p>
+                ))}
                 <div className="space-y-1.5 text-xs opacity-90">
                   {failedBlocks.slice(0, 5).map((block) => {
                     return (
@@ -641,9 +656,11 @@ export default function PageReader({
                         <code className="rounded bg-white/50 px-1.5 py-0.5 dark:bg-white/10">
                           {t(block.type)}
                         </code>
-                        <span>
-                          {learnerActionNotice("generate", i18n?.language)}
-                        </span>
+                        {!blockFailureReason(block) && (
+                          <span>
+                            {learnerActionNotice("generate", i18n?.language)}
+                          </span>
+                        )}
                         {onRegenerateBlock && (
                           <button
                             onClick={() => onRegenerateBlock(block)}

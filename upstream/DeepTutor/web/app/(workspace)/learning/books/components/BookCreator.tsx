@@ -4,7 +4,8 @@ import { PageContainer, PageHeader } from '@/components/layout/FeaturePage'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ChevronUp, Database, Loader2, Pencil, Sparkles } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { LearnerFacingError, learnerActionErrorText } from '@/lib/learner-failure'
+import { bookErrorMessage } from '@/lib/book-errors'
+import { LearnerFacingError } from '@/lib/learner-failure'
 import { useAppShell } from '@/context/AppShellContext'
 import { useCarriedState } from '@/hooks/useCarriedState'
 import { useFormDraft } from '@/hooks/useFormDraft'
@@ -190,7 +191,7 @@ export default function BookCreator({
       if (outcome === 'stopped') setIntent(intent)
     } catch (err) {
       setIntent(intent)
-      setSourceError(learnerActionErrorText(err, 'create', i18n?.language))
+      setSourceError(bookErrorMessage(err, t, i18n?.language, 'create'))
     } finally {
       setPreparing(false)
     }
