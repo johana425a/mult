@@ -42,6 +42,9 @@ DEFAULT_BUSY_SECONDS = 20.0
 # Longer than the portal needs to watch, replace and start a Host
 # (harness_recovery.py).
 ENSURE_HOST_SECONDS = 180
+# How long an answer may wait to hear whether the Host holds the conversation
+# itself. The summary that is written otherwise takes longer.
+REMEMBERS_SECONDS = 10
 # Statuses of a Host task that still occupies its conversation.
 OCCUPYING = frozenset({'queued', 'running', 'awaiting_input', 'cancelling'})
 # Asks the Host to end a task whose turn failed on the learning side as a
@@ -233,6 +236,18 @@ class ExecutionClient:
             return response.status_code == 200 and response.json().get('healthy') is True
         except (httpx.HTTPError, HarnessError, ValueError, AttributeError):
             return False
+
+    async def remembers(self, **question):
+        """Whether the session that the next question goes on with holds the whole conversation.
+
+        A Host that is away or too busy to say so counts as no.
+        """
+        try:
+            answer = await self.transport.host('POST', '/execution-tasks/remembers', question, timeout=REMEMBERS_SECONDS)
+        except HarnessError as exc:
+            logger.info('The Host did not say whether it holds the conversation (%s).', exc.code)
+            return False
+        return answer.get('remembers') is True
 
     async def _request_stop(self, owner, source, key, run_id=None):
         try:

@@ -92,6 +92,9 @@ function canAppend(previous, task) {
 }
 
 const digest = value => createHash('sha256').update(JSON.stringify(value ?? '')).digest('hex');
+function learnerMessages(history) {
+  try { return JSON.parse(history).filter(message => message?.role === 'user').length; } catch { return 0; }
+}
 function summaryText(interaction, title) {
   const older = typeof interaction.history_summary === 'string' ? interaction.history_summary : '';
   return older && title + '\n' + (older.length > SEED_CHARS
@@ -107,9 +110,11 @@ function seedBranch(interaction) {
     return;
   }
   const seed = conversationSeed(history);
-  // The session never holds what is left out here: see passGap.
-  interaction.seed_gap = {needs: interaction.history_position?.learner_messages ?? null, summary: digest(interaction.history_summary),
-    ...(seed.whole ? {whole: true} : {})};
+  // The session never holds what is left out here: see passGap. The store itself
+  // leaves out what it could not condense.
+  const {learner_messages: needs = null, summarised = 0} = interaction.history_position ?? {};
+  const all = needs === null || summarised + learnerMessages(history) >= needs;
+  interaction.seed_gap = {needs, summary: digest(interaction.history_summary), ...(seed.whole && all ? {whole: true} : {})};
   interaction.runtime_context = [seed.text, summary, interaction.runtime_context].filter(Boolean).join('\n\n');
 }
 
@@ -119,16 +124,20 @@ function seedBranch(interaction) {
 // still reach the model, so the session gets each new version until the summary
 // covers everything said before the session was seeded.
 const GAP_TITLE = 'Summary of earlier messages that this session has not seen in full:';
+const gapOf = task => task.interaction?.seed_gap ?? {whole: true};
+const covers = (summarised, {needs}) => Number.isInteger(needs) && summarised >= needs;
 function passGap(previous, interaction, seedShortened) {
-  const {whole, ...gap} = previous.interaction?.seed_gap ?? {whole: true};
-  if (whole && !seedShortened || !interaction?.native_branch) return;
+  const {whole, ...gap} = gapOf(previous);
+  if (!interaction?.native_branch) return;
+  if (whole && !seedShortened) { if (gap.needs) interaction.seed_gap = {whole, ...gap}; return; }
   const summary = digest(interaction.history_summary);
   if (summary !== gap.summary) {
     const text = summaryText(interaction, GAP_TITLE);
     interaction.runtime_context = [text, interaction.runtime_context].filter(Boolean).join('\n\n');
   }
-  const covered = Number.isInteger(gap.needs) && interaction.history_position?.summarised >= gap.needs;
-  if (summary === gap.summary || !covered) interaction.seed_gap = {...gap, summary};
+  // How far the summary has to reach stays known: the seed can still be shortened later.
+  interaction.seed_gap = covers(interaction.history_position?.summarised, gap) && !seedShortened
+    ? {whole: true, needs: gap.needs} : {...gap, summary};
 }
 
 // The stored session of a conversation can be gone or unreadable: a damaged
@@ -410,6 +419,16 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
     async create(input) {
       return orderedAdmission(() => api.admit(structuredClone(input)));
     },
+    /** Asked before the model condenses a long conversation: that takes up to a minute and reads all of it once
+     * more. A session that goes on and holds the conversation itself does not need it. */
+    async remembers({owner, native_workspace_id, conversation_id, surface, interaction, summarised}) {
+      if (!identity(conversation_id) || !identity(interaction?.native_branch?.turn)) throw error('execution_conversation_invalid', 422);
+      const previous = Object.values(tasks).findLast(task => task.owner === owner && task.native_workspace_id === native_workspace_id
+        && task.surface === surface && task.conversation_id === conversation_id && task.session_id);
+      if (!previous || !canAppend(previous, {native_workspace_id, interaction})) return {remembers: false};
+      const gap = gapOf(previous);
+      return {remembers: Boolean(gap.whole) && !workspaces.seedShortened?.(previous.session_id) || covers(summarised, gap)};
+    },
     async admit(input) {
       if (closed) throw error('execution_host_closing', 503);
       if (!identity(input.owner) || !identity(input.task_key) || !identity(input.workspace_id)
@@ -665,6 +684,7 @@ export async function executionTaskRequest(tasks, method, path, query, body) {
   if (!identity(owner)) throw error('execution_owner_required', 422);
   if (path === '/execution-tasks' && method === 'POST') return tasks.create(body);
   if (path === '/execution-tasks/cancel-admission' && method === 'POST') return tasks.cancelAdmission(body);
+  if (path === '/execution-tasks/remembers' && method === 'POST') return tasks.remembers(body);
   if (path === '/execution-tasks' && method === 'GET') return tasks.list(owner);
   const match = /^\/execution-tasks\/(task-[a-f0-9]{32})(?:\/(cancel|resume|rebind))?$/.exec(path);
   if (!match) throw error('execution_task_missing', 404);

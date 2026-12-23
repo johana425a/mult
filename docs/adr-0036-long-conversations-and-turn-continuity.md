@@ -29,6 +29,7 @@
 | 会話をモデルの上限に収める処理（いつ、どこまで、どのモデルで要約するか） | `integration/harness/compaction.mjs` |
 | Ollama が今のモデルに割り当てている大きさと、収まらない依頼の扱い | `integration/harness/ollama_window.mjs` |
 | 新しいセッションが引き継ぐ会話の文章と、その縮め方 | `integration/harness/conversation_seed.mjs` |
+| セッションが会話全体を持っているかの判断 | `integration/harness/execution_tasks.mjs` の `remembers` |
 | モデルが一度に読める量 | `deeptutor/services/llm/context_window.py` |
 | 再生成が終わるまでの元の回答の保管と、どの版を表示するか | `deeptutor/services/session/replaced_answer.py` |
 | 断られた送信の後片付け（予約と空の会話） | `deeptutor/app/service.py` |
@@ -58,6 +59,9 @@
 - 新しいセッションに添えた会話だけは、収まらないときに古い方から減らします。新しいメッセージを残し、全部で何件のうち何件を残したかと、残りの読み方（`read_surface_context`）を書きます。利用者の文章と画面の記録は変わりません。減らしたセッションには、後で会話の保管側が作る要約も渡します。
 - 標準の要約は、質問がセッションに入る前に大きさを測ります。そのため、質問の最初の依頼は送る直前にもう一度測ります。上限が分かっていて収まらない依頼は送らず、先に減らします。クラウドのサービスは断りますが、パソコンの中のモデルには、何も言わずに先頭（指示の部分）を捨てるものがあります。減らせるものがない場合は、申告が実際より小さいことがあるため、そのまま送ります。
 - `deeptutor/services/session/context_builder.py` が作る要約は、モデルの上限に収まる一つの依頼にします。短いメッセージは原文のまま渡し、長いメッセージは中央を省きます。数千件ある場合は古いものから省きます。上限が申告より小さくて断られた場合は、三分の一の大きさでもう一度だけ依頼します。以前はすべてを一度に送ったため必ず断られ、質問のたびに同じ失敗を繰り返し、モデルは古い部分を知らないままでした。取り込んだ長い会話、質問を削除して要約が無効になった会話、上限の小さいモデルへ切り替えた会話で起きました。
+- この要約は、モデルが会話を覚えていない場合だけ作ります。続きの質問は Host の同じセッションに入り、モデルはそこに会話全体を持っています。`harness_turn.py` の `ask_what_the_model_remembers` が、要約の前に Host の `/execution-tasks/remembers` で確かめます。以前は、長い会話では数問から十数問ごとに、回答の前に要約を待ち、それまでの会話をもう一度モデルに読ませていました。その要約を読む相手はいませんでした。
+- 次の場合は、これまでどおり要約を作ります。新しいセッションが始まる質問（再生成、質問の編集、別の学習目標や教材への移動）。セッションに入らなかった部分が残っていて、保管中の要約もそこに届かない場合。会話の文章そのものを読む小テスト、レポート、図の作成。Host が答えない場合。
+- 会話の途中から始めた学習には、その範囲だけの要約が必要です。`integration/mastery_history.py` がメモリに持ち、範囲に入るメッセージが変わったとき（別の学習目標、枝分かれ、削除）は使いません。保管してある要約は会話全体のものなので、置き換えません。以前はどこにも残さなかったため、学習の質問ごとに作り直していました。アプリを再起動した後は、もう一度だけ作ります。
 - 会話の大きさはイベントループの外で数えます。残す範囲は二分探索で決めます。以前は一往復ずつ減らすたびに残りをすべて数え直したため、400 件の会話では、質問のたびにアプリ全体が約 24 秒止まりました。
 - トークンの表を読み込めない場合は、UTF-8 の 3 バイトを 1 トークンと数えます。以前の「4 文字で 1 トークン」では、中国語の会話を実際の四分の一以下に見積もりました。
 - Harness Host からの依頼では、送信直前に古いメッセージを削りません。元のメッセージは Host の記録にすべて残ります。
@@ -139,10 +143,10 @@
 
 ## 確認
 
-`integration/harness` で `node --test test/compaction.test.mjs test/conversation_seed.test.mjs test/ollama_window.test.mjs test/awake.test.mjs`、リポジトリのルートで次を実行します。
+`integration/harness` で `node --test test/compaction.test.mjs test/conversation_seed.test.mjs test/execution_tasks.test.mjs test/ollama_window.test.mjs test/awake.test.mjs`、リポジトリのルートで次を実行します。
 
 ```powershell
-python -m pytest tests/test_turn_recovery.py tests/test_closed_lid.py tests/test_history_preview.py tests/test_unified_model_runtime.py tests/test_harness_turn_journeys.py tests/test_user_journeys_backend.py tests/test_threeway_retry_access.py tests/test_stored_attachments.py
+python -m pytest tests/test_conversation_summary.py tests/test_turn_recovery.py tests/test_closed_lid.py tests/test_history_preview.py tests/test_unified_model_runtime.py tests/test_harness_turn_journeys.py tests/test_user_journeys_backend.py tests/test_threeway_retry_access.py tests/test_stored_attachments.py
 node --test tests/learner-failure.test.mjs
 ```
 

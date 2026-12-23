@@ -1120,12 +1120,28 @@ class TurnExecutor:
                     )
                 await self._publish_live_event(execution, event)
 
+            # What decides in which of its sessions the model answers.
+            answered_as = {
+                "mastery_path_id": _mastery_path_id(payload.get("mastery_path_id")),
+                "mastery_mode": workspace_mode == WORKSPACE_MODE_MASTERY,
+                "reading_material_id": _reading_material_id(payload.get("reading_material_id")),
+                "immersive_reading_mode": workspace_mode == WORKSPACE_MODE_READING,
+            }
+            from integration.harness_turn import ask_what_the_model_remembers
+
             history_result = await builder.build(
                 session_id=session_id,
                 llm_config=llm_config,
                 language=payload.get("language", "en"),
                 on_event=_emit_context_event,
                 leaf_message_id=history_leaf,
+                remembered=ask_what_the_model_remembers(
+                    session_id,
+                    payload.get("capability"),
+                    payload.get("_content_workspace_id"),
+                    {**(history_branch or {}), "turn": turn_id},
+                    answered_as,
+                ),
             )
             memory_store = get_memory_store()
             memory_context = memory_store.read_l3_concat() if memory_references else ""
@@ -1570,8 +1586,7 @@ class TurnExecutor:
                     "course_conventions": str(payload.get("course_conventions") or ""),
                     "reading_references": reading_references,
                     "learner_profile_prompt": learner_profile_prompt,
-                    "mastery_path_id": _mastery_path_id(payload.get("mastery_path_id")),
-                    "mastery_mode": workspace_mode == WORKSPACE_MODE_MASTERY,
+                    **answered_as,
                     # What this conversation is doing. It picks the tutor's
                     # prompt block and decides which tools will run, so it has
                     # to reach the turn context, not just the payload. Raw:
@@ -1594,14 +1609,12 @@ class TurnExecutor:
                     # Immersive reading: the open material activates the reading
                     # capability and binds its tools; the viewport tells the
                     # model where the user is actually looking.
-                    "reading_material_id": _reading_material_id(payload.get("reading_material_id")),
                     "reading_material_revision": _reading_material_revision(
                         payload.get("reading_material_revision")
                     ),
                     "reading_workspace_id": _reading_workspace_id(
                         payload.get("reading_workspace_id")
                     ),
-                    "immersive_reading_mode": workspace_mode == WORKSPACE_MODE_READING,
                     "reading_viewport": _reading_viewport(payload.get("reading_viewport")),
                     "page_images_withheld": bool(withheld_images),
                     "book_context": book_context,

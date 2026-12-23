@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, writeFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { createExecutionTasks } from '../execution_tasks.mjs';
+import { createExecutionTasks, executionTaskRequest } from '../execution_tasks.mjs';
 import { createTaskLedger } from '../task_ledger.mjs';
 
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -250,5 +250,50 @@ test('what a seed left out still reaches the session once the store condenses it
     // ... then all of them. Later summaries only cover what the session holds.
     assert.match((await turn('five', rows.slice(58), 'SUMMARY-C', 44, 41))[1], /SUMMARY-C/);
     assert.equal((await turn('six', rows.slice(59), 'SUMMARY-D', 45, 43))[1], 'NOW');
+  } finally { await f.tasks.close(); }
+});
+
+test('the store hears whether a session holds the conversation, before it has the model condense it', async () => {
+  const f = await fixture(), shortened = new Set();
+  f.workspace.seedShortened = id => shortened.has(id);
+  const said = (count, size = 10) => JSON.stringify(Array.from({ length: count }, (_, n) => ({ role: n % 2 ? 'assistant' : 'user', content: 'x'.repeat(size) })));
+  const place = { owner: 'fixture', native_workspace_id: 'native', conversation_id: 'c', surface: 'chat' };
+  const branch = (turn, parent, more) => ({ turn, path: turn, ...(parent ? { parent_turn: parent, parent_path: parent } : {}), ...more });
+  const turn = async (key, parent, { outcome, error, ...interaction } = {}) => {
+    const { task } = await f.tasks.create({ ...place, source: 'chat', task_key: key, workspace_id: 'ws', text: key,
+      interaction: { surface: 'chat', native_branch: branch(key, parent), ...interaction } });
+    const call = await until(() => f.calls.find(call => call.payload.task_context.interaction.native_branch.turn === key));
+    f.workspace.finish(call.id, outcome);
+    await until(async () => !['queued', 'running'].includes((await f.tasks.get(task.id, 'fixture')).task.status));
+    return call.id;
+  };
+  const asks = async (parent, { summarised = 0, native = branch('next', parent), path, ...elsewhere } = {}) => (await executionTaskRequest(f.tasks, 'POST',
+    '/execution-tasks/remembers', new URLSearchParams(), { ...place, ...elsewhere, summarised, interaction: { native_branch: native, binding_identity: { mastery_path: path } } })).remembers;
+  try {
+    assert.equal(await asks('one'), false, 'nothing was said yet');
+    await turn('one', null);
+    assert.equal(await asks('one'), true, 'the session was there from the first question');
+    // Another answer to the same question, another branch, a turn that broke off and another place start a new session.
+    for (const native of [branch('next', 'one', { regenerate: true }), branch('next', 'one', { unfinished: true }), branch('next', 'none')]) assert.equal(await asks('one', { native }), false);
+    for (const elsewhere of [{ surface: 'learning' }, { conversation_id: 'd' }, { native_workspace_id: 'other' }, { owner: 'other' }, { path: 'enzymes' }]) assert.equal(await asks('one', elsewhere), false);
+    await turn('two', 'one', { outcome: 'cancelled' });
+    assert.equal(await asks('two'), false, 'a stopped turn is not continued');
+
+    // A seed that is not the whole conversation: the summary has to reach the question that it was made for.
+    await turn('three', 'edited', { history: said(80, 2000), history_position: { learner_messages: 40, summarised: 10 } });
+    assert.deepEqual([await asks('three'), await asks('three', { summarised: 39 }), await asks('three', { summarised: 40 })], [false, false, true]);
+    await turn('four', 'three', { history: said(4), history_summary: 'ALL OF IT', history_position: { learner_messages: 41, summarised: 40 } });
+    assert.equal(await asks('four'), true, 'it was told the rest');
+    // A model with a small window can lose a part of the seed later on.
+    const session = await turn('five', 'four', { history: said(4), history_position: { learner_messages: 42, summarised: 40 } });
+    shortened.add(session);
+    assert.deepEqual([await asks('five'), await asks('five', { summarised: 40 })], [false, true]);
+
+    // What fits into the seed is whole only when the store left nothing out.
+    await turn('six', 'edited', { history: said(8), history_position: { learner_messages: 4, summarised: 0 } });
+    assert.equal(await asks('six'), true);
+    await turn('seven', 'edited', { history: said(8), history_position: { learner_messages: 30, summarised: 20 } });
+    assert.deepEqual([await asks('seven', { summarised: 20 }), await asks('seven', { summarised: 30 })], [false, true]);
+    await assert.rejects(asks('one', { native: null }), { code: 'execution_conversation_invalid' });
   } finally { await f.tasks.close(); }
 });

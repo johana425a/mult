@@ -853,6 +853,46 @@ def _learner_requirements(pipeline):
 MAX_SUMMARY_CHARS = 24000  # as SEED_CHARS in harness/execution_tasks.mjs
 
 
+#: Answered in the session that the Host keeps of the conversation. A quiz, a
+#: report or a drawing reads the text of the conversation instead.
+_ANSWERED_IN_SESSION = frozenset({'', 'chat', 'ask_questions', 'deep_solve', 'mastery', 'mastery_path', 'course', 'reading', 'watching'})
+
+
+def _surface(capability, metadata):
+    """Which of its sessions a conversation goes on in, and the course path that is bound to it."""
+    # A session can remember its path after the turn has left mastery.
+    # Honor the executor's resolved mode, retaining path-only legacy bindings.
+    mastery_mode = metadata.get('mastery_mode')
+    mastery_path = metadata.get('mastery_path_id')
+    if mastery_mode is False and mastery_path:
+        mastery_path = ''  # Same binding as an ordinary native chat on resume.
+    if capability in {'reading', 'watching'} or metadata.get('reading_material_id') or metadata.get('immersive_reading_mode'):
+        return 'reading', mastery_path
+    learning = mastery_path or mastery_mode or capability in {'mastery', 'mastery_path', 'course'}
+    return 'learning' if learning else 'chat', mastery_path
+
+
+def ask_what_the_model_remembers(conversation, capability, workspace, branch, metadata):
+    """A question to the Host for ``ContextBuilder.build`` (ADR 0036), or None where the answer is no.
+
+    The model's own session holds the conversation, unless it begins anew with
+    this turn. Without this question every tenth answer or so of a long
+    conversation waited for a summary that nobody read.
+    """
+    if (not enabled() or not workspace or (capability or '') not in _ANSWERED_IN_SESSION
+            or not branch.get('parent_turn') or branch.get('regenerate') or branch.get('unfinished')):
+        return None
+    surface, mastery_path = _surface(capability, metadata)
+
+    async def remembered(summarised):
+        from deeptutor.multi_user.context import get_current_user
+        from integration.harness_execution import ExecutionClient
+        return await ExecutionClient().remembers(owner=get_current_user().id, native_workspace_id=workspace,
+            conversation_id=conversation, surface=surface, summarised=summarised,
+            interaction={'native_branch': branch, 'binding_identity': {'mastery_path': mastery_path}})
+    return remembered
+
+
 def _visible_conversation(context, messages):
     """The conversation as the learner saw it, and the store's summary of what came before it.
 
@@ -1173,15 +1213,7 @@ async def run_pipeline(pipeline, context, stream):
     await pipeline._prepare_deferred_tools(context)
     await pipeline._prepare_kb_manifests(context)
     catalog, deferred, disabled = _surface_catalog(pipeline, context)
-    reading = context.active_capability in {'reading', 'watching'} or context.metadata.get('reading_material_id') or context.metadata.get('immersive_reading_mode')
-    # A session can remember its path after the turn has left mastery.
-    # Honor the executor's resolved mode, retaining path-only legacy bindings.
-    mastery_mode = context.metadata.get('mastery_mode')
-    mastery_path = context.metadata.get('mastery_path_id')
-    if mastery_mode is False and mastery_path:
-        mastery_path = ''  # Same binding as an ordinary native chat on resume.
-    learning = mastery_path or mastery_mode or context.active_capability in {'mastery', 'mastery_path', 'course'}
-    surface = 'reading' if reading else 'learning' if learning else 'chat'
+    surface, mastery_path = _surface(context.active_capability, context.metadata)
     seed = pipeline._capability_pre_loop_seed(context)
     # These hooks fetch existing state only. The optional explore_context hook
     # starts another agent loop, so discovery now belongs to Harness itself.

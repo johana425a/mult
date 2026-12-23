@@ -700,7 +700,14 @@ class ContextBuilder:
         language: str = "en",
         on_event: Callable[[StreamEvent], Awaitable[None]] | None = None,
         leaf_message_id: int | None = None,
+        remembered: Callable[[int], Awaitable[bool]] | None = None,
     ) -> ContextBuildResult:
+        """The conversation for the next answer, condensed by the model when it is too long.
+
+        DeepSteam: ``remembered`` says whether the model holds the conversation in
+        a session of its own, given how many questions the stored summary covers.
+        Then no new summary is written: it would hold up the answer for nothing.
+        """
         session = await self.store.get_session(session_id)
         # When ``leaf_message_id`` is given (edit-branch turn), only the
         # ancestor path of that message is included in context — sibling
@@ -761,9 +768,11 @@ class ContextBuilder:
                 summary_covers=self._covered(messages, summary_up_to_msg_id),
             )
 
-        older_unsummarized, recent_messages = await asyncio.to_thread(
-            self._select_recent_messages, unsummarized, recent_budget, route
-        )
+        older_unsummarized, recent_messages = [], unsummarized
+        if remembered is None or not await remembered(self._covered(messages, summary_up_to_msg_id)):
+            older_unsummarized, recent_messages = await asyncio.to_thread(
+                self._select_recent_messages, unsummarized, recent_budget, route
+            )
         # The newest exchange can be longer than the budget on its own. Then no
         # turn is left out and there is nothing to summarize: the model was
         # asked again before every answer, and the summary of an exchange that

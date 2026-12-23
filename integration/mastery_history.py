@@ -5,6 +5,14 @@ Only automatic context, source inventory and prior-image injection use this view
 """
 from __future__ import annotations
 
+from collections import OrderedDict
+
+# The newest summary of each view. The stored one belongs to the whole chat, so
+# without this every answer of a long lesson that began in a chat waited for a
+# new one. It is gone after a restart, and then written once more.
+_SUMMARIES = OrderedDict()
+KEPT_SUMMARIES = 64
+
 
 class TopicHistory:
     def __init__(self, store, session_id, rows, chat_ids=()):
@@ -13,6 +21,10 @@ class TopicHistory:
         self._rows = rows
         self._ids = {row["id"] for row in rows if row.get("id") is not None}
         self._chat_ids = frozenset(chat_ids)
+        self._key = str(getattr(store, "db_path", "")), session_id
+
+    def _ids_up_to(self, watermark):
+        return {row_id for row_id in self._ids | self._chat_ids if row_id <= watermark}
 
     def __getattr__(self, name):
         return getattr(self._store, name)
@@ -44,12 +56,20 @@ class TopicHistory:
             return session
         # The persisted summary can span multiple topics. It is not a source
         # for this view even when its watermark falls inside this topic.
-        return {**session, "compressed_summary": "", "summary_up_to_msg_id": 0}
+        summary, watermark, ids = _SUMMARIES.get(self._key, ("", 0, None))
+        if ids != self._ids_up_to(watermark):
+            summary, watermark = "", 0  # Of another branch or course, or a turn was deleted.
+        return {**session, "compressed_summary": summary, "summary_up_to_msg_id": watermark}
 
     async def update_summary(self, session_id, summary, watermark):
-        # A summary over a subset cannot advance the full chat's watermark.
         if session_id != self._session_id:
             await self._store.update_summary(session_id, summary, watermark)
+            return
+        # A summary over a subset cannot advance the full chat's watermark.
+        _SUMMARIES[self._key] = summary, watermark, self._ids_up_to(watermark)
+        _SUMMARIES.move_to_end(self._key)
+        while len(_SUMMARIES) > KEPT_SUMMARIES:
+            _SUMMARIES.popitem(last=False)
 
 
 def _snapshot(row):

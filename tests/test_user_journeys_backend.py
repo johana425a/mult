@@ -468,6 +468,40 @@ class JourneyCase(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         await self.app.close()
 
+    async def question_to_the_host(self, send):
+        """What is asked about the model's session before the next answer (ADR 0036), or None.
+
+        It has to be the session in which run_pipeline then has the answer written.
+        """
+        from deeptutor.services.workspace import get_content_workspace_service
+        from integration import harness_execution, harness_turn
+
+        host = AsyncMock(return_value={"remembers": True})
+        plain = self.app.runtime._create_context_builder
+
+        async def build(**kw):
+            if kw["remembered"] is not None:
+                self.assertTrue(await kw["remembered"](3))
+            return await plain().build(**kw)
+
+        with (patch.object(self.app.runtime, "_create_context_builder", lambda: NS(build=build)),
+              patch.object(get_content_workspace_service(), "create_runtime_context",
+                           lambda *, workspace_id, **_: NS(workspace_id=workspace_id)),
+              patch.object(harness_turn, "enabled", return_value=True),
+              patch.object(harness_execution, "HarnessTransport", lambda _root: NS(host=host))):
+            turn = await send()
+            await self.assertJourneyHealthy(turn["id"], status="completed")
+        if host.await_args is None:
+            return None
+        context, question = self.cap.contexts[-1], host.await_args.args[2]
+        surface, path = harness_turn._surface(context.active_capability, context.metadata)
+        self.assertEqual(question, {
+            "owner": question["owner"], "native_workspace_id": context.runtime.workspace.workspace_id,
+            "conversation_id": context.session_id, "surface": surface, "summarised": 3,
+            "interaction": {"native_branch": {**context.metadata["_harness_history_branch"], "turn": turn["id"]},
+                            "binding_identity": {"mastery_path": path}}})
+        return question
+
     # -- invariants ---------------------------------------------------------
 
     def assertLearnerSafe(self, text, where, language=None):
@@ -1056,6 +1090,17 @@ class LessonMaterialTests(JourneyCase):
         self.assertIn("wf-1", context.source_manifest)
         self.assertEqual(context.metadata["mastery_topic_source_index"], {"wf-1": "课本"})
 
+    async def test_a_lesson_asks_about_the_session_of_its_course(self):
+        with patch("deeptutor.services.session.turns.learning_adapter._topic_material_manifest",
+                   lambda *_: ("", {})):
+            def send():
+                return self.app.send("讲讲膜。", workspace_mode="mastery_path", mastery_path_id="p")
+
+            self.assertIsNone(await self.question_to_the_host(send))
+            question = await self.question_to_the_host(send)
+        self.assertEqual(("learning", {"mastery_path": "p"}),
+                         (question["surface"], question["interaction"]["binding_identity"]))
+
     async def test_materials_that_are_there_are_not_worth_a_word(self):
         from deeptutor.learning.whole_documents import TURN_SECONDS
 
@@ -1196,6 +1241,15 @@ class StopAndRegenerateTests(JourneyCase):
         await self.assertJourneyHealthy(regenerated["id"], status="completed", answer="找回来了。")
         self.assertEqual("这个问题不能丢", self.cap.contexts[-1].user_message)
         await self.assertNextSendWorks()
+
+    async def test_the_model_is_asked_whether_it_remembers_the_conversation(self):
+        send = self.app.send
+        self.assertIsNone(await self.question_to_the_host(lambda: send("问一")), "nothing was said yet")
+        question = await self.question_to_the_host(lambda: send("问二"))
+        self.assertEqual("chat", question["surface"])
+        # These begin a new session: an answer that is written anew, another version of a question.
+        self.assertIsNone(await self.question_to_the_host(self.app.regenerate))
+        self.assertIsNone(await self.question_to_the_host(lambda: send("问一改", parent_message_id=None)))
 
     async def test_condensing_the_earlier_conversation_is_said_and_its_text_is_not_shown(self):
         from deeptutor.services.session import context_builder
