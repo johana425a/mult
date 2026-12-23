@@ -85,6 +85,15 @@ def read_text(path: Path, *, max_retries: int = 5) -> str:
     )
 
 
+def file_identity(path: Path) -> tuple[int, int] | None:
+    """Tells whether another file has taken the place of *path*. Nothing when there is none."""
+    try:
+        found = path.stat()
+    except OSError:
+        return None
+    return found.st_dev, found.st_ino
+
+
 def atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
     """Write *payload* as UTF-8 JSON without exposing a partial target file."""
     path = Path(path)
