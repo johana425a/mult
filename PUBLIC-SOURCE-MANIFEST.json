@@ -12,7 +12,7 @@
     "PACKAGE-MANIFEST.json",
     "PUBLIC-SOURCE-MANIFEST.json"
   ],
-  "file_count": 13050,
+  "file_count": 13052,
   "files": [
     {
       "path": ".gitattributes",
@@ -124,9 +124,9 @@
     },
     {
       "path": ".github/workflows/windows-installer.yml",
-      "bytes": 22863,
-      "sha256": "4ff6b4be9f91105b476f8abc36cbc2349367f0912652075a892feee67e724092",
-      "git_blob_sha": "fe8e5cd2322b4c5491c277c0d86520e959754eda"
+      "bytes": 23981,
+      "sha256": "f400c6b610b40d1c3b21b54e5fc0d3dbfe2216e2afc362a5dffff64b110b639b",
+      "git_blob_sha": "9d6711b0ec8adf1ac7b09e6f2c38a196b438a916"
     },
     {
       "path": ".gitignore",
@@ -172,9 +172,9 @@
     },
     {
       "path": "PROJECT-LOG.md",
-      "bytes": 58519,
-      "sha256": "e7e650d66f3c16b43cdd8a7f5c837eed3a73ea8c50de5ee08f4468f7054087f2",
-      "git_blob_sha": "473025e24eb8a9e31149724edaf10ce61aabbd1d"
+      "bytes": 59011,
+      "sha256": "d4a5edfd75abb0e78adfe8b83de01ed6ef16cd8d5a0aa7f59882c8284dd743b4",
+      "git_blob_sha": "dc0bbf193b96e472419e8263c1c99e28aa06becf"
     },
     {
       "path": "README.md",
@@ -190,9 +190,9 @@
     },
     {
       "path": "RELEASE.md",
-      "bytes": 65907,
-      "sha256": "4f05f0a44a0cb7be7c33ab8941af076ed89e3267298b819e819643ee66fee354",
-      "git_blob_sha": "9bdc1c28740460385e6d152739d43b3ca4174602"
+      "bytes": 66900,
+      "sha256": "d0d3d71734a945fddb790a3fd480ca0b086d04d95e524047b9a64f7c7423cab2",
+      "git_blob_sha": "587b784d79bb543f2a01f480f3d2cb2ec79fae82"
     },
     {
       "path": "Setup-DeepSteam-Portable.ps1",
@@ -706,9 +706,9 @@
     },
     {
       "path": "docs/adr-0034-deeptutor-upstream-fixes.md",
-      "bytes": 25581,
-      "sha256": "0998a37f83dc131cd30fc10128226d1361fd6f871fe9d48df0277fe70c5f938b",
-      "git_blob_sha": "efe2a3e3214386dc3ff3bd251de2715fc2aee5e2"
+      "bytes": 27864,
+      "sha256": "0b024a10d1fe7cfcb5fbd085e80425fc6877f6fbb975d6a624b22c31c2472ea7",
+      "git_blob_sha": "1a3786661ca4152ad4aa1caddfec001d169a68b0"
     },
     {
       "path": "docs/adr-0035-mastery-course-flow.md",
@@ -970,9 +970,9 @@
     },
     {
       "path": "docs/adr-0078-answers-as-written.md",
-      "bytes": 13157,
-      "sha256": "3d482d6bec9c5c193719933e68e465517ff0e6eb16b9bf52618fbac3cefbf28a",
-      "git_blob_sha": "5934758ca7c16e407af74d1a9c688c0ca3c58e8c"
+      "bytes": 13211,
+      "sha256": "46f2734caf754bae5ddf02032e379061a19e2e87251dab5933309690ea27808d",
+      "git_blob_sha": "d9b222b9aba81e0cf558fab8a35b1920c168d9c5"
     },
     {
       "path": "docs/adr-0079-writing-while-an-answer-grows.md",
@@ -1012,9 +1012,9 @@
     },
     {
       "path": "docs/adr-0085-plain-names.md",
-      "bytes": 2052,
-      "sha256": "8b03c916002720c3ed4d4614e2dc981ac44f9f3defb2b1a1a1ecc4dcc312b364",
-      "git_blob_sha": "cbcadc909bda16aab29fd7c6196766b52350469c"
+      "bytes": 3505,
+      "sha256": "720a51fde4800dc9755e745f7fccf6a574c0848b04c819a77221aeff19cfd32b",
+      "git_blob_sha": "7cc3e6367d1422dc8110d7756d97ddb7e727c1b0"
     },
     {
       "path": "docs/adr-0086-what-deepseek-models-accept.md",
@@ -1300,15 +1300,15 @@
     },
     {
       "path": "docs/release-r11.9super.md",
-      "bytes": 11082,
-      "sha256": "f012364cb23220cb39d61e643b5868cda72d5f458e1e846fbc5189237db77dd8",
-      "git_blob_sha": "833539090bdda5edaab3146d555977150e167199"
+      "bytes": 11970,
+      "sha256": "c0c1024c685894fe056e7223afb11a372004e6cf3f4ba6a6ac4ebf53f5d0bd6c",
+      "git_blob_sha": "49bfe853fe87980c485f2bbf9d0e2e8ff3497347"
     },
     {
       "path": "docs/release-workflow.md",
-      "bytes": 10260,
-      "sha256": "76665a4986484b5f9843e78a4392298cbcfb7110e5786fabd0da9ba9496e3309",
-      "git_blob_sha": "ffe3d66911ebf4fd386781ad3f86eff9e229b870"
+      "bytes": 10767,
+      "sha256": "699bbbb4b29b0263c23fc290fc49e0ec616780d2a3d5c310555c736766405271",
+      "git_blob_sha": "ab849f3338f9e6460baf1fd934ba2e22083fcee3"
     },
     {
       "path": "docs/review-guide.md",
@@ -1342,9 +1342,9 @@
     },
     {
       "path": "docs/validation.md",
-      "bytes": 34215,
-      "sha256": "c7e0b3b673bc5bcce40ff94819fc5f3d0dac3aa319da33ef2f6b11dab498d5b5",
-      "git_blob_sha": "73557f136e5b4cf11f425190410b1134282d95ef"
+      "bytes": 35072,
+      "sha256": "8bde2b78366897c3de02c596bb8b76eeede7ca22dc42abc2a088be338ec17f08",
+      "git_blob_sha": "18f34942d4bfe16a9b75cea851f8c5734267f97f"
     },
     {
       "path": "installer/DOCUMENT-RELEASE.md",
@@ -1366,9 +1366,9 @@
     },
     {
       "path": "installer/DeepSteamSetup.cs",
-      "bytes": 300872,
-      "sha256": "4a15dacebdf5ed1aac5425d62d86c5d05cd4dec05cbdde698542aa3645be69fe",
-      "git_blob_sha": "cf5475e1693a2cda4bad62329530c6909b921029"
+      "bytes": 299252,
+      "sha256": "04c223f7f003e49729eaf3673abbd62d95e2dbbc50660bf4513f944d7fb448a0",
+      "git_blob_sha": "f3b8970850b2b9e4ab30446c3aabc22a8692dae8"
     },
     {
       "path": "installer/INSTALLATION.txt",
@@ -6994,9 +6994,9 @@
     },
     {
       "path": "scripts/harness_runtime.py",
-      "bytes": 9484,
-      "sha256": "eab434fd62445230dacd0e021ad720513cfcfd2d7004b40fed8886eda16ddba0",
-      "git_blob_sha": "b692b314b6a0021379fd98a576051d544d68ed47"
+      "bytes": 10074,
+      "sha256": "d00397c8107d91c60f3f4efaae4245db5f7454dba2e785703a0e0e6f2652546b",
+      "git_blob_sha": "9c57abafe20a57586cadb60d7e708d83dcb111b6"
     },
     {
       "path": "scripts/initialize_deepsteam.py",
@@ -7132,9 +7132,9 @@
     },
     {
       "path": "scripts/sitecustomize.py",
-      "bytes": 2165,
-      "sha256": "f620fa680be2215165aef614f59a4c406f972a26d7d85775ce6ffb704b9bfc3d",
-      "git_blob_sha": "33749512a4d4904919dc351e76719a81c74f2ff2"
+      "bytes": 2893,
+      "sha256": "0ecc6d2ab34eaf24a1ae8ee948567723dea49bab448cc278ec2ffa7e20d98eb5",
+      "git_blob_sha": "294015a226985280befd8ad00932a9d459398f73"
     },
     {
       "path": "scripts/smoke_gate.ps1",
@@ -7894,9 +7894,9 @@
     },
     {
       "path": "tests/release/InstallerShortcutTests.cs",
-      "bytes": 2872,
-      "sha256": "677f57b22d8f4b717edbcdf5bd26ce9e3490b59844381ca671178f872ebfb83d",
-      "git_blob_sha": "711fb82a3c690d2aad7f9c76ea81673debf914a2"
+      "bytes": 3659,
+      "sha256": "933d1c7e2f8efd4596ef3696cc3c1f988196fde054865d58e36c096543fe4a23",
+      "git_blob_sha": "56123ab2768aa64a01607cc327ad6ba877fbe56c"
     },
     {
       "path": "tests/release/InstallerSignatureLayoutTests.cs",
@@ -8655,6 +8655,12 @@
       "git_blob_sha": "8db0b7ae69f52735e6ee67b7deedf4dbad3bd41f"
     },
     {
+      "path": "tests/test_folder_named_in_any_script.py",
+      "bytes": 2847,
+      "sha256": "6d9616a884215ef5f85dbad5e48cfbc6411618eb0922f68ce7a9085de2c0b26b",
+      "git_blob_sha": "5293c5c742c735d1a3417b9b9d0c664089bc0115"
+    },
+    {
       "path": "tests/test_followup_lifecycle.py",
       "bytes": 15582,
       "sha256": "343192fd9b230cc65a167bc1db5d45e2a7f6e7b1cf5aa6c06eb02288846865b8",
@@ -8701,6 +8707,12 @@
       "bytes": 8245,
       "sha256": "25d440074ea1e35ef274b48fd64e9c7a7afa934f4426bf59af8824408da50d47",
       "git_blob_sha": "6f54be38550570fa4c9c4b782441790d183eb547"
+    },
+    {
+      "path": "tests/test_harness_private_folder.py",
+      "bytes": 6021,
+      "sha256": "95c91ba9857468c953a41afc23d0818eea31cc3ef6fa6b870cdd9a8998bf66d0",
+      "git_blob_sha": "43b1feb9f6314eb4f472988e8e0b7ff0c513a9cb"
     },
     {
       "path": "tests/test_harness_reuse_connection.py",
@@ -9058,9 +9070,9 @@
     },
     {
       "path": "tests/test_plain_math.py",
-      "bytes": 4446,
-      "sha256": "c269f1bd00649072fb88f73787b042c9bcf775b734ea202f098c063e509e5755",
-      "git_blob_sha": "9fa1148f660bbc5aea8be6c3e3b975e5cb762af9"
+      "bytes": 6630,
+      "sha256": "85205dc9445ea79f40c5defbac9c5d8d286f90884c56b57b9bd404dd8af48bfb",
+      "git_blob_sha": "0cf4b1175290a835558606e34c6fd7ba86b2cf73"
     },
     {
       "path": "tests/test_playback_discovery.py",
@@ -9442,15 +9454,15 @@
     },
     {
       "path": "tests/test_word_drafts.py",
-      "bytes": 12206,
-      "sha256": "bfc9ff2dd67a604ee6d6158259696f67c487a3a59a0af25eff5d1c8239c450cb",
-      "git_blob_sha": "9bfbf64a8dcce6e6486797048cee5a92a175b1a6"
+      "bytes": 12994,
+      "sha256": "9578be1192ad73fdbdd3178ab3569f8c32d56084501c2e6a63e74b9543a69ab2",
+      "git_blob_sha": "a3896d132ccc32a1f2868a25b5df5ba4dd48eaaa"
     },
     {
       "path": "tests/test_word_export_formulas.py",
-      "bytes": 2043,
-      "sha256": "12265b400e4a1e6849fb5bb3907ad018e501bb57d64937e842bc2c4386a92bbf",
-      "git_blob_sha": "d84865d89fdc39528601af28022a701c41b85002"
+      "bytes": 2886,
+      "sha256": "8a5e46d509ceb7382ec48c4fe8333a91b2c08d8cac70323792cef70438117041",
+      "git_blob_sha": "5c992a5cf0f7e739d27a1c9644bbaa7536a5b7b7"
     },
     {
       "path": "tests/test_work_after_a_restart.py",
@@ -49183,9 +49195,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/co_writer/docx_converter.py",
-      "bytes": 32855,
-      "sha256": "9e9134886a3e105add2760beb30a15bfff5b406e1ef68316f1ea8ca277f89c32",
-      "git_blob_sha": "15849fdf76418dfaf488a5759dff8378d970f4ee"
+      "bytes": 32771,
+      "sha256": "b6aec2b8b5bae9ce5de707b543008a125b06d15a20aa9ccb3ff4594c201021eb",
+      "git_blob_sha": "e5d3c82c1dbfd567140e391491156c7416f7235a"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/co_writer/edit_agent.py",
@@ -54949,9 +54961,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/utils/plain_math.py",
-      "bytes": 6949,
-      "sha256": "26044d3392aa52e0a9d05e914f60cd36d635d2d2c9049edc1a187885174457a7",
-      "git_blob_sha": "58a17fa6641ee0ab60fbebec3fdd112ffddcc320"
+      "bytes": 16049,
+      "sha256": "89bae9a2f8364e9bddf36f855f8438ccdf2adcc9d75104013c0afa9d9e34ff58",
+      "git_blob_sha": "7604d291f948dfe11aeab031a729acca52653b47"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/utils/second_look.py",
@@ -60643,9 +60655,9 @@
     },
     {
       "path": "upstream/DeepTutor/web/lib/formula-text.ts",
-      "bytes": 8485,
-      "sha256": "cf46065b728f399f48ea544d9d75e30bf29bcaffe9e34bcbc163102224378a1b",
-      "git_blob_sha": "8991e3041e58a23d7d7f653a6877fba0559b9c62"
+      "bytes": 13697,
+      "sha256": "d20456b0cb219b2d9e31ae4769d658eb0cf0ac4f84f46fd8caaf36e238f768a6",
+      "git_blob_sha": "3919b507b06f35e8cd17fc14ffbe27122e46cdcc"
     },
     {
       "path": "upstream/DeepTutor/web/lib/goal-materials.ts",
@@ -63865,9 +63877,9 @@
     },
     {
       "path": "upstream/DeepTutor/web/tests/formula-text.test.ts",
-      "bytes": 2699,
-      "sha256": "7f58d3938ff858829e43755269a2eb74f694095dee12f64184d8a8253093cb4c",
-      "git_blob_sha": "59d4265c06728fc0dc624db757e1b2039112312c"
+      "bytes": 3774,
+      "sha256": "616eb9f9b1d8d0cbc09d523bd52d8cbae67fda0ef05a1e1979f982c926db8e1d",
+      "git_blob_sha": "656474c754daa92f17fbf089e7d7a043a5a1d616"
     },
     {
       "path": "upstream/DeepTutor/web/tests/generated-contracts.test.ts",

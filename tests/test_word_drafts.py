@@ -84,6 +84,24 @@ def test_equations_and_raised_signs_come_along():
     ]
 
 
+def test_a_formula_from_word_can_be_read_after_it_went_back():
+    def letter(base: str, below: str) -> str:
+        return (
+            f"<m:sSub><m:e><m:r><m:t>{base}</m:t></m:r></m:e>"
+            f"<m:sub><m:r><m:t>{below}</m:t></m:r></m:sub></m:sSub>"
+        )
+
+    equation = (
+        "<m:oMath><m:r><m:t>v=</m:t></m:r><m:f><m:num>" + letter("V", "max")
+        + "<m:r><m:t>[S]</m:t></m:r></m:num><m:den>" + letter("K", "m")
+        + "<m:r><m:t>+[S]</m:t></m:r></m:den></m:f></m:oMath>"
+    )
+    draft = docx_to_markdown(word(run("米氏方程 ") + equation))
+    assert draft == r"米氏方程 $v=\frac{{V}_{max}[S]}{{K}_{m}+[S]}$"
+    (paragraph,) = docx.Document(BytesIO(markdown_to_docx(draft))).paragraphs
+    assert paragraph.text == "米氏方程 v=Vmax[S]/(Km+[S])"
+
+
 def test_what_word_keeps_in_pieces_gets_its_marks_once_and_beside_no_space():
     bold, italic = "<w:b/>", "<w:i/>"
     draft = docx_to_markdown(
