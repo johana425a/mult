@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+import threading
 import unittest
 from unittest import mock
 import zipfile
@@ -339,6 +340,36 @@ class Bases(unittest.TestCase):
         self.assertEqual(indexed, told["files"])
         self.assertEqual([row["file"] for row in told["import_report"]["rejected"]], ["视频.mp4"])
         self.assertEqual(self.manager.get_kb_status("生化")["status"], "processing")
+
+    def test_recordings_of_a_linked_folder_stay_where_they_are(self):
+        """Every file it brought was copied: lecture videos filled the disk."""
+        asyncio.run(self.create(upload("大纲.txt", "零")))
+        self.manager.update_kb_status("生化", "ready")
+        searched_in = []
+        collect = FileTypeRouter.collect_linked_files
+
+        def search(folder):
+            searched_in.append(threading.current_thread())
+            return collect(folder)
+
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            mock.patch.object(FileTypeRouter, "collect_linked_files", search),
+        ):
+            for name in ("一/讲义.txt", "一/课件.PPT", "一/录像.mp4", "录音.m4a", "资料.zip", "a.exe"):
+                path = Path(folder) / name
+                path.parent.mkdir(exist_ok=True)
+                path.write_text(name, encoding="utf-8")
+            request = knowledge.LinkFolderRequest(folder_path=folder)
+            linked = asyncio.run(knowledge.link_folder("生化", request))
+            self.assertEqual(linked.file_count, 2)
+            told = asyncio.run(knowledge.sync_folder("生化", linked.id, BackgroundTasks()))
+            brought = [Path(path).name for path in told.files]
+        # The old slides cannot be read here; they come along to be named with the reason.
+        self.assertCountEqual(brought, ["讲义.txt", "课件.PPT"])
+        # A folder with thousands of files must not hold up the answers meanwhile.
+        self.assertEqual(len(searched_in), 2)
+        self.assertNotIn(threading.main_thread(), searched_in)
 
     def test_a_refused_upload_leaves_a_base_as_it_was(self):
         asyncio.run(self.create(upload("课件.txt", "一")))

@@ -4803,7 +4803,10 @@ async def link_folder(kb_name: str, request: LinkFolderRequest):
     try:
         manager, resolved_name, _ = _writable_kb(kb_name)
         _assert_not_connected_kb(resolved_name, _load_kb_entry_or_404(manager, resolved_name))
-        folder_info = manager.link_folder(resolved_name, request.folder_path)
+        # The whole folder is searched: not on the event loop, which every answer needs.
+        folder_info = await asyncio.to_thread(
+            manager.link_folder, resolved_name, request.folder_path
+        )
         logger.info(f"Linked folder '{request.folder_path}' to KB '{kb_name}'")
         return LinkedFolderInfo(**folder_info)
     except HTTPException:
@@ -4881,7 +4884,7 @@ async def sync_folder(kb_name: str, folder_id: str, background_tasks: Background
         folder_path = folder_info["path"]
 
         # Check for changes (new or modified files)
-        changes = manager.detect_folder_changes(kb_name, folder_id)
+        changes = await asyncio.to_thread(manager.detect_folder_changes, kb_name, folder_id)
         files_to_process = changes["new_files"] + changes["modified_files"]
 
         if not files_to_process:
