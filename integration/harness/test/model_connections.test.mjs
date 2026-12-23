@@ -6,7 +6,8 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
-import { connect } from 'node:net';
+import { getDefaultResultOrder } from 'node:dns';
+import { connect, getDefaultAutoSelectFamily, getDefaultAutoSelectFamilyAttemptTimeout } from 'node:net';
 import { mkdtemp, mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -138,6 +139,13 @@ test('each connection takes its own proxy, and a dead one is named as a connecti
   await assert.rejects(connections.ask(plan(provider.url, { proxy: 'http://127.0.0.1:9', verify: true, ca_file: null }), QUESTION),
     { code: 'model_connection_interrupted' });
   await assert.rejects(postJson('http://127.0.0.1:9/v1', { body: {} }), { name: 'ProviderError', network: true });
+});
+
+test('a service that is far away has time to answer the first packet', () => {
+  // Node's own 250 ms for each address let every question fail on a slow network. No test here can slow one down:
+  // the trial with a lost first packet is in docs/adr-0100-the-host-calls-the-model.md.
+  assert.ok(!getDefaultAutoSelectFamily() || getDefaultAutoSelectFamilyAttemptTimeout() >= 2000);
+  assert.equal(getDefaultResultOrder(), 'ipv4first');
 });
 
 test('only the execution that owns a plan can use it', () => {

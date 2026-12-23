@@ -5,12 +5,22 @@
  * (public_web_fetch.mjs). Node's own limit of 300 seconds is shorter than the
  * thinking of a model at a high strength, so model_answers.mjs keeps the time.
  */
+import { setDefaultResultOrder } from 'node:dns';
 import { readFileSync } from 'node:fs';
+import { setDefaultAutoSelectFamilyAttemptTimeout } from 'node:net';
 import { rootCertificates } from 'node:tls';
 import { Agent, ProxyAgent, fetch } from 'undici';
 import { ProviderError } from './model_failures.mjs';
 
 const CONNECT_MS = 15_000;
+/** For every connection of the Host, also those of its libraries. Node gives each address of a service 250 ms, breaks
+ * the attempt off and takes the next one. Only the last has more time, and that is mostly an IPv6 address, which many
+ * networks do not reach: where a connection takes longer, every question failed (nodejs/node issue 54359). Two seconds
+ * are enough for a far service, and for a first packet that got lost. IPv4 goes first, so that nobody waits as long for
+ * an IPv6 that leads nowhere. */
+const ATTEMPT_MS = 2_000;
+setDefaultAutoSelectFamilyAttemptTimeout(ATTEMPT_MS);
+setDefaultResultOrder('ipv4first');
 const ways = new Map();
 
 export function wayOut({ proxy = null, verify = true, ca_file = null }) {
