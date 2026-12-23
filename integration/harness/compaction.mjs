@@ -443,11 +443,12 @@ export function sessionCompaction({ routeFor, outputTokens, userText, seedShorte
       const known = this.corrections.get(session) ?? new Map();
       this.corrections.set(session, known);
       const nodes = [], events = measured.nodes.map(node => session.eventAt(node.seq));
-      const messages = events.map(event => session.deriveEventMessage(event)), sent = shareSent(messages);
+      // An answer without any text or tool call is in the session, but it is no message.
+      const messages = events.map(event => session.deriveEventMessage(event) ?? NO_MESSAGE), sent = shareSent(messages);
       let extra = 0, fixed = Math.ceil(JSON.stringify(session.requestHeader()?.tools ?? '').length / 4);
       for (const [index, node] of measured.nodes.entries()) {
         const event = events[index];
-        if (!known.has(node.seq)) known.set(node.seq, denseTokens(textOf(messages[index]?.content)));
+        if (!known.has(node.seq)) known.set(node.seq, denseTokens(textOf(messages[index].content)));
         const more = known.get(node.seq), tokens = (node.tokens + more) * sent[index];
         // Reported usage already contains the exact size up to the last answer.
         extra = reported ? event.type === 'assistant/message' ? 0 : extra + more : extra + tokens - node.tokens;
@@ -460,6 +461,8 @@ export function sessionCompaction({ routeFor, outputTokens, userText, seedShorte
     }
   };
 }
+
+const NO_MESSAGE = { role: '', content: [] };
 
 const total = nodes => nodes.reduce((sum, node) => sum + node.tokens, 0);
 

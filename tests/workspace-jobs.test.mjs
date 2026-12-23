@@ -23,8 +23,8 @@ const hooks = registerHooks({
   resolve(name, context, next) {
     if (context.parentURL === taskURL.href && ['node:fs/promises', './state_files.mjs'].includes(name)) {
       // Exercise the admission and polling controller with a clean store.
-      const fake = 'export async function mkdir(){}; export async function readStateFile(){return null}; ' +
-        'export async function writeStateFile(){};';
+      const fake = 'export async function mkdir(){}; ' +
+        'export async function openStateJournal(){return {entries:new Map(), async save(){}}};';
       return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(fake) };
     }
     return next(name, context);
