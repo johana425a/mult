@@ -670,10 +670,46 @@ def _as_str(value: Any) -> str:
     return str(value).strip() if value is not None else ""
 
 
+#: What comes along when a key or an address is copied from a page or a chat: quotes, and marks that nobody sees.
+_PASTED_ALONG = " \t\r\n\u00a0\u200b\u200c\u200d\u2060\ufeff\"'`“”‘’「」"
+
+
+def key_as_pasted(value: Any) -> str:
+    key = _as_str(value).strip(_PASTED_ALONG)
+    return key[7:].strip(_PASTED_ALONG) if key[:7].lower() == "bearer " else key
+
+
 def _as_api_key(value: Any) -> str | list[str]:
     if isinstance(value, list):
-        return [key for item in value if (key := _as_str(item))]
-    return _as_str(value)
+        return [key for item in value if (key := key_as_pasted(item))]
+    return key_as_pasted(value)
+
+
+def address_as_pasted(value: Any) -> str:
+    """The address without what came along, and with the ``https://`` that some pages leave out."""
+    address = _as_str(value).strip(_PASTED_ALONG)
+    if not address or "://" in address:
+        return address
+    try:
+        host = urlparse(f"http://{address}").hostname or ""
+    except ValueError:
+        return address
+    return ("http://" if _is_nonpublic_host(host) else "https://") + address
+
+
+def chat_address(value: Any) -> str:
+    """The address of a chat model, from what the learner pasted.
+
+    Every request adds its own path, but the pages of the services show the
+    whole address of a request.
+    """
+    address = address_as_pasted(value)
+    if "?" in address or "/deployments/" in address:
+        return address  # Azure OpenAI reads the whole one.
+    address = address.rstrip("/")
+    for path in ("/chat/completions", "/completions", "/responses", "/messages"):
+        address = address.removesuffix(path)
+    return address
 
 
 def _to_headers(value: Any) -> dict[str, str]:
@@ -781,7 +817,7 @@ def _collect_provider_pool(catalog: dict[str, Any]) -> dict[str, NormalizedProvi
         providers[name] = NormalizedProviderConfig(
             name=name,
             api_key=_as_api_key(profile.get("api_key")),
-            api_base=_as_str(profile.get("base_url")) or None,
+            api_base=chat_address(profile.get("base_url")) or None,
             api_version=_as_str(profile.get("api_version")) or None,
             extra_headers=_to_headers(profile.get("extra_headers")) or None,
         )
@@ -883,7 +919,7 @@ def resolve_llm_runtime_config(
     binding_hint = canonical_provider_name(binding_hint_raw)
 
     active_api_key = _as_api_key((profile or {}).get("api_key"))
-    active_api_base = _as_str((profile or {}).get("base_url"))
+    active_api_base = chat_address((profile or {}).get("base_url"))
     active_api_version = _as_str((profile or {}).get("api_version"))
     configured_wire_api = _as_str((profile or {}).get("wire_api")) or "auto"
     configured_api_format = (profile or {}).get("api_format")
@@ -988,7 +1024,7 @@ def _collect_embedding_provider_pool(
         providers[name] = NormalizedProviderConfig(
             name=name,
             api_key=_as_api_key(profile.get("api_key")),
-            api_base=_as_str(profile.get("base_url")) or None,
+            api_base=address_as_pasted(profile.get("base_url")) or None,
             api_version=_as_str(profile.get("api_version")) or None,
             extra_headers=_to_headers(profile.get("extra_headers")) or None,
         )
@@ -1042,7 +1078,7 @@ def _coerce_optional_int(value: Any) -> int | None:
     return parsed if parsed > 0 else None
 
 
-def _is_nonpublic_embedding_host(hostname: str) -> bool:
+def _is_nonpublic_host(hostname: str) -> bool:
     """Loopback, LAN, and container names that are not a public vendor host."""
     host = hostname.lower().strip("[]").rstrip(".")
     if not host:
@@ -1083,7 +1119,7 @@ def _is_legacy_lemonade_endpoint(api_base: str) -> bool:
             return False
     except ValueError:
         return False
-    if not _is_nonpublic_embedding_host(endpoint.hostname or ""):
+    if not _is_nonpublic_host(endpoint.hostname or ""):
         return False
     path = endpoint.path.rstrip("/")
     return path.endswith(("/embeddings", "/v1")) or path in {"", "/"}
@@ -1158,7 +1194,7 @@ def resolve_embedding_runtime_config(
     binding_hint = _canonical_embedding_provider_name(binding_hint_raw)
 
     active_api_key = _as_api_key((profile or {}).get("api_key"))
-    active_api_base = _as_str((profile or {}).get("base_url"))
+    active_api_base = address_as_pasted((profile or {}).get("base_url"))
     active_api_version = _as_str((profile or {}).get("api_version"))
     active_extra_headers = _to_headers((profile or {}).get("extra_headers"))
     # Default 0 means "not yet known" — the test_runner auto-fills on first
@@ -1254,8 +1290,8 @@ def resolve_tts_runtime_config(
 
     provider = _canonical_voice_provider(_as_str((profile or {}).get("binding")), TTS_PROVIDERS)
     spec = TTS_PROVIDERS[provider]
-    api_base = _as_str((profile or {}).get("base_url")) or spec.default_api_base
-    api_key = _as_str((profile or {}).get("api_key"))
+    api_base = address_as_pasted((profile or {}).get("base_url")) or spec.default_api_base
+    api_key = key_as_pasted((profile or {}).get("api_key"))
     if not api_key and spec.is_local:
         api_key = "sk-no-key-required"
     from deeptutor.services.voice.options import voice_model_options
@@ -1308,8 +1344,8 @@ def resolve_stt_runtime_config(
 
     provider = _canonical_voice_provider(_as_str((profile or {}).get("binding")), STT_PROVIDERS)
     spec = STT_PROVIDERS[provider]
-    api_base = _as_str((profile or {}).get("base_url")) or spec.default_api_base
-    api_key = _as_str((profile or {}).get("api_key"))
+    api_base = address_as_pasted((profile or {}).get("base_url")) or spec.default_api_base
+    api_key = key_as_pasted((profile or {}).get("api_key"))
     if not api_key and spec.is_local:
         api_key = "sk-no-key-required"
 
@@ -1349,8 +1385,8 @@ def resolve_imagegen_runtime_config(
         _as_str((profile or {}).get("binding")), IMAGEGEN_PROVIDERS
     )
     spec = IMAGEGEN_PROVIDERS[provider]
-    api_base = _as_str((profile or {}).get("base_url")) or spec.default_api_base
-    api_key = _as_str((profile or {}).get("api_key"))
+    api_base = address_as_pasted((profile or {}).get("base_url")) or spec.default_api_base
+    api_key = key_as_pasted((profile or {}).get("api_key"))
     if not api_key and spec.is_local:
         api_key = "sk-no-key-required"
 
@@ -1390,8 +1426,8 @@ def resolve_videogen_runtime_config(
         _as_str((profile or {}).get("binding")), VIDEOGEN_PROVIDERS
     )
     spec = VIDEOGEN_PROVIDERS[provider]
-    api_base = _as_str((profile or {}).get("base_url")) or spec.default_api_base
-    api_key = _as_str((profile or {}).get("api_key"))
+    api_base = address_as_pasted((profile or {}).get("base_url")) or spec.default_api_base
+    api_key = key_as_pasted((profile or {}).get("api_key"))
     if not api_key and spec.is_local:
         api_key = "sk-no-key-required"
 
@@ -1476,7 +1512,7 @@ def search_provider_credentials(
     active = catalog_service.get_active_profile(loaded, "search") or {}
     for profile in (active, *_search_profiles(loaded)):
         if _as_str(profile.get("provider")).lower() == name:
-            return _as_str(profile.get("api_key")), _as_str(profile.get("base_url"))
+            return key_as_pasted(profile.get("api_key")), address_as_pasted(profile.get("base_url"))
     return "", ""
 
 
@@ -1534,8 +1570,8 @@ def resolve_search_runtime_config(
 
     requested_provider = (_as_str(profile.get("provider")) or SEARCH_FALLBACK_PROVIDER).lower()
     provider = requested_provider
-    api_key = _as_str(profile.get("api_key"))
-    base_url = _as_str(profile.get("base_url"))
+    api_key = key_as_pasted(profile.get("api_key"))
+    base_url = address_as_pasted(profile.get("base_url"))
     proxy = _as_str(profile.get("proxy")) or None
     max_results = _resolve_search_max_results(loaded)
 

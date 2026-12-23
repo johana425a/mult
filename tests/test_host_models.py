@@ -368,6 +368,7 @@ FAILURES = {
     'empty balance': ([(402, error('Insufficient Balance'))], 'model_rate_or_quota_limit'),
     'used up': ([(429, error('You exceeded your current quota, please check your plan and billing details'))] * 2, 'model_rate_or_quota_limit'),
     'no such model': ([(404, error('The model `x` does not exist'))], 'model_not_found'),
+    'no service there': ([(404, error('Invalid URL (POST /chat/completions)'))], 'model_address_wrong'),
     'too long': ([(400, error("This model's maximum context length is 65536 tokens. However, you requested 70000 tokens"))], 'model_context_exceeded'),
     'small window': ([(400, error("This model's maximum context length is 8192 tokens. However, you requested 9000 tokens"))], 'model_window_too_small'),
     'refused': ([(400, error('Invalid value for messages'))], 'model_request_rejected'),
@@ -383,6 +384,13 @@ def test_failures_have_the_same_names(both):
     for name, (replies, code) in FAILURES.items():
         _, got = pair.agree(QUESTION, replies)
         assert got['error']['code'] == code, name
+
+
+def test_the_website_of_a_service_is_not_an_answer(both):
+    """An address without /v1: a relay answers with its start page and the status 200, and that page was read as the model's words."""
+    pair = both(name='custom', model='some-local-model')
+    asked, got = pair.agree(QUESTION, [(200, '<!doctype html><html><div id="root"></div></html>', {'Content-Type': 'text/html; charset=utf-8'})])
+    assert got['error']['code'] == 'model_address_wrong' and got['error']['attempts'] == 1 and not got['content']
 
 
 def test_a_provider_that_asks_for_a_long_wait_is_not_asked_again(both):

@@ -7,6 +7,7 @@ const ADVICE: Partial<Record<LearnerFailureKind, string>> = {
   model_missing: "The provider does not know this model. Check the model ID and the address.",
   connection: "The provider could not be reached. Check the address and your network.",
   busy: "The provider is busy right now. Wait a moment, then test again.",
+  address_wrong: "There is no model service at this address. For a chat model it usually ends in /v1, for an embedding service in /embeddings; the address of the provider's website does not work.",
   no_tools: "This model answers, but it cannot call tools, and DeepSteam needs them for every question. Choose a model that supports tool calling, or turn on tool calling in the program that runs it.",
   window_small: "This model answers, but its context is too small for a question. In Ollama or LM Studio, set the context length to at least 32K, then test again.",
   rejected: "The provider refused the request. Check the model ID, the address and the reasoning effort.",

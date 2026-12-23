@@ -182,6 +182,17 @@ test('each connection takes its own proxy, and a dead one is named as a connecti
   await assert.rejects(postJson('http://127.0.0.1:9/v1', { body: {} }), { name: 'ProviderError', network: true });
 });
 
+test('a website and a key that cannot be sent are named, and nothing is asked twice', async t => {
+  let asked = 0;
+  const website = await serve(t, (_, res) => { asked += 1; res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); res.end('<!doctype html><html></html>'); });
+  const connections = new ModelConnections({ retry: { delays: [1, 1] } });
+  await assert.rejects(connections.ask(plan(website.url), QUESTION), { code: 'model_address_wrong' });
+  assert.equal(asked, 1);
+  // A letter that no header can hold: it was taken for a broken connection, and the page asked to try again.
+  await assert.rejects(connections.ask({ ...plan(website.url), keys: ['密钥'] }, QUESTION), { code: 'model_authentication_required' });
+  assert.equal(asked, 1);
+});
+
 test('a service that is far away has time to answer the first packet', () => {
   // Node's own 250 ms for each address let every question fail on a slow network. No test here can slow one down:
   // the trial with a lost first packet is in docs/adr-0100-the-host-calls-the-model.md.

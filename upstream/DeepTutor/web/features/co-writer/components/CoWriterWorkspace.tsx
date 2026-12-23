@@ -337,7 +337,7 @@ export default function CoWriterWorkspace({ docId }: CoWriterWorkspaceProps) {
       } catch (err) {
         if (cancelled) return;
         const raw = String((err as { message?: unknown } | null)?.message ?? err);
-        if (raw.includes("404")) {
+        if (raw.includes("(404)")) {
           setDocNotFound(true);
         } else {
           setError(calmActionError(err, "load"));

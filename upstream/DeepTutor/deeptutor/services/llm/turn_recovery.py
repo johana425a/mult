@@ -613,6 +613,7 @@ INPUT_REQUIRED = "input_required"
 CONTENT_TOO_LONG = "content_too_long"
 WINDOW_TOO_SMALL = "model_window_too_small"
 MODEL_NOT_FOUND = "model_not_found"
+MODEL_ADDRESS_WRONG = "model_address_wrong"
 MODEL_REQUIRED = "model_selection_required"
 CERTIFICATE_REFUSED = "model_tls_failed"
 SPENDING_LIMIT = "spending_limit_reached"
@@ -640,6 +641,7 @@ CAUSE_RETRYABLE: dict[str, bool] = {
     WINDOW_TOO_SMALL: True,
     # The learner corrects the model settings, then retries the same question.
     MODEL_NOT_FOUND: True,
+    MODEL_ADDRESS_WRONG: True,
     # The learner chooses a model, then sends the same message.
     MODEL_REQUIRED: True,
     # The learner corrects the clock or the proxy, or raises the limit, then retries.
@@ -680,6 +682,7 @@ _CAUSE_ALIASES: dict[str, str] = {
     "model_context_exceeded": CONTENT_TOO_LONG,
     WINDOW_TOO_SMALL: WINDOW_TOO_SMALL,
     MODEL_NOT_FOUND: MODEL_NOT_FOUND,
+    MODEL_ADDRESS_WRONG: MODEL_ADDRESS_WRONG,
     MODEL_REQUIRED: MODEL_REQUIRED,
     # The chosen model disappeared, or cannot run a turn, after it was admitted.
     "model_selection_unavailable": MODEL_REQUIRED,
@@ -748,6 +751,11 @@ _CAUSE_MESSAGES: dict[str, dict[str, str]] = {
         "en": "The provider does not offer the selected model. Check the model name and address in model settings, or choose another model, then press Retry; your question is saved.",
         "zh": "服务商那边找不到所选的模型。请在模型设置中检查模型名称和接口地址，或换一个模型，然后点「重试」；你的问题已经保存。",
         "ja": "選択したモデルが提供元に見つかりません。モデル設定でモデル名と接続先を確認するか、別のモデルを選んでから「再試行」を押してください。質問は保存されています。",
+    },
+    MODEL_ADDRESS_WRONG: {
+        "en": "There is no model service at the address of this connection; it may lead to the website of the provider. The address usually ends in /v1. Correct it in model settings, then press Retry; your question is saved.",
+        "zh": "这个连接的接口地址上没有模型服务，它打开的可能是服务商的网页。接口地址通常以 /v1 结尾。请在模型设置中改好地址，然后点「重试」；你的问题已经保存。",
+        "ja": "この接続の接続先にモデルのサービスがありません。提供元のウェブページのアドレスかもしれません。接続先は、ふつう /v1 で終わります。モデル設定で直してから「再試行」を押してください。質問は保存されています。",
     },
     MODEL_REQUIRED: {
         "en": "No model is ready for this conversation. Choose a model, or connect one in Settings, then send your message again; its text is kept.",
@@ -1170,6 +1178,17 @@ _NO_PICTURES = re.compile(
 )
 
 
+#: A relay answers the address of its website with the start page and the status 200, others with the 404 or 405 of
+#: their web server.
+_NO_SERVICE = re.compile(r"invalid url \(|404 page not found|cannot post /|<!doctype html|<html")
+
+
+def no_service_there(status: int | None, text: str) -> bool:
+    """Whether the address of a connection leads to something other than a model service."""
+    text = (text or "").lower()
+    return MODEL_ADDRESS_WRONG in text or status == 405 or status == 404 and bool(_NO_SERVICE.search(text))
+
+
 def calls_no_tools(text: str) -> bool:
     return bool(_NO_TOOLS.search((text or "").lower()))
 
@@ -1236,7 +1255,8 @@ def request_hints(text: str) -> set[str]:
     too_long = bool(_TOO_LONG.search(words))
     if not too_long and any(m in words for m in ("image", "vision", "multimodal", "multi-modal", "picture")):
         hints.add("image")
-    if too_long or any(
+    # A bare 413 also stood in the numbers and times that a service gives its requests, and in ports.
+    if too_long or re.search(r"\b413\b", words) or any(
         m in words
         for m in (
             "context length",
@@ -1247,7 +1267,6 @@ def request_hints(text: str) -> set[str]:
             "prompt is too long",
             "too large",
             "too long",
-            "413",
         )
     ):
         hints.add("context")

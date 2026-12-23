@@ -56,8 +56,8 @@ const TOO_LONG = new RegExp('prompt (?:exceeds max length|超长)|(?:prompt_|tot
   + '|maximum (?:prompt|model|allowed input) length|range of input length|max message tokens'
   + '|reduce the length of (?:the|your) (?:messages|prompt|input)|context (?:size|limit)|max input characters'
   + '|(?:输入|提示词|内容)(?:超长|过长)|上下文(?:长度|窗口)?.{0,6}(?:超|过长)|超[过出].{0,12}上下文', 'i');
-const tooLong = text => TOO_LONG.test(text) || any(text, ['context length', 'context_length', 'context window', 'maximum context', 'too many tokens',
-  'prompt is too long', 'too large', 'too long', '413'])
+const tooLong = text => TOO_LONG.test(text) || (/\b413\b/.test(text) || any(text, ['context length', 'context_length', 'context window', 'maximum context', 'too many tokens',
+  'prompt is too long', 'too large', 'too long']))
   && !any(text, ['image', 'vision', 'multimodal', 'multi-modal', 'picture']);
 /** The rules and tools of DeepSteam alone need about 10,000 tokens. */
 const SMALL_WINDOW = 16_000;
@@ -79,6 +79,11 @@ const NO_PICTURES = new RegExp('model_vision_unsupported|(?:does not|doesn\'t) s
 export const readsNoPictures = text => NO_PICTURES.test(String(text ?? '').toLowerCase());
 /** What the learner's agent gets; the name in front is how every later layer knows it. */
 export const WITHOUT_SIGHT = 'MODEL_VISION_UNSUPPORTED: The selected model does not read pictures. Choose one that does, or ask without the picture.';
+/** The address of the website of a service, or one with a part too much: a relay answers it with its start page and the
+ * status 200, others with the 404 or 405 of their web server. The same as in deeptutor/services/llm/turn_recovery.py. */
+const NO_SERVICE = /invalid url \(|404 page not found|cannot post \/|<!doctype html|<html/;
+export const WRONG_ADDRESS = 'MODEL_ADDRESS_WRONG: There is no model service at the address of this connection. The address in model settings usually ends in /v1.';
+const noServiceThere = (status, text) => text.includes('model_address_wrong') || status === 405 || status === 404 && NO_SERVICE.test(text);
 /** What the learner's agent gets; it contains 'safety check declined', which names this failure in every text. */
 export const DECLINED = "MODEL_DECLINED: The model's safety check declined this content. Word the question differently or choose another model.";
 /** A provider's safety check, not a fault of the request, stopped the answer: DeepSeek, Alibaba Cloud, OpenAI (the second
@@ -154,7 +159,7 @@ export const UNREACHABLE = 'MODEL_UNREACHABLE: The model service could not be re
 const AGAIN = { model_connection_interrupted: 'soon', model_unreachable: 'soon', model_overloaded: 'later' };
 /** What the failure says about other work: nothing on this connection, on this model, or only this request. */
 const SCOPE = { model_authentication_required: 'connection', model_tls_failed: 'connection', model_rate_or_quota_limit: 'connection',
-  model_connection_interrupted: 'connection', model_unreachable: 'connection', model_not_found: 'model', model_overloaded: 'model' };
+  model_connection_interrupted: 'connection', model_unreachable: 'connection', model_address_wrong: 'connection', model_not_found: 'model', model_overloaded: 'model' };
 
 export function failureDetails(error) {
   if (error instanceof ModelFailure) return { ...error.details };
@@ -180,6 +185,7 @@ export function failureDetails(error) {
       : 'The selected provider reports a usage limit for this account. Check that account quota.', passing);
   }
   if (isDeclined(words)) return details('model_declined', 'request', 400, DECLINED);
+  if (noServiceThere(status, words)) return details('model_address_wrong', 'configuration', status === 200 ? 404 : status || 404, WRONG_ADDRESS);
   if (NO_TOOLS.test(words))
     return details('model_tools_unsupported', 'configuration', status || 400,
       'MODEL_TOOLS_UNSUPPORTED: The selected model cannot call tools. Choose one that can, or turn on tool calling in the program that runs it.');

@@ -254,11 +254,22 @@ def model_http_client(**kwargs: Any) -> httpx.AsyncClient:
     return httpx.AsyncClient(**kwargs, **({'transport': transport} if transport else {}))
 
 
-def sdk_http_client(sdk: ModuleType, *, verify: bool = True, **kwargs: Any) -> Any | None:
-    """The HTTP client for the SDK of OpenAI or Anthropic, or ``None`` when its own one does."""
+async def refuse_a_web_page(response: Any) -> None:
+    """A mistyped address often leads to the website of the service, which answers everything with its start page.
+
+    The SDK passed that page on as the words of the model, and the connection test succeeded.
+    """
+    if response.is_success and response.headers.get('content-type', '').strip().lower().startswith('text/html'):
+        from integration.model_failures import WRONG_ADDRESS
+        raise ConnectionError(WRONG_ADDRESS)
+
+
+def sdk_http_client(sdk: ModuleType, *, verify: bool = True, **kwargs: Any) -> Any:
+    """The HTTP client for the SDK of OpenAI or Anthropic."""
     client = sdk.DefaultAsyncHttpxClient
+    kwargs = {'event_hooks': {'response': [refuse_a_web_page]}, **kwargs}
     library = next(name for cls in client.__mro__ if (name := cls.__module__.partition('.')[0]) in ('httpx', 'httpx2'))
     transport = model_transport(verify=verify, http=importlib.import_module(library))
     if transport:
         return client(transport=transport, **kwargs)
-    return None if verify else client(verify=False, **kwargs)  # nosec B501
+    return client(verify=verify, **kwargs)  # nosec B501

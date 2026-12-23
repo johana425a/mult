@@ -152,3 +152,16 @@ def test_the_learners_own_limit_has_a_name_too():
     details = failure_details(SpendingLimitReached())
     assert (details['code'], details['again'], details['scope'], details['retryable']) == ('spending_limit_reached', 'never', 'connection', False)
     learner_side({'cause': 'spending_limit_reached'}, code=details['code'], text=details['message'])
+
+
+def test_a_number_inside_another_one_is_not_a_status():
+    # Services write the number and the time of a request into their refusals.
+    from deeptutor.book.blocks.base import _classify_failure
+    from deeptutor.book.engine import _generation_error_category
+    from deeptutor.services.llm.error_mapping import LLMRateLimitError, map_error
+
+    refusal = 'Invalid value for messages (request id: 20261223204299651)'
+    assert not isinstance(map_error(RuntimeError(refusal)), LLMRateLimitError)
+    assert isinstance(map_error(RuntimeError('Error code: 429 - slow down')), LLMRateLimitError)
+    assert 'rate_limit' not in (_classify_failure(refusal), _generation_error_category(refusal))
+    assert _classify_failure('HTTP 429') == _generation_error_category('HTTP 429') == 'rate_limit'

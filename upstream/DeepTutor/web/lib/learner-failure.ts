@@ -68,6 +68,7 @@ export type LearnerFailureKind =
   | "too_long"
   | "window_small"
   | "no_tools"
+  | "address_wrong"
   /** The selected model reads text only and the message has a picture. */
   | "image_unsupported"
   /** The certificate of the model service was refused (clock, proxy, security software). */
@@ -221,6 +222,7 @@ const CODE_KINDS: Record<string, LearnerFailureKind> = {
   image_input_unsupported: "image_unsupported",
   model_vision_unsupported: "image_unsupported",
   model_not_found: "model_missing",
+  model_address_wrong: "address_wrong",
   model_selection_required: "model_needed",
   model_selection_unavailable: "model_needed",
   model_not_allowed: "model_needed",
@@ -290,6 +292,7 @@ const SELF_EXPLAINED_KINDS = new Set<LearnerFailureKind>([
   "source_changed",
   "setup_needed",
   "model_missing",
+  "address_wrong",
   "model_needed",
   "too_long",
   "window_small",
@@ -317,6 +320,7 @@ const SPECIFIC_SUBMISSION_KINDS = new Set<LearnerFailureKind>([
   "setup_changed",
   "setup_needed",
   "model_missing",
+  "address_wrong",
   "model_needed",
   "too_long",
   "window_small",
@@ -383,6 +387,7 @@ function kindFromProse(text: string): [string, LearnerFailureKind] | null {
   if (lower.includes("certificate could not be verified")) return ["model_tls_failed", "unverified"];
   if (lower.includes("model service could not be reached")) return ["model_unreachable", "unreachable"];
   if (lower.includes("safety check declined")) return ["model_declined", "declined"];
+  if (lower.includes("model_address_wrong")) return ["model_address_wrong", "address_wrong"];
   if (lower.includes("model_tools_unsupported")) return ["model_tools_unsupported", "no_tools"];
   if (lower.includes("model_window_too_small")) return ["model_window_too_small", "window_small"];
   if (lower.includes("exceeds the context window")) return ["model_context_exceeded", "too_long"];
@@ -570,6 +575,10 @@ const LEAD: Record<LearnerFailureKind, Pair> = {
   model_missing: {
     zh: "服务商那边找不到所选的模型。在「设置」里检查模型名称和接口地址，或者换一个模型后再继续，你的问题已经保留。",
     en: "The provider doesn't offer the selected model. Check its name and address in Settings, or pick another model; your question is kept.",
+  },
+  address_wrong: {
+    zh: "这个连接的接口地址上没有模型服务，它打开的可能是服务商的网页。接口地址通常以 /v1 结尾，在「设置」里改好后再继续就好，你的问题已经保留。",
+    en: "There is no model service at the address of this connection; it may lead to the provider's website. The address usually ends in /v1. Correct it in Settings, then continue; your question is kept.",
   },
   model_needed: {
     zh: "这个对话还没有可用的模型。先选择一个模型，或者在「设置」里连接一个，再重新发送就好，你的消息已经保留。",

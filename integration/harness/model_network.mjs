@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs';
 import { setDefaultAutoSelectFamilyAttemptTimeout } from 'node:net';
 import tls from 'node:tls';
 import { Agent, ProxyAgent, fetch } from 'undici';
-import { ProviderError } from './model_failures.mjs';
+import { ProviderError, WRONG_ADDRESS } from './model_failures.mjs';
 
 const CONNECT_MS = 15_000;
 /** For every connection of the Host, also those of its libraries. Node gives each address of a service 250 ms, breaks
@@ -59,11 +59,14 @@ export async function postJson(url, { headers, body, network, signal }) {
   try {
     response = await fetch(url, { method: 'POST', body: JSON.stringify(body, withoutNul), signal, dispatcher: wayOut(network ?? {}),
       headers: { 'User-Agent': 'DeepSteam', Accept: 'application/json', ...headers, 'Content-Type': 'application/json' } });
-    if (response.ok) return response;
+    if (response.ok && !/^\s*text\/html/i.test(response.headers.get('content-type') ?? '')) return response;
   } catch (cause) {
     if (signal?.aborted) throw signal.reason;
+    // A key with a letter that no header can hold: nothing was sent, and nothing will be.
+    if (/ByteString|invalid header|header value/i.test(cause.message)) throw new ProviderError('The API key holds characters that are not allowed: authentication required', { status: 401, cause });
     // `fetch failed` hides the reason one level down.
     throw new ProviderError(cause.cause?.message || cause.message, { network: true, cause: cause.cause ?? cause });
   }
+  if (response.ok) { await response.body?.cancel(); throw new ProviderError(WRONG_ADDRESS, { status: 404 }); }
   throw new ProviderError(await response.text().catch(() => '') || response.statusText, { status: response.status, headers: response.headers });
 }

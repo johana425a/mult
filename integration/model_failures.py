@@ -25,6 +25,8 @@ _WRONG_KEY = ('login expired','sign in','sign-in','authentication required','rep
 
 #: The rules and tools of DeepSteam alone need about 10,000 tokens.
 SMALL_WINDOW=16_000
+#: The address of the website of a service, or one with a part too much.
+WRONG_ADDRESS='MODEL_ADDRESS_WRONG: There is no model service at the address of this connection. The address in model settings usually ends in /v1.'
 #: Ollama, LM Studio and llama.cpp, where the learner sets the size. The same as in integration/harness/model_failures.mjs.
 SET_BY_THE_LEARNER=('larger context length','try increasing it','model_window_too_small')
 
@@ -44,7 +46,7 @@ UNREACHED=re.compile(r'connection refused|econnrefused|connection attempts faile
 def failure_details(exc):
     from fastapi import HTTPException
     from deeptutor.services.llm.provider_core.base import LLMProvider
-    from deeptutor.services.llm.turn_recovery import calls_no_tools, is_missing_model, is_oversized_request, is_used_up, reads_no_pictures, names_used_up_account, stated_context_limit, stated_wait
+    from deeptutor.services.llm.turn_recovery import MODEL_ADDRESS_WRONG, calls_no_tools, is_missing_model, is_oversized_request, is_used_up, reads_no_pictures, names_used_up_account, no_service_there, stated_context_limit, stated_wait
     if isinstance(exc, ModelExecutionFailure):
         return dict(exc.details)
     chain=[]; current=exc
@@ -81,6 +83,9 @@ def failure_details(exc):
         # declined before it asks the next question (declined_history.mjs).
         status=400;code='model_declined';phase='request'
         message=DECLINED
+    elif no_service_there(status, words):
+        status=status or 404;code=MODEL_ADDRESS_WRONG;phase='configuration'
+        message=WRONG_ADDRESS
     elif calls_no_tools(words):
         status=status or 400;code='model_tools_unsupported';phase='configuration'
         message='MODEL_TOOLS_UNSUPPORTED: The selected model cannot call tools. Choose one that can, or turn on tool calling in the program that runs it.'
@@ -134,7 +139,7 @@ def failure_details(exc):
 AGAIN={'model_connection_interrupted':'soon','model_unreachable':'soon'}
 SCOPE={'model_authentication_required':'connection','model_tls_failed':'connection','model_rate_or_quota_limit':'connection',
        'spending_limit_reached':'connection',
-       'model_connection_interrupted':'connection','model_unreachable':'connection','model_not_found':'model','model_overloaded':'model'}
+       'model_connection_interrupted':'connection','model_unreachable':'connection','model_address_wrong':'connection','model_not_found':'model','model_overloaded':'model'}
 
 
 class ModelExecutionFailure(RuntimeError):

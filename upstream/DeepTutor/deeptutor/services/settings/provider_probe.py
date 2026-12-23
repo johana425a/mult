@@ -9,6 +9,7 @@ from urllib.parse import urlsplit, urlunsplit
 import aiohttp
 import requests
 
+from deeptutor.services.config.provider_runtime import address_as_pasted
 from deeptutor.services.llm.cloud_provider import _auth_binding, _get_aiohttp_connector
 from deeptutor.services.llm.utils import build_auth_headers, collect_model_names
 
@@ -206,7 +207,7 @@ async def probe_provider(
     """
     if binding == "volcengine_speech":
         return {"status": "unavailable", "models": []}
-    base_url = base_url.strip().rstrip("/")
+    base_url = address_as_pasted(base_url).rstrip("/")
     try:
         parsed = urlsplit(base_url)
         valid = parsed.scheme in {"http", "https"} and parsed.hostname and not parsed.username

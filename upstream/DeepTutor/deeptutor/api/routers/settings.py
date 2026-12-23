@@ -1959,9 +1959,10 @@ async def test_provider_connection(payload: ProviderProbePayload):
         resolved = restore_catalog_secrets(proposed, source)["services"][payload.service][
             "profiles"
         ][0]
+    from deeptutor.services.config.provider_runtime import address_as_pasted, key_as_pasted
     from deeptutor.services.keypool import primary_api_key
 
-    key = primary_api_key(resolved.get("api_key"))
+    key = key_as_pasted(primary_api_key(resolved.get("api_key"))) or None
     headers = resolved.get("extra_headers") or {}
     if isinstance(headers, str):
         try:
@@ -1980,7 +1981,7 @@ async def test_provider_connection(payload: ProviderProbePayload):
         )
     if payload.service == "search":
         return await probe_search_provider(
-            payload.binding, payload.base_url, key, proxy=payload.proxy
+            payload.binding, address_as_pasted(payload.base_url), key, proxy=payload.proxy
         )
     return await probe_provider(
         payload.binding, payload.base_url, key, payload.api_format, headers, payload.api_version
@@ -1996,10 +1997,11 @@ async def fetch_models_from_provider(payload: FetchModelsPayload):
     not the profile's API key or base URL.
     """
     _require_settings_admin()
+    from deeptutor.services.config.provider_runtime import chat_address, key_as_pasted
     from deeptutor.services.llm.factory import fetch_models as fetch_llm_models
     from deeptutor.services.provider_registry import canonical_provider_name
 
-    base_url = (payload.base_url or "").strip()
+    base_url = chat_address(payload.base_url)
     binding = (payload.binding or "").strip().lower() or "openai"
     is_copilot = canonical_provider_name(binding) == "github_copilot"
     if not base_url and binding != "codebuddy" and not is_copilot:
@@ -2022,6 +2024,8 @@ async def fetch_models_from_provider(payload: FetchModelsPayload):
             api_key = profile.get("api_key") if profile else None
         if not api_format and profile:
             api_format = str(profile.get("api_format") or "")
+    if isinstance(api_key, str):
+        api_key = key_as_pasted(api_key)
 
     try:
         model_ids = await fetch_llm_models(binding, base_url, api_key, api_format or "auto")

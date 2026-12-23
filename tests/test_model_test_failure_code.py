@@ -12,6 +12,7 @@ import httpx
 import openai
 
 from deeptutor.services.config import test_runner
+from deeptutor.services.config.provider_runtime import address_as_pasted, chat_address, key_as_pasted
 from deeptutor.services.config.test_runner import ConfigTestRunner, TestRun, connection_failure_code
 from deeptutor.services.llm.exceptions import LLMAPIError
 
@@ -37,6 +38,8 @@ class ModelTestFailureCodeTests(unittest.TestCase):
             # What the model adapter really raises: the words, without a status.
             (LLMAPIError("[custom] Error calling LLM: Connection error."), "model_connection_failed"),
             (LLMAPIError("[custom] Error: {'detail': 'Not Found'}"), "model_not_found"),
+            (refused(404, "Invalid URL (POST /chat/completions)"), "model_address_wrong"),
+            (refused(405, "<html>405 Not Allowed</html>"), "model_address_wrong"),
             (LLMAPIError("[custom] Error: {'message': 'Model Not Exist'}"), "model_not_found"),
             (LLMAPIError("[custom] Error: {'message': 'Service is too busy'}"), "provider_unavailable"),
             (
@@ -92,7 +95,7 @@ class ModelTestFailureCodeTests(unittest.TestCase):
         self.assertEqual("failed", run.events[-1]["type"])
         self.assertEqual("model_connection_failed", run.events[-1]["code"])
 
-    def _tested(self, *, provider="custom", tools=None, window=None):
+    def _tested(self, *, provider="custom", tools=None, window=None, address="/v1", key="k"):
         """The whole test against a service that answers ``tools`` when it is offered one."""
         asked = []
 
@@ -113,6 +116,13 @@ class ModelTestFailureCodeTests(unittest.TestCase):
 
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if self.path != "/v1/chat/completions":  # the start page of the website
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.end_headers()
+                    return self.wfile.write(b"<!doctype html><html><div id='root'></div></html>")
+                if self.headers["Authorization"] != "Bearer k":
+                    return self.reply(401, {"error": {"message": "Invalid token"}})
                 asked.append(bool(body.get("tools")))
                 message = {"role": "assistant", "content": "OK"}
                 if body.get("tools") and tools:
@@ -130,8 +140,8 @@ class ModelTestFailureCodeTests(unittest.TestCase):
         self.addCleanup(service.shutdown)
         threading.Thread(target=service.serve_forever, daemon=True).start()
         catalog = {
-            "connections": [{"id": "c", "name": "x", "provider": provider, "binding": provider, "api_key": "k",
-                             "base_url": f"http://127.0.0.1:{service.server_port}/v1", "source_service": "llm"}],
+            "connections": [{"id": "c", "name": "x", "provider": provider, "binding": provider, "api_key": key,
+                             "base_url": f"http://127.0.0.1:{service.server_port}{address}", "source_service": "llm"}],
             "services": {"llm": {"active_profile_id": "p", "active_model_id": "m", "profiles": [
                 {"id": "p", "name": "x", "binding": provider, "provider_ref": {"connection_id": "c"},
                  "models": [{"id": "m", "name": "small", "model": "small"}]}]}},
@@ -152,6 +162,17 @@ class ModelTestFailureCodeTests(unittest.TestCase):
         end, asked = self._tested(provider="ollama", window=4096)
         self.assertEqual(("failed", "model_window_too_small"), (end["type"], end.get("code")), end)
         self.assertEqual([False], asked)
+
+    def test_the_website_of_the_service_does_not_pass(self):
+        """Without /v1 a relay answers with its start page. The test passed, and every question failed."""
+        end, _ = self._tested(address="")
+        self.assertEqual(("failed", "model_address_wrong"), (end["type"], end.get("code")), end)
+
+    def test_an_address_and_a_key_work_as_they_were_pasted(self):
+        for case in ({"address": "/v1/chat/completions"}, {"address": "/v1/\u200b "}, {"key": "Bearer k"}, {"key": "“k”"}):
+            with self.subTest(**case):
+                end, _ = self._tested(**case)
+                self.assertEqual("completed", end["type"], end)
 
     def test_a_model_that_can_take_a_question_passes(self):
         call = {"role": "assistant", "content": None, "tool_calls": [
@@ -179,6 +200,29 @@ class ModelTestFailureCodeTests(unittest.TestCase):
         self.assertLessEqual(limits["max_retries"], 1)
         self.assertEqual("model_connection_failed", connection_failure_code(raised.exception))
 
+
+class PastedAddressTests(unittest.TestCase):
+    def test_an_address_leads_to_the_service(self):
+        for pasted, address in (
+            ("api.example.com/v1", "https://api.example.com/v1"),
+            ("localhost:11434/v1", "http://localhost:11434/v1"),
+            ("192.168.1.5:1234/v1", "http://192.168.1.5:1234/v1"),
+            ("“https://api.example.com/v1/chat/completions/”", "https://api.example.com/v1"),
+            ("https://api.example.com/v1/messages", "https://api.example.com/v1"),
+            ("https://api.example.com/v1/responses", "https://api.example.com/v1"),
+            # The whole address belongs to Azure's way of asking.
+            ("https://r.example.com/openai/deployments/d/chat/completions?api-version=1",) * 2,
+            ("", ""), (None, ""),
+        ):
+            with self.subTest(pasted=pasted):
+                self.assertEqual(address, chat_address(pasted))
+        # An embedding service is asked at exactly the address in the settings.
+        self.assertEqual("https://api.example.com/v1/embeddings", address_as_pasted("api.example.com/v1/embeddings"))
+
+    def test_a_key_loses_what_was_copied_with_it(self):
+        for pasted in ("sk-1", " sk-1\n", "\u200bsk-1", '"sk-1"', "“sk-1”", "Bearer sk-1", "bearer  sk-1"):
+            with self.subTest(pasted=pasted):
+                self.assertEqual("sk-1", key_as_pasted(pasted))
 
 if __name__ == "__main__":
     unittest.main()

@@ -83,6 +83,7 @@ async def _vectors_soon(client: Any, texts: list[str]) -> list[list[float]]:
 def connection_failure_code(exc: Exception) -> str:
     """The code of a failed test, the same one a failed answer would carry."""
     from deeptutor.services.llm.turn_recovery import (
+        MODEL_ADDRESS_WRONG,
         TOOLS_UNSUPPORTED,
         WINDOW_TOO_SMALL,
         calls_no_tools,
@@ -91,6 +92,8 @@ def connection_failure_code(exc: Exception) -> str:
         failure_code_for,
         failure_text,
         is_missing_model,
+        no_service_there,
+        status_code_of,
     )
 
     code = failure_code_for(classify_failure(exc))
@@ -102,10 +105,13 @@ def connection_failure_code(exc: Exception) -> str:
         return TOOLS_UNSUPPORTED
     if WINDOW_TOO_SMALL in text:
         return WINDOW_TOO_SMALL
-    status = re.search(r"\bhttp (\d{3})\b", text)
-    if status and status[1] == "429":
+    named = re.search(r"\bhttp (\d{3})\b", text)
+    status = int(named[1]) if named else status_code_of(exc)
+    if no_service_there(status, text):
+        return MODEL_ADDRESS_WRONG
+    if status == 429:
         return "model_rate_or_quota_limit"
-    if is_missing_model(text) or "not found" in text or (status and status[1] == "404"):
+    if is_missing_model(text) or "not found" in text or status == 404:
         return "model_not_found"
     names = " ".join(type(item).__name__.lower() for item in exception_chain(exc))
     if any(
