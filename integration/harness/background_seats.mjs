@@ -1,8 +1,10 @@
 /** One owner for how many requests a model connection gets at once (ADR 0104).
  *
  * A seat is held for one request to the provider, not for a whole turn. What
- * the learner does now never waits here. Everything else keeps one seat free
- * for it, and stops asking while the provider or the network says no. */
+ * the learner does now never waits here for work behind the screens. Everything
+ * else keeps one seat free for it, and stops asking while the provider or the
+ * network says no. Only where the provider has shown how many requests it takes
+ * at once do two questions of the learner take turns. */
 
 /** Name of the reason a request behind the screens gives its place to the learner. It is not a failure. */
 export const SEAT_NEEDED = 'SEAT_NEEDED';
@@ -23,8 +25,10 @@ const DEFAULT_LIMIT = 4;
 const STILL_COUNTED_MS = 2_000;
 /** Accounts are upgraded, and other programs use the same key: what a refusal has shown is looked at again. */
 const LEARNED_MS = 3_600_000;
+/** As long as the longest thinking of a model. Then the question is sent all the same, and the provider decides. */
+const LONGEST_TURN_MS = 660_000;
 
-export function createSeats({ describe = () => ({}), clock = Date.now, quietMs = 5_000 } = {}) {
+export function createSeats({ describe = () => ({}), clock = Date.now, quietMs = 5_000, turnMs = LONGEST_TURN_MS } = {}) {
   const connections = new Map(), listeners = new Set();
   const get = name => {
     if (typeof name !== 'string' || !name) throw Object.assign(new Error('SEAT_CONNECTION_REQUIRED'), { code: 'SEAT_CONNECTION_REQUIRED' });
@@ -64,7 +68,10 @@ export function createSeats({ describe = () => ({}), clock = Date.now, quietMs =
     const { failure, until } = pauses.reduce((longest, pause) => pause.until > longest.until ? pause : longest);
     return { ...failure, connection: name, ...(model ? { model } : {}), ...(Number.isFinite(until) ? { retry_after_ms: Math.max(0, until - clock()) } : { retry_after_ms: undefined }) };
   }
+  /** Whether another question of the learner has to end first: the provider would only refuse this one. */
+  const mustTakeTurns = connection => { const { limit, learned } = settings(connection); return learned && usedNow(connection) >= limit; };
   function drain(connection) {
+    while (connection.queue[0]?.priority === 'now' && !mustTakeTurns(connection)) { const entry = connection.queue.shift(); entry.done(take(connection, entry)); }
     const others = [...connection.holders].filter(seat => seat.priority !== 'now').length;
     for (let free = places(connection) - others; free > 0 && connection.queue.length; free--) {
       const entry = connection.queue.shift();
@@ -78,7 +85,7 @@ export function createSeats({ describe = () => ({}), clock = Date.now, quietMs =
   function pauseFor(connection, own, failure, until) {
     own.pause = { failure, from: clock(), until };
     // Waiting requests hold a grant of the ledger. They go back with the reason.
-    for (const entry of [...connection.queue]) {
+    for (const entry of connection.queue.filter(one => one.priority !== 'now')) {
       const no = blocked(connection.name, entry.model);
       if (!no) continue;
       connection.queue.splice(connection.queue.indexOf(entry), 1);
@@ -157,12 +164,14 @@ export function createSeats({ describe = () => ({}), clock = Date.now, quietMs =
   return {
     /** Resolves to `{ signal, release }`. `signal` aborts when a request behind
      * the screens must give its place to the learner. Rejects with the failure
-     * of the connection while it is paused, unless the learner asks now. */
+     * of the connection while it is paused, unless the learner asks now. That
+     * waits only for other questions of the learner, at a limit the provider has shown. */
     acquire(name, { priority = 'now', what, model, signal } = {}) {
       const connection = get(name);
       return new Promise((resolve, reject) => {
         if (signal?.aborted) return reject(signal.reason);
-        if (rank(priority) === 0) {
+        const asked = rank(priority) === 0;
+        if (asked && !mustTakeTurns(connection)) {
           const seat = take(connection, { priority, what, model });
           const { limit, local, learned } = settings(connection);
           if (local) giveWay(connection, Infinity);
@@ -171,11 +180,13 @@ export function createSeats({ describe = () => ({}), clock = Date.now, quietMs =
           return resolve(seat);
         }
         // Nothing may ask a model unseen (ADR 0041): who asks is on record.
-        if (typeof what !== 'string' || !what) return reject(Object.assign(new Error('SEAT_UNNAMED'), { code: 'SEAT_UNNAMED' }));
-        const no = blocked(name, model);
+        if (!asked && (typeof what !== 'string' || !what)) return reject(Object.assign(new Error('SEAT_UNNAMED'), { code: 'SEAT_UNNAMED' }));
+        const no = !asked && blocked(name, model);
         if (no) return reject(asError(no));
-        const leave = () => { const at = connection.queue.indexOf(entry); if (at >= 0) connection.queue.splice(at, 1); reject(signal.reason); changed(connection); };
-        const settle = fn => value => { signal?.removeEventListener('abort', leave); fn(value); };
+        const out = () => { const at = connection.queue.indexOf(entry); if (at >= 0) connection.queue.splice(at, 1); };
+        const leave = () => { out(); clearTimeout(longest); reject(signal.reason); changed(connection); };
+        const settle = fn => value => { clearTimeout(longest); signal?.removeEventListener('abort', leave); fn(value); };
+        const longest = asked ? setTimeout(() => { out(); entry.done(take(connection, entry)); changed(connection); }, turnMs) : undefined;
         const entry = { priority, what, model, done: settle(resolve), refuse: settle(reject) };
         signal?.addEventListener('abort', leave, { once: true });
         const after = connection.queue.findIndex(other => rank(other.priority) > rank(priority));
