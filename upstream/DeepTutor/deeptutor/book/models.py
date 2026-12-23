@@ -310,6 +310,8 @@ class Chapter(BaseModel):
     prerequisites: list[str] = Field(default_factory=list)  # other chapter ids
     page_ids: list[str] = Field(default_factory=list)
     summary: str = ""
+    #: What the learner's wishes ask of whoever writes it. It never stands in the book.
+    author_notes: str = ""
     order: int = 0
     #: The pages of the materials that it is written from.
     places: list[SourcePlace] = Field(default_factory=list)

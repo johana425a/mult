@@ -26,6 +26,7 @@ from deeptutor.book import engine as engine_module, estimate  # noqa: E402
 from deeptutor.book.agents import page_planner  # noqa: E402
 from deeptutor.book.agents.ideation_agent import IdeationAgent  # noqa: E402
 from deeptutor.book.agents.page_planner import SectionArchitect  # noqa: E402
+from deeptutor.book.agents.spine_synthesizer import SpineSynthesizer  # noqa: E402
 from deeptutor.book.blocks import _llm_writer, base  # noqa: E402
 from deeptutor.book.blocks._prompts import load_book_prompts  # noqa: E402
 from deeptutor.book.brief import BookBrief, is_long, words_about  # noqa: E402
@@ -145,18 +146,49 @@ class WhatTheProposalSays(unittest.TestCase):
         self.assertEqual(estimate.chapter_basis(length=Length(600, 800))['overview']['words'], 0)
 
 
-class WhatTheContentsSay(unittest.TestCase):
-    def test_what_is_meant_for_the_author_stays_out_of_the_contents(self):
-        """The critique asked for it, and the contents of a book said "1200 to 1500 characters, no quiz"."""
-        for language, words in (('zh', ('写给作者的要求', '两处都不放', '不算问题')),
-                                ('en', ('meant for the author', 'into either', 'it is no issue'))):
+class WhatIsMeantForTheAuthor(unittest.TestCase):
+    """The contents of a book said "1200 to 1500 characters, no quiz": a wish had no place of its own."""
+
+    NOTES = '每章 600 到 800 字，章末两道计算题'
+
+    def outline(self, *replies: dict) -> Spine:
+        answers = list(replies)
+
+        class Planner(SpineSynthesizer):
+            def __init__(self):
+                self.language, self.max_rounds, self.critique_enabled = 'zh', 2, True
+
+            def get_prompt(self, key, *_args):
+                return load_book_prompts('spine_synthesizer', 'zh').get(key)
+
+            async def _ask(self, *, read, **_kwargs):
+                return read(json.dumps(answers.pop(0), ensure_ascii=False))
+
+        return asyncio.run(Planner().synthesize(book_id='b1', proposal=BookProposal(title='酶'), exploration=None))
+
+    def test_it_goes_from_the_outline_to_the_one_who_plans_the_chapter(self):
+        draft = {'chapters': [{'title': '酶', 'summary': '酶怎样加快反应。', 'author_notes': self.NOTES}]}
+        better = {'chapters': [{'title': '酶', 'summary': '酶怎样加快反应，怎样被抑制。'}]}
+        chapter = self.outline(draft, {'verdict': 'revise', 'issues': [{'detail': '没有写抑制'}]}, better).chapters[0]
+        # The revision did not repeat the notes.
+        self.assertEqual((chapter.summary, chapter.author_notes), ('酶怎样加快反应，怎样被抑制。', self.NOTES))
+        for language in ('zh', 'en'):
+            _, template = page_planner._architect_prompts(language)
+            self.assertIn(self.NOTES, page_planner._architect_user_prompt(
+                chapter=chapter, language=language, user_template=template))
+
+    def test_a_revision_can_take_it_back_and_an_old_outline_has_none(self):
+        draft = {'chapters': [{'title': '酶', 'author_notes': self.NOTES}]}
+        better = {'chapters': [{'title': '酶', 'author_notes': ''}]}
+        self.assertEqual(self.outline(draft, {'verdict': 'revise', 'issues': [{'detail': '不对'}]}, better)
+                         .chapters[0].author_notes, '')
+        self.assertEqual(Chapter.model_validate({'title': '酶'}).author_notes, '')
+
+    def test_every_step_of_the_outline_knows_the_place(self):
+        for language in ('zh', 'en'):
             prompts = load_book_prompts('spine_synthesizer', language)
-            draft, critique = (' '.join(prompts[step].split()) for step in ('draft_system', 'critique_system'))
-            for word, prompt in zip(words, (draft, draft, critique)):
-                self.assertIn(word, prompt, language)
-            for field in ('``summary``', '``learning_objectives``', '``learner_request``'):
-                self.assertIn(field, draft, language)
-                self.assertIn(field, critique, language)
+            for step in ('draft_system', 'critique_system', 'revise_system'):
+                self.assertIn('``author_notes``', prompts[step], (language, step))
 
 
 class HowAChapterIsPlanned(WithAModel):
@@ -441,11 +473,13 @@ class AWholeBook(unittest.IsolatedAsyncioTestCase):
     async def test_the_page_that_explains_the_book_speaks_its_language(self):
         spine = self.storage.load_spine('b1')
         spine.chapters = spine.chapters[1:]
+        spine.chapters[0].author_notes = '計算問題は二問'
         await self.engine.confirm_spine(book_id='b1', edited_spine=spine, auto_compile=False)
         guide = next(page for page in self.storage.list_pages('b1') if page.content_type == ContentType.OVERVIEW)
         said = json.dumps(guide.model_dump(mode='json'), ensure_ascii=False)
         for part in ('この本の読み方', '全2章', '章の一覧', '鍵の音', '七分間'):
             self.assertIn(part, said)
+        self.assertNotIn('計算問題は二問', said)
         for text in (guide.title, *guide.learning_objectives, *(block.title for block in guide.blocks)):
             self.assertNotRegex(text, r'[A-Za-z]{3}')
 

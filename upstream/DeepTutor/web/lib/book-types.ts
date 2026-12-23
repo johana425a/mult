@@ -143,6 +143,8 @@ export interface Chapter {
   prerequisites: string[];
   page_ids: string[];
   summary: string;
+  /** What the wishes ask of its writing. Not shown in the book; older books have none. */
+  author_notes?: string;
   order: number;
   /** The pages of the materials that it is written from. */
   places?: SourcePlace[];

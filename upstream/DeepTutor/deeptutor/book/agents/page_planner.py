@@ -414,6 +414,7 @@ def _architect_user_prompt(*, chapter: Chapter, language: str, user_template: st
     return user_template.format(
         chapter_title=chapter.title,
         chapter_summary=chapter.summary or none_label,
+        author_notes=chapter.author_notes or none_label,
         content_type=chapter.content_type.value,
         objectives_block=objs,
     )

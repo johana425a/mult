@@ -52,6 +52,7 @@ architect_system: |
 architect_user: |
   章节标题：{chapter_title}
   章节摘要：{chapter_summary}
+  写作要求：{author_notes}
   内容类型提示：{content_type}（仅供参考，自由选择最合适的 block 组合）
   学习目标：
   {objectives_block}

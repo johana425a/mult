@@ -114,12 +114,14 @@ def _title_of(row: dict[str, Any]) -> str:
     )
 
 
-def _with_pages_of(draft: dict[str, Any], revised: dict[str, Any]) -> dict[str, Any]:
-    """A revision that says nothing about the pages of a chapter leaves them as they were."""
-    named = {_title_of(row).casefold(): row.get("source_pages") for row in draft["chapters"]}
+def _completed_from(draft: dict[str, Any], revised: dict[str, Any]) -> dict[str, Any]:
+    """What a revision does not mention, the pages or the notes of a chapter, stays as it was."""
+    named = {_title_of(row).casefold(): row for row in draft["chapters"]}
     for row in revised["chapters"]:
+        before = named.get(_title_of(row).casefold(), {})
         if not row.get("source_pages"):
-            row["source_pages"] = named.get(_title_of(row).casefold()) or []
+            row["source_pages"] = before.get("source_pages") or []
+        row.setdefault("author_notes", before.get("author_notes"))
     return revised
 
 
@@ -258,7 +260,7 @@ class SpineSynthesizer(BaseAgent):
             if len(revised.get("chapters") or []) * 2 >= len(current["chapters"]):
                 if not isinstance(revised.get("concept_graph"), dict):
                     revised["concept_graph"] = current.get("concept_graph")
-                current = _with_pages_of(current, revised)
+                current = _completed_from(current, revised)
                 if on_round:
                     await _maybe_await(on_round(f"revise_{round_idx}", current))
 
@@ -571,6 +573,7 @@ class SpineSynthesizer(BaseAgent):
                 places=materials.places(item.get("source_pages")) if materials else [],
                 prerequisites=prerequisites,
                 summary=words(first_value(item, ("summary", "description", "摘要")), 400),
+                author_notes=words(first_value(item, ("author_notes", "写作要求")), 600),
             )
             # Stash covered concept ids on the chapter (extra="allow" enabled).
             chapter.__pydantic_extra__ = chapter.__pydantic_extra__ or {}

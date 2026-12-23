@@ -490,13 +490,14 @@ export default function SpineEditor({
                 </label>
                 <label className="text-xs text-[var(--muted-foreground)]">
                   {t("Chapter summary")}
-                  <input
+                  <textarea
                     value={chapter.summary}
                     onChange={(e) =>
                       updateChapter(idx, { summary: e.target.value })
                     }
-                    placeholder={t("Optional one-line description")}
-                    className="mt-1 w-full rounded-md border border-[var(--border)] bg-[var(--background)] px-2 py-1.5 text-sm text-[var(--foreground)]"
+                    rows={3}
+                    placeholder={t("What it is about. Stands in the contents of the book")}
+                    className="mt-1 w-full resize-none rounded-md border border-[var(--border)] bg-[var(--background)] px-2 py-1.5 text-sm text-[var(--foreground)]"
                   />
                 </label>
               </div>
@@ -509,6 +510,19 @@ export default function SpineEditor({
                     updateChapter(idx, { learning_objectives })
                   }
                   rows={3}
+                  className="mt-1 w-full resize-none rounded-md border border-[var(--border)] bg-[var(--background)] px-2 py-1.5 text-sm text-[var(--foreground)]"
+                />
+              </label>
+
+              <label className="mt-3 block text-xs text-[var(--muted-foreground)]">
+                {t("Wishes for the writing")}
+                <textarea
+                  value={chapter.author_notes ?? ""}
+                  onChange={(e) =>
+                    updateChapter(idx, { author_notes: e.target.value })
+                  }
+                  rows={2}
+                  placeholder={t("Length, style, exercises. Not printed in the book")}
                   className="mt-1 w-full resize-none rounded-md border border-[var(--border)] bg-[var(--background)] px-2 py-1.5 text-sm text-[var(--foreground)]"
                 />
               </label>
