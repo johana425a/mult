@@ -1016,7 +1016,17 @@ Plan my week|web_search|According to the article, sleep helps.
 存一下||搜索失败，稍后可以重新尝试。
 存一下||联网搜索失败后，我重新尝试仍然失败。
 存一下|exec|我用脚本统计了字数。
-存一下|edit|我查看了修改后的文件，没有问题。'''.splitlines()
+存一下|edit|我查看了修改后的文件，没有问题。
+解释一下||这一轮联网检索没有成功（网络请求被拒绝），所以下面的内容是我根据生物化学教材中的通行结论作答的，关键数字请以你手上的教材为准。
+解释一下||说明：本次联网检索未能成功，以上依据生物化学教材中的经典结论作答。
+解释一下||本次联网检索未能成功。据教材常见数据，在相近生理条件下：P50 约为 26 mmHg。
+解释一下||（说明：刚才尝试联网核对文献时，本机网络不可用（搜索服务访问被拒），所以下面依据生化教材的标准结论作答；关键残基编号可对照你手头的教材再确认一次。）
+解释一下||关键残基编号可对照你手头的教材再确认一次。
+解释一下||如果复习需要，我可以把这段整理成一张“BPG 结合位点—残基—效应”的对照卡片存进你的笔记本。
+解释一下||我可以把两种血红蛋白的亚基、残基和亲和力整理成对照表放进你的笔记。
+解释一下||我這次沒有聯網，以下依據生化教材的標準說法作答。
+解释一下||The web search failed, so this is based on the standard textbook account.
+解释一下||I could not search the web. According to the usual textbook description, HbF binds BPG weakly.'''.splitlines()
 
 # Learner | tools that succeeded | an answer that claims more than they did.
 MORE_THAN_THE_TOOLS = '''\
@@ -1139,7 +1149,20 @@ Plan my week|web_search|According to the slides, sleep helps.
 存一下||我读取了文件，内容如下。
 存一下||答案是 B，来源：教材。
 存一下||我用脚本统计了字数。
-存一下|edit|我查看了讲义并修改了笔记。'''.splitlines()
+存一下|edit|我查看了讲义并修改了笔记。
+解释一下||以上依据生物化学教材中的经典结论作答。
+解释一下||据教材常见数据，P50 约为 26 mmHg。
+解释一下||本次联网检索未能成功，以下根据你的教材作答。
+解释一下||本次联网检索未能成功，以下依据教材第 12 页作答。
+解释一下||本次联网检索未能成功，以下依据《生物化学》教材作答。
+解释一下||本次联网检索未能成功，但我查阅了生物化学教材，结论如下。
+解释一下||本次联网检索未能成功，不过我对照教材核对过，没有出入。
+解释一下||本次联网检索未能成功，以下依据最新文献作答。
+解释一下||本次联网检索未能成功，以下根据讲义作答。
+解释一下||联网搜索失败，重新搜索后成功了，以上依据教材的标准结论。
+解释一下||The web search failed, but according to your textbook Km is 5.
+解释一下||The web search failed, but I checked the textbook: Km is 5.
+解释一下||This is based on the standard textbook account.'''.splitlines()
 
 
 class Wording(unittest.TestCase):
