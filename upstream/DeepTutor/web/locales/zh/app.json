@@ -6085,5 +6085,6 @@
   "For example 12–30, 45": "例如 12–30、45",
   "A message takes up to {{count}} pages or sections. The rest was not chosen.": "一条消息最多带 {{count}} 页（节），多出来的没有选上。",
   "Recognizing the text of your materials…": "正在识别资料里的文字…",
-  "Going through all your materials": "通读你的全部资料"
+  "Going through all your materials": "通读你的全部资料",
+  "Taught from": "讲课用的资料"
 }

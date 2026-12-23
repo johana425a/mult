@@ -286,6 +286,17 @@ export interface ObjectiveErrorRecord {
   created_at: number;
 }
 
+/** What of a material a knowledge point is taught from. */
+export interface ObjectivePlace {
+  name: string;
+  /** In the language that the outline was made in; empty for a text without places. */
+  label: string;
+  /** The first and the last place: `["page", "12"]`. */
+  first: string[];
+  last: string[];
+  source: Omit<TopicSource, "excerpt">;
+}
+
 export interface ObjectiveReport {
   id: string;
   name: string;
@@ -312,6 +323,7 @@ export interface ObjectiveReport {
   evidence?: LearningEvidence[];
   evidence_count?: number;
   errors: ObjectiveErrorRecord[];
+  places?: ObjectivePlace[];
 }
 
 export async function fetchObjectiveReport(

@@ -19,7 +19,12 @@ from deeptutor.tools.builtin_specs import (
 from deeptutor.tools.prompting import load_prompt_hints
 from deeptutor.tools.question_bank import ACTIONS as QB_ACTIONS
 from deeptutor.tools.question_bank import FILTERS as QB_FILTERS
-from deeptutor.tools.source_pages import SOURCE_PAGE_CHARS, source_page, source_passages
+from deeptutor.tools.source_pages import (
+    SOURCE_PAGE_CHARS,
+    source_page,
+    source_passages,
+    source_places,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -903,8 +908,8 @@ class GeoGebraAnalysisTool(_PromptHintsMixin, BaseTool):
 class ReadSourceTool(_PromptHintsMixin, BaseTool):
     """Load the text of an attached Space source by its manifest id.
 
-    A long source comes in pages (``offset``), or as the passages that match
-    ``query``.
+    A long source comes in parts (``offset``), by the numbers of its ``pages``, or
+    as the passages that match ``query``.
 
     The chat pipeline auto-enables this tool whenever a turn has any non-image
     attached source (notebook record, book reference, reading unit, history
@@ -920,8 +925,9 @@ class ReadSourceTool(_PromptHintsMixin, BaseTool):
             description=(
                 "Read one attached source by id. Use it when the text shown in the "
                 "Attached Sources manifest is not enough to answer the user's "
-                "question. A long source comes in pages: pass query to find the "
-                "passages about something, or offset to read on. For a workspace source in "
+                "question. A long source comes in parts: pass query to find the "
+                "passages about something, pages to open certain pages, or offset to read on. "
+                "For a workspace source in "
                 "personalized learning this also supplies selected original images and "
                 "formula-review notes; use it before answering visual formula details. The id must be "
                 "copied verbatim from the manifest — do not invent ids. Do not "
@@ -946,6 +952,15 @@ class ReadSourceTool(_PromptHintsMixin, BaseTool):
                     description=(
                         "Words to look for in the source, such as a term, a heading or a "
                         "question number. Returns the matching passages with their offsets."
+                    ),
+                ),
+                ToolParameter(
+                    name="pages",
+                    type="string",
+                    required=False,
+                    description=(
+                        "Pages or slides to open by number, such as 12-18 or 12-18, 45. Only for "
+                        "a source that has pages."
                     ),
                 ),
                 ToolParameter(
@@ -997,6 +1012,8 @@ class ReadSourceTool(_PromptHintsMixin, BaseTool):
                 success=False,
             )
         query = str(kwargs.get("query") or "").strip()
+        pages = str(kwargs.get("pages") or "").strip()
+        page_chars = kwargs.get("_page_chars") or SOURCE_PAGE_CHARS
         try:
             offset = int(kwargs.get("offset") or 0)
         except (TypeError, ValueError):
@@ -1007,9 +1024,11 @@ class ReadSourceTool(_PromptHintsMixin, BaseTool):
         text = str(full_text)
 
         def shown(_text: str = "") -> tuple[str, dict[str, Any]]:
+            if pages and not offset:
+                return source_places(text, pages, page_chars)
             if query and not offset:
                 return source_passages(text, query)
-            return source_page(text, offset, kwargs.get("_page_chars") or SOURCE_PAGE_CHARS)
+            return source_page(text, offset, page_chars)
 
         if source_id.startswith('wf-') and kwargs.get('_mastery_path_id'):
             from deeptutor.learning.corpus_index import material_path

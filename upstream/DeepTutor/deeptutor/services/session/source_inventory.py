@@ -291,10 +291,11 @@ def _render_for_reader(inv: SourceInventory) -> str:
         "`…`. Rows marked `previously attached (turn N)` show only their "
         "identity. When the question is about text that is not shown here, read "
         "it before you say anything about it, with the teaching tool `read_source` "
-        "(listed by surface_tools): `source_id` from this list, plus `query` to find a passage or `offset` to read on. "
+        "(listed by surface_tools): `source_id` from this list, plus `query` to find a passage, `pages` "
+        "(such as 12-18) to open certain pages or `offset` to read on. "
         "When the user asks about all of a source, such as for a summary, read it from the beginning to its end. "
         "`file` is the original in this workspace. Open it with the file tools "
-        "for page numbers, figures, tables, calculations or changes. Refer to "
+        "for figures, tables, calculations or changes. Refer to "
         "sources by name; never invent source ids."
     )
     if any(entry.availability_note.startswith(STILL_BEING_READ) for entry in inv.entries):

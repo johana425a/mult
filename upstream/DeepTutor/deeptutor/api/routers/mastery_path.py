@@ -850,8 +850,8 @@ async def edit_topic_map(path_id: str, body: EditTopicMapRequest):
     if body.expected_revision is not None and body.expected_revision != progress.version:
         raise HTTPException(status_code=409, detail=conflict)
     existing_module_ids = {module.id for module in progress.modules}
-    existing_objective_ids = {
-        point.id for module in progress.modules for point in module.knowledge_points
+    existing_objectives = {
+        point.id: point for module in progress.modules for point in module.knowledge_points
     }
     try:
         modules = materialize_modules(
@@ -859,7 +859,7 @@ async def edit_topic_map(path_id: str, body: EditTopicMapRequest):
             _module_payloads(body.modules),
             strict=True,
             existing_module_ids=existing_module_ids,
-            existing_objective_ids=existing_objective_ids,
+            existing_objective_ids=set(existing_objectives),
             existing_objective_counts={
                 module.id: len(module.knowledge_points) for module in progress.modules
             },
@@ -867,6 +867,12 @@ async def edit_topic_map(path_id: str, body: EditTopicMapRequest):
         )
     except TopicGenerationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    for module in modules:
+        for point in module.knowledge_points:
+            if before := existing_objectives.get(point.id):
+                # The editor does not show these, so it cannot have changed them.
+                point.places = before.places
+                point.required_visual_tasks = before.required_visual_tasks
 
     async with _exclusive_path_mutation(path_id, create_unbound_path=False):
         try:
@@ -1377,6 +1383,17 @@ async def get_objective_report(book_id: str, kp_id: str):
         attempt["prompt"] = prompts.get(attempt["question_id"], "")
     report["evidence"] = [item.model_dump(mode="json") for item in evidence]
     report["evidence_count"] = evidence_count
+    # A place opens in the material that it belongs to.
+    topic = await asyncio.to_thread(store.get_topic, book_id)
+    sources = {
+        source.id: source.model_dump(mode="json", exclude={"excerpt"})
+        for source in (topic.sources if topic else ())
+    }
+    report["places"] = [
+        {**place, "source": sources[place["source_id"]]}
+        for place in report["places"]
+        if place["source_id"] in sources
+    ]
     return {"book_id": book_id, "path_revision": progress.version, "objective": report}
 
 

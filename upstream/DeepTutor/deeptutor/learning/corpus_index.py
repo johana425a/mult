@@ -36,6 +36,8 @@ CJK_CHAPTER_RE = re.compile(
 )
 CHUNK_TARGET_CHARS = 700
 CHUNK_MAX_CHARS = 1200
+#: A heading or a caption. On its own it would be a passage that says nothing.
+_CAPTION_CHARS = 80
 DATA_IMAGE_RE = re.compile(r"!\[[^\]]*\]\(data:[^)]+\)", re.I)
 HTML_IMG_RE = re.compile(r"<img\b[^>]*>", re.I)
 _SENTENCE_END_RE = re.compile(r"(?<=[。！？；])|(?<=[.!?;])\s")
@@ -62,6 +64,8 @@ class SourceDocument:
     order: int
     sha256: str
     char_len: int
+    #: What it was given under: its path, or the id of a chosen material.
+    key: str = ""
 
 
 @dataclass(frozen=True)
@@ -267,8 +271,10 @@ def _chunk_lines(lines: list[str], first_line: int) -> list[tuple[str, int, int]
 
     chunks: list[tuple[str, int, int]] = []
     for text, start, end in blocks:
-        if chunks and len(chunks[-1][0]) + len(text) + 2 <= CHUNK_TARGET_CHARS:
-            before, opened, _ = chunks[-1]
+        before, opened = chunks[-1][:2] if chunks else ("", start)
+        if before and (
+            len(before) <= _CAPTION_CHARS or len(before) + len(text) + 2 <= CHUNK_TARGET_CHARS
+        ):
             chunks[-1] = (f"{before}\n\n{text}", opened, end)
         else:
             chunks.append((text, start, end))
@@ -314,6 +320,35 @@ def announced_place(line: str) -> tuple[str, ...] | None:
     return place_of(locator if isinstance(locator, dict) else {})
 
 
+def by_place(chunks: Iterable[Chunk]) -> list[tuple[tuple[str, ...], list[Chunk]]]:
+    """The chunks of one document by where they stand, those on one page together.
+
+    Where a text has no places, its passages are counted from 1: ``("passage", "7")``.
+    A plan can name them the way it names a page.
+    """
+    found: list[tuple[tuple[str, ...], list[Chunk]]] = []
+    for chunk in chunks:
+        if found and chunk.place and found[-1][0] == chunk.place:
+            found[-1][1].append(chunk)
+        else:
+            found.append((chunk.place or ("passage", str(len(found) + 1)), [chunk]))
+    return found
+
+
+def chunks_between(
+    manifest: CorpusManifest, key: str, first: Iterable[str], last: Iterable[str]
+) -> list[Chunk]:
+    """One document from its *first* to its *last* place; nothing when it has no such places."""
+    source = next((document.source_id for document in manifest.documents if document.key == key), "")
+    there = by_place(chunk for chunk in manifest.chunks if chunk.source_id == source)
+    places = [place for place, _ in there]
+    try:
+        run = there[places.index(tuple(first)) : places.index(tuple(last)) + 1]
+    except ValueError:
+        return []
+    return [chunk for _, chunks in run for chunk in chunks]
+
+
 def units_of(text: str) -> list[tuple[tuple[str, ...], list[str]]]:
     """Text of a document, split at the places that its lines name."""
     units: list[tuple[tuple[str, ...], list[str]]] = [((), [])]
@@ -346,6 +381,7 @@ class _Builder:
                 order=len(self.documents) + 1,
                 sha256=hashlib.sha256(cleaned.encode("utf-8")).hexdigest(),
                 char_len=len(cleaned),
+                key=key,
             )
         )
         units = [] if own_lines else units_of(cleaned)
@@ -510,6 +546,8 @@ __all__ = [
     "announced_place",
     "build_corpus_manifest",
     "build_materials_manifest",
+    "by_place",
+    "chunks_between",
     "material_path",
     "place_of",
     "units_of",

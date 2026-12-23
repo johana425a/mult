@@ -16,9 +16,11 @@ import type { FilePreviewSource } from "../previewerFor";
 export default function PdfPreview({
   url,
   filename,
+  page,
 }: {
   url: string;
   filename: FilePreviewSource["filename"];
+  page?: FilePreviewSource["page"];
 }) {
   const { t } = useTranslation();
   const [loading, setLoading] = useState(true);
@@ -35,7 +37,7 @@ export default function PdfPreview({
       )}
       <iframe
         title={filename}
-        src={url}
+        src={page ? `${url}#page=${page}` : url}
         className="h-full w-full border-0 bg-[var(--background)]"
         onLoad={() => setLoading(false)}
       />

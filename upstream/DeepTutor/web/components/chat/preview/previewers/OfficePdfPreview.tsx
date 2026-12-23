@@ -24,10 +24,13 @@ type PreviewState =
 export default function OfficePdfPreview({
   url,
   filename,
+  page,
   fallback,
 }: {
   url: string;
   filename: string;
+  /** A slide: each becomes one page. */
+  page?: number;
   fallback: ReactNode;
 }) {
   const { t } = useTranslation();
@@ -100,7 +103,9 @@ export default function OfficePdfPreview({
 
   const current = state.sourceUrl === url ? state : { kind: "loading" as const };
   if (current.kind === "ready") {
-    return <PdfPreview key={current.pdfUrl} url={current.pdfUrl} filename={filename} />;
+    return (
+      <PdfPreview key={current.pdfUrl} url={current.pdfUrl} filename={filename} page={page} />
+    );
   }
   if (current.kind === "fallback") return <>{fallback}</>;
   return (

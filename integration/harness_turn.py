@@ -858,12 +858,15 @@ def _runtime_context(messages):
     if len(data) <= 24000:
         return notice + '\n' + data, {}
     # One large section (usually the source list) must not take the memory or
-    # the other sections out of the model's sight with it.
+    # the other sections out of the model's sight with it. The state of a lesson
+    # comes first: its passages are what the next sentence is taught from.
     inline, used = {}, 0
-    for key, value in sorted(snapshots.items(), key=lambda item: len(json.dumps(item[1], ensure_ascii=False))):
-        used += len(json.dumps({key: value}, ensure_ascii=False))
-        if used > 24000:
-            break
+    for key, value in sorted(snapshots.items(), key=lambda item: (
+            item[0] != 'mastery_status_snapshot', len(json.dumps(item[1], ensure_ascii=False)))):
+        size = len(json.dumps({key: value}, ensure_ascii=False))
+        if used + size > 24000:
+            continue
+        used += size
         inline[key] = value
     paged = {key: value for key, value in snapshots.items() if key not in inline}
     return (notice + 'Too large to show here: ' + ', '.join(paged) + '. Use read_surface_context with '

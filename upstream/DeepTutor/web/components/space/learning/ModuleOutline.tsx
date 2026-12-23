@@ -279,7 +279,7 @@ function ObjectiveDrawer({
               {t("Collapse")}
             </button>
           </div>
-          <ObjectiveDetail report={report} zh={zh} />
+          <ObjectiveDetail pathId={pathId} report={report} zh={zh} />
 
           {!report.assessed_mastered && (
             <div className="mt-5 border-t border-[var(--border)] pt-4">

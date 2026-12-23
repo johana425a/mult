@@ -16,7 +16,12 @@ from fastapi import FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from deeptutor.api.routers import mastery_path  # noqa: E402
-from deeptutor.learning.models import KnowledgePoint, KnowledgeType, LearningModule  # noqa: E402
+from deeptutor.learning.models import (  # noqa: E402
+    KnowledgePoint,
+    KnowledgeType,
+    LearningModule,
+    SourcePlace,
+)
 from deeptutor.learning.storage import LearningStore  # noqa: E402
 
 
@@ -198,10 +203,16 @@ class GoalMaterials(AGoal):
         ids = self.ids()
         path_id = self.topic["path_id"]
 
+        def pages(name, first, last):
+            return SourcePlace(source_id=ids[name], material=name, name=name, label=f"第 {first}–{last} 页",
+                               first=["page", str(first)], last=["page", str(last)])
+
         def outline(tx):
             points = [
                 KnowledgePoint(id="k1", name="米氏方程", type=KnowledgeType.CONCEPT, module_id="m1",
-                               topic_source_ids=[ids["第一章.pdf"], ids["第二章.pdf"]]),
+                               topic_source_ids=[ids["第一章.pdf"], ids["第二章.pdf"]],
+                               places=[pages("第一章.pdf", 12, 14), pages("第二章.pdf", 3, 5)],
+                               required_visual_tasks=["identification"]),
                 KnowledgePoint(id="k2", name="双倒数图", type=KnowledgeType.CONCEPT, module_id="m1",
                                topic_source_ids=[ids["第一章.pdf"]]),
             ]
@@ -214,13 +225,30 @@ class GoalMaterials(AGoal):
         progress = self.store.load(path_id)
         first, second = progress.modules[0].knowledge_points
         self.assertEqual(first.topic_source_ids, [ids["第二章.pdf"]])
+        self.assertEqual([place.name for place in first.places], ["第二章.pdf"])
         self.assertEqual(second.topic_source_ids, [])
         self.assertEqual(progress.mastery_levels, {"k1": 1.0})
         # The editor of the outline sends these ids back, and refuses one that it does not know.
+        # It shows neither the pages nor the exam's demands, so they stay as they are.
         module = progress.modules[0].model_dump(mode="json")
+        shown = ("id", "name", "type", "topic_source_ids")
+        module["knowledge_points"] = [
+            {key: point[key] for key in shown} for point in reversed(module["knowledge_points"])
+        ]
+        module["knowledge_points"][1]["name"] = "米氏方程的推导"
         with patch.object(mastery_path, "_cancel_active_learning_turn", AsyncMock()):
             saved = self.client.put(f"{self.path}/map", json={"modules": [module]})
         self.assertEqual(saved.status_code, 200, saved.text)
+        second, first = self.store.load(path_id).modules[0].knowledge_points
+        self.assertEqual((first.name, second.places), ("米氏方程的推导", []))
+        self.assertEqual(first.places, [pages("第二章.pdf", 3, 5)])
+        self.assertEqual(first.required_visual_tasks, ["identification"])
+        # The learner opens them from there.
+        report = self.client.get(f"/api/mastery-paths/progress/{path_id}/objectives/{first.id}").json()
+        (place,) = report["objective"]["places"]
+        self.assertEqual((place["label"], place["first"]), ("第 3–5 页", ["page", "3"]))
+        self.assertEqual((place["source"]["id"], place["source"]["source_id"]), (ids["第二章.pdf"], "第二章.pdf"))
+        self.assertNotIn("excerpt", place["source"])
 
     def test_the_goal_itself_cannot_be_taken_out(self):
         self.change(remove=list(self.ids().values()))

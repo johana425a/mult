@@ -45,6 +45,8 @@ export interface FilePreviewSource {
   size?: number;
   /** Stable id; lets the drawer build a stable React key. */
   id?: string;
+  /** The page or slide to open it at, where the preview has pages. */
+  page?: number;
 }
 
 // OOXML formats with a browser fallback (docx-preview / exceljs).

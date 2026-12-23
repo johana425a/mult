@@ -90,6 +90,87 @@ class OutlineCase(TurnCase):
         return [point for module in self.progress.modules for point in module.knowledge_points]
 
 
+class TheLessonOpensThere(OutlineCase):
+    async def lesson(self, message="继续"):
+        """What the tutor gets before its first word, with the materials as a turn has them."""
+        context = await self.turn(message)
+        context.language = "zh"
+        materials = topic_materials.materials_of(PATH)
+        context.source_manifest, index = topic_materials.render_topic_manifest(materials)
+        context.metadata["mastery_topic_source_index"] = index
+        return context, (await self.loop.pre_loop(context, None)).content
+
+    async def goal_with(self, point, **files):
+        self.goal(**files)
+        context = await self.outline_turn()
+        await self.build(context, outline(point))
+        await self.build(context, outline(point))
+        self.assertEqual(len(self.points()[0].places), 1)
+
+    async def test_on_the_pages_that_the_outline_names(self):
+        # A Chinese course from an English textbook: no word of the objective stands in it.
+        await self.goal_with(POINT, 书=pdf(60, name="书.pdf", script="en", chars=1500))
+        context, shown = await self.lesson()
+        self.assertIn("- 书.pdf, pages 12–14 (source_id ", shown)
+        for page in range(1, 61):
+            self.assertEqual(f"mark{page:04d}" in shown, page in {12, 13, 14}, page)
+        self.assertIn("coverage: full", shown)
+        self.assertEqual(context.metadata["mastery_lesson_coverage"], "full")
+
+    async def test_long_pages_come_in_part_and_can_be_opened(self):
+        await self.goal_with({**POINT, "pages": ["A5-24"]}, 书=pdf(60, chars=1500))
+        _, shown = await self.lesson()
+        self.assertIn('Only parts of it are shown here: read the rest with read_source, pages="5-24"', shown)
+        there = {page for page in range(1, 61) if f"标记{page:04d}" in shown}
+        self.assertTrue(there and there <= set(range(5, 25)), there)
+        self.assertLess(len(shown), 14_000)
+
+    async def test_a_file_that_was_saved_again_is_found_by_its_name(self):
+        await self.goal_with(POINT, 书=pdf(30))
+        place = self.points()[0].places[0]
+        changed = self.files.pop("书.pdf")
+        self.files["书.pdf"] = (changed[0].replace("标记", "新标记"), *changed[1:])
+        read = self.read_files
+
+        def another_version(sources, wait):
+            rows = read(sources, wait)
+            for row in rows:
+                row.metadata["document_sha256"] = "f" * 64
+            return rows
+
+        with patch.object(topic_materials, "_read_files", another_version):
+            context, shown = await self.lesson()
+        self.assertNotIn(place.material, context.metadata["mastery_topic_source_index"])
+        self.assertIn("新标记0013", shown)
+
+    async def test_pages_that_are_gone_are_looked_up_by_words(self):
+        await self.goal_with(POINT, 书=pdf(30))
+        self.files["书.pdf"] = (pdf(5) + "\n米氏方程给出反应速率与底物浓度的关系。", 5, 5)
+        _, shown = await self.lesson()
+        self.assertNotIn("The outline takes this objective", shown)
+        self.assertIn("米氏方程给出反应速率", shown)
+
+    async def test_a_passage_without_a_page_has_to_have_its_heading_still(self):
+        note = "\n\n".join(f"# 第{at}节 主题{at}\n\n" + f"内容{at:02d}说明。" * 120 for at in range(1, 13))
+        notebook = TopicSource(id="src_本", kind="notebook", source_id="nb1", label="笔记本", position=1)
+
+        def material(text):
+            row = topic_materials.TopicMaterial(sid="nb-topic-nb1", kind="notebook", name="笔记本", full_text=text)
+            return patch.object(topic_materials, "_load_notebook_material", lambda *_a: row)
+
+        with material(note):
+            self.goal(notebook)
+            context = await self.outline_turn()
+            await self.build(context, outline(POINT))
+            await self.build(context, outline({**POINT, "pages": ["A7"]}))
+            place = self.points()[0].places[0]
+            self.assertEqual((place.label, place.first), ("第7节 主题7", ["passage", "7"]))
+            self.assertIn("内容07说明", (await self.lesson())[1])
+        with material("# 新的开头\n\n补充。\n\n" + note):
+            shown = (await self.lesson("再讲一次"))[1]
+            self.assertNotIn("The outline takes this objective", shown)
+
+
 class NothingIsStoredUnread(OutlineCase):
     async def test_the_tutor_gets_the_notes_in_place_of_an_outline_without_them(self):
         self.goal(书=pdf(60))

@@ -65,6 +65,8 @@ it('shows a file of a folder beside the goal, or says why it is not there', asyn
   apiFetch.mockResolvedValueOnce(reply({ item: { filename: 'a.pdf', mime_type: 'application/pdf', url: '/files/a.pdf', size_bytes: 7 } }))
   expect(await at('workspace_file', 'a.pdf', file)).toEqual({ file: { filename: 'a.pdf', mimeType: 'application/pdf', url: '/files/a.pdf', size: 7 } })
   expect(apiFetch).toHaveBeenCalledWith(expect.stringContaining('/api/mastery-paths/topics/p1/sources/source_1/open'), { method: 'POST' })
+  apiFetch.mockResolvedValueOnce(reply({ item: { filename: 'a.pdf', mime_type: 'application/pdf', url: '/files/a.pdf', size_bytes: 7 } }))
+  expect(await placeOfMaterial('p1', source('workspace_file', 'a.pdf', file), 12)).toMatchObject({ file: { url: '/files/a.pdf', page: 12 } })
   apiFetch.mockResolvedValueOnce(reply({ detail: { code: 'workspace_document_gone' } }, 404))
   await expect(at('workspace_file', 'a.pdf', file)).rejects.toThrow(/cannot be found/)
 })

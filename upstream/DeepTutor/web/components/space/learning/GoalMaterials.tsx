@@ -1,8 +1,6 @@
 'use client'
 
-import dynamic from 'next/dynamic'
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
 import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
@@ -20,21 +18,13 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 
-import { placeOfMaterial, type MaterialPlace } from '@/lib/goal-materials'
-import { calmActionError } from '@/lib/learner-copy'
-import type { MasteryTopic, TopicSource, TopicSourceKind } from '@/lib/learning-api'
+import type { MasteryTopic, TopicSourceKind } from '@/lib/learning-api'
 import { MASTERY_OPENING_SCOPE, masterySessionRoute } from '@/lib/mastery-mode'
 import type { MaterialProgress } from '@/lib/materials'
-import { notify } from '@/lib/notifications'
 import { setPendingPrompt } from '@/lib/pending-prompt'
-import { navigateTask } from '@/lib/workspace-scope'
 import { GoalMaterialsDialog } from './GoalMaterialsDialog'
 import { MaterialNotes } from './MaterialNotes'
-
-// Only who opens a file needs its viewer.
-const FilePreviewDrawer = dynamic(() => import('@/components/chat/preview/FilePreviewDrawer'), {
-  ssr: false,
-})
+import { useOpenMaterial } from './useOpenMaterial'
 
 const ICONS: Partial<Record<TopicSourceKind, LucideIcon>> = {
   knowledge_base: Database,
@@ -63,11 +53,9 @@ export function GoalMaterials({
   onChanged: (topic: MasteryTopic) => void
 }) {
   const { t } = useTranslation()
-  const router = useRouter()
+  const { open, opening, preview } = useOpenMaterial(topic.path_id)
   const [all, setAll] = useState(false)
   const [choosing, setChoosing] = useState(false)
-  const [opening, setOpening] = useState('')
-  const [file, setFile] = useState<Extract<MaterialPlace, { file: unknown }>['file'] | null>(null)
   const [added, setAdded] = useState<string[]>([])
   const triggerRef = useRef<HTMLButtonElement>(null)
 
@@ -75,19 +63,6 @@ export function GoalMaterials({
   const hidden = all ? 0 : Math.max(0, materials.length - SHOWN)
   const names =
     added.slice(0, 3).join(t('source list separator')) + (added.length > 3 ? '…' : '')
-
-  const open = async (source: TopicSource) => {
-    setOpening(source.id)
-    try {
-      const place = await placeOfMaterial(topic.path_id, source)
-      if ('route' in place) navigateTask(place.route, router.push)
-      else setFile(place.file)
-    } catch (error) {
-      notify(calmActionError(error, 'open'), { tone: 'error' })
-    } finally {
-      setOpening('')
-    }
-  }
 
   return (
     <div className="mt-4 space-y-2">
@@ -187,7 +162,7 @@ export function GoalMaterials({
           }}
         />
       )}
-      {file && <FilePreviewDrawer open source={file} onClose={() => setFile(null)} />}
+      {preview}
     </div>
   )
 }

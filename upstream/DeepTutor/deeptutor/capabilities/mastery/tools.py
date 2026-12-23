@@ -2242,6 +2242,7 @@ async def _unbuilt_status_message(
     service: LearningService,
     active_path_id: str,
     topic: Any | None = None,
+    name: str = "",
 ) -> str:
     """What to tell the model when the active path has no objectives.
 
@@ -2263,9 +2264,8 @@ async def _unbuilt_status_message(
     """
     goal_text = str(getattr(getattr(topic, "metadata", None), "goal", "") or "").strip()
     if goal_text:
-        name = str(getattr(topic, "name", "") or "").strip() or active_path_id
         return (
-            f"This conversation is on the mastery goal {name!r}, which the learner "
+            f"This conversation is on the mastery goal {name or active_path_id!r}, which the learner "
             "created and which has no outline yet. Designing that outline is what "
             "this conversation is for — it is a first draft, not an edit of "
             f"something they already agreed to. In their own words they want: "
@@ -2355,7 +2355,9 @@ class MasteryStatusTool(BaseTool):
                     "status": "empty",
                     "path_revision": progress.version if progress is not None else 0,
                     **identity,
-                    "message": await _unbuilt_status_message(service, path_id, topic),
+                    "message": await _unbuilt_status_message(
+                        service, path_id, topic, identity["path_name"]
+                    ),
                     **_profile_status(progress),
                 },
                 meta_key="mastery_status",

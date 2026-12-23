@@ -19,39 +19,40 @@ import { activeWorkspaceId, scopedUrl } from '@/lib/workspace-scope'
 /** A page of the app, or a file to be shown beside the page the learner is on. */
 export type MaterialPlace =
   | { route: string }
-  | { file: { filename: string; mimeType: string; url: string; size: number } }
+  | { file: { filename: string; mimeType: string; url: string; size: number; page?: number } }
 
-/** Where the learner can see a material of a goal. */
+/** Where the learner can see a material of a goal; a file opens at *page*. */
 export async function placeOfMaterial(
   pathId: string,
-  source: TopicSource
+  source: Omit<TopicSource, 'excerpt'>,
+  page?: number
 ): Promise<MaterialPlace> {
   const { kind, source_id: id, metadata } = source
   const workspaceId = String(metadata.content_workspace_id ?? activeWorkspaceId())
-  const page = (route: string) => ({ route: scopedUrl(route, workspaceId) })
+  const at = (route: string) => ({ route: scopedUrl(route, workspaceId) })
   switch (kind) {
     case 'book':
-      return page(bookRoute(id, null, ''))
+      return at(bookRoute(id, null, ''))
     case 'notebook':
-      return page(notebookRoute(id))
+      return at(notebookRoute(id))
     case 'knowledge_base':
-      return page(knowledgeBaseRoute(id))
+      return at(knowledgeBaseRoute(id))
     case 'file':
-      return page(knowledgeBaseRoute(String(metadata.kb_name ?? '')))
+      return at(knowledgeBaseRoute(String(metadata.kb_name ?? '')))
     case 'cowriter':
-      return page(`/co-writer/${encodeURIComponent(id)}`)
+      return at(`/co-writer/${encodeURIComponent(id)}`)
     case 'question_bank':
-      return page(questionBankRoute(new URLSearchParams({ question: id }), ''))
+      return at(questionBankRoute(new URLSearchParams({ question: id }), ''))
     case 'partner_group':
-      return page(`/partners/groups/${encodeURIComponent(id.split(':')[0])}`)
+      return at(`/partners/groups/${encodeURIComponent(id.split(':')[0])}`)
     case 'chat':
       return id.startsWith('partner:')
-        ? page(`/partners/${encodeURIComponent(id.split(':')[1])}`)
+        ? at(`/partners/${encodeURIComponent(id.split(':')[1])}`)
         : { route: await routeOfChat(id, workspaceId) }
     default:
       return metadata.material_id
-        ? page(await routeOfReading(String(metadata.material_id), source.label, workspaceId))
-        : { file: await openFile(pathId, source.id) }
+        ? at(await routeOfReading(String(metadata.material_id), source.label, workspaceId))
+        : { file: { ...(await openFile(pathId, source.id)), page } }
   }
 }
 

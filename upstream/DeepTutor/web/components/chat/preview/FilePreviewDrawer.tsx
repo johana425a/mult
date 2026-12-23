@@ -391,7 +391,14 @@ const PreviewBody = memo(function PreviewBody({
       />
     );
     if (previewUrl && kind === "office-text") {
-      return <OfficePdfPreview url={previewUrl} filename={filename} fallback={fallback} />;
+      return (
+        <OfficePdfPreview
+          url={previewUrl}
+          filename={filename}
+          page={source.page}
+          fallback={fallback}
+        />
+      );
     }
     return fallback;
   }
@@ -403,7 +410,7 @@ const PreviewBody = memo(function PreviewBody({
 
   switch (kind) {
     case "pdf":
-      return <PdfPreview url={previewUrl} filename={filename} />;
+      return <PdfPreview url={previewUrl} filename={filename} page={source.page} />;
     case "docx":
       return (
         <OfficePdfPreview

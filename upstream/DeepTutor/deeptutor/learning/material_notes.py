@@ -34,9 +34,9 @@ import sys
 import time
 import weakref
 
-from deeptutor.learning.corpus_index import build_materials_manifest
+from deeptutor.learning.corpus_index import build_materials_manifest, by_place
 from deeptutor.learning.document_pieces import headline
-from deeptutor.learning.lesson_brief import place_label, places_label, tokens_of
+from deeptutor.learning.lesson_brief import place_label, run_label, tokens_of
 from deeptutor.utils.passages import tokens_in
 
 logger = logging.getLogger(__name__)
@@ -163,6 +163,7 @@ class Stretch:
     material: str
     #: The number of its page. Passages without pages are counted from 1.
     number: int
+    #: ``("page", "12")``, and ``("passage", "7")`` in a text that has no places.
     place: tuple[str, ...]
     heading: str
     text: str
@@ -249,22 +250,14 @@ def _size(stretch: Stretch) -> int:
 
 
 def _stretches(texts: Mapping[str, str], names: Mapping[str, str]) -> list[Stretch]:
-    readable = [material for material, text in texts.items() if text.strip()]
-    manifest = build_materials_manifest({name: texts[name] for name in readable}, names)
-    owners = {
-        document.source_id: material
-        for material, document in zip(readable, manifest.documents, strict=True)
-    }
+    manifest = build_materials_manifest(texts, names)
+    owners = {document.source_id: document.key for document in manifest.documents}
     found: list[Stretch] = []
-    for chunk in manifest.chunks:
-        material = owners[chunk.source_id]
-        before = found[-1] if found and found[-1].material == material else None
-        if before and chunk.place and before.place == chunk.place:
-            found[-1] = replace(before, text=f"{before.text}\n\n{chunk.text}")
-            continue
-        heading = chunk.heading_path[-1] if chunk.heading_path else ""
-        number = before.number + 1 if before else 1
-        found.append(Stretch(material, number, chunk.place, heading, chunk.text))
+    for source, chunks in groupby(manifest.chunks, key=lambda chunk: chunk.source_id):
+        for number, (place, there) in enumerate(by_place(chunks), start=1):
+            heading = there[0].heading_path[-1] if there[0].heading_path else ""
+            text = "\n\n".join(chunk.text for chunk in there)
+            found.append(Stretch(owners[source], number, place, heading, text))
     return [stretch for group in _by_material(found) for stretch in _by_page(group)]
 
 
@@ -461,17 +454,9 @@ def _headings(stretches: Sequence[Stretch]) -> list[Note]:
 
 def _span(stretches: Sequence[Stretch], *, chinese: bool) -> str:
     """The places of neighbouring stretches as one."""
-    first, last = stretches[0].place, stretches[-1].place
-    if not first:
+    if stretches[0].place[0] == "passage":
         return stretches[0].heading
-    runs = first[0] in {"lines", "paragraphs"} or (first[0] == "sheet" and len(first) == 3)
-    if runs and first[:-1] == last[:-1]:
-        ends = f"{first[-1].split('-')[0]}-{last[-1].split('-')[-1]}"
-        return place_label((*first[:-1], ends) if first != last else first, chinese=chinese)
-    if first[:1] == last[:1] and first[1].isdigit() and last[1].isdigit():
-        run = range(int(first[1]), int(last[1]) + 1)
-        return places_label(((first[0], str(number)) for number in run), chinese=chinese)
-    return places_label((stretch.place for stretch in stretches), chinese=chinese)
+    return run_label([stretch.place for stretch in stretches], chinese=chinese)
 
 
 # -- what a plan gets ---------------------------------------------------------
@@ -490,15 +475,11 @@ class Pages:
     @property
     def ends(self) -> tuple[tuple[str, ...], tuple[str, ...]]:
         """The first and the last place, for :meth:`PageIndex.between`."""
-        return _end(self.stretches[0]), _end(self.stretches[-1])
+        return self.stretches[0].place, self.stretches[-1].place
 
     def label(self, *, chinese: bool) -> str:
         """For the learner: ``第 12–14 页``. A text without places has its heading."""
         return _span(self.stretches, chinese=chinese)
-
-
-def _end(stretch: Stretch) -> tuple[str, ...]:
-    return stretch.place or ("passage", str(stretch.number))
 
 
 def letter_of(at: int) -> str:
@@ -541,7 +522,7 @@ class PageIndex:
     def between(self, material: str, first: Sequence[str], last: Sequence[str]) -> list[Stretch]:
         """What stands from the *first* to the *last* place; nothing once the text has changed."""
         group = self._materials.get(material, ())
-        ends = [_end(stretch) for stretch in group]
+        ends = [stretch.place for stretch in group]
         try:
             return list(group[ends.index(tuple(first)) : ends.index(tuple(last)) + 1])
         except ValueError:

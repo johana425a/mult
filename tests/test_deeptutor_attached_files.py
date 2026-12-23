@@ -289,6 +289,26 @@ class ReadSourceTests(unittest.TestCase):
             self.assertIn("Open its `file`", said)
             self.assertNotIn("This is the end of the source", said)
 
+    def test_pages_are_opened_by_their_numbers(self):
+        self.text = "封面\n" + "\n".join(f"--- Page {n} ---\n第{n}页讲第{n}种酶。" for n in range(1, 41))
+        result = self.read(pages="第 12–13、30 页")
+        self.assertTrue(result.content.startswith("[pages 12–13, 30 of a source with "))
+        for page in range(1, 41):
+            self.assertEqual(f"第{page}页讲" in result.content, page in {12, 13, 30}, page)
+        self.assertIsNone(result.metadata["next_offset"])
+        self.assertIn("第40页讲", self.read(pages="39-50").content)
+        self.assertIn("has the pages 1 to 40", self.read(pages="41").content)
+
+    def test_pages_that_do_not_fit_are_read_on_from_there(self):
+        self.text = "\n".join(f"--- Page {n} ---\n" + f"第{n}页。" * 200 for n in range(1, 41))
+        first = self.read(pages="5-9", _page_chars=2_000)
+        offset = first.metadata["next_offset"]
+        self.assertIn(f"offset={offset}", first.content)
+        self.assertTrue(self.text[offset:].startswith(("第6页", "--- Page 7", "第7页")), self.text[offset:][:20])
+
+    def test_a_source_without_pages_says_so(self):
+        self.assertIn("no numbered pages", self.read(pages="12").content)
+
     def test_a_short_source_is_returned_as_it_is(self):
         self.text = "A short note."
         self.assertEqual(self.read().content, "A short note.")

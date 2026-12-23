@@ -1,6 +1,8 @@
 // Modified for DeepSteam on 2026-10-10: visible branding; upstream Apache-2.0 notices retained.
 "use client";
 import { planText } from "@/lib/plan-text";
+import { readPages } from "@/lib/page-list";
+import { unitPlaces } from "@/lib/reading-place";
 import { isWaitingForAnswer } from "@/lib/ask-user-state";
 import { PRODUCT_NAME } from "@/lib/product-brand";
 
@@ -141,6 +143,9 @@ type ToolDescriptor = {
   mono: boolean;
 };
 
+/** The step does not say how long the source is; no book has more pages. */
+const MOST_PAGES = 20_000;
+
 /**
  * Maps a tool call to the activity-row vocabulary: a hand-drawn glyph (the
  * same organic mark family as the status header — see {@link CommandMark}
@@ -247,13 +252,16 @@ function describeToolCall(
         mono: true,
       };
     }
-    case "read_source":
+    case "read_source": {
+      const pages = readPages(str(a.pages), MOST_PAGES);
+      const where = pages.length > 0 ? unitPlaces(t, "page", pages) : "";
       return {
         verb: t("Reading source"),
         // The id means nothing to the reader; older traces hold no name.
-        chip: str(a.source_name) || null,
+        chip: [str(a.source_name), where].filter(Boolean).join(" · ") || null,
         mono: false,
       };
+    }
     case "read_file":
       return {
         verb: t("Reading file"),

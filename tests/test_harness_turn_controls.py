@@ -516,6 +516,13 @@ class NativeTurnTests(unittest.IsolatedAsyncioTestCase):
             return DONE
         await self.run_fixture(execute)
 
+    async def test_the_state_of_a_lesson_comes_before_a_long_list(self):
+        sizes = {'sources': 12_000, 'mastery_status_snapshot': 14_000, 'memory': 3_000}
+        shown, paged = turns._runtime_context([
+            {'_context_snapshot': key, 'role': 'user', 'content': 'x' * size} for key, size in sizes.items()])
+        self.assertEqual(set(paged), {'sources'})
+        self.assertIn('mastery_status_snapshot', shown)
+
     async def test_a_continued_conversation_does_not_repeat_its_summary(self):
         """The Host session already holds those turns; it adds the summary only to a new session."""
         self.context.conversation_history = [{'role': 'system', 'content': 'old summary'},
