@@ -144,6 +144,7 @@ _USED_UP = re.compile(
     r"|overdue|arrearage|in good standing|unpaid fees|free tier of the model has been exhausted"
     r"|key limit exceeded|set usage limit|budgetlimitexceeded|free-models-per-day"
     r"|欠费|余额不足|额度不足|额度已|额度失败|使用上限|套餐已|订阅套餐|公平使用策略"
+    r"|usage[ _]limit (?:has been )?reached|limit exhausted|(?:subscription|package) has expired|plan does not yet include|fair usage policy"
 )
 #: With the status of a limit these mean the same. Elsewhere they are too common.
 _OF_AN_ACCOUNT = re.compile(r"quota|balance|billing|余额")
@@ -1071,7 +1072,7 @@ _OPTIONAL_PARAMS = (
 )
 _REASONING_PARAMS = ("reasoning_effort", "reasoning", "thinking", "enable_thinking", "thinking_budget")
 _MISSING_MODEL = re.compile(
-    r"\bmodel\b[^\n]{0,160}?\b(?:not exist|not found|not available)\b|not found the model|模型不存在",
+    r"\bmodel\b[^\n]{0,160}?\b(?:not exist|not found|not available)\b|not found the model|\bunknown model\b|模型不存在",
     re.IGNORECASE,
 )
 
@@ -1087,6 +1088,18 @@ def is_oversized_request(text: str) -> bool:
     return "context" in hints and "image" not in hints
 
 
+#: How providers say it without the usual words: GLM, SiliconFlow, Volcengine, Alibaba Cloud, Gemini, xAI,
+#: Kimi, Claude, Groq, vLLM, llama.cpp. They speak of the text, so a picture beside it changes nothing.
+#: The same as in integration/harness/model_failures.mjs.
+_TOO_LONG = re.compile(
+    r"prompt (?:exceeds max length|超长)|(?:prompt_|total_|input)token\w*\W.{0,60}max_(?:model_)?seq_len"
+    r"|(?:prompt |input )token count.{0,40}exceeds|(?:model token|token length exceed model) limit"
+    r"|maximum (?:prompt|model|allowed input) length|range of input length|max message tokens"
+    r"|reduce the length of (?:the|your) (?:messages|prompt|input)|context (?:size|limit)"
+    r"|(?:输入|提示词|内容)(?:超长|过长)|上下文(?:长度|窗口)?.{0,6}(?:超|过长)|超[过出].{0,12}上下文",
+    re.IGNORECASE,
+)
+
 # The wording differs per provider, and most messages also give the size of the
 # request. The first pattern that matches decides, so the exact ones come first.
 _CONTEXT_LIMITS = tuple(
@@ -1094,10 +1107,13 @@ _CONTEXT_LIMITS = tuple(
     for pattern in (
         r"maximum context length(?: of| is)?\s*\(?([\d,]+)",
         r"\bn_ctx\W{1,5}([\d,]+)",
-        r"(?:maximum prompt length|maximum allowed input length|maximum number of tokens allowed"
+        r"(?:maximum (?:prompt|model|allowed input) length|maximum number of tokens allowed"
         r"|context (?:length|window|size)|token limit|exceeds the limit)(?: of| is|:)?\s*\(?([\d,]+)",
         r"input length should be \[\d+,\s*([\d,]+)\]",
         r"([\d,]+)(?: tokens?)? maximum\b",
+        r"_tokens\b.{0,60}max_seq_len\s*\(?([\d,]+)",
+        r"max_model_seq_len\w*, [\d,]+ vs ([\d,]+)",
+        r"context limit: [\d,]+ \+ [\d,]+ > ([\d,]+)",
     )
 )
 
@@ -1115,9 +1131,10 @@ def stated_context_limit(text: str) -> int | None:
 def request_hints(text: str) -> set[str]:
     words = (text or "").lower()
     hints: set[str] = set()
-    if any(m in words for m in ("image", "vision", "multimodal", "multi-modal", "picture")):
+    too_long = bool(_TOO_LONG.search(words))
+    if not too_long and any(m in words for m in ("image", "vision", "multimodal", "multi-modal", "picture")):
         hints.add("image")
-    if any(
+    if too_long or any(
         m in words
         for m in (
             "context length",

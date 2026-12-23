@@ -12,6 +12,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ModelConnections } from '../model_connections.mjs';
+import { ProviderError } from '../model_failures.mjs';
+import { refusedSetting } from '../model_limits.mjs';
 import { postJson } from '../model_network.mjs';
 
 const harness = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -235,3 +237,9 @@ test('a whole turn: the program itself asks the provider, runs the tool and keep
     for (const secret of [KEY, GUARD]) assert.ok(!content.includes(secret), `${name} holds a key`);
 });
 after(() => setTimeout(() => process.exit(), 200).unref());
+
+test('a text that leaves less room than asked gets a shorter answer, in the words of vLLM and of Claude', () => {
+  for (const [text, room] of [["This model's maximum context length is 32768 tokens and your request has 500 input tokens (131072 > 32768 - 500).", 32268],
+    ['input length and `max_tokens` exceed context limit: 190000 + 131072 > 200000, decrease input length or `max_tokens` and try again', 10000]])
+    assert.deepEqual(refusedSetting(new ProviderError(JSON.stringify({ error: { message: text } }), { status: 400 }), { messages: [], max_tokens: 131072 }), ['room', room]);
+});

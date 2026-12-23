@@ -14,7 +14,13 @@ DECLINED = "MODEL_DECLINED: The model's safety check declined this content. Word
 # DeepSeek, Alibaba Cloud, OpenAI, Azure OpenAI; the last one is ours.
 _DECLINED_WORDS = ('content exists risk','data_inspection_failed','datainspectionfailed','may contain inappropriate content',
                    'potentially violating our usage policy','content management policy','content_policy_violation','content_filter',
-                   'safety check declined')
+                   'limited access to this content for safety reasons','sensitive content','sensitive information','敏感内容',
+                   'sensitivecontentdetected','riskdetection','considered high risk','new_sensitive','content violates usage guidelines',
+                   'input was flagged','safety check declined')
+
+
+# A key or a sign-in that has to be replaced, whatever the status says: GLM answers the key of another product with 429.
+_WRONG_KEY = ('login expired','sign in','sign-in','authentication required','replace the api key','更换对应产品类型')
 
 
 def is_declined(words):
@@ -42,9 +48,10 @@ def failure_details(exc):
         # The learner's own limit (services/llm/spending_limit.py): nothing was asked.
         status=402;code='spending_limit_reached';phase='configuration'
         message="SPENDING_LIMIT_REACHED: The month's model cost has reached the limit in the settings."
-    elif not names_used_up_account(words) and (status in (401,403) or any(x in words for x in ('login expired','sign in','sign-in','authentication required'))):
-        # Many services answer an empty account with 403 too; that one has other words.
-        status=status or 401; code='model_authentication_required'; phase='authentication'
+    elif not names_used_up_account(words) and not is_declined(words) and (status in (401,403) or any(x in words for x in _WRONG_KEY)):
+        # Many services answer an empty account with 403 too, and xAI and OpenRouter
+        # a declined question; those have other words.
+        status=403 if status==403 else 401; code='model_authentication_required'; phase='authentication'
         message='The selected model account needs authorization. Reconnect it in model settings.'
     elif any(x in words for x in ('certificate_verify_failed','tls certificate verification failed')) or 'sslcertverificationerror' in names:
         status=502;code='model_tls_failed';phase='connection'
@@ -72,7 +79,7 @@ def failure_details(exc):
         message='The request exceeds the context window of the selected model.'
         # With the size, the Host needs no further attempts to find it out.
         if limit:=stated_context_limit(words):message+=f' Its maximum context length is {limit} tokens.'
-    elif status in (400,413,422) or any(x in words for x in ('invalid_request','invalid request','context_length_exceeded')):
+    elif status in (400,413,422) or any(x in words for x in ('invalid_request','invalid request','context_length_exceeded','could not accept this request')):
         status=status if status in (400,413,422) else 400
         code='model_request_rejected';phase='request'
         message='The model could not accept this request as sent. It was not retried unchanged.'
