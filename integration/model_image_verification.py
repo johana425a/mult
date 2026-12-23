@@ -21,6 +21,8 @@ import sqlite3
 import threading
 import time
 
+from integration.database_rescue import noticing_damage, prepared
+
 
 IMAGE_UNVERIFIED_EN = ("Image input has not been tested with this connection. "
     "Models declaring image support may be used directly; verification is optional.")
@@ -94,9 +96,20 @@ class ImageVerificationRegistry:
         return hmac.new(self._key(), raw, hashlib.sha256).hexdigest()
 
     def _connect(self):
+        """A damaged file is replaced (ADR 0025); what is lost is checked again."""
         self.root.mkdir(parents=True, exist_ok=True)
-        db = sqlite3.connect(self.path, timeout=15)
-        db.execute("CREATE TABLE IF NOT EXISTS image_verifications (identity TEXT PRIMARY KEY, verified INTEGER, checked_at TEXT, source TEXT, status TEXT)")
+        db = None
+
+        def connect():
+            nonlocal db
+            db = sqlite3.connect(self.path, timeout=15)
+            try:
+                db.execute("CREATE TABLE IF NOT EXISTS image_verifications (identity TEXT PRIMARY KEY, verified INTEGER, checked_at TEXT, source TEXT, status TEXT)")
+            except BaseException:
+                db.close()
+                raise
+
+        prepared(self.path, connect)
         return db
 
     def status(self, config, snapshot, language="en"):
@@ -104,7 +117,7 @@ class ImageVerificationRegistry:
         refused = self._refused.get(identity)
         supported = (snapshot.get("capabilities", {}).get("vision") is True
                      and (refused is None or time.monotonic() - refused > _REFUSED_SECONDS))
-        with self._lock, closing(self._connect()) as db:
+        with self._lock, noticing_damage(self.path), closing(self._connect()) as db:
             row = db.execute("SELECT verified,checked_at,source,status FROM image_verifications WHERE identity=?", (identity,)).fetchone()
         verified = bool(row and row[0])
         result = {"verified": verified, "supported": supported or verified,
@@ -121,7 +134,7 @@ class ImageVerificationRegistry:
         checked_at = datetime.now(timezone.utc).isoformat()
         if verified:
             self._refused.pop(identity, None)
-        with self._lock, closing(self._connect()) as db:
+        with self._lock, noticing_damage(self.path), closing(self._connect()) as db:
             with db:
                 db.execute("INSERT OR REPLACE INTO image_verifications VALUES (?,?,?,?,?)", (
                     identity, int(verified is True), checked_at, source,

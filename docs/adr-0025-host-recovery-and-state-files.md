@@ -18,6 +18,7 @@
 | 状態ファイルの読み取りと置き換え（同期、ロック時の再試行、一時ファイルの削除）と、壊れたファイルの退避 | `integration/harness/state_files.mjs` |
 | 学習者の記録と設定を、ほかのプログラムが開いている間待つ処理 | `upstream/DeepTutor/deeptutor/services/file_io.py`（ADR 0046） |
 | 資料の読み取り結果と読み取り方針を、ほかのプログラムが開いている間待つ処理 | `scripts/storage_paths.py` の `when_released` |
+| 壊れたデータベースから、読める行を新しいファイルに移す処理 | `integration/database_rescue.py`。学習サービスは `deeptutor/services/database_rescue.py` から使います |
 | 完了または取り消し済みのタスクから、画像、履歴、文脈を外す処理 | `integration/harness/execution_tasks.mjs` |
 | Host が応答しない場合の再起動（同時の依頼を一回にまとめ、失敗後は 30 秒待つ） | `integration/harness_recovery.py`。プロセスの起動は `scripts/portal_runtime.py ensure-harness` |
 | 一回の質問に含まれる画像の合計量と、Host が受け取れる形への変換 | `integration/turn_images.py` |
@@ -29,6 +30,11 @@
 - 学習サービスが起動のたびに読む小さなファイルも、壊れていても起動を止めません。前は、初回起動の記録（`.deepsteam-defaults-v1.json`）、`main.yaml`、`lightrag.json` のどれか一つが途中で切れていると、アプリが開かなくなりました。初回起動の記録は、ワークスペースの一覧から作り直します（`initialize_deepsteam.py` の `read_marker`）。YAML の設定は `read_yaml_settings` だけが読み、読めなければ既定値を使い、ファイルは残します。`lightrag.json` が読めないときは、その方式の知識ベースだけが理由を伝えます。その場で上書きしていた記録（この三つのほか、能力ごとの設定、人格、スキル、パートナーの一覧）は、すべて一度に置き換えます。ディスクがいっぱいでも、前の内容が残ります。
 - ファイルを開けないことと、中身が空であることは別です。以前は、ウイルス対策ソフトがモデル一覧を開いている一瞬に質問すると、「使えるモデルがない」と断りました。今は、読み取りも置き換えも約 3 秒まで待ちます。新しい記録を読み書きするコードは、`open` や `os.replace` を直接使わず、上の表の処理を使います。
 - データベースも同じです。Windows で別のプログラムがファイルを使っていると、SQLite は開くのをあきらめるか、相手がほかの読み取りを許している場合は、何も言わずに読み取り専用で開きます。読み取り専用で開いた場合は、次の書き込みで失敗します。そのため、会話の記録がバックアップやウイルス対策ソフトに数秒使われると、質問を「送れなかった」と断っていました。会話、ワークスペースの一覧、ファイル、学習の進み具合、練習、読書の記録は `services/file_io.py` の `open_database` で開きます。SQLite は読み取り専用になったことを知らせないので、開く前に、書き込めるかを Windows に確かめ、使われている間は約 4 秒まで待ちます。書き込み禁止の属性が付いたファイルは、待たずに読み取り用に開きます。それでも書けないときは、質問に「ドライブの書き込み禁止とセキュリティソフトを確認する」と伝えます。
+- データベースの一部が壊れると、SQLite はその場所に触れる処理をずっと断ります。書き込み中にドライブを抜いた、ディスクが故障した、同期ソフトが書きかけのファイルを置いた、という場合に起きます。会話かワークスペースの一覧が壊れると、アプリが開きませんでした。ポータルの記録（`data/learning.sqlite3`）が壊れると、モデルの接続を読めず、すべての質問が「接続が中断した」で失敗しました。今は、持ち主が表を用意する処理を `prepared` に渡します。壊れていれば、元のファイルを `.damaged-<時刻>` として残し、読める行を表ごとに新しいファイルへ移してから置き換えます。壊れたページの行だけが失われます。先頭のページが読めないときは表の一覧もないので、空から始めます。
+- 使っている間に壊れた場合は、`noticing_damage` が気付き、次に開くときに直します。質問は、いつもの再試行で続きます。Windows で回答がファイルを開いている間は置き換えられないので、読める所を使い続け、20 秒後にもう一度試します。ドライブがない、ディスクがいっぱい、ほかのプログラムが使っている、という理由では、壊れたと判断しません。
+- 名前の行を失った会話には、最初の質問から題名を付け、同じファイルで最も多いワークスペースに入れます。前の行を失ったメッセージは、その前のメッセージにつなぎます。つながないと、画面には失われた場所より後だけが表示されます。
+- 会話、ワークスペース、学習の進み具合、授業とモデルの接続、読書の一覧、使用量のファイルを置き換えたときは、何が戻ったかと、元のファイルの場所を画面で一度だけ知らせます（`rescued-files.json`、`RescuedFilesNotice.tsx`）。資料の読み取り結果、フォルダーの一覧、画像の確認結果は、元の資料から作り直せるので知らせません。
+- 新しいデータベースを作るときは、表の用意を `prepared` に渡し、開いている間を `noticing_damage` で囲みます。パートナーの状態、MarginNote、タスクボード、予定のデータベースはまだ対象ではありません。壊れるとその画面だけが使えません。
 - 失敗または中断したタスクは「続ける」で再開するため、元の依頼をそのまま残します。完了したタスクはツール一覧の代わりにハッシュを残し、後からの照合に使います。
 - 途中で切れたモデルの応答は、セッションの記録に残りません。そのため「続ける」を押すと、画面には途中までの回答が見えているのに、モデルはそれを知らず、最初から書き直していました。「続ける」は新しいメッセージなので、直前の回答の文章を再開の依頼に添え、止まった箇所の続きを書くよう伝えます。12,000 字を超える文章は、始めと終わりに、省いた字数を添えて渡します。同じターンの中での自動の再試行は、途中の文章を画面から外して全体を書き直すため、この文章を渡しません。
 - 一つのタスクは、途中でモデルを変えません。以前は、利用上限や無効なキーで失敗した後に別のモデルを選ぶか設定を直して「続ける」を押すと、断って「言い方を変える」よう案内していました。今は、終わったタスクには触れず、選んだモデルで新しいタスクを始めます。新しいタスクは、途中までの回答を含む会話を読みます。まだ動いているタスクでは、これまでどおり断ります。判断は `integration/harness_execution.py` が担当します。
@@ -47,4 +53,4 @@
 
 ## 確認
 
-`integration/harness` で `node --test test/state_files.test.mjs test/workspace_records.test.mjs`、リポジトリのルートで `python -m pytest tests/test_host_recovery.py` を実行します。画像の変換は `tests/test_turn_pictures.py`、質問全体は `tests/test_user_journeys_backend.py`、破損した画像は `integration/harness/test/workspaces.test.mjs` で確認します。ウィンドウ側は `node --test desktop/service-watch.test.cjs desktop/startup.test.cjs` で、起動できなかった理由は `desktop/test_startup_report.py` で確認し、Windows では `.github/ci/windows_upgrade.ps1` が実際のアプリでサービスを終了させて復帰を確かめます。実機の Windows、インストール済みのアプリ、実際のモデルでの確認は別途必要です。
+`integration/harness` で `node --test test/state_files.test.mjs test/workspace_records.test.mjs`、リポジトリのルートで `python -m pytest tests/test_host_recovery.py tests/test_damaged_databases.py` を実行します。画像の変換は `tests/test_turn_pictures.py`、質問全体は `tests/test_user_journeys_backend.py`、破損した画像は `integration/harness/test/workspaces.test.mjs` で確認します。ウィンドウ側は `node --test desktop/service-watch.test.cjs desktop/startup.test.cjs` で、起動できなかった理由は `desktop/test_startup_report.py` で確認し、Windows では `.github/ci/windows_upgrade.ps1` が実際のアプリでサービスを終了させて復帰を確かめます。実機の Windows、インストール済みのアプリ、実際のモデルでの確認は別途必要です。

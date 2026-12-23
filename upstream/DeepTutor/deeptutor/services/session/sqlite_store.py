@@ -36,6 +36,7 @@ from deeptutor.core.assessment import (
     ASSESSMENT_TYPES,
     QUESTION_ORIGIN_TYPES,
 )
+from deeptutor.services.database_rescue import is_damaged, is_waiting, noticing_damage, prepared
 from deeptutor.services.file_io import file_identity, open_database
 from deeptutor.services.path_service import get_path_service
 from deeptutor.services.practice.answers import (
@@ -362,6 +363,53 @@ class QuestionBankQuery:
         )
 
 
+def _reconnect_conversations(conn: sqlite3.Connection) -> None:
+    """Put the rows of a rescued file in order where their neighbours are lost.
+
+    Messages without their conversation get one again. A message whose
+    predecessor is lost continues the last one before it, else the page would
+    show only what comes after the gap.
+    """
+    known = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    if not {"sessions", "messages"} <= known:
+        return
+    owners = [
+        _json_loads(row[0], {}).get("workspace_id")
+        for row in conn.execute("SELECT preferences_json FROM sessions")
+        if isinstance(_json_loads(row[0], {}), dict)
+    ] if "preferences_json" in _columns(conn, "sessions") else []
+    owner = max(filter(None, owners), key=owners.count, default="")
+    lost = conn.execute(
+        "SELECT session_id, min(created_at), max(created_at) FROM messages "
+        "WHERE session_id NOT IN (SELECT id FROM sessions) GROUP BY session_id"
+    ).fetchall()
+    for session_id, first, last in lost:
+        question = conn.execute(
+            "SELECT content FROM messages WHERE session_id = ? AND role = 'user' ORDER BY id LIMIT 1",
+            (session_id,),
+        ).fetchone()
+        title = " ".join(question[0].split())[:40] if question else ""
+        conn.execute(
+            "INSERT INTO sessions (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
+            (session_id, title or "New conversation", first, last),
+        )
+        if owner:
+            conn.execute(
+                "UPDATE sessions SET preferences_json = ? WHERE id = ?",
+                (_json_dumps({"workspace_id": owner}), session_id),
+            )
+    if "parent_message_id" in _columns(conn, "messages"):
+        conn.execute(
+            "UPDATE messages SET parent_message_id = (SELECT max(earlier.id) FROM messages AS earlier "
+            "WHERE earlier.session_id = messages.session_id AND earlier.id < messages.parent_message_id) "
+            "WHERE parent_message_id IS NOT NULL AND parent_message_id NOT IN (SELECT id FROM messages)"
+        )
+
+
+def _columns(conn: sqlite3.Connection, table: str) -> set[str]:
+    return {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+
+
 class SQLiteSessionStore:
     """Persist unified chat sessions and messages in a SQLite database."""
 
@@ -377,6 +425,7 @@ class SQLiteSessionStore:
             WeakKeyDictionary()
         )
         self._locks_guard = threading.Lock()
+        self._kept_open: set[sqlite3.Connection] = set()
         self.make_ready()
 
     def make_ready(self) -> None:
@@ -385,14 +434,18 @@ class SQLiteSessionStore:
         Another folder may take the place of the first one while the app runs,
         such as a drive that is plugged in under the same letter. Its file has
         no tables yet, or older ones, and its conversations name their own
-        workspace.
+        workspace. A damaged file is replaced by one with all that can be read.
         """
         found = file_identity(self.db_path)
-        if found is not None and found == self._ready_file:
+        if is_waiting(self.db_path):
+            # Windows replaces no file that a running turn keeps open.
+            for conn in list(self._kept_open):
+                conn.close()
+        elif found is not None and found == self._ready_file:
             return
         ensure_private_directory(self.db_path.parent)
         with _migration_lock(self.db_path):
-            self._initialize()
+            prepared(self.db_path, self._initialize, "conversations", _reconnect_conversations)
         ensure_private_file(self.db_path)
         self._ready_file = file_identity(self.db_path)
         self._owner = ""
@@ -1287,6 +1340,13 @@ class SQLiteSessionStore:
 
     async def _run(self, fn, *args):
         async with self._loop_lock():
+            try:
+                return await asyncio.to_thread(fn, *args)
+            except sqlite3.DatabaseError as error:
+                if not is_damaged(error):
+                    raise
+            # Nothing of the step was saved. It goes on with what can be read.
+            await asyncio.to_thread(self.make_ready)
             return await asyncio.to_thread(fn, *args)
 
     @asynccontextmanager
@@ -1308,6 +1368,7 @@ class SQLiteSessionStore:
                 if ended:
                     return
                 conn = open_database(self.db_path, timeout=30.0, check_same_thread=False)
+                self._kept_open.add(conn)
                 # Reading joins the log. All rows are fetched, so no snapshot stays open.
                 conn.execute("SELECT 1 FROM sessions LIMIT 1").fetchall()
 
@@ -1317,6 +1378,7 @@ class SQLiteSessionStore:
                 ended = True
                 if conn is not None:
                     conn.close()
+                    self._kept_open.discard(conn)
 
         # A turn can be stopped while the thread still opens the connection.
         # Windows lets nobody move or delete the file until it is closed again.
@@ -1334,15 +1396,16 @@ class SQLiteSessionStore:
         # transaction semantics and deterministic close. The inner `with conn`
         # commits on clean exit and rolls back on exception, so call sites do
         # NOT need an explicit conn.commit() (any remaining ones are no-ops).
-        conn = open_database(self.db_path, timeout=30.0)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON")
-        conn.execute("PRAGMA busy_timeout = 30000")
-        try:
-            with conn:
-                yield conn
-        finally:
-            conn.close()
+        with noticing_damage(self.db_path):
+            conn = open_database(self.db_path, timeout=30.0)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA foreign_keys = ON")
+            conn.execute("PRAGMA busy_timeout = 30000")
+            try:
+                with conn:
+                    yield conn
+            finally:
+                conn.close()
 
     def _create_session_sync(
         self,

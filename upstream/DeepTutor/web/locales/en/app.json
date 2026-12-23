@@ -6225,5 +6225,20 @@
   "Choose the built-in reader": "Choose the built-in reader",
   "MinerU": "MinerU",
   "Queued. It starts when its turn comes.": "Queued. It starts when its turn comes.",
-  "Re-index complete": "Re-index complete"
+  "Re-index complete": "Re-index complete",
+  "A damaged file was replaced": "A damaged file was replaced",
+  "The file with your conversations was damaged. {{rows}} messages could be read and are back; some may be missing.": "The file with your conversations was damaged. {{rows}} messages could be read and are back; some may be missing.",
+  "The file with your conversations was damaged and could not be read, so the list starts empty.": "The file with your conversations was damaged and could not be read, so the list starts empty.",
+  "The list of your workspaces was damaged. What could be read is back. If one is missing, choose “Add workspace” and open its folder; its conversations come along.": "The list of your workspaces was damaged. What could be read is back. If one is missing, choose “Add workspace” and open its folder; its conversations come along.",
+  "The list of your workspaces was damaged and could not be read. Choose “Add workspace” and open their folders; their conversations come along.": "The list of your workspaces was damaged and could not be read. Choose “Add workspace” and open their folders; their conversations come along.",
+  "The file with your learning progress was damaged. What could be read is back; some may be missing.": "The file with your learning progress was damaged. What could be read is back; some may be missing.",
+  "The file with your learning progress was damaged and could not be read, so it starts empty.": "The file with your learning progress was damaged and could not be read, so it starts empty.",
+  "The damaged file was kept:": "The damaged file was kept:",
+  "This happens when a drive is unplugged while it is written to, or when the disk has faults. If it happens again, copy your data to another disk.": "This happens when a drive is unplugged while it is written to, or when the disk has faults. If it happens again, copy your data to another disk.",
+  "The file with your list of lessons and your model connections was damaged. What could be read is back. If a model does not answer any more, set it up again in the settings.": "The file with your list of lessons and your model connections was damaged. What could be read is back. If a model does not answer any more, set it up again in the settings.",
+  "The file with your list of lessons and your model connections was damaged and could not be read. Set up your model again in the settings.": "The file with your list of lessons and your model connections was damaged and could not be read. Set up your model again in the settings.",
+  "The list of your reading materials was damaged. What could be read is back; some may be missing.": "The list of your reading materials was damaged. What could be read is back; some may be missing.",
+  "The list of your reading materials was damaged and could not be read, so it starts empty. The files themselves are still there.": "The list of your reading materials was damaged and could not be read, so it starts empty. The files themselves are still there.",
+  "The record of your model usage was damaged. What could be read is back, so earlier totals may be too low.": "The record of your model usage was damaged. What could be read is back, so earlier totals may be too low.",
+  "The record of your model usage was damaged and could not be read, so the totals start at zero.": "The record of your model usage was damaged and could not be read, so the totals start at zero."
 }

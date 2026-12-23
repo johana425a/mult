@@ -11,6 +11,7 @@ import threading
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from integration.database_rescue import REPORTS, add_report, is_waiting, noticing_damage, prepared
 from integration.local_qwen_defaults import is_local_provider, RETIRED_MODEL_CODE, RETIRED_MODEL_MESSAGE
 
 
@@ -69,7 +70,16 @@ class Store:
         root.mkdir(parents=True, exist_ok=True)
         self.path = root / 'learning.sqlite3'
         self._lock = threading.RLock()
-        with self.connect() as db:
+        self._ready()
+
+    def _ready(self):
+        """Have a sound file with the current tables. A damaged one is replaced (ADR 0025)."""
+        with self._lock:
+            prepared(self.path, self._set_up, report=lambda entry: add_report(
+                self.root / REPORTS, {**entry, 'what': 'classroom'}))
+
+    def _set_up(self):
+        with self._open() as db:
             db.executescript('''
               CREATE TABLE IF NOT EXISTS materials (
                 id TEXT PRIMARY KEY, title TEXT, filename TEXT, path TEXT,
@@ -132,6 +142,13 @@ class Store:
 
     @contextmanager
     def connect(self):
+        if is_waiting(self.path):
+            self._ready()
+        with noticing_damage(self.path), self._open() as db:
+            yield db
+
+    @contextmanager
+    def _open(self):
         db = sqlite3.connect(self.path, timeout=15)
         db.row_factory = sqlite3.Row
         try:

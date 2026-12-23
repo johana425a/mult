@@ -19,6 +19,7 @@ import threading
 import time
 import uuid
 
+from integration.database_rescue import is_waiting, noticing_damage, prepared
 from scripts.storage_paths import assert_plain_path, select_storage
 from scripts.workspace_document_reader import SUPPORTED_FORMATS, leads_elsewhere
 
@@ -40,7 +41,15 @@ class InventoryStore:
         directory = assert_plain_path(state / 'runtime/document-jobs')
         directory.mkdir(parents=True, exist_ok=True)
         self.database = assert_plain_path(directory / 'inventory.sqlite')
-        with self.connect() as db:
+        self._ready()
+
+    def _ready(self):
+        """Have a sound file with the current tables. A damaged one is replaced (ADR 0025);
+        the folders are listed again."""
+        prepared(self.database, self._set_up)
+
+    def _set_up(self):
+        with self._open() as db:
             db.executescript('''
                 CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY,value TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS inventories (
@@ -66,6 +75,13 @@ class InventoryStore:
 
     @contextlib.contextmanager
     def connect(self):
+        if is_waiting(self.database):
+            self._ready()
+        with noticing_damage(self.database), self._open() as db:
+            yield db
+
+    @contextlib.contextmanager
+    def _open(self):
         db = sqlite3.connect(self.database, timeout=20)
         try:
             db.row_factory = sqlite3.Row
