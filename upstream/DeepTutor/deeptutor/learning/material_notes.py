@@ -770,27 +770,30 @@ async def read_materials(
     room = min(ROOM_TOKENS, window // 4)
     reply_tokens = min(_REPLY_TOKENS, window // 4)
 
-    def prepare() -> tuple[list[Note], list[_Part], list[str], list[list[_Row] | None]]:
+    def prepare() -> tuple[list[Note], list[_Part], list[str]]:
         stretches = _stretches(texts, names)
         whole = _short_ones(stretches, room, growing)
         given = {note.material for note in whole}
         rest = [stretch for stretch in stretches if stretch.material not in given]
         parts = _parts(_shortened(rest, _MOST_TOKENS), min(_PART_TOKENS, window // 2))
-        keys = [part.key(names, language) for part in parts]
-        return whole, parts, keys, [_kept(key) for key in keys]
+        return whole, parts, [part.key(names, language) for part in parts]
 
-    whole, parts, keys, kept = await asyncio.to_thread(prepare)
+    whole, parts, keys = await asyncio.to_thread(prepare)
+    # In this order. The other way round, a part whose reading ends between the
+    # two looks would be found in neither place and be read again.
+    running = {key: task for key in keys if (task := _being_read(key))}
+    kept = await asyncio.to_thread(lambda: [None if k in running else _kept(k) for k in keys])
     reading = Reading(list(texts), whole, parts, language=language, room=room)
     for at, (part, key, rows) in enumerate(zip(parts, keys, kept, strict=True)):
         material = part.stretches[-1].material
         ends = at + 1 == len(parts) or parts[at + 1].stretches[0].material != material
         if rows is not None:
             reading._rows[at] = rows
-        elif able and not (ends and material in growing):
+        elif key in running or (able and not (ends and material in growing)):
             reading._begin[at] = partial(
                 _begin, key, part, dict(names), language, ask or _ask_the_model, reply_tokens
             )
-            reading._tasks[at] = reading._begin[at]()
+            reading._tasks[at] = running.get(key) or reading._begin[at]()
     return reading
 
 
@@ -829,6 +832,13 @@ _running: dict[str, _Task] = {}
 _asked: weakref.WeakSet[_Task] = weakref.WeakSet()
 
 
+def _being_read(key: str) -> _Task | None:
+    task = _running.get(key)
+    if task and not task.done() and task.get_loop() is asyncio.get_running_loop():
+        return task
+    return None
+
+
 def _begin(
     key: str,
     part: _Part,
@@ -837,11 +847,9 @@ def _begin(
     ask: Ask,
     reply_tokens: int,
 ) -> _Task:
-    loop = asyncio.get_running_loop()
-    task = _running.get(key)
-    if task and not task.done() and task.get_loop() is loop:
+    if task := _being_read(key):
         return task
-    gate = _gates.setdefault(loop, asyncio.Semaphore(_AT_ONCE))
+    gate = _gates.setdefault(asyncio.get_running_loop(), asyncio.Semaphore(_AT_ONCE))
 
     async def read() -> list[_Row]:
         async with gate:

@@ -11,8 +11,9 @@ vi.mock('@/lib/materials', async original => ({
 }))
 
 import { initI18n } from '@/i18n/init'
-import { materialsTakeLong, placeOfMaterial, tellWhenRead } from '@/lib/goal-materials'
+import { materialsTakeLong, tellWhenRead } from '@/lib/goal-materials'
 import type { TopicSource, TopicSourceKind } from '@/lib/learning-api'
+import { placeOfBookSource, placeOfMaterial } from '@/lib/material-places'
 
 initI18n('en')
 const source = (kind: TopicSourceKind, id: string, metadata: Record<string, unknown> = { content_workspace_id: 'w1' }): TopicSource => ({
@@ -69,6 +70,20 @@ it('shows a file of a folder beside the goal, or says why it is not there', asyn
   expect(await placeOfMaterial('p1', source('workspace_file', 'a.pdf', file), 12)).toMatchObject({ file: { url: '/files/a.pdf', page: 12 } })
   apiFetch.mockResolvedValueOnce(reply({ detail: { code: 'workspace_document_gone' } }, 404))
   await expect(at('workspace_file', 'a.pdf', file)).rejects.toThrow(/cannot be found/)
+})
+
+it('opens what a book was written from in the same way', async () => {
+  apiFetch.mockResolvedValueOnce(reply({ item: { filename: 'a.pdf', mime_type: 'application/pdf', url: '/files/a.pdf', size_bytes: 7 } }))
+  expect(await placeOfBookSource('b1', 'book-source-0', 12)).toEqual({
+    file: { filename: 'a.pdf', mimeType: 'application/pdf', url: '/files/a.pdf', size: 7, page: 12 },
+  })
+  expect(apiFetch).toHaveBeenCalledWith(expect.stringContaining('/api/books/b1/sources/book-source-0/open'), { method: 'POST' })
+  const own = { workspace_id: 'rw_1', title: 'Enzymes', updated_at: 1, tabs: [{ material: { material_id: 'rm_1' } }] }
+  apiFetch.mockResolvedValueOnce(reply({ reading: { material_id: 'rm_1', title: 'Enzymes', workspace_id: 'w1' } }))
+  apiFetch.mockResolvedValueOnce(reply({ workspaces: [own] }))
+  expect(await placeOfBookSource('b1', 'book-source-1', 3)).toEqual({ route: '/learning/reading/rw_1?dt_workspace=w1' })
+  apiFetch.mockResolvedValueOnce(reply({ detail: { code: 'workspace_document_gone' } }, 404))
+  await expect(placeOfBookSource('b1', 'book-source-0')).rejects.toThrow(/cannot be found/)
 })
 
 it('lets an outline wait only for files that take long', async () => {

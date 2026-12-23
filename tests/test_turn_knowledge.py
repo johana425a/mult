@@ -229,7 +229,7 @@ async def test_a_book_names_the_libraries_that_it_does_not_contain():
     exploration = ExplorationReport(unread_knowledge_bases=['account:kb:旧资料'])
     assert _source_limits(None, exploration, overview_copy('zh')) == ['这些资料没能读出来，书里没有用到：**旧资料**。']
     book = Book(id='b', title='酶学', language='zh', knowledge_bases=['account:kb:生化', '细胞'])
-    assert '生化, 细胞' in render_book_markdown(book, None, []) and 'account:' not in render_book_markdown(book, None, [])
+    assert '生化、细胞' in render_book_markdown(book, None, []) and 'account:' not in render_book_markdown(book, None, [])
 
 
 async def test_a_deleted_library_does_not_take_the_page_tools_of_another_from_a_chat(monkeypatch):

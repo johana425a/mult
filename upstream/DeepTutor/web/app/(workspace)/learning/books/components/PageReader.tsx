@@ -18,7 +18,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { learnerActionNotice } from "@/lib/learner-failure";
 import { ActivityHeader } from "@/components/activity";
-import type { Block, BlockType, Page, QuizAttempt } from "@/lib/book-types";
+import type { Block, BlockType, Page, QuizAttempt, SourcePlace } from "@/lib/book-types";
 import {
   SCROLL_EDGE_TOLERANCE_PX,
   chapterReadingPercent,
@@ -35,6 +35,7 @@ import BlockRenderer from "./blocks/BlockRenderer";
 import type { QuizAttemptArgs } from "./blocks/QuizBlock";
 import PageOutlineNav from "./PageOutlineNav";
 import SelectionCapture from "./SelectionCapture";
+import { WrittenFrom } from "./WrittenFrom";
 
 const INSERTABLE_TYPES: BlockType[] = [
   "text",
@@ -106,6 +107,10 @@ export interface PageReaderProps {
   loading?: boolean;
   bookId?: string;
   bookLanguage?: string;
+  /** Somebody else made the book, and its materials are not here. */
+  shared?: boolean;
+  /** The pages of the materials that the chapter is written from. */
+  writtenFrom?: SourcePlace[];
   // ── Chapter navigation ──
   previousPage?: Page | null;
   nextPage?: Page | null;
@@ -142,6 +147,8 @@ export default function PageReader({
   loading = false,
   bookId,
   bookLanguage,
+  shared = false,
+  writtenFrom,
   previousPage,
   nextPage,
   onNavigate,
@@ -485,6 +492,11 @@ export default function PageReader({
                 ))}
               </ul>
             )}
+            {!headerCollapsed && bookId && !!writtenFrom?.length && (
+              <div className="mt-3">
+                <WrittenFrom bookId={bookId} places={writtenFrom} shared={shared} />
+              </div>
+            )}
           </div>
           <div className="flex shrink-0 items-center gap-2">
             {!headerCollapsed && (
@@ -666,6 +678,7 @@ export default function PageReader({
                   attempts={attempts}
                   pendingDeepDiveTopic={pendingDeepDiveTopic}
                   bookId={bookId}
+                  shared={shared}
                   currentPageId={page.id}
                   bookLanguage={bookLanguage}
                 />

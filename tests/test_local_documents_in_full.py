@@ -853,6 +853,18 @@ class ABookFromAScannedTextbook(Files):
         self.assertFalse(source['metadata']['partial'])
         self.assertTrue(notes['available'])
 
+    def test_a_file_that_is_added_to_a_reopened_draft_has_an_id_of_its_own(self):
+        """The chapters name their pages by it, and a click on them opens that file."""
+        for name in ('一.md', '二.md', '三.md'):
+            self.write(name, note(20))
+        first = self.book('一.md', '二.md').source_refs
+        rows = [{key: row[key] for key in ('id', 'kind', 'source_id', 'label', 'metadata')} for row in first]
+        rows.insert(0, {'kind': 'workspace_file', 'source_id': '三.md', 'label': '三.md',
+                        'metadata': {'path': '三.md', 'workspace_id': 'w1'}})
+        again = asyncio.run(build_book_inputs(user_intent='酶', source_mode='materials', source_refs=rows))[0]
+        self.assertEqual([row['label'] for row in again.source_refs], ['三.md', '一.md', '二.md'])
+        self.assertEqual(len({row['id'] for row in again.source_refs}), 3)
+
     def test_a_book_of_a_few_pages_is_not_begun(self):
         self.pdf('scan.pdf', 40)
         self.scans['scan.pdf'] = bool

@@ -11,7 +11,7 @@ vi.mock('next/dynamic', () => ({
     <div role="dialog" aria-label={`${source.filename} at ${source.page}`} />
   ),
 }))
-vi.mock('@/lib/goal-materials', () => ({ placeOfMaterial: place }))
+vi.mock('@/lib/material-places', () => ({ placeOfMaterial: place }))
 
 import PdfPreview from '@/components/chat/preview/previewers/PdfPreview'
 import { TaughtFrom } from '@/components/space/learning/TaughtFrom'

@@ -25,7 +25,16 @@ import re
 from typing import Any, Iterable, Sequence
 
 from .evidence import ChapterSources
-from .models import Block, BlockStatus, BlockType, Book, Chapter, ExplorationReport, Page
+from .models import (
+    Block,
+    BlockStatus,
+    BlockType,
+    Book,
+    Chapter,
+    ExplorationReport,
+    Page,
+    by_material,
+)
 from .storage import BookStorage, get_book_storage
 
 DEFAULT_MAX_CONTEXT_CHARS = 32_000
@@ -178,9 +187,8 @@ def book_texts(
                 continue
             name = " · ".join(filter(None, (_clean(book.title), _clean(page.title)))) or page.id
             sid = page_source_id(book.id, page.id)
-            found[sid] = BookText(
-                sid=sid, kind="book", name=name, text=f"{opened.header([page])}\n\n{opened.told(page)}"
-            )
+            text = f"{opened.header([page])}\n\n{opened.told(page)}"
+            found[sid] = BookText(sid=sid, kind="book", name=name, text=text)
             if originals and (sources := opened.sources_of(page)):
                 for at, original in enumerate(sources.originals()):
                     sid = f"bo-{book.id}-{page.chapter_id}-{at}"
@@ -310,8 +318,8 @@ def _serialize_page(
     if page.status:
         lines.append(f"Page status: {getattr(page.status, 'value', page.status)}")
     if chapter and chapter.places:
-        places = "; ".join(f"{place.name} {place.label}".strip() for place in chapter.places)
-        lines.append(f"Written from: {_clip(places, 600)}")
+        places = [f"{name} {there}".rstrip() for name, there in by_material(chapter.places).items()]
+        lines.append(f"Written from: {_clip('; '.join(places), 600)}")
     if source_summary:
         lines.append(f"Book source summary: {_clip(_clean(source_summary), 1000)}")
 

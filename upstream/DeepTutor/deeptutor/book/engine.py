@@ -83,10 +83,11 @@ from .models import (
     ExplorationReport,
     Page,
     PageLink,
+    PageNote,
     PageStatus,
     Progress,
-    SourcePlace,
     Spine,
+    by_material,
 )
 from .overview_copy import overview_copy
 from .storage import BookStorage, get_book_storage
@@ -231,7 +232,7 @@ def _source_limits(
     inputs: BookInputs | None,
     exploration: ExplorationReport | None,
     copy: dict[str, Any],
-    left_out: Sequence[SourcePlace] = (),
+    left_out: Sequence[PageNote] = (),
 ) -> list[str]:
     """What the reader has to know about the materials behind the book."""
     partly, unread = [], []
@@ -247,10 +248,8 @@ def _source_limits(
     for name in exploration.unread_knowledge_bases if exploration else []:
         unread.append(f"**{library_name(name)}**")
     skimmed = [f"**{name}**" for name in (exploration.skimmed if exploration else [])]
-    unused: dict[str, list[str]] = {}
-    for place in left_out:
-        unused.setdefault(place.name, []).append(place.label)
-    pages = [f"**{name}** {copy['comma'].join(filter(None, at))}" for name, at in unused.items()]
+    unused = by_material((row.place for row in left_out), copy["comma"])
+    pages = [f"**{name}** {there}" for name, there in unused.items()]
     lines = [
         copy[key].format(names=copy["comma"].join(name.strip() for name in names))
         for key, names in (
@@ -1155,9 +1154,8 @@ class BookEngine:
             raise ValueError(f"No spine for book {book_id}")
         if edited_spine is not None:
             spine.book_id = book_id
-        if any(chapter.places for chapter in spine.chapters):
-            # The learner may have removed a chapter, or made one of pages that had none.
-            spine.left_out = await asyncio.to_thread(self._left_out, book, spine.chapters)
+        # The learner may have removed a chapter, or made one of pages that had none.
+        spine.left_out = await asyncio.to_thread(self._left_out, book, spine.chapters)
 
         # Chapters the reader deleted must not survive on the concept map.
         dropped = _prune_concept_graph(spine)
@@ -1236,7 +1234,7 @@ class BookEngine:
             await self._enqueue_pending_pages(book_id, pages)
         return pages
 
-    def _left_out(self, book: Book, chapters: list[Chapter]) -> list[SourcePlace]:
+    def _left_out(self, book: Book, chapters: list[Chapter]) -> list[PageNote]:
         inputs = self.storage.load_inputs(book.id)
         return BookMaterials(inputs, language=book.language).left_out(chapters) if inputs else []
 

@@ -33,6 +33,8 @@ from .models import BookInputs, Chapter, PageNote, SelectedText, SourceChunk
 WAIT_SECONDS = 900.0
 #: What is kept of a page that a plan had whole.
 _PAGE_CHARS = 600
+#: Enough to tell the pages of an index from a topic that the outline has missed.
+_MOST_TITLES = 3
 
 _SAY = {
     "zh": {
@@ -241,9 +243,18 @@ class BookMaterials:
         """The places of ``["A12-40", "B3"]``. What names no page is left out."""
         return [self._place(pages) for pages in self._index.find(said)]
 
-    def left_out(self, chapters: Iterable[Chapter]) -> list[SourcePlace]:
-        """The pages that no chapter is written from."""
-        return self.places(self._unused(chapters))
+    def left_out(self, chapters: Sequence[Chapter]) -> list[PageNote]:
+        """The pages that no chapter is written from, with the titles of what stands there.
+
+        An outline that names no pages at all leaves none out: its chapters find
+        theirs by their titles.
+        """
+        if not any(chapter.places for chapter in chapters):
+            return []
+        return [
+            PageNote(place=self._place(pages), title=self._titles(pages))
+            for pages in self._index.find(self._unused(chapters))
+        ]
 
     def loose_ends(self, chapters: Sequence[Chapter]) -> str:
         """What a draft of the chapters has left open, for the one who looks through it."""
@@ -259,6 +270,20 @@ class BookMaterials:
             for key, (name, found) in rows.items()
             if found
         )
+
+    def _titles(self, pages: Pages) -> str:
+        """What *pages* are about, in the words of the notes on them."""
+        numbers = {stretch.number for stretch in pages.stretches}
+        titles = [
+            stretch.heading if note.whole else note.title
+            for note in self._notes.all
+            if note.material == pages.material
+            for stretch in note.stretches
+            if stretch.number in numbers
+        ]
+        found = list(dict.fromkeys(filter(None, titles)))
+        rest = "…" if len(found) > _MOST_TITLES else ""
+        return self._say["comma"].join(found[:_MOST_TITLES]) + rest
 
     def _unused(self, chapters: Iterable[Chapter]) -> list[str]:
         taken = {

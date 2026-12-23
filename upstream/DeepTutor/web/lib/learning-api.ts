@@ -1,6 +1,7 @@
 import type { LearningOrigin } from "@/lib/learning-library";
 import { apiUrl, apiFetch } from "./api";
 import { scopedUrl } from './workspace-scope';
+import type { PlaceInMaterial } from "./reading-place";
 
 export interface ModuleInit {
   id: string;
@@ -287,13 +288,7 @@ export interface ObjectiveErrorRecord {
 }
 
 /** What of a material a knowledge point is taught from. */
-export interface ObjectivePlace {
-  name: string;
-  /** In the language that the outline was made in; empty for a text without places. */
-  label: string;
-  /** The first and the last place: `["page", "12"]`. */
-  first: string[];
-  last: string[];
+export interface ObjectivePlace extends PlaceInMaterial {
   source: Omit<TopicSource, "excerpt">;
 }
 

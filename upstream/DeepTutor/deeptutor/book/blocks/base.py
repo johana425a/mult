@@ -110,6 +110,11 @@ class BlockContext:
         return str(self.language or "").lower().startswith("zh")
 
     @property
+    def has_sources(self) -> bool:
+        """Whether there is anything that the text could come from, apart from the model."""
+        return bool(self.knowledge_bases or (self.sources and self.sources.any))
+
+    @property
     def about(self) -> str:
         """What this block alone is about, in the words to look it up with."""
         params = self.block.params
@@ -181,10 +186,9 @@ class BlockGenerator(ABC):
             return block
 
         block.payload = payload or {}
-        if anchors:
-            block.source_anchors = anchors
-        if metadata:
-            block.metadata = {**block.metadata, **metadata}
+        # What an earlier text was written from says nothing about this one.
+        block.source_anchors = anchors
+        block.metadata = {**block.metadata, **(metadata or {}), "had_sources": ctx.has_sources}
         block.metadata.pop("failure", None)
         block.status = BlockStatus.READY
         return block

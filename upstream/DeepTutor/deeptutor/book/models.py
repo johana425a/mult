@@ -14,6 +14,7 @@ Pydantic models that describe the persistent state of a Book:
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from enum import Enum
 import time
 from typing import Any
@@ -248,6 +249,24 @@ class SourceAnchor(BaseModel):
     place: SourcePlace | None = None
 
 
+def by_material(places: Iterable[SourcePlace], comma: str = ", ") -> dict[str, str]:
+    """The places in each material: ``{"生化.pdf": "第 12–14 页、第 18 页"}``."""
+    labels: dict[str, list[str]] = {}
+    for place in places:
+        labels.setdefault(place.name, []).append(place.label)
+    return {name: comma.join(filter(None, there)) for name, there in labels.items()}
+
+
+class PageNote(BaseModel):
+    """What a few neighbouring pages of one material say, in the language of the book."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    place: SourcePlace
+    title: str = ""
+    text: str = ""
+
+
 class Chapter(BaseModel):
     """A chapter in the spine. May be expanded into one or more pages."""
 
@@ -375,8 +394,8 @@ class Spine(BaseModel):
     # New (BookEngine v2): structural / source-grounding companions
     concept_graph: ConceptGraph = Field(default_factory=ConceptGraph)
     exploration_summary: str = ""
-    #: The pages of the materials that no chapter is written from.
-    left_out: list[SourcePlace] = Field(default_factory=list)
+    #: The pages of the materials that no chapter is written from, with their titles.
+    left_out: list[PageNote] = Field(default_factory=list)
 
     def chapter_by_id(self, chapter_id: str) -> Chapter | None:
         for chapter in self.chapters:
@@ -409,16 +428,6 @@ class SourceChunk(BaseModel):
     #: The page it stands on. Chunks of one material are in the order of its pages.
     place: SourcePlace | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
-
-
-class PageNote(BaseModel):
-    """What a few neighbouring pages of one material say, in the language of the book."""
-
-    model_config = ConfigDict(extra="ignore")
-
-    place: SourcePlace
-    title: str = ""
-    text: str = ""
 
 
 class ExplorationReport(BaseModel):

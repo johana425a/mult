@@ -162,6 +162,11 @@ class ChapterSources:
         #: The pages of the chapter, by where they stand among all of them.
         self._pages = {at for place in chapter.places for at in self._span(place)}
 
+    @property
+    def any(self) -> bool:
+        """Whether something has been read for the book at all."""
+        return bool(self._chunks)
+
     def _span(self, place: SourcePlace | None) -> range:
         """Where the pages of *place* stand; nothing once the material has changed."""
         if place is None:

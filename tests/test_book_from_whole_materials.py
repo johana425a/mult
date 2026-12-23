@@ -20,9 +20,11 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'upstream' / 'DeepTutor'))
 sys.path.insert(0, str(ROOT / 'tests'))
 
+from fastapi import HTTPException, WebSocketDisconnect  # noqa: E402
 from test_book_generation import ABook, Paths  # noqa: E402
 from test_material_notes import Model  # noqa: E402
 
+from deeptutor.api.routers import book as book_router  # noqa: E402
 from deeptutor.book import engine as engine_module, evidence  # noqa: E402
 from deeptutor.book.agents import ideation_agent  # noqa: E402
 from deeptutor.book.agents.source_explorer import SourceExplorer  # noqa: E402
@@ -31,6 +33,7 @@ from deeptutor.book.blocks import _llm_writer, _rag_helpers, base, quiz  # noqa:
 from deeptutor.book.blocks._rag_helpers import RagLookup, optional_rag_lookup  # noqa: E402
 from deeptutor.book.context import build_book_context  # noqa: E402
 from deeptutor.book.evidence import PICTURE_ONLY, ChapterSources  # noqa: E402
+from deeptutor.book.export import render_book_markdown  # noqa: E402
 from deeptutor.book.inputs import BookInputs, IdeationContext  # noqa: E402
 from deeptutor.book.materials import BookMaterials  # noqa: E402
 from deeptutor.book.models import (  # noqa: E402
@@ -152,12 +155,33 @@ class EverythingThatWasChosen(TakesNotes, unittest.TestCase):
     def test_pages_without_a_chapter_and_chapters_without_pages(self):
         materials = asyncio.run(self.read(BookInputs(source_refs=[file_of(60)])))
         chapters = [Chapter(title='动力学', places=materials.places(['A1-30'])), Chapter(title='应用')]
-        self.assertEqual([place.label for place in materials.left_out(chapters)], ['第 31–60 页'])
+        self.assertEqual([note.place.label for note in materials.left_out(chapters)], ['第 31–60 页'])
         ends = materials.loose_ends(chapters)
         self.assertIn('没有任何一章用到的页：A31-60', ends)
         self.assertIn('没有写明资料页的章：应用', ends)
         chapters[1].places = materials.places('A31-60')
         self.assertEqual((materials.left_out(chapters), materials.loose_ends(chapters)), ([], ''))
+
+    def test_what_stands_on_the_pages_without_a_chapter(self):
+        """The reader decides whether a topic is missing or only the index."""
+        materials = asyncio.run(self.read(BookInputs(source_refs=[file_of(60)])))
+        front, back = materials.left_out([Chapter(title='动力学', places=materials.places(['A7-54']))])
+        self.assertEqual((front.place.label, front.title), ('第 1–6 页', '小节1、小节4'))
+        # More than three say no more than where they begin.
+        self.assertEqual((back.place.label, back.title), ('第 55–60 页', '小节55、小节58'))
+        *_, back = materials.left_out([Chapter(title='动力学', places=materials.places(['A1-30']))])
+        self.assertEqual(back.title, '小节31、小节34、小节37…')
+
+    def test_the_headings_stand_for_a_text_that_nobody_had_to_shorten(self):
+        texts = {1: '# 酶\n酶降低活化能。', 20: '# 糖代谢\n糖酵解有十步。'}
+        materials = asyncio.run(self.read(BookInputs(source_refs=[file_of(30, texts=texts)])))
+        self.assertEqual(self.model.asked, [])
+        rest, = materials.left_out([Chapter(title='酶', places=materials.places(['A1-15']))])
+        self.assertEqual((rest.place.label, rest.title), ('第 16–30 页', '酶、糖代谢'))
+
+    def test_an_outline_that_names_no_pages_leaves_none_out(self):
+        materials = asyncio.run(self.read(BookInputs(source_refs=[file_of(60)])))
+        self.assertEqual(materials.left_out([Chapter(title='动力学'), Chapter(title='应用')]), [])
 
 
 class WhatAChapterIsWrittenFrom(unittest.TestCase):
@@ -268,7 +292,7 @@ class ThePlanOfTheChapters(TakesNotes, unittest.TestCase):
     def test_pages_that_are_left_out_are_kept_with_the_outline(self):
         spine, _ = self.planned({'chapters': [{'title': '动力学', 'source_pages': 'A1-30'}, {'title': '应用'}]},
                                 {'verdict': 'ok', 'issues': []})
-        self.assertEqual([place.label for place in spine.left_out], ['第 31–60 页'])
+        self.assertEqual([note.place.label for note in spine.left_out], ['第 31–60 页'])
 
     def test_passages_go_into_the_plan_only_where_nobody_took_notes(self):
         report = ExplorationReport(chunks=[
@@ -382,7 +406,7 @@ class TheWholeWay(TakesNotes, ABook):
         await self.engine.confirm_proposal(book_id=book.id)
         await self.engine.confirm_spine(book_id=book.id, auto_compile=False)
         spine = self.storage.load_spine(book.id)
-        self.assertEqual([place.label for place in spine.left_out], ['第 41–60 页'])
+        self.assertEqual([note.place.label for note in spine.left_out], ['第 41–60 页'])
         overview = json.dumps([page.model_dump(mode='json') for page in self.storage.list_pages(book.id)],
                               ensure_ascii=False)
         self.assertIn('**书.pdf** 第 41–60 页', overview)
@@ -390,7 +414,8 @@ class TheWholeWay(TakesNotes, ABook):
     async def test_a_chapter_that_the_learner_makes_of_them_is_counted(self):
         book = await self.created()
         _, spine = await self.engine.confirm_proposal(book_id=book.id)
-        spine.chapters.append(Chapter(title='糖代谢', places=spine.left_out, order=2))
+        self.assertEqual([note.title for note in spine.left_out], ['小节40、小节43、小节46…'])
+        spine.chapters.append(Chapter(title='糖代谢', places=[note.place for note in spine.left_out], order=2))
         await self.engine.confirm_spine(book_id=book.id, edited_spine=spine, auto_compile=False)
         self.assertEqual(self.storage.load_spine(book.id).left_out, [])
 
@@ -501,6 +526,28 @@ class WhatTheWriterSees(unittest.TestCase):
         self.assertEqual((block.status, block.metadata['used_rag'], block.source_anchors), (BlockStatus.READY, False, []))
         self.assertNotIn('资料原文', self.asked[0][1])
 
+    def test_a_page_knows_whether_there_was_anything_to_write_from(self):
+        """Only then is a text without sources worth a remark."""
+        elsewhere = Chapter(id='c1', title='zz', learning_objectives=['yy'], places=[])
+        self.chapter = elsewhere
+        nothing_found = self.written(BlockType.TEXT, focus='xx')
+        self.assertEqual((nothing_found.metadata['used_rag'], nothing_found.metadata['had_sources']), (False, True))
+        no_materials = self.written(BlockType.TEXT, report=ExplorationReport(), focus='xx')
+        self.assertEqual((no_materials.metadata['used_rag'], no_materials.metadata['had_sources']), (False, False))
+        context = self.context(BlockType.TEXT, report=ExplorationReport())
+        context.knowledge_bases = ['生化']
+        self.assertTrue(context.has_sources)
+
+    def test_a_text_that_is_written_again_does_not_keep_the_old_origin(self):
+        context = self.context(BlockType.TEXT, focus='米氏常数')
+        writer = base.get_block_registry().get(BlockType.TEXT)
+        block = asyncio.run(writer.generate(context))
+        self.assertEqual(labels(block.source_anchors), ['第 12–13 页'])
+        context.sources = ChapterSources(ExplorationReport(), self.chapter, language='zh')
+        block = asyncio.run(writer.generate(context))
+        self.assertEqual((block.status, block.source_anchors), (BlockStatus.READY, []))
+        self.assertEqual((block.metadata['used_rag'], block.metadata['had_sources']), (False, False))
+
     def test_the_plan_of_a_page_has_the_notes_on_its_pages(self):
         from deeptutor.book.agents.page_planner import SectionArchitect
 
@@ -551,6 +598,127 @@ class TheKnowledgeBasesAreAskedAgain(unittest.TestCase):
         old = SourceChunk(chunk_id='1', source='kb', kb_name='生化', text='米氏常数，规划时找到的。')
         found, _ = self.looked_up(ExplorationReport(chunks=[old]))
         self.assertEqual((found.text, found.passages), ('知识库的新答案', []))
+
+
+class TheOriginalBehindAPage(unittest.TestCase):
+    """The reader clicks the pages under a text and sees them."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory(prefix='book-originals-')
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        storage = BookStorage(path_service=Paths(self.folder / 'books'))
+        storage.save_book(Book(id='b1', title='生化', language='zh'))
+        library = file_of(3, name='精读.pdf', sid='s2', material_id='rm_1', content_workspace_id='ws_2')
+        note = {'id': 's3', 'kind': 'notebook', 'source_id': 'n1', 'label': '错题', 'metadata': {}}
+        file = file_of(3, sid='s1', document_sha256='ab' * 32)
+        storage.save_inputs('b1', BookInputs(source_refs=[file, library, note]))
+        self.resolved = SimpleNamespace(engine=SimpleNamespace(storage=storage), is_shared=False)
+        shown = SimpleNamespace(to_dict=lambda: {'filename': '书.pdf', 'url': '/files/x'})
+        workspaces = SimpleNamespace(binding_by_id=lambda name: name, resolve=lambda _binding, path: self.folder / path,
+                                     publish=lambda _binding, _items: [shown])
+        for patch in (mock.patch.object(book_router, '_resolve_book_or_404', lambda _id: self.resolved),
+                      mock.patch('deeptutor.learning.workspace_sources.current_workspace_id', lambda: 'ws'),
+                      mock.patch('deeptutor.services.workspace.get_content_workspace_service', lambda: workspaces)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    @staticmethod
+    def open(source_id: str) -> dict:
+        return asyncio.run(book_router.open_book_source('b1', source_id))
+
+    def refused(self, source_id: str) -> object:
+        with self.assertRaises(HTTPException) as refused:
+            self.open(source_id)
+        self.assertEqual(refused.exception.status_code, 404)
+        return refused.exception.detail
+
+    def test_a_file_is_shown_beside_the_book(self):
+        (self.folder / '课本').mkdir()
+        (self.folder / '课本' / '书.pdf').write_bytes(b'%PDF')
+        self.assertEqual(self.open('s1'), {'item': {'filename': '书.pdf', 'url': '/files/x'}})
+
+    def test_a_file_that_is_gone_says_so(self):
+        self.assertEqual(self.refused('s1'), {'code': 'workspace_document_gone'})
+
+    def test_a_document_of_the_reading_library_opens_there(self):
+        self.assertEqual(self.open('s2'), {
+            'reading': {'material_id': 'rm_1', 'title': '精读.pdf', 'workspace_id': 'ws_2'}})
+
+    def test_nothing_else_is_opened(self):
+        for source_id in ('s3', 'unknown'):
+            self.assertEqual(self.refused(source_id), 'Material not found')
+        # The files are on the computer of the one who made the book.
+        self.resolved.is_shared = True
+        self.assertEqual(self.refused('s1'), 'Material not found')
+
+
+class ABookTakenOut(unittest.TestCase):
+    """The Markdown says where the text comes from: there is no app to ask."""
+
+    def exported(self, *places, knowledge_bases=(), language='zh') -> str:
+        spine = Spine(book_id='b1', chapters=[
+            Chapter(id='c1', title='酶', places=list(places)), Chapter(id='c2', title='应用')])
+        written = [Page(book_id='b1', chapter_id=chapter.id, title=chapter.title) for chapter in spine.chapters]
+        book = Book(id='b1', title='生化', language=language, knowledge_bases=list(knowledge_bases))
+        return render_book_markdown(book, spine, written)
+
+    def test_every_chapter_names_its_pages(self):
+        text = self.exported(pages(12, 14), pages(18, 20), pages(1, 3, name='讲义.pdf', material='s2'),
+                             knowledge_bases=['account:kb:细胞'])
+        head, enzymes, use = text.split('\n## ')
+        self.assertIn('**来源**：细胞、书.pdf、讲义.pdf', head)
+        self.assertIn('**来源**：书.pdf 第 12–14 页、第 18–20 页 · 讲义.pdf 第 1–3 页', enzymes)
+        self.assertNotIn('来源', use)
+
+    def test_a_book_without_materials_names_none(self):
+        self.assertNotIn('来源', self.exported())
+
+
+class AModelThatThinksForMinutes(unittest.IsolatedAsyncioTestCase):
+    """The page takes a silent connection for a broken one, and gave up on a good outline."""
+
+    async def told(self, action: dict, **patches) -> list[str]:
+        sent, orders = [], [action]
+
+        class Socket:
+            headers, cookies, query_params = {}, {}, {}
+
+            async def accept(self):
+                pass
+
+            async def close(self):
+                pass
+
+            async def receive_json(self):
+                if orders:
+                    return orders.pop()
+                await asyncio.sleep(0.05)
+                raise WebSocketDisconnect
+
+            async def send_json(self, data):
+                sent.append(data['type'])
+
+        async def admitted(_ws):
+            return None
+
+        async def think(**_kwargs):
+            await asyncio.sleep(0.2)
+            raise ValueError('done')
+
+        engine = SimpleNamespace(create_book=think)
+        with mock.patch.object(book_router, '_ALIVE_SECONDS', 0.02), \
+                mock.patch.object(book_router, 'get_book_engine', lambda: engine), \
+                mock.patch.object(book_router, 'can_create_book', lambda: True), \
+                mock.patch('deeptutor.api.routers.auth.ws_require_auth', admitted):
+            await book_router.book_websocket(Socket())
+        return sent
+
+    async def test_the_page_hears_that_the_work_goes_on(self):
+        sent = await self.told({'type': 'create', 'user_intent': '酶'})
+        self.assertGreater(sent.count('working'), 1)
+        # Not a word more once there is an answer.
+        self.assertEqual(sent.index('error'), len(sent) - 1)
 
 
 class AQuestionAboutAPage(unittest.TestCase):

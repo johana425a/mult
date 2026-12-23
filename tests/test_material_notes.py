@@ -343,6 +343,35 @@ class WaitingForThem(NotesCase):
         self.assertEqual(told[-1], (None, None))
         self.assertTrue(all(count == 300 for _, count in told if count is not None))
 
+    def test_a_part_that_ends_while_another_plan_looks_for_it_is_read_once(self):
+        """A learner confirms a proposal while the reading behind it comes to its end."""
+        async def two_plans():
+            self.model.gate, loop = asyncio.Event(), asyncio.get_running_loop()
+            first = await read_materials({'b': pdf(40)}, {}, language='zh', ask=self.model)
+            while not self.model.asked:
+                await asyncio.sleep(0.001)
+            look = material_notes._kept
+
+            async def it_ends():
+                self.model.gate.set()
+                await first.wait(20)
+
+            def look_too_early(key):
+                found = look(key)
+                asyncio.run_coroutine_threadsafe(it_ends(), loop).result(20)
+                return found
+
+            with mock.patch.object(material_notes, '_kept', look_too_early):
+                second = await read_materials({'b': pdf(40)}, {}, language='zh', ask=self.model)
+            await it_ends()
+            self.assertTrue(await second.wait(20))
+            return first.notes(), second.notes()
+
+        first, second = asyncio.run(two_plans())
+        prompts = [prompt for _, prompt, _ in self.model.asked]
+        self.assertEqual(len(prompts), len(set(prompts)))
+        self.assertEqual([note.text for note in first.all], [note.text for note in second.all])
+
     def test_who_stops_the_turn_stops_what_has_not_begun(self):
         async def turn():
             self.model.gate = asyncio.Event()

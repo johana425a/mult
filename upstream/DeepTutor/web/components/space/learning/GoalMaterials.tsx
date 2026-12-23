@@ -18,13 +18,14 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 
+import { useOpenMaterial } from '@/components/learning/useOpenMaterial'
 import type { MasteryTopic, TopicSourceKind } from '@/lib/learning-api'
 import { MASTERY_OPENING_SCOPE, masterySessionRoute } from '@/lib/mastery-mode'
+import { placeOfMaterial } from '@/lib/material-places'
 import type { MaterialProgress } from '@/lib/materials'
 import { setPendingPrompt } from '@/lib/pending-prompt'
 import { GoalMaterialsDialog } from './GoalMaterialsDialog'
 import { MaterialNotes } from './MaterialNotes'
-import { useOpenMaterial } from './useOpenMaterial'
 
 const ICONS: Partial<Record<TopicSourceKind, LucideIcon>> = {
   knowledge_base: Database,
@@ -53,7 +54,7 @@ export function GoalMaterials({
   onChanged: (topic: MasteryTopic) => void
 }) {
   const { t } = useTranslation()
-  const { open, opening, preview } = useOpenMaterial(topic.path_id)
+  const { open, opening, preview } = useOpenMaterial<string>()
   const [all, setAll] = useState(false)
   const [choosing, setChoosing] = useState(false)
   const [added, setAdded] = useState<string[]>([])
@@ -76,7 +77,7 @@ export function GoalMaterials({
             <li key={source.id} className="max-w-72">
               <button
                 type="button"
-                onClick={() => void open(source)}
+                onClick={() => void open(source.id, () => placeOfMaterial(topic.path_id, source))}
                 disabled={Boolean(opening)}
                 aria-label={t('Open {{name}}', { name: source.label })}
                 className={`${CHIP} bg-[var(--muted)]`}

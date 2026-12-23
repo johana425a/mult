@@ -16,9 +16,18 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { bookApi, type EstimateBasis } from "@/lib/book-api";
-import type { BookDepth, Chapter, ContentType, Spine } from "@/lib/book-types";
+import type {
+  BookDepth,
+  Chapter,
+  ContentType,
+  PageNote,
+  SourcePlace,
+  Spine,
+} from "@/lib/book-types";
+import { pageOf } from "@/lib/reading-place";
 import LinesTextarea from "@/shared/ui/LinesTextarea";
 import Tooltip from "@/shared/ui/Tooltip";
+import { PlacesOfBook, WrittenFrom } from "./WrittenFrom";
 
 /**
  * Each chapter declares a *content type* — a hint to the SectionArchitect
@@ -73,6 +82,39 @@ function ScopeOption({
   );
 }
 
+/** A part of the materials, or a chapter, that the book leaves out for now. */
+function Remainder({
+  title,
+  places,
+  bookId,
+  action,
+  onUse,
+}: {
+  title: string;
+  places: SourcePlace[];
+  bookId: string;
+  action: string;
+  onUse: () => void;
+}) {
+  return (
+    <li className="flex flex-wrap items-center gap-x-3 gap-y-1.5 py-2">
+      <div className="min-w-0 flex-1 space-y-1.5">
+        {title && (
+          <p className="break-words text-xs text-[var(--foreground)]">{title}</p>
+        )}
+        {places.length > 0 && <PlacesOfBook bookId={bookId} places={places} />}
+      </div>
+      <button
+        type="button"
+        onClick={onUse}
+        className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-[var(--primary)] hover:underline"
+      >
+        <Plus className="h-3.5 w-3.5" /> {action}
+      </button>
+    </li>
+  );
+}
+
 const CONTENT_TYPE_OPTIONS: ContentTypeOption[] = [
   {
     value: "theory",
@@ -103,6 +145,33 @@ const CONTENT_TYPE_OPTIONS: ContentTypeOption[] = [
   },
 ];
 
+function newChapter(title: string, places: SourcePlace[]): Chapter {
+  return {
+    id: `ch_new_${Date.now().toString(36)}`,
+    title,
+    learning_objectives: [],
+    content_type: "theory",
+    source_anchors: [],
+    prerequisites: [],
+    page_ids: [],
+    summary: "",
+    order: 0,
+    places,
+  };
+}
+
+/** Where a chapter from *place* belongs: behind the one with the pages before it. */
+function seatFor(place: SourcePlace, chapters: Chapter[]): number {
+  const page = pageOf(place);
+  const pages = chapters.map((chapter) =>
+    (chapter.places ?? [])
+      .filter(({ material }) => material === place.material)
+      .map((other) => pageOf(other) ?? 0),
+  );
+  if (!page || !pages.some((there) => there.length)) return chapters.length;
+  return pages.findLastIndex((there) => there.some((other) => other < page)) + 1;
+}
+
 export interface SpineEditorProps {
   spine: Spine;
   onConfirm: (
@@ -130,6 +199,16 @@ export default function SpineEditor({
   // of the structure the reader authors, so they stay out of the editor.
   const [chapters, setChapters] = useState<Chapter[]>(() =>
     spine.chapters.filter((c) => !c.auto_overview && !c.deep_dive),
+  );
+  /** The way back from a click on the bin. */
+  const [removed, setRemoved] = useState<Chapter[]>([]);
+  /** The chapter that was just added; its title is what comes next. */
+  const [added, setAdded] = useState("");
+  const notInBookRef = useRef<HTMLElement>(null);
+  const known = [...chapters, ...removed];
+  const knowsPages = known.some((c) => c.places?.length);
+  const unused = (spine.left_out ?? []).filter(
+    ({ place }) => !known.some((c) => c.places?.includes(place)),
   );
   const [autoCompile, setAutoCompile] = useState(true);
   /**
@@ -245,26 +324,28 @@ export default function SpineEditor({
   };
 
   const remove = (idx: number) => {
+    setRemoved((prev) => [...prev, { ...chapters[idx], order: idx }]);
     setChapters((prev) =>
       prev.filter((_, i) => i !== idx).map((c, i) => ({ ...c, order: i })),
     );
   };
 
-  const addChapter = () => {
-    setChapters((prev) => [
-      ...prev,
-      {
-        id: `ch_new_${prev.length + 1}_${Date.now().toString(36)}`,
-        title: t("New chapter"),
-        learning_objectives: [],
-        content_type: "theory",
-        source_anchors: [],
-        prerequisites: [],
-        page_ids: [],
-        summary: "",
-        order: prev.length,
-      },
-    ]);
+  const insert = (chapter: Chapter, at: number) => {
+    setChapters((prev) =>
+      [...prev.slice(0, at), chapter, ...prev.slice(at)].map((c, i) => ({ ...c, order: i })),
+    );
+  };
+
+  const putBack = (chapter: Chapter) => {
+    setRemoved((prev) => prev.filter((c) => c !== chapter));
+    insert(chapter, chapter.order);
+  };
+
+  const addChapter = (from?: PageNote) => {
+    const title = from?.title.replace(/…$/, "") || t("New chapter");
+    const chapter = newChapter(title, from ? [from.place] : []);
+    setAdded(chapter.id);
+    insert(chapter, from ? seatFor(from.place, chapters) : chapters.length);
   };
 
   const handleConfirm = async () => {
@@ -300,6 +381,15 @@ export default function SpineEditor({
           {t(
             "Reorder, rename, or remove chapters before the book starts compiling.",
           )}
+          {unused.length > 0 && (
+            <button
+              type="button"
+              onClick={() => notInBookRef.current?.scrollIntoView({ block: "center" })}
+              className="ml-2 underline decoration-dotted underline-offset-4 hover:text-[var(--foreground)]"
+            >
+              {t("Some pages of your materials are in no chapter.")}
+            </button>
+          )}
         </p>
       </header>
 
@@ -314,6 +404,7 @@ export default function SpineEditor({
               <div className="flex items-start justify-between gap-2">
                 <input
                   value={chapter.title}
+                  autoFocus={chapter.id === added}
                   aria-label={t("Chapter title")}
                   onChange={(e) =>
                     updateChapter(idx, { title: e.target.value })
@@ -413,11 +504,67 @@ export default function SpineEditor({
                   className="mt-1 w-full resize-none rounded-md border border-[var(--border)] bg-[var(--background)] px-2 py-1.5 text-sm text-[var(--foreground)]"
                 />
               </label>
+
+              {knowsPages && (
+                <div className="mt-3">
+                  {chapter.places?.length ? (
+                    <WrittenFrom bookId={spine.book_id} places={chapter.places} />
+                  ) : (
+                    <p className="text-xs text-[var(--muted-foreground)]">
+                      {t(
+                        "It names no pages. When it is written, its title and objectives are looked up in your materials.",
+                      )}
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
           ))}
 
+          {unused.length + removed.length > 0 && (
+            <section
+              ref={notInBookRef}
+              data-anim="fold"
+              aria-label={t("Not in the book")}
+              className="rounded-2xl border border-dashed border-[var(--border)] bg-[var(--card)] p-4"
+            >
+              <h3 className="text-sm font-semibold text-[var(--foreground)]">
+                {t("Not in the book")}
+              </h3>
+              {unused.length > 0 && (
+                <p className="mt-1 text-xs text-[var(--muted-foreground)]">
+                  {t(
+                    "These pages of your materials are in no chapter. A cover, a table of contents or an index can stay here. If a topic is missing, make a chapter of its pages.",
+                  )}
+                </p>
+              )}
+              <ul className="mt-3 divide-y divide-[var(--border)]">
+                {unused.map((note) => (
+                  <Remainder
+                    key={[note.place.material, ...note.place.first].join(" ")}
+                    title={note.title}
+                    places={[note.place]}
+                    bookId={spine.book_id}
+                    action={t("Make it a chapter")}
+                    onUse={() => addChapter(note)}
+                  />
+                ))}
+                {removed.map((chapter) => (
+                  <Remainder
+                    key={chapter.id}
+                    title={chapter.title}
+                    places={chapter.places ?? []}
+                    bookId={spine.book_id}
+                    action={t("Put it back")}
+                    onUse={() => putBack(chapter)}
+                  />
+                ))}
+              </ul>
+            </section>
+          )}
+
           <button
-            onClick={addChapter}
+            onClick={() => addChapter()}
             className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-dashed border-[var(--border)] bg-[var(--card)] px-3 py-2 text-sm font-medium text-[var(--muted-foreground)] hover:border-[var(--primary)]/40 hover:text-[var(--primary)]"
           >
             <Plus className="h-4 w-4" /> {t("Add chapter")}
