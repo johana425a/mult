@@ -100,7 +100,12 @@ export function learningTodos(sources: LearningSources) {
       topic => topic.metadata.status === 'active' && topic.reviews.some(review => review.due)
     ),
     books: sources.books
-      .filter(book => book.status === 'paused' || book.status === 'compiling')
+      // A book that is written chapter by chapter as it is opened stays
+      // "compiling" for good. While it rests nothing is at work, and nothing waits.
+      .filter(
+        book =>
+          book.status === 'paused' || (book.status === 'compiling' && !book.generation?.on_demand)
+      )
       .sort(
         (a, b) =>
           Number(b.status === 'paused') - Number(a.status === 'paused') ||

@@ -86,6 +86,21 @@ test('todos contain due active topics and paused or compiling books only', () =>
   assert.equal(learningTodos({ ...sources, mastery: [topic('active', false)] }).reviews.length, 0)
 })
 
+test('a book that rests until its next chapter is opened is not a todo', () => {
+  const book = (id: string, status: string, on_demand: boolean, working = false) => ({
+    id, title: id, updated_at: 1, status, metadata: { lazy_compile: true }, generation: { on_demand, working },
+  })
+  const books = [
+    book('resting', 'compiling', true),
+    book('a chapter is being written', 'compiling', false, true),
+    book('paused', 'paused', false),
+  ] as unknown as Book[]
+  assert.deepEqual(
+    learningTodos({ ...sources, books }).books.map(item => item.id),
+    ['paused', 'a chapter is being written']
+  )
+})
+
 test('watching accepts legacy preferences without claiming ordinary chats', () => {
   assert.equal(isWatchingSession(sources.watching[1]), true)
   assert.equal(isWatchingSession({ preferences: { capability: 'chat' } } as SessionSummary), false)
