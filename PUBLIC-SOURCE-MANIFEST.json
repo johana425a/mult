@@ -898,9 +898,9 @@
     },
     {
       "path": "docs/adr-0066-a-fault-stays-where-it-is.md",
-      "bytes": 6167,
-      "sha256": "de936c475b52a3716e489b2bda1724967eb4b8c3f01ab96e8a046957fdcf2b38",
-      "git_blob_sha": "ece8eb4862289b39f3f2ad1515a525f8417b8425"
+      "bytes": 6244,
+      "sha256": "87c6ea30edb2064b08f4142fd5bf7958f9d791682cc193d4d27f590b9fad4a6d",
+      "git_blob_sha": "e84784be952267555a5ce7bf1d3f86c9123d1579"
     },
     {
       "path": "docs/adr-0067-questions-inside-the-app.md",
