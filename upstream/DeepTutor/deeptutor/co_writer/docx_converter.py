@@ -21,10 +21,9 @@ logger = logging.getLogger(__name__)
 
 _OOXML_MAGIC = b"PK\x03\x04"
 _OLE_MAGIC = b"\xd0\xcf\x11\xe0"
-_DOCX_MAX_MEMBERS = 4096
-_DOCX_MAX_MEMBER_BYTES = 20 * 1024 * 1024
-_DOCX_MAX_TOTAL_UNCOMPRESSED = 200 * 1024 * 1024
-_DOCX_MAX_COMPRESSION_RATIO = 200.0
+_DOCX_MAX_PARTS = 4096
+_DOCX_MAX_TEXT_BYTES = 20 * 1024 * 1024
+_DOCX_MAX_UNPACKED_BYTES = 200 * 1024 * 1024
 _MAX_MARKDOWN_CHARS = 600_000
 
 _HYPERLINK_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink"
@@ -156,26 +155,19 @@ def _validate_docx_archive(data: bytes, filename: str) -> None:
             "Please open it in Word and save it as a new .docx file."
         ) from exc
     with archive:
-        members = [info for info in archive.infolist() if not info.is_dir()]
-        if len(members) > _DOCX_MAX_MEMBERS:
-            raise DocxConversionError(f"{filename} has too many archive members ({len(members)}).")
-        total = 0
-        for info in members:
-            if info.file_size > _DOCX_MAX_MEMBER_BYTES:
-                raise DocxConversionError(
-                    f"{filename}: archive member {info.filename} is too large."
-                )
-            total += info.file_size
-            if total > _DOCX_MAX_TOTAL_UNCOMPRESSED:
-                raise DocxConversionError(f"{filename}: uncompressed contents are too large.")
-            if (
-                info.compress_size
-                and info.file_size / info.compress_size > _DOCX_MAX_COMPRESSION_RATIO
-            ):
-                raise DocxConversionError(
-                    f"{filename}: archive member {info.filename} "
-                    "has a suspicious compression ratio."
-                )
+        parts = [info for info in archive.infolist() if not info.is_dir()]
+        # Pictures and embedded objects stay out of the draft: together with the
+        # text they only have to fit in memory.
+        longest = max((info.file_size for info in parts if info.filename.endswith(".xml")), default=0)
+        if (
+            len(parts) > _DOCX_MAX_PARTS
+            or longest > _DOCX_MAX_TEXT_BYTES
+            or sum(info.file_size for info in parts) > _DOCX_MAX_UNPACKED_BYTES
+        ):
+            raise DocxConversionError(
+                f"{filename} is too large to unpack here. "
+                "Split it in Word and import the parts one by one."
+            )
 
 
 def _plain_ooxml_fallback(data: bytes, filename: str, cause: Exception) -> str:

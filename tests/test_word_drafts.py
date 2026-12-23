@@ -1,6 +1,9 @@
 """A Word file taken into a draft, and a draft exported to Word, say the same as before."""
 
 from io import BytesIO
+import json
+from pathlib import Path
+import zipfile
 
 import docx
 from docx.opc.constants import RELATIONSHIP_TYPE
@@ -9,9 +12,19 @@ from docx.opc.part import Part
 from docx.oxml import parse_xml
 import pytest
 
-from deeptutor.co_writer.docx_converter import docx_to_markdown, markdown_to_docx
+from deeptutor.co_writer import docx_converter
+from deeptutor.co_writer.docx_converter import (
+    DocxConversionError,
+    docx_to_markdown,
+    markdown_to_docx,
+)
+from deeptutor.co_writer.storage import _build_preview
 from deeptutor.utils.document_extractor import extract_text_from_bytes
 
+#: What the page shows in place of the sentences of the import.
+CHINESE = json.loads(
+    (Path(__file__).parents[1] / "upstream/DeepTutor/web/locales/zh/standalone.json").read_text("utf-8")
+)
 NAMESPACES = " ".join(
     f'xmlns:{name}="{address}"'
     for name, address in {
@@ -210,3 +223,49 @@ def test_a_draft_comes_back_from_word_as_it_was():
         "| 类型 | K<sub>m</sub> |\n| --- | --- |\n| 竞争性 | 增大<br>10<sup>-3</sup> |\n\n写作 `K_m` 即可。"
     )
     assert docx_to_markdown(markdown_to_docx(draft)) == draft
+
+
+def with_part(data: bytes, name: str, content: bytes) -> bytes:
+    """The Word file with one part added or replaced."""
+    out = BytesIO()
+    with zipfile.ZipFile(BytesIO(data)) as old, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as new:
+        for info in old.infolist():
+            if info.filename != name:
+                new.writestr(info.filename, old.read(info))
+        new.writestr(name, content)
+    return out.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("data", "limits", "sentence"),
+    [
+        (b"not a Word file", {}, "{{title}} is not a valid Word document. Please open it"),
+        (b"PK\x03\x04 broken off", {}, "{{title}} is not a valid Word document. Please open it"),
+        (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", {}, "Legacy .doc files are not supported yet."),
+        (word(), {}, "{{title}} has no extractable text."),
+        (with_part(word(), "word/document.xml", b"<w:"), {}, "{{title}} could not be read."),
+        (word(run("text")), {"_MAX_MARKDOWN_CHARS": 3}, "{{title}} exceeds the Co-Writer character"),
+        (word(run("text")), {"_DOCX_MAX_TEXT_BYTES": 9}, "{{title}} is too large to unpack here."),
+        (word(run("text")), {"_DOCX_MAX_UNPACKED_BYTES": 9}, "{{title}} is too large to unpack here."),
+    ],
+)
+def test_a_refused_file_gets_a_sentence_that_the_page_translates(
+    data, limits, sentence, monkeypatch
+):
+    for name, value in limits.items():
+        monkeypatch.setattr(docx_converter, name, value)
+    with pytest.raises(DocxConversionError) as refused:
+        docx_to_markdown(data, "第 7 章.docx")
+    said = str(refused.value).replace("第 7 章.docx", "{{title}}").replace("(3 ", "({{detail}} ")
+    assert said.startswith(sentence)
+    assert said in CHINESE
+
+
+def test_a_large_picture_does_not_keep_the_text_out():
+    data = with_part(word(run("Km 越小，亲和力越大")), "word/media/image1.bmp", bytes(21 << 20))
+    assert docx_to_markdown(data) == "Km 越小，亲和力越大"
+
+
+def test_the_card_of_a_draft_gets_its_lines():
+    assert _build_preview("# 第七章\n\n- 要点\n") == "# 第七章\n- 要点"
+    assert _build_preview("") == ""

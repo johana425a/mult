@@ -1,3 +1,7 @@
+/** A tag, not "[S] < Km 且 a > b": a name, then attributes that have a value, or one of the few without. */
+const TAG =
+  /<\/?[A-Za-z][\w-]*(?:\s+(?:[\w:@.-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'<>]+)|open|checked|disabled|controls))*\s*\/?>/g;
+
 /**
  * Flatten markdown to a single line of readable prose.
  *
@@ -19,13 +23,16 @@ export function plainTextPreview(markdown: string, maxLength = 160): string {
   // Inline.
   text = text.replace(/!\[[^\]]*\]\([^)]*\)/g, " ");
   text = text.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1");
-  text = text.replace(/<[^>\n]{1,120}>/g, " ");
+  // "10<sup>-6</sup>" is not 10-6. Raised notes such as "[1]" need no sign.
+  text = text.replace(/<sup>(?=[^<[])/gi, "^").replace(/<\/?su[bp]>/gi, "");
+  text = text.replace(TAG, " ").replace(/<(?:https?:\/\/|mailto:)[^>\s]*>/g, " ");
   text = text.replace(/`([^`]*)`/g, "$1");
   text = text.replace(/(\*\*|__|~~)(.*?)\1/g, "$2");
   text = text.replace(/(?<![\w*])\*(?!\s)([^*\n]+?)(?<!\s)\*(?![\w*])/g, "$1");
   // Artifact / citation annotations the renderer consumes invisibly.
   text = text.replace(/\[\^[^\]]*\]/g, " ");
   text = text.replace(/\{\{[^}]*\}\}/g, " ");
+  text = text.replace(/\\([\\`*_[\]()#+.!|~$<>-])/g, "$1");
   text = text.replace(/\s+/g, " ").trim();
   if (text.length <= maxLength) return text;
   return `${text.slice(0, maxLength).trimEnd()}…`;

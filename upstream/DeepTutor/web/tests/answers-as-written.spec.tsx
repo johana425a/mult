@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+
 import { render, screen, waitFor } from "@testing-library/react";
 import { expect, it } from "vitest";
 
@@ -140,4 +143,10 @@ it("names a picture on this computer instead of showing a broken image", () => {
   const { container } = render(<RichMarkdownRenderer content="![the chart](out/chart.png)" />);
   expect(container.querySelector("img")).toBeNull();
   expect(screen.getByRole("button", { name: "the chart" })).toBeTruthy();
+});
+
+it("moves a raised or lowered sign once", () => {
+  // The reset moves it with `top`; together with `vertical-align` the "⁻⁶" of "10⁻⁶" flew off.
+  const css = readFileSync(path.resolve(process.cwd(), "app/globals.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  expect(/\.prose sub,\s*\.prose sup\s*\{[^}]*\}/.exec(css)?.[0]).toContain("position: static;");
 });
