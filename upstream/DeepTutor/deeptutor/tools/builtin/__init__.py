@@ -779,11 +779,6 @@ class ZoteroSearchToolWrapper(_PromptHintsMixin, BaseTool):
 class GeoGebraAnalysisTool(_PromptHintsMixin, BaseTool):
     """Analyze a math-problem image and generate GeoGebra visualization commands."""
 
-    # Ceiling on a single vision analysis call (see the timeout branch in
-    # ``execute``). Reasoning VL models legitimately take minutes on hard
-    # figures; this only guards against provider stalls.
-    _VISION_ANALYSIS_TIMEOUT_S = 240
-
     def get_definition(self) -> ToolDefinition:
         return ToolDefinition(
             name="geogebra_analysis",
@@ -811,6 +806,7 @@ class GeoGebraAnalysisTool(_PromptHintsMixin, BaseTool):
     async def execute(self, **kwargs: Any) -> ToolResult:
         from deeptutor.agents.vision_solver.vision_solver_agent import VisionSolverAgent
         from deeptutor.services.llm.config import get_llm_config
+        from deeptutor.services.llm.patience import LEARNER_WAITS_S, while_it_writes
 
         question = kwargs.get("question", "")
         image_base64 = kwargs.get("image_base64", "")
@@ -839,26 +835,18 @@ class GeoGebraAnalysisTool(_PromptHintsMixin, BaseTool):
         )
 
         try:
-            # Bound the vision call: reasoning models (e.g. Qwen3-VL-*-Thinking)
-            # can take minutes on hard figures, but an unbounded await would
-            # hang the whole turn if the provider stalls. 240s covers long
-            # thinking while still failing loudly instead of silently.
-            result = await asyncio.wait_for(
-                agent.process(
+            # DeepSteam: reasoning models (e.g. Qwen3-VL-*-Thinking) can take
+            # minutes on hard figures. The time counts from the last word.
+            async with while_it_writes(LEARNER_WAITS_S):
+                result = await agent.process(
                     question_text=question,
                     image_base64=image_base64,
-                ),
-                timeout=self._VISION_ANALYSIS_TIMEOUT_S,
-            )
+                )
         except asyncio.TimeoutError:
-            logger.warning(
-                "geogebra analysis timed out after %ss",
-                self._VISION_ANALYSIS_TIMEOUT_S,
-            )
+            logger.warning("geogebra analysis: no word for %ss", LEARNER_WAITS_S)
             return ToolResult(
                 content=(
-                    f"Vision analysis timed out after {self._VISION_ANALYSIS_TIMEOUT_S}s "
-                    "(the multimodal model is slow or unresponsive). "
+                    f"The model that looks at the figure said nothing for {LEARNER_WAITS_S:g} s. "
                     "Tell the user to retry, or describe the figure in text."
                 ),
                 success=False,

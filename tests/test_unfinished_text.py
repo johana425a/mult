@@ -218,6 +218,23 @@ class BrokenStreams(unittest.TestCase):
         with self.assertRaisesRegex(Exception, 'connection reset'):
             prose()
 
+    def test_a_figure_that_broke_off_is_looked_at_once_more(self):
+        from deeptutor.services.llm import config as llm_config
+        from deeptutor.tools.builtin import GeoGebraAnalysisTool
+
+        def drawn(*replies):
+            self.replies = [*replies]
+            with (mock.patch.object(base_agent, 'get_agent_params', return_value={'temperature': 0.3, 'max_tokens': 4096}),
+                  mock.patch.object(base_agent, 'get_llm_config', config), mock.patch.object(llm_config, 'get_llm_config', config)):
+                return asyncio.run(GeoGebraAnalysisTool().execute(question='作图', image_base64='AAAA'))
+
+        whole = ('{"commands": [{"command": "A = (0, 0)"}]}', False)
+        half = (whole[0][:20], True)
+        self.assertIn('A = (0, 0)', drawn(half, whole).content)
+        refused = drawn(half, half)
+        self.assertFalse(refused.success)
+        self.assertIn('connection reset', refused.content)
+
     def judged(self, *replies) -> list[dict]:
         with mock.patch('deeptutor.services.config.load_config_with_main', return_value={}):
             from deeptutor.api.routers import quiz_judge

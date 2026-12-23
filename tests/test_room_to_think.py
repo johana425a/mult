@@ -221,6 +221,23 @@ def test_a_picture_is_described_as_long_as_the_model_writes(monkeypatch, tmp_pat
     assert kept == {'a.png': '12 words'}
 
 
+def test_a_drawing_is_read_as_long_as_the_model_writes(monkeypatch):
+    from deeptutor.agents.vision_solver import vision_solver_agent
+    from deeptutor.services.llm import config, patience
+    from deeptutor.tools.builtin import GeoGebraAnalysisTool
+
+    async def process(**_):
+        await _writes(12, .05)
+        return {'has_image': True, 'final_ggb_commands': [{'command': 'A = (0, 0)'}]}
+
+    agent = NS(process=process, format_ggb_block=lambda commands: commands[0]['command'])
+    monkeypatch.setattr(vision_solver_agent, 'VisionSolverAgent', lambda **_: agent)
+    monkeypatch.setattr(config, 'get_llm_config', lambda: NS(api_key='', base_url=''))
+    monkeypatch.setattr(patience, 'LEARNER_WAITS_S', .2)
+    reply = asyncio.run(GeoGebraAnalysisTool().execute(question='q', image_base64='AAAA'))
+    assert reply.success and reply.content == 'A = (0, 0)'
+
+
 def test_a_figure_that_nobody_saw_is_reported_with_the_reason(monkeypatch, tmp_path):
     from deeptutor.capabilities.reading.figure_view import ViewFigureTool
     from deeptutor.services.llm import client, config

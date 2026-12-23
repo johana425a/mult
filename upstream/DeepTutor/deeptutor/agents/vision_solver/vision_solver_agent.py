@@ -131,16 +131,13 @@ class VisionSolverAgent(BaseAgent):
                 ],
             }
         ]
-        chunks: list[str] = []
-        async for chunk in self.stream_llm(
+        return await self.whole_reply(
             user_prompt="",
             system_prompt="",
             messages=messages,
             temperature=temperature,
             model=self.vision_model or self.get_model(),
-        ):
-            chunks.append(chunk)
-        return "".join(chunks)
+        )
 
     @staticmethod
     def _extract_json(response: str) -> dict[str, Any]:

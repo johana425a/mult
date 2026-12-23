@@ -650,7 +650,6 @@ class ContextBuilder:
                 f"请基于下面的材料更新摘要，总长度不超过 {target_tokens} tokens。\n\n{source_text}"
             )
         try:
-            _chunks: list[str] = []
             replay_kwargs: dict[str, Any] = {}
             if replay_request is not None:
                 # Reuse the conversation's warm prefix; only the instruction
@@ -668,16 +667,14 @@ class ContextBuilder:
                     ),
                     "tools": replay_request.get("tools"),
                 }
-            async for _c in agent.stream_llm(
+            written = await agent.whole_reply(
                 user_prompt=user_prompt,
                 system_prompt=system_prompt,
                 max_tokens=summary_budget,
                 stage="summarize_context",
                 trace_meta=trace_meta,
                 **replay_kwargs,
-            ):
-                _chunks.append(_c)
-            written = "".join(_chunks)
+            )
             # A thinking model's notes are no part of the summary.
             summary = clean_thinking_tags(written)
             if count_tokens(written) >= int(summary_budget * TRUNCATION_GUARD_RATIO):

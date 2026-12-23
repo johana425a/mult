@@ -1197,10 +1197,10 @@ class StopAndRegenerateTests(JourneyCase):
             def set_trace_callback(self, trace):
                 self.trace = trace
 
-            async def stream_llm(self, **_kw):
+            async def whole_reply(self, **_kw):
                 await self.trace({"event": "llm_call", "state": "running"})
-                yield "内部摘要"
                 await self.trace({"event": "llm_call", "state": "complete", "response": "内部摘要"})
+                return "内部摘要"
 
         plain = self.app.runtime._create_context_builder
 
