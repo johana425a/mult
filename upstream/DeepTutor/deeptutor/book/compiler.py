@@ -28,6 +28,7 @@ import time
 from .agents.page_planner import SectionArchitect, runnable_block
 from .blocks.base import BlockContext, get_block_registry
 from .blocks.text import generate_bridge_text
+from .evidence import ChapterSources
 from .model_selection import current_book_model
 from .models import (
     Block,
@@ -35,7 +36,6 @@ from .models import (
     BlockType,
     Book,
     Chapter,
-    ExplorationReport,
     Page,
     PageStatus,
     SourceAnchor,
@@ -202,7 +202,6 @@ class BookCompiler:
         knowledge_bases: list[str] | None = None,
         language: str = "en",
         depth: str | None = None,
-        exploration: ExplorationReport | None = None,
     ) -> Page:
         """Plan (if needed) and generate every block on *page*."""
         await stream.book_event(
@@ -216,13 +215,7 @@ class BookCompiler:
             stage=STAGE_COMPILATION,
         )
 
-        # Lazy-load the exploration report from disk if the caller didn't pass
-        # one in. This keeps the compiler usable from background workers.
-        if exploration is None:
-            try:
-                exploration = self.storage.load_exploration(book_id)
-            except Exception as exc:  # noqa: BLE001
-                logger.debug(f"load_exploration({book_id}) skipped: {exc}")
+        sources = await self._sources_of(book_id, chapter, language)
 
         await self._plan_if_needed(
             book_id,
@@ -231,7 +224,7 @@ class BookCompiler:
             stream,
             language=language,
             depth=depth,
-            exploration=exploration,
+            sources=sources,
         )
 
         page.status = PageStatus.GENERATING
@@ -245,7 +238,7 @@ class BookCompiler:
             language=language,
             knowledge_bases=knowledge_bases or [],
             rag_enabled=self.options.rag_enabled,
-            exploration=exploration,
+            sources=sources,
         )
 
         sem = asyncio.Semaphore(max(1, self.options.block_concurrency))
@@ -303,6 +296,19 @@ class BookCompiler:
         )
         return page
 
+    async def _sources_of(self, book_id: str, chapter: Chapter, language: str) -> ChapterSources:
+        """What the book was made from, as *chapter* sees it. A long textbook takes a moment."""
+
+        def load() -> ChapterSources:
+            try:
+                report = self.storage.load_exploration(book_id)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("The sources of %s could not be opened: %s", book_id, exc)
+                report = None
+            return ChapterSources(report, chapter, language=language)
+
+        return await asyncio.to_thread(load)
+
     # ── Block-level helpers ──────────────────────────────────────────────
 
     def _save(self, page: Page, block: Block | None = None, *, finalize: bool = False) -> None:
@@ -336,7 +342,7 @@ class BookCompiler:
                 language=book.language,
                 knowledge_bases=book.knowledge_bases,
                 rag_enabled=self.options.rag_enabled,
-                exploration=self.storage.load_exploration(book.id),
+                sources=await self._sources_of(book.id, chapter, book.language),
             ),
             block,
         )
@@ -522,7 +528,7 @@ class BookCompiler:
         *,
         language: str = "en",
         depth: str | None = None,
-        exploration: ExplorationReport | None = None,
+        sources: ChapterSources | None = None,
     ) -> None:
         if is_planned(page):
             return
@@ -540,7 +546,7 @@ class BookCompiler:
         )
         planned = await self.architect.plan_blocks_async(
             chapter,
-            exploration=exploration,
+            sources=sources,
             language=language,
             depth=depth,
             allowed=allowed,

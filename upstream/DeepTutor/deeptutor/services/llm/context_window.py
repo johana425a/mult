@@ -181,10 +181,24 @@ def resolve_effective_context_window(
     )
 
 
+def current_context_window() -> int:
+    """The window of the model that the running task uses."""
+    from .config import get_llm_config
+
+    try:
+        config = get_llm_config()
+    except Exception:  # Nobody has set up a model: the request itself will say so.
+        return DEFAULT_CONTEXT_WINDOW_FALLBACK
+    return resolve_effective_context_window(
+        context_window=config.context_window, model=config.model, max_tokens=config.max_tokens
+    )
+
+
 __all__ = [
     "DEFAULT_CONTEXT_WINDOW_FALLBACK",
     "MAX_EFFECTIVE_CONTEXT_WINDOW",
     "coerce_positive_int",
+    "current_context_window",
     "default_context_window_for_model",
     "resolve_effective_context_window",
 ]

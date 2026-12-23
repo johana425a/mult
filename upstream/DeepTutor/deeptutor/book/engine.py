@@ -41,6 +41,7 @@ after the call that queued it has returned.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass, field
 from functools import partial
@@ -62,6 +63,7 @@ from .errors import BookPausedError
 from .event_hub import close_book_bus, get_book_bus
 from .inputs import IdeationContext, build_book_inputs
 from .language import resolve_book_language
+from .materials import BookMaterials
 from .model_selection import (
     apply_book_model_snapshot,
     book_model_scope,
@@ -83,6 +85,7 @@ from .models import (
     PageLink,
     PageStatus,
     Progress,
+    SourcePlace,
     Spine,
 )
 from .overview_copy import overview_copy
@@ -225,7 +228,10 @@ def _source_quality_summary(
 
 
 def _source_limits(
-    inputs: BookInputs | None, exploration: ExplorationReport | None, copy: dict[str, Any]
+    inputs: BookInputs | None,
+    exploration: ExplorationReport | None,
+    copy: dict[str, Any],
+    left_out: Sequence[SourcePlace] = (),
 ) -> list[str]:
     """What the reader has to know about the materials behind the book."""
     partly, unread = [], []
@@ -240,9 +246,19 @@ def _source_limits(
             partly.append(name)
     for name in exploration.unread_knowledge_bases if exploration else []:
         unread.append(f"**{library_name(name)}**")
+    skimmed = [f"**{name}**" for name in (exploration.skimmed if exploration else [])]
+    unused: dict[str, list[str]] = {}
+    for place in left_out:
+        unused.setdefault(place.name, []).append(place.label)
+    pages = [f"**{name}** {copy['comma'].join(filter(None, at))}" for name, at in unused.items()]
     lines = [
-        copy[key].format(names=", ".join(names))
-        for key, names in (("sources_partly", partly), ("sources_unread", unread))
+        copy[key].format(names=copy["comma"].join(name.strip() for name in names))
+        for key, names in (
+            ("sources_partly", partly),
+            ("sources_unread", unread),
+            ("sources_skimmed", skimmed),
+            ("sources_left_out", pages),
+        )
         if names
     ]
     if exploration and exploration.unseen_pictures:
@@ -690,6 +706,8 @@ class BookEngine:
                 book.id, f"created (status=draft, title='{book.title}')", op="create"
             )
 
+            self._read_ahead(book.id, book_inputs, language)
+
             await bstream.book_event(
                 "proposal_ready",
                 {
@@ -701,6 +719,25 @@ class BookEngine:
             )
 
         return book, proposal
+
+    def _read_ahead(self, book_id: str, inputs: BookInputs, language: str) -> None:
+        """Have the materials read while the learner looks at the proposal.
+
+        The outline waits for what is left of it. Deleting the draft ends it.
+        """
+
+        async def read() -> None:
+            try:
+                materials = await asyncio.to_thread(BookMaterials, inputs, language=language)
+                await materials.begin()
+                await materials.wait()
+            except Exception:  # The outline tries it again, and says so when it fails.
+                logger.warning("The materials of %s were not read ahead", book_id, exc_info=True)
+
+        reading = asyncio.create_task(read(), name=f"deeptutor-book-reading-{book_id}")
+        operations = self._book_operations.setdefault(book_id, set())
+        operations.add(reading)
+        reading.add_done_callback(operations.discard)
 
     async def _run_ideation(self, ctx: IdeationContext, language: str) -> BookProposal:
         agent = IdeationAgent(language=language)
@@ -738,7 +775,7 @@ class BookEngine:
         )
 
         async with bstream.stage(STAGE_SPINE):
-            exploration = await self._explore_sources(book, proposal, inputs, bstream)
+            exploration, materials = await self._explore_sources(book, proposal, inputs, bstream)
 
             # ── Sub-stage 2: Synthesise spine + concept graph ────────
             synthesizer = SpineSynthesizer(language=book.language)
@@ -766,6 +803,7 @@ class BookEngine:
                     book_id=book.id,
                     proposal=proposal,
                     exploration=exploration,
+                    materials=materials,
                     on_round=_on_round,
                 )
 
@@ -795,12 +833,20 @@ class BookEngine:
 
     async def _explore_sources(
         self, book: Book, proposal: BookProposal, inputs: BookInputs, bstream: BookStream
-    ) -> ExplorationReport | None:
+    ) -> tuple[ExplorationReport | None, BookMaterials | None]:
         """Read the sources of *book* once and keep what every chapter uses.
 
         A failure is kept on the book, where the reader is told that it was
         written without its sources. A book made from materials stops instead.
         """
+
+        async def tell(read: int | None, count: int | None) -> None:
+            await bstream.book_event(
+                "materials_reading",
+                {"book_id": book.id, "pages_read": read, "page_count": count},
+                stage=STAGE_EXPLORATION,
+            )
+
         metadata = {
             key: value
             for key, value in (book.metadata or {}).items()
@@ -812,11 +858,14 @@ class BookEngine:
                     "Exploring your sources in parallel…",
                     stage=STAGE_EXPLORATION,
                 )
+                materials = await asyncio.to_thread(BookMaterials, inputs, language=book.language)
                 exploration = await SourceExplorer(language=book.language).explore(
                     book_id=book.id,
                     proposal=proposal,
                     inputs=inputs,
+                    materials=materials,
                     stream=bstream.bus,
+                    tell=tell,
                 )
                 if inputs.source_mode == "materials" and not any(
                     chunk.text.strip() for chunk in exploration.chunks
@@ -838,7 +887,7 @@ class BookEngine:
                     },
                     stage=STAGE_EXPLORATION,
                 )
-                return exploration
+                return exploration, materials
         except Exception as exc:
             logger.warning(f"SourceExplorer failed for {book.id}: {exc}")
             book.metadata = {
@@ -866,7 +915,7 @@ class BookEngine:
                 raise ValueError(
                     "Source exploration failed. Retry reading the selected materials before generating the book outline."
                 ) from exc
-            return None
+            return None, None
 
     @_with_book_sources
     async def _explore_sources_again(self, *, book_id: str) -> None:
@@ -976,7 +1025,10 @@ class BookEngine:
             chapters=len(chapter_index),
         )
         limits = _source_limits(
-            self.storage.load_inputs(book.id), self.storage.load_exploration(book.id), copy
+            self.storage.load_inputs(book.id),
+            self.storage.load_exploration(book.id),
+            copy,
+            spine.left_out,
         )
         if limits:
             intro_md += "\n\n" + "\n".join(f"> {line}" for line in limits)
@@ -1103,6 +1155,9 @@ class BookEngine:
             raise ValueError(f"No spine for book {book_id}")
         if edited_spine is not None:
             spine.book_id = book_id
+        if any(chapter.places for chapter in spine.chapters):
+            # The learner may have removed a chapter, or made one of pages that had none.
+            spine.left_out = await asyncio.to_thread(self._left_out, book, spine.chapters)
 
         # Chapters the reader deleted must not survive on the concept map.
         dropped = _prune_concept_graph(spine)
@@ -1180,6 +1235,10 @@ class BookEngine:
         if auto_compile:
             await self._enqueue_pending_pages(book_id, pages)
         return pages
+
+    def _left_out(self, book: Book, chapters: list[Chapter]) -> list[SourcePlace]:
+        inputs = self.storage.load_inputs(book.id)
+        return BookMaterials(inputs, language=book.language).left_out(chapters) if inputs else []
 
     async def _halt_compilation(self, book_id: str) -> None:
         """Stop this book's worker and drain its queue, leaving disk untouched."""
@@ -2198,12 +2257,15 @@ class BookEngine:
 
         # Add a synthetic chapter so the planner has a target
         copy = overview_copy(book.language)
+        owner = spine.chapter_by_id(parent.chapter_id)
         chapter = Chapter(
             title=copy["deep_dive_title"].format(topic=topic),
             learning_objectives=[copy["deep_dive_objective"].format(topic=topic)],
             content_type=content_type,
             summary=copy["deep_dive_summary"].format(parent=parent.title),
             order=len(spine.chapters),
+            # Its topic stands on the pages of the chapter that it goes deeper into.
+            places=list(owner.places) if owner else [],
         )
         # The compiler needs a chapter to plan against, but this one is not part
         # of the book's structure: the spine editor hides it and a rebuild must

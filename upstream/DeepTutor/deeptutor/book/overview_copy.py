@@ -34,7 +34,10 @@ REQUIRED_KEYS = frozenset(
         "deep_dive_summary",
         "sources_partly",
         "sources_unread",
+        "sources_skimmed",
+        "sources_left_out",
         "sources_pictures",
+        "comma",
     }
 )
 
@@ -65,10 +68,13 @@ _COPY: dict[str, dict[str, Any]] = {
         "deep_dive_summary": "Goes deeper into one topic of the chapter “{parent}”.",
         "sources_partly": "Too long to read in full, so only parts from all over it were used: {names}.",
         "sources_unread": "Could not be read and is not part of this book: {names}.",
+        "sources_skimmed": "The chapters were planned from the headings alone of: {names}.",
+        "sources_left_out": "Pages of the materials that no chapter is written from: {names}.",
         "sources_pictures": (
             "{count} pictures in the materials were not looked at. "
             "What the book says about those places comes from their text."
         ),
+        "comma": ", ",
     },
     "zh": {
         "chapter_title": "本书导览",
@@ -93,7 +99,10 @@ _COPY: dict[str, dict[str, Any]] = {
         "deep_dive_summary": "从「{parent}」这一章展开，深入讲一个主题。",
         "sources_partly": "这些资料太长，没有全部读完，用的是从头到尾均匀选取的部分：{names}。",
         "sources_unread": "这些资料没能读出来，书里没有用到：{names}。",
+        "sources_skimmed": "规划章节时，这些内容只看了标题，没有通读：{names}。",
+        "sources_left_out": "资料里的这些页没有放进任何一章：{names}。",
         "sources_pictures": "资料里有 {count} 张图片没有看过，书中相关的内容只依据文字。",
+        "comma": "、",
     },
 }
 

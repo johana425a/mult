@@ -329,6 +329,11 @@ def brief_of_everything(
     )
 
 
+def scores_for(chunks: Sequence[Chunk], request: str, *, context: str = "") -> dict[str, float]:
+    """How well each chunk answers *request*, by its id. *context* only helps to choose."""
+    return _Ranking(chunks, [], request, context).scores
+
+
 def passages_for(
     manifest: CorpusManifest, request: str, *, objective: str = "", limit: int
 ) -> list[LessonExcerpt]:
@@ -337,7 +342,7 @@ def passages_for(
     The words of the request count most; the objective decides when a request
     such as "give me five questions" names no subject.
     """
-    scores = _Ranking(manifest.chunks, [], request, objective).scores
+    scores = scores_for(manifest.chunks, request, context=objective)
     paths = {doc.source_id: doc.path for doc in manifest.documents}
     chosen: list[LessonExcerpt] = []
     for chunk in sorted(manifest.chunks, key=lambda c: -scores[c.chunk_id]):

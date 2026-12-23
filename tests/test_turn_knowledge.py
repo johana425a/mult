@@ -213,7 +213,7 @@ async def test_a_page_of_a_book_asks_every_library(monkeypatch):
         return {'answer': texts[kb_name], 'sources': [{'id': f'{kb_name}-{n}', 'text': texts[kb_name]} for n in (1, 2)]}
     monkeypatch.setattr('deeptutor.tools.rag_tool.rag_search', search)
     names = ['旧资料', '生化', '断线', '历史', '细胞', '手册']
-    ctx = NS(knowledge_bases=names, rag_enabled=True, relevant_chunks=lambda *_args, **_kwargs: [])
+    ctx = NS(knowledge_bases=names, rag_enabled=True, sources=None)
     with shelf(生化='llamaindex', 细胞='llamaindex', 历史='llamaindex', 断线='llamaindex', 手册='pageindex'):
         found = await optional_rag_lookup(query='酶的活性中心与活性', ctx=ctx)
         assert found.used and texts['生化'] in found.text and texts['细胞'] in found.text

@@ -12,7 +12,7 @@ user_template: |
   Learning objectives:
   {objectives_block}
   Slot role: {role}
-  {previous_section}{rag_section}
+  {previous_section}
   Write 150-300 words of Markdown explanation.
 
 bridge_system: |

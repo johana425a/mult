@@ -240,7 +240,8 @@ class WritingAgain(ABook):
         self.assertEqual(added.status, BlockStatus.READY)
         for kind in (BlockType.QUIZ, BlockType.FLASH_CARDS):
             context = self.writers[kind].written[-1]
-            self.assertEqual([chunk.chunk_id for chunk in context.exploration.chunks], ['k1'])
+            self.assertEqual(
+                [passage.text for passage in context.sources.passages('酶', room=500)], ['酶降低反应的活化能'])
 
 
 class MorePractice(ABook):

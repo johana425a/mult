@@ -37,6 +37,7 @@ import weakref
 from deeptutor.learning.corpus_index import build_materials_manifest, by_place
 from deeptutor.learning.document_pieces import headline
 from deeptutor.learning.lesson_brief import place_label, run_label, tokens_of
+from deeptutor.learning.models import SourcePlace
 from deeptutor.utils.passages import tokens_in
 
 logger = logging.getLogger(__name__)
@@ -481,6 +482,17 @@ class Pages:
         """For the learner: ``第 12–14 页``. A text without places has its heading."""
         return _span(self.stretches, chinese=chinese)
 
+    def place(self, *, source_id: str, name: str, chinese: bool) -> SourcePlace:
+        """What is kept of these pages with a plan. *name* is the learner's for the material."""
+        return SourcePlace(
+            source_id=source_id,
+            material=self.material,
+            name=name,
+            label=self.label(chinese=chinese),
+            first=list(self.ends[0]),
+            last=list(self.ends[1]),
+        )
+
 
 def letter_of(at: int) -> str:
     """What the material at this place of the list is called: ``A`` to ``Z``, then ``AA``."""
@@ -501,9 +513,9 @@ class PageIndex:
             group[0].material: group for group in _by_material(_stretches(texts, {}))
         }
 
-    def find(self, said: Iterable[str]) -> list[Pages]:
-        """What is named in *said*. Pages that touch come as one run."""
-        words = " ".join(map(str, said))
+    def find(self, said: object) -> list[Pages]:
+        """What is named in *said*, a list or a line. Pages that touch come as one run."""
+        words = " ".join(map(str, said if isinstance(said, list | tuple) else [said or ""]))
         rows = _NAMED.findall(words)
         if len(self._letters) == 1 and not any(row[0].upper() in self._letters for row in rows):
             rows = [("A", *ends) for ends in _NUMBERS.findall(words)]
@@ -519,9 +531,18 @@ class PageIndex:
             for run in _runs(group, partial(_within, named[material]))
         ]
 
+    def of(self, material: str) -> tuple[Stretch, ...]:
+        """All of one material, in its order."""
+        return self._materials.get(material, ())
+
+    def last_page(self, material: str) -> int:
+        """The number of its last page, and 0 for a text without pages."""
+        group = self.of(material)
+        return group[-1].number if group and _is_page(group[-1]) else 0
+
     def between(self, material: str, first: Sequence[str], last: Sequence[str]) -> list[Stretch]:
         """What stands from the *first* to the *last* place; nothing once the text has changed."""
-        group = self._materials.get(material, ())
+        group = self.of(material)
         ends = [stretch.place for stretch in group]
         try:
             return list(group[ends.index(tuple(first)) : ends.index(tuple(last)) + 1])
@@ -536,7 +557,7 @@ class PageIndex:
         """
         found = []
         for letter, material in self._letters.items():
-            group = self._materials.get(material, ())
+            group = self.of(material)
             left = [stretch for stretch in group if stretch not in taken]
             if group and len(left) == len(group):
                 found.append(letter)
@@ -557,6 +578,30 @@ def _runs(
 ) -> list[tuple[Stretch, ...]]:
     """The *chosen* ones, with neighbours together."""
     return [tuple(run) for wanted, run in groupby(stretches, key=chosen) if wanted]
+
+
+def fitted(rows: Sequence[tuple[str, str]], *, about: str, room: int) -> list[str]:
+    """Lines that fit into *room* tokens, each in full or in brief.
+
+    The ones that have least to do with *about* are the first to be brief. When
+    all of them are and it is still too much, each loses its end: none drops out.
+    """
+    if not rows:
+        return []
+    wanted = tokens_of(about)
+    said = [full for full, _ in rows]
+    sizes = [tokens_in(line) for line in said]
+    concern = [sum(token in line.casefold() for token in wanted) for line in said]
+    over = sum(sizes) - room
+    for at in sorted(range(len(rows)), key=lambda at: (concern[at], -sizes[at])):
+        if over <= 0:
+            return said
+        said[at] = rows[at][1]
+        over -= sizes[at] - tokens_in(said[at])
+    if over > 0:
+        most = max(20, sum(map(tokens_in, said)) - over) // len(said)
+        said = [line[: max(20, len(line) * most // max(1, tokens_in(line)))] for line in said]
+    return said
 
 
 class Notes:
@@ -596,23 +641,15 @@ class Notes:
         When they are longer, the ones that have least to do with *about* keep
         only their titles. No page drops out, and short materials stay whole.
         """
-        wanted = tokens_of(about)
-        said = [self._line(note) for note in self.all]
-        sizes = [tokens_in(line) for line in said]
-        notes = [at for at, note in enumerate(self.all) if not note.whole]
-        concern = {at: sum(token in said[at].casefold() for token in wanted) for at in notes}
-        over = sum(sizes) - self._room
-        for at in sorted(notes, key=lambda at: (concern[at], -sizes[at])):
-            if over <= 0:
-                break
-            said[at] = self._line(self.all[at], brief=True)
-            over -= sizes[at] - tokens_in(said[at])
-        if over > 0:
-            most = max(20, sum(tokens_in(said[at]) for at in notes) - over) // len(notes)
-            for at in notes:
-                said[at] = said[at][: max(20, len(said[at]) * most // tokens_in(said[at]))]
-        rows: dict[str, list[str]] = {}
-        for note, line in zip(self.all, said, strict=True):
+        short = [note for note in self.all if note.whole]
+        noted = [note for note in self.all if not note.whole]
+        rows = {note.material: [self._line(note)] for note in short}
+        said = fitted(
+            [(self._line(note), self._line(note, brief=True)) for note in noted],
+            about=about,
+            room=self._room - sum(tokens_in(line) for lines in rows.values() for line in lines),
+        )
+        for note, line in zip(noted, said, strict=True):
             rows.setdefault(note.material, []).append(line)
         return rows
 
@@ -917,6 +954,7 @@ __all__ = [
     "Reading",
     "Reply",
     "Tell",
+    "fitted",
     "letter_of",
     "read_materials",
 ]

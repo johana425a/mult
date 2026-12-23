@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, field
+from functools import partial
 import logging
 import time
 from typing import Any
@@ -28,12 +29,14 @@ from .models import (
     ChatMessageSnapshot,
     ChatSelection,
     NotebookRef,
+    SelectedText,
 )
 
 logger = logging.getLogger(__name__)
 
-#: All selected files of a book together, about 250 pages of a textbook.
-_MAX_WORKSPACE_CHARS = 600_000
+#: All selected files of a book together, as for a goal. Of what is longer, the
+#: book has evenly spread parts.
+_MAX_WORKSPACE_CHARS = 12_000_000
 #: One file in the prompt that proposes the book.
 _MAX_BRIEF_CHARS = 6_000
 #: For callers that did not have the files read before they ask for the book.
@@ -347,6 +350,14 @@ async def _read_to_the_end(files: list[Any]) -> None:
         await asyncio.sleep(1.0)
 
 
+def _without_copy(source: Any) -> dict[str, Any]:
+    """A source for storage. The text of a file is there with its pages, and not once more."""
+    row = source.model_dump(mode="json")
+    if row["metadata"].get("units"):
+        row["excerpt"] = ""
+    return row
+
+
 async def build_book_inputs(
     *,
     user_intent: str,
@@ -388,7 +399,7 @@ async def build_book_inputs(
     question_text, question_count = await _resolve_question_notebook(cat_ids, entry_ids)
 
     source_context = ""
-    grounded_source_context = ""
+    texts: list[SelectedText] = []
     source_inventory = {}
     captured_source_refs = source_refs or []
     if source_refs:
@@ -396,27 +407,31 @@ async def build_book_inputs(
         from deeptutor.learning.topic_generation import ground_topic_sources
         from deeptutor.learning.topic_materials import build_topic_materials
         from deeptutor.learning.workspace_sources import (
+            MAX_WHOLE_CHARS,
             ground_workspace_source,
             overview_of_source,
         )
 
+        # A reopened draft sends its numbers back, and a material that was chosen
+        # beside them would get one of these: they are counted anew.
         sources = [
-            TopicSource.model_validate({**row, "id": row.get("id") or f"book-source-{i}"})
+            TopicSource.model_validate({**row, "id": f"book-source-{i}"})
             for i, row in enumerate(source_refs[:32])
         ]
-        # Read selected workspace files once, with per-file and total bounds.
-        # Persist reader-supplied version/locators, not client excerpts. A book
-        # needs the whole file: 4,000 characters are two pages of a textbook.
-        workspace_files = [s for s in sources if s.kind == TopicSourceKind.WORKSPACE_FILE]
-        await _read_to_the_end(workspace_files)
-        budget = _MAX_WORKSPACE_CHARS
+        # A book is planned from all of a file, and its chapters are written from
+        # its pages: the text is kept with their numbers and the version it is of.
+        await _read_to_the_end([s for s in sources if s.kind == TopicSourceKind.WORKSPACE_FILE])
+        room = _MAX_WORKSPACE_CHARS
         for index, source in enumerate(sources):
-            if source.kind == TopicSourceKind.WORKSPACE_FILE:
-                share = max(512, budget // len(workspace_files))
-                sources[index] = await ground_workspace_source(source, max_chars=share, whole=True)
-                workspace_files.pop()
-                budget -= len(sources[index].excerpt)
-        captured_source_refs = [source.model_dump(mode="json") for source in sources]
+            if source.kind != TopicSourceKind.WORKSPACE_FILE:
+                continue
+            read = partial(ground_workspace_source, source, max_chars=MAX_WHOLE_CHARS, whole=True)
+            grounded = await read(library=True)
+            if len(grounded.excerpt) > max(room, MAX_WHOLE_CHARS):
+                grounded = await read()
+            room -= len(grounded.excerpt)
+            sources[index] = grounded
+        captured_source_refs = [_without_copy(source) for source in sources]
         materials = await asyncio.to_thread(
             build_topic_materials,
             [source for source in sources if source.kind != TopicSourceKind.WORKSPACE_FILE],
@@ -443,10 +458,15 @@ async def build_book_inputs(
             raise ValueError(
                 "The selected sources could not be read. Select an available source before creating a book from materials."
             )
-        grounded_source_context = "\n\n".join(
-            [f"## {item.name}\n{item.full_text}" for item in materials.materials if item.readable]
-            + [f"## {source.label}\n{source.excerpt}" for source in files if source.available]
-        )[:_MAX_WORKSPACE_CHARS]
+        texts = [
+            SelectedText(id=item.sid, name=item.name, text=item.full_text)
+            for item in materials.materials
+            if item.readable
+        ] + [
+            SelectedText(id=source.id, name=source.label, text=source.excerpt)
+            for source in files
+            if source.available
+        ]
         source_context = "\n\n".join(
             f"## {item.name}\n{item.full_text or item.outline or item.note}"
             for item in materials.materials
@@ -480,7 +500,7 @@ async def build_book_inputs(
         source_refs=captured_source_refs,
         source_mode=mode,
         source_context=source_context,
-        grounded_source_context=grounded_source_context,
+        texts=texts,
         source_inventory=source_inventory,
         user_intent=intent,
         chat_session_id=chat_session_id,

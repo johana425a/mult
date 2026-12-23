@@ -22,6 +22,7 @@ from deeptutor.learning.document_pieces import headings_in
 from deeptutor.learning.material_notes import (
     Notes,
     PageIndex,
+    Pages,
     Reading,
     letter_of,
     read_materials,
@@ -127,18 +128,12 @@ class GoalPages:
 
     def places(self, said: object) -> list[SourcePlace]:
         """The places of ``["A12-14", "B3"]``. What names no page is left out."""
-        found = self._index.find(said if isinstance(said, list | tuple) else [said or ""])
-        return [
-            SourcePlace(
-                source_id=self._rows[pages.material].source,
-                material=pages.material,
-                name=self._rows[pages.material].name,
-                label=pages.label(chinese=self._chinese),
-                first=list(pages.ends[0]),
-                last=list(pages.ends[1]),
-            )
-            for pages in found
-        ]
+
+        def place(pages: Pages) -> SourcePlace:
+            row = self._rows[pages.material]
+            return pages.place(source_id=row.source, name=row.name, chinese=self._chinese)
+
+        return [place(pages) for pages in self._index.find(said)]
 
     def left_out(self, modules: Iterable[LearningModule]) -> list[str]:
         """The names of the pages that no knowledge point is taught from."""

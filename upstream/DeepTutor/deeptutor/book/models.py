@@ -21,6 +21,7 @@ import uuid
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from deeptutor.learning.models import SourcePlace
 from deeptutor.utils.plain_math import PlainLine
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -175,6 +176,16 @@ class ChatMessageSnapshot(BaseModel):
     created_at: float = 0.0
 
 
+class SelectedText(BaseModel):
+    """The text of a chosen material that is no file: a notebook, a chat, a goal, a book."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    id: str
+    name: str = ""
+    text: str = ""
+
+
 class BookInputs(BaseModel):
     """Four-source input snapshot captured when the book is created."""
 
@@ -183,7 +194,9 @@ class BookInputs(BaseModel):
     source_refs: list[dict[str, Any]] = Field(default_factory=list)
     source_mode: str = "general"
     source_context: str = ""
-    # None is a legacy snapshot; new snapshots separate readable evidence from warnings.
+    # The materials beside the files, each for itself. None in books made before ADR 0098:
+    # those have all of them in one string, and even older ones only the text with warnings.
+    texts: list[SelectedText] | None = None
     grounded_source_context: str | None = None
     # DeepSteam: names only, explicitly not evidence from unread documents.
     source_inventory: dict[str, Any] = Field(default_factory=dict)
@@ -231,6 +244,8 @@ class SourceAnchor(BaseModel):
     kb_name: str = ""  # populated for KB-backed anchors
     ref: str = ""  # KB doc id, notebook record id, message id…
     snippet: str = ""  # short preview (≤300 chars)
+    #: The pages of a material, where it has any.
+    place: SourcePlace | None = None
 
 
 class Chapter(BaseModel):
@@ -247,6 +262,8 @@ class Chapter(BaseModel):
     page_ids: list[str] = Field(default_factory=list)
     summary: str = ""
     order: int = 0
+    #: The pages of the materials that it is written from.
+    places: list[SourcePlace] = Field(default_factory=list)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -358,6 +375,8 @@ class Spine(BaseModel):
     # New (BookEngine v2): structural / source-grounding companions
     concept_graph: ConceptGraph = Field(default_factory=ConceptGraph)
     exploration_summary: str = ""
+    #: The pages of the materials that no chapter is written from.
+    left_out: list[SourcePlace] = Field(default_factory=list)
 
     def chapter_by_id(self, chapter_id: str) -> Chapter | None:
         for chapter in self.chapters:
@@ -387,7 +406,19 @@ class SourceChunk(BaseModel):
     text: str = ""
     score: float = 0.0
     query: str = ""  # the query that surfaced this chunk
+    #: The page it stands on. Chunks of one material are in the order of its pages.
+    place: SourcePlace | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class PageNote(BaseModel):
+    """What a few neighbouring pages of one material say, in the language of the book."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    place: SourcePlace
+    title: str = ""
+    text: str = ""
 
 
 class ExplorationReport(BaseModel):
@@ -411,6 +442,10 @@ class ExplorationReport(BaseModel):
     notes: list[str] = Field(default_factory=list)
     unseen_pictures: int = 0  # in the sources, and no model has looked at them
     unread_knowledge_bases: list[str] = Field(default_factory=list)
+    #: The materials from their first page to their last (ADR 0098).
+    page_notes: list[PageNote] = Field(default_factory=list)
+    #: The pages that the chapters were planned from by their headings alone.
+    skimmed: list[str] = Field(default_factory=list)
     created_at: float = Field(default_factory=_now)
 
 
@@ -570,6 +605,7 @@ __all__ = [
     "NotebookRef",
     "ChatSelection",
     "ChatMessageSnapshot",
+    "SelectedText",
     "BookInputs",
     "BookProposal",
     "SourceAnchor",
@@ -579,6 +615,7 @@ __all__ = [
     "ConceptGraph",
     "Spine",
     "SourceChunk",
+    "PageNote",
     "ExplorationReport",
     "Block",
     "LearningCaptureStatus",

@@ -243,6 +243,17 @@ def _serialize_block(block: Block, *, block_char_limit: int) -> str:
     return _clip(f"{heading}\n{body}", block_char_limit)
 
 
+def prose_of(page: Page) -> str:
+    """What the reader has been told on *page* so far, without questions and pictures."""
+    texts = (
+        _payload_for_type(block.type.value, block.payload)
+        for block in page.blocks
+        if block.status == BlockStatus.READY
+        and block.type in {BlockType.SECTION, BlockType.TEXT, BlockType.CALLOUT}
+    )
+    return "\n\n".join(filter(None, texts))
+
+
 def _payload_for_type(block_type: str, payload: dict[str, Any]) -> str:
     bridge = _join_text_fields(payload, ("bridge_text", "transition_in"))
     main = ""
@@ -462,4 +473,5 @@ __all__ = [
     "NormalizedBookReference",
     "build_book_context",
     "normalize_book_references",
+    "prose_of",
 ]

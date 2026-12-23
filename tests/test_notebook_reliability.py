@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT))
 from deeptutor.agents.notebook import analysis_agent, summarize_agent  # noqa: E402
 from deeptutor.agents.notebook.analysis_agent import DIRECT_CHARS, NotebookAnalysisAgent  # noqa: E402
 from deeptutor.api.routers import mastery_path, notebook as notebook_router  # noqa: E402
-from deeptutor.book.agents.source_explorer import SourceExplorer  # noqa: E402
+from deeptutor.book.materials import BookMaterials  # noqa: E402
 from deeptutor.book.models import BookInputs  # noqa: E402
 from deeptutor.learning import topic_materials  # noqa: E402
 from deeptutor.reading.catalog_store import ReadingCatalogStore  # noqa: E402
@@ -451,7 +451,7 @@ class NotesAsMaterial(WithNotebooks):
                             chat_history=[{'role': 'assistant', 'content': f'{lines(120)}\n{KM}', 'created_at': 1}])
         with mock.patch('deeptutor.services.notebook.get_notebook_manager', return_value=manager), \
                 mock.patch('deeptutor.services.notebook.notebook_manager', manager):
-            chunks = SourceExplorer._collect_non_kb_chunks(mock.Mock(), inputs)
+            chunks = BookMaterials(inputs, language='zh').chunks
         text = '\n'.join(chunk.text for chunk in chunks)
         self.assertIn('结尾39', text)
         self.assertIn(KM, text)
