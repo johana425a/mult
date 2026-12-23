@@ -2752,6 +2752,7 @@ class RouterTests(unittest.IsolatedAsyncioTestCase):
         auth = types.ModuleType("deeptutor.api.routers.auth")
         auth.ws_auth_failed = object()
         auth.ws_require_auth = AsyncMock(return_value=None)
+        auth.enter_workspace = lambda _ws: None
         with patch.dict(sys.modules, {auth.__name__: auth}):
             await unified_ws.unified_websocket(Socket())
         return sent

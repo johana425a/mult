@@ -587,11 +587,11 @@ const LEAD: Record<LearnerFailureKind, Pair> = {
     en: "The model's safety check stopped this answer, and the same words will probably be stopped again. Word the question differently, or pick another model and try again; your question is kept.",
   },
   folder_missing: {
-    zh: "找不到这个工作区的文件夹，消息还没发出去，内容已经保留。接上它所在的磁盘，或把文件夹放回原处，再点重试。如果文件夹改了名或换了位置，用“添加工作区”打开它，里面的对话会一起回来。",
+    zh: "找不到这个工作区的文件夹，消息还没发出去，内容已经保留。接上它所在的磁盘，或把文件夹放回原处，再点“重新发送”。如果文件夹改了名或换了位置，用“添加工作区”打开它，里面的对话会一起回来。",
     en: "The folder of this workspace was not found. Your message hasn't been sent; its text is kept. Connect its drive or put the folder back, then try again. If the folder has a new place, choose “Add workspace” and open it there; its conversations come along.",
   },
   folder_read_only: {
-    zh: "这个工作区的文件夹里无法保存内容，消息还没发出去，内容已经保留。看看磁盘是不是写保护了，安全软件有没有拦住 DeepSteam，然后再点重试。",
+    zh: "这个工作区的文件夹里无法保存内容，消息还没发出去，内容已经保留。看看磁盘是不是写保护了，安全软件有没有拦住 DeepSteam，再点“重新发送”。",
     en: "Nothing can be saved in the folder of this workspace. Your message hasn't been sent; its text is kept. Check that the drive is not write-protected and that no security software blocks DeepSteam, then try again.",
   },
   unsent: {
