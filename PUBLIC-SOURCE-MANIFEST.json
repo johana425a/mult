@@ -12,7 +12,7 @@
     "PACKAGE-MANIFEST.json",
     "PUBLIC-SOURCE-MANIFEST.json"
   ],
-  "file_count": 12925,
+  "file_count": 12926,
   "files": [
     {
       "path": ".gitattributes",
@@ -700,9 +700,9 @@
     },
     {
       "path": "docs/adr-0034-deeptutor-upstream-fixes.md",
-      "bytes": 12226,
-      "sha256": "b84a1e5484a1d27eb075330986f507b44d79e04907e690906de913d6c9aae46d",
-      "git_blob_sha": "2718408b2bd459cf17671eacf010a5e381eb3c59"
+      "bytes": 13515,
+      "sha256": "86f9de343266f98708030e5a0fb32fea3b9ebf527423fe975f9c7f5d43f08227",
+      "git_blob_sha": "26bed436b4c3911e043fffffd8ba4c6dbd3c6658"
     },
     {
       "path": "docs/adr-0035-mastery-course-flow.md",
@@ -8713,6 +8713,12 @@
       "bytes": 5458,
       "sha256": "84a9d2d151d2cccf479fc4084e5d7769dc9e0c0e9cf9088ae5a7fd51a85c5c09",
       "git_blob_sha": "85eeea7cfb6869aefae2ec7075bcc4ddac30152b"
+    },
+    {
+      "path": "tests/test_model_adapter_faults.py",
+      "bytes": 5986,
+      "sha256": "e4711ca55d61a88c172ad5732bb6f3261806f6c26cdde8f4dc78c77f94053367",
+      "git_blob_sha": "12d13d2db8c73a5b9cb3362eb322839b1f593da5"
     },
     {
       "path": "tests/test_model_failures_shared.py",
@@ -50053,9 +50059,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/runtime/agentic/client.py",
-      "bytes": 34322,
-      "sha256": "c3ea503cc2b6350b233b45d9c61d8cda90560ef26a8f0fe1ad6023943b864996",
-      "git_blob_sha": "786e8fc5466829e083380a658b445520c4d27806"
+      "bytes": 34470,
+      "sha256": "93add5af84eea7d52974f62ffb3a671800b67f6d7037d605028618c56beb5dfb",
+      "git_blob_sha": "2d7df9952897a22d5c79084bf9de7d914b905f7d"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/runtime/agentic/labeled_step.py",
@@ -50593,9 +50599,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/config/provider_runtime.py",
-      "bytes": 62226,
-      "sha256": "e65c980691a9877cd579c2dde1fcd85a8ff816e2ee23c6eb9322c6a25c0f452c",
-      "git_blob_sha": "4cb01b362a132811d56d0396d0df373011ab3021"
+      "bytes": 62263,
+      "sha256": "17a87d6cafd42b1a186a4b7952770b5e5bb422fbc1afa4bde1eed236c80bdf03",
+      "git_blob_sha": "c953405fb5198178fe5b21b5e16e2e0748042ba7"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/config/readiness.py",
@@ -51001,9 +51007,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/llm/metrics.py",
-      "bytes": 13357,
-      "sha256": "c75b3b8348f30eee7146ce813d152f5852841ea2de5c8150425391083456f52d",
-      "git_blob_sha": "d0211fa6e3d63e27a9637f8c8f113f98067bc76a"
+      "bytes": 13805,
+      "sha256": "5968c0eeee97a2c9a99a10d7ffed779d4e12d82ba5c90114bc74c98bec51f518",
+      "git_blob_sha": "7ae759042067d443fc15b55d1d999685bb20867f"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/llm/model_prices.py",
@@ -52171,9 +52177,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/provider_registry.py",
-      "bytes": 40973,
-      "sha256": "f81a7451e1570e201d429ffd653b141e06f69ec0ca23c1be968d78995f82a434",
-      "git_blob_sha": "d6cd70d5362c23afdf4d8b1bd1d6a1f8116f9b44"
+      "bytes": 41016,
+      "sha256": "d4f0f977197dd5ca060b20c5225265d9407cae83914de0bd7b01569811cb508e",
+      "git_blob_sha": "794c8017887f7cfb32e03916dbb1f2d30aaaae51"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/rag/__init__.py",
@@ -53491,9 +53497,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/voice/adapters/dashscope.py",
-      "bytes": 19144,
-      "sha256": "b15c4ee1fc17a098dedc63aeea461074b91a7f5834516407d63835ca22aef691",
-      "git_blob_sha": "cb59551c4ad84fc5e9826432ec7bdc6a2d25b953"
+      "bytes": 19366,
+      "sha256": "b30726ede7c1cebc8967829d5174def344a93bfd207faca903ec7a8802929004",
+      "git_blob_sha": "b4a59c0cb11a045614f87ec02ec798d3bbc796a1"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/voice/adapters/mimo.py",
@@ -53509,9 +53515,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/voice/adapters/openai_compat.py",
-      "bytes": 17682,
-      "sha256": "b862da1813bd73c9676813769858be1611412157d76e4df512a8185e4cf2ecbf",
-      "git_blob_sha": "0fb38059aac8263f9e12a5ae3097c3422c99b499"
+      "bytes": 17881,
+      "sha256": "190e0aa542051abec19796100909008e43cab0dec8dace935ac7b7d6865a5e9d",
+      "git_blob_sha": "ca637911a02adc6349464bbf58ac660a28fee09c"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/voice/adapters/volcengine.py",
@@ -53551,9 +53557,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/voice/options.py",
-      "bytes": 8991,
-      "sha256": "7399ee6b4549d1a485db753926f948d154ae7efe0c85785c2968b1af27367cd7",
-      "git_blob_sha": "f659c10af1ad6e9f6bf0f4223381af78ac1af28c"
+      "bytes": 9009,
+      "sha256": "f693f3e8965eeb105489ce9619c6812a89598ed7a126fac23375fdf2fbf60a4c",
+      "git_blob_sha": "96469368256d21cbd25ea23a9c67856200429a6e"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/voice/preview.py",

@@ -112,6 +112,7 @@ class CallMeasurement:
         self.estimated_prompt_tokens = estimate_prompt_tokens(messages) if self.enabled else 0
         self.usage: Any = None
         self.finished = False
+        self.answered = False  # The provider has said how the answer ended.
 
     def delta(self, value: Any) -> None:
         if not value:
@@ -127,6 +128,7 @@ class CallMeasurement:
         if usage := usage_breakdown(getattr(chunk, "usage", None)):
             self.usage = usage
         for choice in getattr(chunk, "choices", []) or []:
+            self.answered = self.answered or bool(getattr(choice, "finish_reason", None))
             delta = getattr(choice, "delta", None)
             if delta is not None:
                 self.delta(getattr(delta, "content", None))
@@ -152,6 +154,8 @@ class CallMeasurement:
                     message = getattr(choice, "message", None)
                     response_text += str(getattr(message, "content", "") or "")
                     response_text += str(getattr(message, "reasoning_content", "") or "")
+            if getattr(response, "finish_reason", None) == "error":
+                response_text = ""  # The words of the refusal; no model has written them.
             output = self.output_chars or len(response_text)
             counts = {
                 "prompt_tokens": self.estimated_prompt_tokens,
@@ -263,7 +267,8 @@ class MeasuredStream:
             measurement_active.reset(token)
 
     async def close(self) -> None:
-        self.meter.finish(status="interrupted")
+        # A reader may leave when the answer is complete, before the stream ends.
+        self.meter.finish(status="completed" if self.meter.answered else "interrupted")
         close = getattr(self.stream, "close", None) or getattr(self.stream, "aclose", None)
         if close:
             await close()
