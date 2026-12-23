@@ -10,6 +10,7 @@ import json
 import sys
 import tempfile
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from unittest import mock
 
@@ -89,6 +90,72 @@ class SavedDataTests(TemporaryFolderCase):
         self.assertEqual(held, [])
         saved = json.loads(catalog.read_text("utf-8"))["knowledge_bases"]
         self.assertEqual(sorted(saved), list(names))
+
+    @contextmanager
+    def held_for_a_moment(self, name, times=1):
+        """Windows refuses to open or replace a file that a virus scan holds."""
+        read, move, held = Path.read_text, Path.replace, {"read": times, "replace": times}
+
+        def refuse(kind, path):
+            if Path(path).name == name and held[kind]:
+                held[kind] -= 1
+                raise PermissionError(13, "Permission denied")
+
+        def read_text(path, *args, **kwargs):
+            refuse("read", path)
+            return read(path, *args, **kwargs)
+
+        def replace(path, target):
+            refuse("replace", target)
+            return move(path, target)
+
+        with (
+            mock.patch.object(Path, "read_text", read_text),
+            mock.patch.object(Path, "replace", replace),
+            mock.patch("deeptutor.services.file_io.time.sleep"),
+        ):
+            yield held
+
+    def test_a_held_model_list_still_names_the_models(self):
+        from deeptutor.services.config.model_catalog import ModelCatalogService
+
+        path = self.folder / "model_catalog.json"
+        catalog = ModelCatalogService(path=path)
+        catalog.update(lambda value: value["services"]["llm"]["profiles"].append(
+            {"id": "own", "name": "Own", "binding": "openai", "models": [
+                {"id": "own-model", "name": "Own model", "model": "own-model"}]}))
+        with self.held_for_a_moment(path.name) as held:
+            profiles = catalog.load()["services"]["llm"]["profiles"]
+            catalog.update(lambda value: value["services"]["llm"].update(active_profile_id="own"))
+        self.assertEqual(held, {"read": 0, "replace": 0})
+        self.assertIn("own", [row["id"] for row in profiles])
+        self.assertIn("own", [row["id"] for row in catalog.load()["services"]["llm"]["profiles"]])
+
+    def test_saving_one_choice_while_the_settings_are_held_keeps_the_others(self):
+        from deeptutor.services.settings import interface_settings
+
+        path = self.folder / "interface.json"
+        interface_settings.atomic_update(path, lambda stored: {**stored, "theme": "dark", "language": "zh"})
+        with self.held_for_a_moment(path.name) as held:
+            interface_settings.atomic_update(path, lambda stored: {**stored, "theme": "light"})
+        self.assertEqual(held, {"read": 0, "replace": 0})
+        self.assertEqual(json.loads(path.read_text("utf-8")), {"theme": "light", "language": "zh"})
+        # Held for longer than anybody waits: this change is lost, the rest is not.
+        with self.held_for_a_moment(path.name, times=5), self.assertRaises(PermissionError):
+            interface_settings.atomic_update(path, lambda stored: {**stored, "theme": "dark"})
+        self.assertEqual(json.loads(path.read_text("utf-8")), {"theme": "light", "language": "zh"})
+
+    def test_adding_a_tool_server_while_the_list_is_held_keeps_the_others(self):
+        from deeptutor.services.mcp import user_config
+        from deeptutor.services.mcp.config import MCPConfig, MCPServerConfig
+
+        path = self.folder / "mcp.json"
+        with mock.patch.object(user_config, "user_mcp_path", lambda owner: path):
+            user_config._write_raw("learner", MCPConfig(servers={"one": MCPServerConfig(url="https://one.example/mcp")}))
+            with self.held_for_a_moment(path.name):
+                self.assertEqual(list(user_config._read_raw("learner").servers), ["one"])
+            with self.held_for_a_moment(path.name, times=5), self.assertRaises(PermissionError):
+                user_config._read_raw("learner")
 
     def test_one_damaged_notebook_does_not_hide_the_others(self):
         from deeptutor.services.notebook.service import NotebookManager

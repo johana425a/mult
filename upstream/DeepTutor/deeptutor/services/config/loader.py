@@ -14,6 +14,7 @@ from typing import Any
 import yaml
 
 from deeptutor.runtime.home import get_runtime_home
+from deeptutor.services.file_io import read_text
 from deeptutor.services.path_service import get_path_service
 
 # Runtime workspace root. Application settings live under PROJECT_ROOT/data/user/settings.
@@ -52,8 +53,7 @@ def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any
 
 def _load_yaml_file(file_path: Path) -> dict[str, Any]:
     """Load a YAML file and return its contents as a dict."""
-    with open(file_path, encoding="utf-8") as f:
-        return yaml.safe_load(f) or {}
+    return yaml.safe_load(read_text(file_path)) or {}
 
 
 def _inject_runtime_paths(config: dict[str, Any]) -> dict[str, Any]:
@@ -273,8 +273,7 @@ def get_agent_params(module_name: str) -> dict:
         else global_defaults["max_tokens"],
     }
 
-    with open(path, encoding="utf-8") as f:
-        agents_config = yaml.safe_load(f) or {}
+    agents_config = yaml.safe_load(read_text(path)) or {}
     module_config: dict[str, Any] = agents_config
     for key in section:
         module_config = module_config.get(key, {}) if isinstance(module_config, dict) else {}
@@ -365,8 +364,7 @@ def get_capability_params(capability: str) -> dict[str, Any]:
     path = get_runtime_settings_dir(PROJECT_ROOT) / "agents.yaml"
     cfg: dict[str, Any] = {}
     if path.exists():
-        with open(path, encoding="utf-8") as f:
-            agents_config = yaml.safe_load(f) or {}
+        agents_config = yaml.safe_load(read_text(path)) or {}
         cfg = (agents_config.get("capabilities", {}) or {}).get(capability, {}) or {}
     known_keys = set(defaults)
     filtered_cfg = {key: value for key, value in cfg.items() if key in known_keys}

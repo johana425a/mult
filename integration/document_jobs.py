@@ -30,7 +30,7 @@ import threading
 import time
 import uuid
 
-from scripts.storage_paths import StoragePaths, assert_plain_path, select_storage
+from scripts.storage_paths import StoragePaths, assert_plain_path, select_storage, when_released
 from scripts import workspace_document_reader as reader
 from integration import document_reading_policy
 
@@ -110,7 +110,10 @@ def _atomic_json(path, value):
     assert_plain_path(path)
     temporary = path.with_name(path.name + '.' + uuid.uuid4().hex + '.tmp')
     temporary.write_text(_dump(value), encoding='utf-8')
-    os.replace(temporary, path)
+    try:
+        when_released(lambda: os.replace(temporary, path))
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 class DocumentJobs:
@@ -324,7 +327,7 @@ class DocumentJobs:
             path = assert_plain_path(self.cache / row['result'])
             if not path.is_relative_to(self.cache) or not path.is_file():
                 return failure('document_cache_missing', 'The result needs recovery. Read again to resume.', retryable=True, **common)
-            value = json.loads(path.read_text(encoding='utf-8'))
+            value = json.loads(when_released(lambda: path.read_text(encoding='utf-8')))
             return {**value, **common}
         if row['status'] == 'waiting' and row['waiting_for']:
             # Reported as running so existing pollers keep waiting; newer
@@ -781,7 +784,7 @@ class DocumentJobs:
                 if not target.is_file():
                     temporary = container / (uuid.uuid4().hex + '.tmp')
                     temporary.write_bytes(data)
-                    os.replace(temporary, target)
+                    when_released(lambda: os.replace(temporary, target))
                 images.append({'position': position, 'asset_id': asset['id'], 'digest': digest, 'container': container})
         return images
 
@@ -1746,7 +1749,7 @@ def pdf_subset(source, directory, first, end):
                     raise ValueError('document_page_range_invalid')
                 target.insert_pdf(original, from_page=first, to_page=end - 1)
                 target.save(temporary, garbage=3, deflate=True)
-            os.replace(temporary, subset)
+            when_released(lambda: os.replace(temporary, subset))
         finally:
             temporary.unlink(missing_ok=True)
     with subset.open('rb') as stream:

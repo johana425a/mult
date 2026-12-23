@@ -16,6 +16,7 @@ import threading
 from typing import Any, Literal
 
 from deeptutor.response_languages import SUPPORTED_RESPONSE_LANGUAGES
+from deeptutor.services.file_io import _atomic_replace, read_text
 from deeptutor.services.path_service import get_path_service
 from deeptutor.tools.builtin import USER_TOGGLEABLE_TOOL_NAMES
 
@@ -192,8 +193,7 @@ def get_ui_settings() -> dict[str, Any]:
     settings_file = _interface_settings_file()
     if settings_file.exists():
         try:
-            with open(settings_file, encoding="utf-8") as f:
-                saved = json.load(f) or {}
+            saved = json.loads(read_text(settings_file)) or {}
             return {**DEFAULT_UI_SETTINGS, **saved, **resolve_languages(saved)}
         except Exception:
             # On any parse error, fall back to defaults (safe)
@@ -252,14 +252,15 @@ def atomic_update(
         stored: dict[str, Any] = {}
         if settings_file.exists():
             try:
-                with open(settings_file, encoding="utf-8") as f:
-                    loaded = json.load(f)
+                loaded = json.loads(read_text(settings_file))
                 if isinstance(loaded, dict):
                     stored = loaded
-            except Exception:
+            except ValueError:
                 # A corrupt file is replaced rather than inherited: reads already
                 # fall back to defaults, so preserving the broken bytes would only
-                # keep the user stuck with settings that do not apply.
+                # keep the user stuck with settings that do not apply. A file that
+                # another program holds is not corrupt: this write fails then, and
+                # every other setting stays.
                 stored = {}
         payload = dict(mutate(stored))
         settings_file.parent.mkdir(parents=True, exist_ok=True)
@@ -273,7 +274,7 @@ def atomic_update(
                 f.write("\n")
                 f.flush()
                 os.fsync(f.fileno())
-            os.replace(temp_path, settings_file)
+            _atomic_replace(temp_path, settings_file)
         finally:
             temp_path.unlink(missing_ok=True)
         return payload

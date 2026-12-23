@@ -12,7 +12,7 @@ import os
 from pathlib import Path
 import uuid
 
-from scripts.storage_paths import assert_plain_path
+from scripts.storage_paths import assert_plain_path, when_released
 
 LOCAL_OCR_MODES = ('auto', 'off')
 VISION_MODES = ('optional', 'required')
@@ -35,7 +35,7 @@ def _vision_verification(value: object) -> str:
 def get_policy(directory: Path) -> dict:
     path = assert_plain_path(Path(directory) / 'document-policy.json')
     try:
-        value = json.loads(path.read_text('utf-8')) if path.is_file() else {}
+        value = json.loads(when_released(lambda: path.read_text('utf-8'))) if path.is_file() else {}
     except (OSError, ValueError, UnicodeError):
         value = {}
     if not isinstance(value, dict):
@@ -67,7 +67,7 @@ def set_policy(directory: Path, local_mineru_enabled: bool,
                                         'local_ocr': local_ocr or current['local_ocr'],
                                         'vision_verification': vision_verification or current['vision_verification']},
                                        sort_keys=True), encoding='utf-8')
-        os.replace(temporary, path)
+        when_released(lambda: os.replace(temporary, path))
     finally:
         temporary.unlink(missing_ok=True)
     return get_policy(directory)

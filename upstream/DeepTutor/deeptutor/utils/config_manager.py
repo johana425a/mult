@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Optional
 import yaml
 
 from deeptutor.runtime.home import get_runtime_home
+from deeptutor.services.file_io import _atomic_replace, read_text
 
 from ..services.config.loader import get_runtime_settings_dir
 
@@ -44,8 +45,7 @@ class ConfigManager:
     def _read_yaml(self) -> Dict[str, Any]:
         if not self.config_path.exists():
             return {}
-        with open(self.config_path, "r", encoding="utf-8") as handle:
-            return yaml.safe_load(handle) or {}
+        return yaml.safe_load(read_text(self.config_path)) or {}
 
     def _deep_update(self, target: Dict[str, Any], source: Dict[str, Any]) -> None:
         for key, value in source.items():
@@ -87,7 +87,7 @@ class ConfigManager:
                     tmp.write(yaml_str)
                     tmp.flush()
                     os.fsync(tmp.fileno())
-                os.replace(tmp_path, self.config_path)
+                _atomic_replace(Path(tmp_path), self.config_path)
                 self._config_cache = current
                 self._last_mtime = self.config_path.stat().st_mtime
                 return True
