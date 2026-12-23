@@ -13,7 +13,6 @@ from deeptutor.logging import (
     PROCESS_LOG_PRIVATE_ATTR,
     ProcessLogEvent,
     bind_log_context,
-    capture_process_logs,
     current_log_context,
 )
 
@@ -86,16 +85,6 @@ class KnowledgeTaskStreamManager:
         payload = event.to_dict()
         payload.setdefault("context", {})["task_id"] = task_id
         self.emit(task_id, "process_log", payload)
-
-    def emit_log(self, task_id: str, line: str):
-        event = ProcessLogEvent(
-            level="INFO",
-            message=line,
-            logger="deeptutor.knowledge.task",
-            timestamp=time.time(),
-            context={"task_id": task_id, "capability": "knowledge", "sink": "ui"},
-        )
-        self.emit_process_log(task_id, event)
 
     def emit_complete(self, task_id: str, detail: str = "Task completed"):
         self.emit(task_id, "complete", {"detail": detail, "task_id": task_id})
@@ -343,21 +332,22 @@ def _capture_non_propagating_task_logs(task_id: str, manager: KnowledgeTaskStrea
 
 @contextlib.contextmanager
 def capture_task_logs(task_id: str):
-    """Forward all logs bound to ``task_id`` into the task's SSE stream."""
+    """Mark the log lines of a task with its id; the page gets few of them.
+
+    The learner reads the progress lines, which name each file in the language
+    of the page. What the app and its libraries write about their own work belongs
+    in the log file. faiss, for one, writes "ModuleNotFoundError" before it goes
+    on with its next choice, and on the page that reads like a fault.
+
+    The graph engines keep their lines: building a graph takes long, and nothing
+    else tells how far it is.
+    """
     manager = KnowledgeTaskStreamManager.get_instance()
     manager.ensure_task(task_id)
 
-    def emit(event: ProcessLogEvent) -> None:
-        if event.logger in {"root", "asyncio"}:
-            return
-        if event.logger == "deeptutor.knowledge.progress_tracker":
-            return
-        manager.emit_process_log(task_id, event)
-
     with bind_log_context(task_id=task_id, capability="knowledge", sink="ui"):
-        with capture_process_logs(emit, task_id=task_id):
-            with _capture_non_propagating_task_logs(task_id, manager):
-                yield
+        with _capture_non_propagating_task_logs(task_id, manager):
+            yield
 
 
 def get_task_stream_manager() -> KnowledgeTaskStreamManager:

@@ -6218,5 +6218,7 @@
   "This DeepSteam comes without MinerU.": "这个 DeepSteam 没有带 MinerU。",
   "The built-in reader reads your documents instead.": "现在由内置本地读取来读文档。",
   "Choose the built-in reader": "改用内置本地读取",
-  "MinerU": "MinerU"
+  "MinerU": "MinerU",
+  "Queued. It starts when its turn comes.": "已排队，轮到它就开始。",
+  "Re-index complete": "重建索引完成。"
 }

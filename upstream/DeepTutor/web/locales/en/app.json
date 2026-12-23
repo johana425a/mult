@@ -6218,5 +6218,7 @@
   "This DeepSteam comes without MinerU.": "This DeepSteam comes without MinerU.",
   "The built-in reader reads your documents instead.": "The built-in reader reads your documents instead.",
   "Choose the built-in reader": "Choose the built-in reader",
-  "MinerU": "MinerU"
+  "MinerU": "MinerU",
+  "Queued. It starts when its turn comes.": "Queued. It starts when its turn comes.",
+  "Re-index complete": "Re-index complete"
 }

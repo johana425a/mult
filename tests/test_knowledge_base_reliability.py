@@ -5,6 +5,7 @@ The real pipeline indexes and searches; only the embedding service is scripted.
 import asyncio
 import importlib
 import json
+import logging
 from pathlib import Path
 import re
 
@@ -365,6 +366,51 @@ def test_a_task_still_fails_when_its_progress_cannot_be_written(tmp_path, monkey
 def test_technical_text_never_reaches_the_learner(tmp_path):
     secret = RuntimeError("Traceback at C:\\Users\\me\\kb: 0x80070005 http://127.0.0.1:8011")
     assert str(failures.explain(secret)) == failures.UNKNOWN
+
+
+def test_the_page_reads_what_is_done_with_the_files_and_no_library_lines(
+    upload, caplog, monkeypatch
+):
+    from deeptutor.api.utils.task_log_stream import get_task_stream_manager
+    from deeptutor.knowledge import progress_events
+
+    caplog.set_level(logging.INFO)
+    # The server connects the two when it starts.
+    monkeypatch.setattr(progress_events, "_emit_task_event", get_task_stream_manager().emit)
+
+    def outcome(name):
+        logging.getLogger("faiss.loader").info("ModuleNotFoundError(\"No module named 'x'\")")
+        logging.getLogger("deeptutor.services.rag").warning("Adding 1 documents")
+        return True
+
+    async def shown():
+        return get_task_stream_manager().subscribe("t")[1]
+
+    before = len(asyncio.run(shown()))
+    upload(["一.md"], outcome)
+    assert "ModuleNotFoundError" in caplog.text
+    events = [(item["event"], item["payload"].get("message_key")) for item in asyncio.run(shown())]
+    assert events[before:] == [
+        ("progress", "Validating {{count}} file(s)..."),
+        ("progress", "Staged {{count}} new file(s)"),
+        ("progress", "Indexing {{name}}"),
+        ("progress", "Indexed {{name}}"),
+        ("progress", "Saving metadata..."),
+        ("progress", "Successfully processed {{count}} files!"),
+        ("complete", None),
+    ]
+
+
+def test_every_progress_line_is_translated():
+    package = WEB.parent / "deeptutor"
+    keys = set()
+    for path in [*package.glob("knowledge/*.py"), package / "api/routers/knowledge.py"]:
+        text = path.read_text(encoding="utf-8")
+        keys.update(re.findall(r'message_key"?\s*[:=]\s*"([^"]+)"', text))
+        keys.update(re.findall(r'\.notice\(\s*"([^"]+)"', text))
+    assert len(keys) > 20
+    chinese = json.loads((WEB / "locales/zh/app.json").read_text(encoding="utf-8"))
+    assert [key for key in sorted(keys) if not re.search("[\u4e00-\u9fff]", chinese.get(key, ""))] == []
 
 
 # --- names and words of the interface ----------------------------------------

@@ -637,10 +637,10 @@ def _upload_file_to_pb(kb_name: str, filename: str, file_path: Path) -> None:
 
 
 def _task_log(task_id: str, message: str, level: str = "info") -> None:
-    manager = get_task_stream_manager()
-    manager.ensure_task(task_id)
-    manager.emit_log(task_id, message)
+    """Write a line about a task into the log file.
 
+    The page gets the progress lines, which say the same in its own language.
+    """
     log_method = getattr(logger, level, None)
     if callable(log_method):
         log_method(f"[{task_id}] {message}", extra={PROCESS_LOG_PRIVATE_ATTR: True})

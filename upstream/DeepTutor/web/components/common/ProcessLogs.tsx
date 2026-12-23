@@ -17,7 +17,7 @@ export default function ProcessLogs({
   logs,
   executing,
   title,
-  emptyMessage = "Waiting for output...",
+  emptyMessage,
 }: ProcessLogsProps) {
   const { t } = useTranslation();
   const resolvedTitle = title ?? t("Process Logs");
@@ -89,7 +89,7 @@ export default function ProcessLogs({
           ))}
           {executing && logs.length === 0 && (
             <div className="text-[var(--muted-foreground)]/60">
-              {emptyMessage}
+              {emptyMessage ?? t("Waiting for output...")}
             </div>
           )}
         </div>
