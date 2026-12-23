@@ -32,6 +32,7 @@ def learner_side(expected, *, code, text=''):
 def test_the_backend_names_a_provider_failure(case):
     details = failure_details(ProviderAnswer(case['text'], case['status']))
     assert {name: details[name] for name in ('code', 'again', 'scope')} == {name: case[name] for name in ('code', 'again', 'scope')}
+    assert details.get('retry_after_ms') == case.get('wait_ms')
     # Only the name and the sentence travel on to the turn.
     learner_side(case, code=details['code'], text=details['message'])
 
@@ -125,3 +126,19 @@ def test_a_feature_keeps_the_reason_of_its_failure(monkeypatch):
         with pytest.raises(Exception) as caught:
             asyncio.run(ask())
         assert failure_details(caught.value)['code'] == 'model_tls_failed'
+
+
+def test_a_page_hears_what_a_feature_waits_for(monkeypatch):
+    from deeptutor.services.llm.provider_core.base import tell_model_waits
+    told = []
+
+    def tell(wait):
+        told.append(wait)
+        raise RuntimeError('the page has gone')
+    with tell_model_waits(tell):
+        answer, waits, _ = _features_ask(monkeypatch, [(429, 'Rate limit reached. Please try again in 12s.'), (503, 'busy'), (200, 'done')])
+    assert answer.content == 'done' and waits == [12, 10]
+    assert [(item['code'], item['wait_seconds'], item['attempt'], item['attempts']) for item in told] == [
+        ('model_rate_or_quota_limit', 12, 1, 4), ('model_overloaded', 10, 2, 4)]
+    _features_ask(monkeypatch, [(503, 'busy'), (200, 'done')])
+    assert len(told) == 2

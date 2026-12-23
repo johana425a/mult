@@ -59,6 +59,19 @@ function statusInText(text) {
   return found ? Number(found[1] ?? found[2]) : null;
 }
 
+const WAIT = /(?:retry|try again) in (?:(\d+)h)?(?:(\d+)m(?!s))?(?:(\d+(?:\.\d+)?)(ms|s)\b)?/g;
+
+/** Seconds that the text itself asks to wait: "Please retry in 34.2s", "try again in 7m12s". */
+export function statedWait(words) {
+  for (const [, hours, minutes, number, unit] of words.matchAll(WAIT))
+    if (hours || minutes || number) return Number(hours ?? 0) * 3600 + Number(minutes ?? 0) * 60 + Number(number ?? 0) / (unit === 'ms' ? 1000 : 1);
+  return null;
+}
+
+/** Gemini calls its limit per minute a quota too, in the words of an empty account. Only the name of the limit
+ * tells them apart: it states a wait of half a minute even when the allowance of the day is used up. */
+const passingQuota = words => !any(words, ['perday', 'per day']) && (words.includes('perminute') || statedWait(words) !== null);
+
 /** Whether the same request can succeed: at once, after a while, or not before something changes. */
 const AGAIN = { model_connection_interrupted: 'soon', model_overloaded: 'later' };
 /** What the failure says about other work: nothing on this connection, on this model, or only this request. */
@@ -72,8 +85,8 @@ export function failureDetails(error) {
   const network = causes.some(item => item.network || item.name === 'TimeoutError');
   const status = causes.find(item => Number.isInteger(item.status))?.status ?? statusInText(words);
   const wait = causes.find(item => item.retryAfter != null)?.retryAfter;
-  const details = (code, phase, number, message, retryable = false) => ({ code, status: number, phase, retryable, message,
-    again: retryable && code === 'model_rate_or_quota_limit' ? 'later' : AGAIN[code] ?? 'never', scope: SCOPE[code] ?? 'request', ...(wait != null ? { retry_after_ms: wait * 1000 } : {}) });
+  const details = (code, phase, number, message, retryable = false, asked = wait ?? (retryable ? statedWait(words) : null)) => ({ code, status: number, phase, retryable, message,
+    again: retryable && code === 'model_rate_or_quota_limit' ? 'later' : AGAIN[code] ?? 'never', scope: SCOPE[code] ?? 'request', ...(asked != null ? { retry_after_ms: Math.round(asked * 1000) } : {}) });
   if ([401, 403].includes(status) || any(words, ['login expired', 'sign in', 'sign-in', 'authentication required']))
     return details('model_authentication_required', 'authentication', status || 401,
       'The selected model account needs authorization. Reconnect it in model settings.');
@@ -82,7 +95,7 @@ export function failureDetails(error) {
       'The model TLS certificate could not be verified. Check the system clock and trusted network or proxy certificate.');
   if ([402, 429].includes(status) || any(words, ['usage quota exceeded', 'insufficient quota', 'insufficient balance', 'credit balance', 'rate limit'])) {
     // A plain rate limit clears by itself; an exhausted quota does not.
-    const passing = status !== 402 && !any(words, ['quota', 'balance', 'billing', '余额']);
+    const passing = status !== 402 && (passingQuota(words) || !any(words, ['quota', 'balance', 'billing', '余额']));
     return details('model_rate_or_quota_limit', 'provider', 429, passing ? 'The model service is busy. Wait a moment and try again.'
       : 'The selected provider reports a usage limit for this account. Check that account quota.', passing);
   }

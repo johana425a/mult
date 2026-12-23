@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 import asyncio
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 import inspect
 import json
@@ -13,6 +15,24 @@ import time
 from typing import Any
 
 from loguru import logger
+
+_waiting: ContextVar[Callable[[dict[str, Any]], None] | None] = ContextVar(
+    "model_waiting", default=None
+)
+
+
+@contextmanager
+def tell_model_waits(tell: Callable[[dict[str, Any]], None]) -> Iterator[None]:
+    """DeepSteam: call *tell* before every wait for another attempt made inside this block.
+
+    It gets the failure under its shared name (ADR 0101) with ``wait_seconds``,
+    ``attempt`` and ``attempts``, so a page can say what it is waiting for.
+    """
+    token = _waiting.set(tell)
+    try:
+        yield
+    finally:
+        _waiting.reset(token)
 
 
 @dataclass
@@ -548,9 +568,10 @@ class LLMProvider(ABC):
             if attempt > len(delays) or waited > RETRY_WINDOW_S:
                 return response
 
-            asked = self._failure(
+            failure = self._failure(
                 response.content, status_code=status_code, exception=caught_exception
-            ).get("retry_after_ms", 0)
+            )
+            asked = failure.get("retry_after_ms", 0)
             delay = max(delays[attempt - 1], asked / 1000)
             if asked / 1000 > RETRY_WINDOW_S - waited:
                 # The provider asked for a longer wait than is left: asking
@@ -563,6 +584,16 @@ class LLMProvider(ABC):
                 delay,
                 (response.content or "")[:120].lower(),
             )
+            if tell := _waiting.get():
+                try:
+                    tell({
+                        **failure,
+                        "wait_seconds": delay,
+                        "attempt": attempt,
+                        "attempts": len(delays) + 1,
+                    })
+                except Exception:
+                    logger.exception("A page could not be told about the wait for a model")
             await asyncio.sleep(delay)
 
     async def chat_with_retry(

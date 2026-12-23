@@ -8,9 +8,10 @@ import { failureInfo } from '../protocol.mjs';
 const examples = JSON.parse(await readFile(new URL('../../../tests/fixtures/model_failures.json', import.meta.url), 'utf8'));
 
 test('a provider failure has the same name, scope and next step as in the backend', () => {
-  for (const { status, text, code, again, scope } of examples.cases) {
+  for (const { status, text, code, again, scope, wait_ms } of examples.cases) {
     const details = failureDetails(new ProviderError(text, { status }));
     assert.deepEqual({ code: details.code, again: details.again, scope: details.scope }, { code, again, scope }, text);
+    assert.equal(details.retry_after_ms, wait_ms, text);
   }
 });
 
