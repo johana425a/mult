@@ -135,7 +135,7 @@ def test_the_provider_cannot_tell_the_way(provider, relay, monkeypatch, name, mo
             await client.aclose()
     through = run(ask())
     assert host_transport.HostWay.direct == []
-    monkeypatch.delenv(model_connection.SWITCH)
+    monkeypatch.setenv(model_connection.SWITCH, '0')
     before = run(ask())
     assert through.content == before.content == '细胞膜' and through.usage == before.usage
     assert provider.asked[0] == provider.asked[1]
@@ -321,6 +321,8 @@ def test_the_managed_connection_is_not_sent_in_a_circle(provider, monkeypatch):
     assert [path for _, path, *_ in provider.asked] == ['/v1/chat/completions']
 
 
-def test_it_is_a_choice_until_it_is_proven(monkeypatch):
+def test_the_way_from_before_is_a_choice(monkeypatch):
     monkeypatch.delenv(model_connection.SWITCH)
+    assert host_transport.model_transport() is not None
+    monkeypatch.setenv(model_connection.SWITCH, '0')
     assert host_transport.model_transport() is None
