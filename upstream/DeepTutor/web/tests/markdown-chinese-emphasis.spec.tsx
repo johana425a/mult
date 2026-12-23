@@ -26,3 +26,13 @@ describe.each([
     expect(container.textContent).not.toContain("**");
   });
 });
+
+it.each([
+  ["block", SimpleMarkdownRenderer],
+  ["rich block", RichMarkdownRenderer],
+] as const)("a quote in the %s renderer stands upright, as Chinese has no italics", (_name, Renderer) => {
+  const { container } = render(<Renderer content={"> **更正**：应为 35 个 ATP。"} />);
+  const quote = container.querySelector("blockquote");
+  expect(quote?.textContent).toContain("更正：应为 35 个 ATP。");
+  expect(quote?.outerHTML).not.toContain("italic");
+});

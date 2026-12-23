@@ -117,6 +117,28 @@ describe("a formula in a sentence", () => {
   });
 });
 
+it("a formula breaks only between its terms, so the marks beside it stay on its line", async () => {
+  const written = "实际数值（**$RT\\ln Q \\approx -18.8 + 0.3$**），不是「$V$」。\n\n$$a = b + c$$";
+  const { container } = render(<RichMarkdownRenderer content={written} enableMath />);
+  await waitFor(() => expect(container.querySelectorAll(".katex")).toHaveLength(3), { timeout: 5000 });
+
+  const [long, short, wide] = container.querySelectorAll(".katex");
+  const terms = long.querySelectorAll(".katex-html > .base").length;
+  expect(terms).toBeGreaterThan(1);
+  expect(long.querySelectorAll(".katex-html > wbr")).toHaveLength(terms - 1);
+  expect(long.className).toContain("whitespace-nowrap");
+
+  // The bracket before it is held as well, also from outside of the bold text.
+  for (const [mark, before] of [["（", long.closest("strong")], ["「", short]] as const) {
+    const held = before?.previousElementSibling;
+    expect(held?.textContent).toBe(mark);
+    expect(held?.className).toBe("whitespace-nowrap");
+  }
+  expect(container.querySelector("p")?.textContent).toContain("实际数值（");
+  // A formula on a line of its own is scrolled and never broken.
+  expect(wide.querySelector("wbr")).toBeNull();
+});
+
 it("a formula that was put in its place is not moved again", () => {
   for (const [, written] of DISPLAY) {
     const once = processMarkdownContent(written);

@@ -805,7 +805,7 @@
 
 /* ─── Blockquote ─── */
 .prose blockquote {
-  @apply border-l-[3px] pl-4 italic my-4;
+  @apply border-l-[3px] pl-4 my-4;
   border-color: var(--muted-foreground);
   color: var(--muted-foreground);
 }
