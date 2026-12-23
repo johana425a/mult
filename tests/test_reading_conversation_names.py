@@ -1,8 +1,9 @@
-"""A reading group lists its conversations as the sidebar does."""
+"""What the lists of the reading library show: all of it, under its own names."""
 import asyncio
 
 from deeptutor.api.routers import reading
 from deeptutor.reading import ReadingCatalogStore
+from deeptutor.reading.store import ReadingStore
 from deeptutor.services import session as session_package
 from deeptutor.services.session.sqlite_store import SQLiteSessionStore
 
@@ -29,3 +30,29 @@ def test_both_lists_show_the_name_and_time_of_the_conversation_itself(monkeypatc
         assert listed[0]["linked_session_ids"] == []
 
     asyncio.run(scenario())
+
+
+def test_the_older_files_and_groups_are_listed_too(monkeypatch, tmp_path):
+    # The lists ended at the newest 200 files and 100 groups without a word.
+    store = SQLiteSessionStore(tmp_path / "chat.db")
+    catalog = ReadingCatalogStore(tmp_path)
+    monkeypatch.setattr(reading, "_catalog", lambda: catalog)
+    monkeypatch.setattr(reading, "_store", lambda: ReadingStore(tmp_path))
+    monkeypatch.setattr(reading, "_material_allowed", lambda _material_id: True)
+    monkeypatch.setattr(reading, "_assigned_material_ids", lambda: None)
+    monkeypatch.setattr(session_package, "get_sqlite_session_store", lambda: store)
+    for number in range(203):
+        catalog.upsert_material(content_id=f"file{number}", filename=f"{number}.txt",
+                                title=f"讲义 {number}", source_kind="file", status="ready")
+    for number in range(103):
+        catalog.create_workspace(f"第 {number} 组")
+
+    async def scenario():
+        library = await reading.list_library_materials(search="", status=None, library_filter="all")
+        assert len(library["materials"]) == library["counts"]["all"] == 203
+        assert library["materials"][-1]["title"] == "讲义 0"
+        assert len((await reading.list_workspaces(search=""))["workspaces"]) == 103
+        assert len((await reading.list_workspace_index())["collections"]) == 103
+
+    asyncio.run(scenario())
+    assert len(catalog.list_materials(limit=50, offset=200)) == 3
