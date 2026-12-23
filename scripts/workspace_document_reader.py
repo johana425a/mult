@@ -15,7 +15,9 @@ Office positions are paragraphs/tables/slides, not fictitious paper pages.
 from __future__ import annotations
 
 import base64
+from collections import Counter
 import contextlib
+import datetime
 import hashlib
 import io
 import json
@@ -102,7 +104,14 @@ MAX_FLOWING_UNITS = 1000
 SUPPORTED_FORMATS = TEXT_FORMATS | set(OFFICE_FORMATS) | IMAGE_FORMATS | {".pdf"}
 MATH_NS = "http://schemas.openxmlformats.org/officeDocument/2006/math"
 WORD_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+DRAWING_NS = "http://schemas.openxmlformats.org/drawingml/2006/main"
+DIAGRAM_NS = "http://schemas.openxmlformats.org/drawingml/2006/diagram"
+CHART_NS = "http://schemas.openxmlformats.org/drawingml/2006/chart"
+COMPATIBILITY_NS = "http://schemas.openxmlformats.org/markup-compatibility/2006"
+RELATION_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 MAX_EQUATION_CHARS = 16000
+MAX_CHART_ROWS = 500
+MAX_SHEET_COLUMNS = 256
 
 
 class ScanLine(NamedTuple):
@@ -476,29 +485,438 @@ class WordOutline:
         return label + " " if label and label[-1].isascii() else label
 
 
+# The signs of the fonts Symbol and Wingdings by their code. A file keeps the code
+# or a private character made of it, which says nothing without the font: "α" is
+# read as "a", "→" as an empty box, "®" or "à".
+_SYMBOL_FROM_20 = (
+    " !∀#∃%&∋()∗+,−./0123456789:;<=>?≅ΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟΠΘΡΣΤΥςΩΞΨΖ[∴]⊥_‾"
+    "αβχδεφγηιϕκλμνοπθρστυϖωξψζ{|}∼"
+)
+_SYMBOL_FROM_A0 = (
+    "€ϒ′≤⁄∞ƒ♣♦♥♠↔←↑→↓°±″≥×∝∂•÷≠≡≈…⏐⎯↵ℵℑℜ℘⊗⊕∅∩∪⊃⊇⊄⊂⊆∈∉∠∇®©™∏√⋅¬∧∨⇔⇐⇑⇒⇓"
+    "◊⟨®©™∑⎛⎜⎝⎡⎢⎣⎧⎨⎩⎪ ⟩∫⌠⎮⌡⎞⎟⎠⎤⎥⎦⎫⎬⎭"
+)
+SYMBOL_SIGNS = {
+    **{0x20 + index: sign for index, sign in enumerate(_SYMBOL_FROM_20)},
+    **{0xA0 + index: sign for index, sign in enumerate(_SYMBOL_FROM_A0)},
+}
+WINGDINGS_SIGNS = {
+    0x46: "☞", 0x4A: "☺", 0x4B: "😐", 0x4C: "☹", 0x6C: "●", 0x6D: "❍", 0x6E: "■", 0x6F: "□",
+    0x71: "❑", 0x72: "❒", 0x73: "⬧", 0x74: "⧫", 0x75: "◆", 0x76: "❖", 0x77: "⬥", 0x78: "☒",
+    **{0x80 + number: "⓪①②③④⑤⑥⑦⑧⑨⑩"[number] for number in range(11)},
+    **{0x8B + number: "⓿❶❷❸❹❺❻❼❽❾❿"[number] for number in range(11)},
+    0x9E: "·", 0x9F: "•", 0xA1: "○", 0xA4: "◉", 0xA5: "◎", 0xA7: "▪", 0xA8: "□", 0xAB: "★",
+    0xD8: "➢", **dict(zip(range(0xDF, 0xEF), "←→↑↓↖↗↙↘" * 2)), 0xEF: "⇦", 0xF0: "⇨", 0xF1: "⇧",
+    0xF2: "⇩", 0xF3: "⇔", 0xFB: "✗", 0xFC: "✓", 0xFD: "☒", 0xFE: "☑",
+}
+
+
+def font_signs(font: str | None) -> dict[int, str]:
+    name = (font or "").rsplit("+", 1)[-1].replace(" ", "").replace("-", "").casefold()
+    if name in {"symbol", "symbolmt", "euclidsymbol"}:
+        return SYMBOL_SIGNS
+    return WINGDINGS_SIGNS if name in {"wingdings", "wingdingsregular"} else {}
+
+
+def shown_signs(text: str, font: str | None, codes: range = range(0x20, 0x100)) -> str:
+    """What the reader of the page sees for *text* in *font*.
+
+    A private character always stands for its sign; an ordinary one only when its
+    code is in *codes*.
+    """
+    signs = font_signs(font)
+    if not signs:
+        return text
+
+    def shown(character: str) -> str:
+        code = ord(character)
+        if 0xF020 <= code <= 0xF0FF:
+            return signs.get(code - 0xF000, character)
+        return signs.get(code, character) if code in codes else character
+
+    return "".join(map(shown, text))
+
+
+# "10" with a raised "6" is a million and not 106. A raised piece is marked while the
+# text is put together, because it can come in several runs ("-", "7").
+_RAISED, _LEVEL = "\ufdd0", "\ufdd1"
+_RAISED_PIECE = re.compile(f"([0-9]?)((?:{_RAISED}[^{_RAISED}{_LEVEL}]*{_LEVEL})+)(C?)")
+_EXPONENT = re.compile(r"[-−–+]?(?:[0-9]{1,3}(?:\.[0-9]+)?|[A-Za-z]|[0-9A-Za-zΑ-Ωα-ω.()Δ]+(?:\s*[-−–+/·×]\s*[0-9A-Za-zΑ-Ωα-ω.()Δ]+)+)")
+_SMALL = str.maketrans("0123456789+-−–()nixy", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻⁻⁽⁾ⁿⁱˣʸ")
+# The pieces of tall brackets have no other place than these private characters.
+_BRACKET_PIECES = {0xF8E5 + index: sign for index, sign in enumerate("‾⏐⎯®©™⎛⎜⎝⎡⎢⎣⎧⎨⎩⎪⎮⎞⎟⎠⎤⎥⎦⎫⎬⎭")}
+
+
+def raised(text: str) -> str:
+    return _RAISED + text + _LEVEL if text.strip() else text
+
+
+def with_exponents(text: str) -> str:
+    """Write an exponent as one; a charge, a unit or a note mark stays as it is."""
+
+    def shown(match: re.Match[str]) -> str:
+        base, piece, after = match[1], re.sub(f"[{_RAISED}{_LEVEL}]", "", match[2]), match[3]
+        value = piece.strip()
+        if base and after and value in {"o", "O", "0", "○", "。"}:
+            return f"{base}°C"
+        if not base or not _EXPONENT.fullmatch(value):
+            return base + piece + after
+        small = value.translate(_SMALL)
+        if any(character.isascii() or character in "−–" for character in small):
+            small = f"^({value})"
+        return base + small + after
+
+    return _RAISED_PIECE.sub(shown, text) if _RAISED in text else text
+
+
+def _exponents(spans: list[dict[str, Any]]) -> list[tuple[str, str, str, str]]:
+    """The raised pieces behind a number: the words before, as written, the words after, as seen."""
+    import pymupdf
+
+    result = []
+    for index in range(1, len(spans)):
+        base, piece = spans[index - 1], spans[index]
+        if not (piece["flags"] & pymupdf.TEXT_FONT_SUPERSCRIPT and base["text"][-1:].isdigit()
+                and piece["size"] < 0.9 * base["size"] and piece["bbox"][0] - base["bbox"][2] < 0.3 * base["size"]):
+            continue
+        written = piece["text"]
+        before, after = ("".join(span["text"] for span in part) for part in (spans[:index], spans[index + 1:]))
+        shown = with_exponents(before[-1] + raised(written) + after[:1])[1:]
+        shown = shown[:-1] if after else shown
+        # A longer form would no longer be the words that a learner copies from the page.
+        if shown != written and len(shown) == len(written):
+            result.append((before[-32:], written, after[:16], shown))
+    return result
+
+
+def page_text(page: Any, *, sort: bool = True) -> str:
+    """The text of a PDF page as it is seen, with its exponents and signs.
+
+    The plain text layer says "106" for 10⁶ and gives the letters of the font
+    Symbol as private characters.
+    """
+    import pymupdf
+
+    text = page.get_text("text", sort=sort) or ""
+    if not text.strip():
+        return text
+    signs = dict(_BRACKET_PIECES)
+    exponents: Counter[tuple[str, str, str, str]] = Counter()
+    keep = pymupdf.TEXT_PRESERVE_LIGATURES | pymupdf.TEXT_PRESERVE_WHITESPACE
+    for block in page.get_text("dict", flags=keep)["blocks"]:
+        for line in block.get("lines", ()):
+            exponents.update(_exponents(line["spans"]))
+            for span in line["spans"]:
+                for character in set(span["text"]):
+                    sign = shown_signs(character, span["font"], range(0))
+                    if sign != character:
+                        signs.setdefault(ord(character), sign)
+
+    def words(part: str) -> str:
+        return r"\s*".join(map(re.escape, "".join(part.split())))
+
+    places = []
+    for (before, written, after, shown), count in exponents.items():
+        pattern = rf"{words(before)}({words(written)})(?=\s*{words(after)})"
+        found = [match.span(1) for match in re.finditer(pattern, text)]
+        # Where the same words also stand there with a plain number, it is not clear which is raised.
+        if len(found) == count:
+            places += [(*span, shown) for span in found]
+    for start, end, shown in sorted(places, reverse=True):
+        text = text[:start] + shown + text[end:]
+    return text.translate(signs)
+
+
+def office_xml(content: bytes) -> Any:
+    from lxml import etree
+    return etree.fromstring(content, parser=etree.XMLParser(resolve_entities=False, no_network=True))
+
+
+def keep_one_version(root: Any) -> None:
+    """Where Office wrote something twice, keep the version that can be read.
+
+    PowerPoint keeps a text box with a formula as it is and, for older programs,
+    as a picture; Word keeps every text box twice. The first made the whole box
+    disappear, the second made its text appear twice.
+    """
+    readable = {f"{{{MATH_NS}}}t", f"{{{DRAWING_NS}}}t", f"{{{WORD_NS}}}t", f"{{{DRAWING_NS}}}blip",
+                f"{{{CHART_NS}}}chart", f"{{{DIAGRAM_NS}}}relIds"}
+
+    def says_something(branch: Any) -> bool:
+        return any(not str(node.tag).endswith("}t") or (node.text or "").strip() for node in branch.iter(*readable))
+
+    for alternate in list(root.iter(f"{{{COMPATIBILITY_NS}}}AlternateContent")):
+        parent = alternate.getparent()
+        if parent is None:
+            continue
+        choices = alternate.findall(f"{{{COMPATIBILITY_NS}}}Choice")
+        fallback = alternate.find(f"{{{COMPATIBILITY_NS}}}Fallback")
+        kept = next((choice for choice in choices if says_something(choice)), fallback)
+        for child in list(kept if kept is not None else ()):
+            alternate.addprevious(child)
+        parent.remove(alternate)
+
+
+def equation_text(node: Any, equations: list[dict[str, Any]]) -> str:
+    equation = omml_equation(node)
+    equations.append(equation)
+    return "\\(" + equation["text"] + "\\)"
+
+
+def word_sign(node: Any) -> str:
+    """The sign that Word keeps as a font and a code; empty when it is unknown."""
+    try:
+        code = int(node.get(f"{{{WORD_NS}}}char") or "", 16)
+    except ValueError:
+        return ""
+    signs = font_signs(node.get(f"{{{WORD_NS}}}font"))
+    if signs:
+        return signs.get(code & 0xFF, "")
+    return chr(code) if 0x20 <= code < 0xD800 or 0xF900 <= code < 0xFFFE else ""
+
+
 def word_content(element: Any, labels: dict[Any, str] | None = None) -> tuple[str, list[dict[str, Any]]]:
     equations: list[dict[str, Any]] = []
 
     def visit(node: Any) -> str:
         tag = str(node.tag)
         if tag == f"{{{MATH_NS}}}oMath":
-            equation = omml_equation(node)
-            equations.append(equation)
-            return "\\(" + equation["text"] + "\\)"
+            return equation_text(node, equations)
         if tag == f"{{{WORD_NS}}}t":
             return node.text or ""
         if tag in {f"{{{WORD_NS}}}br", f"{{{WORD_NS}}}cr"}:
             return "\n"
         if tag == f"{{{WORD_NS}}}tab":
             return "\t"
+        if tag == f"{{{WORD_NS}}}noBreakHyphen":
+            return "-"
+        if tag == f"{{{WORD_NS}}}sym":
+            return word_sign(node)
         if tag in {f"{{{WORD_NS}}}del", f"{{{WORD_NS}}}moveFrom", f"{{{WORD_NS}}}instrText"}:
             return ""  # current visible content, never execute fields
         text = "".join(visit(child) for child in node)
+        if tag == f"{{{WORD_NS}}}r":
+            properties = node.find(f"{{{WORD_NS}}}rPr")
+            if properties is None:
+                return text
+            fonts = properties.find(f"{{{WORD_NS}}}rFonts")
+            if fonts is not None:
+                text = shown_signs(text, fonts.get(f"{{{WORD_NS}}}ascii"))
+            place = properties.find(f"{{{WORD_NS}}}vertAlign")
+            return raised(text) if place is not None and place.get(f"{{{WORD_NS}}}val") == "superscript" else text
         if tag != f"{{{WORD_NS}}}p":
             return text
         return (labels or {}).get(node, "") + text + "\n" if text.strip() else text + "\n"
 
-    return visit(element).rstrip("\n"), equations
+    return with_exponents(visit(element).rstrip("\n")), equations
+
+
+# Signs that a learner types beside an arrow; PowerPoint keeps the font of the arrow for them.
+_ORDINARY_SIGNS = frozenset(map(ord, "°±µ·×÷"))
+_SLIDE_NUMBERS = (("alphaLc", "lowerLetter"), ("alphaUc", "upperLetter"), ("romanLc", "lowerRoman"),
+                  ("romanUc", "upperRoman"), ("circle", "decimalEnclosedCircle"), ("ea1", "chineseCounting"))
+
+
+def slide_number(value: int, kind: str) -> str:
+    """The number that PowerPoint shows for a paragraph of a numbered list."""
+    style = next((style for start, style in _SLIDE_NUMBERS if kind.startswith(start)), "decimal")
+    number = list_number(value, style)
+    if kind.endswith("ParenBoth"):
+        return f"({number}) "
+    if kind.endswith("ParenR"):
+        return f"{number}) "
+    if kind.endswith("Period"):
+        return number + ("、" if style == "chineseCounting" else ". ")
+    return number + " "
+
+
+def slide_content(element: Any) -> tuple[str, list[dict[str, Any]]]:
+    """The text of a shape, a table cell or a diagram, a line for each paragraph."""
+    equations: list[dict[str, Any]] = []
+    lists: dict[int, tuple[str, int]] = {}
+
+    def run(node: Any) -> str:
+        text = "".join(item.text or "" for item in node.iter(f"{{{DRAWING_NS}}}t"))
+        properties = node.find(f"{{{DRAWING_NS}}}rPr")
+        if properties is None:
+            return text
+        latin, sign = (properties.find(f"{{{DRAWING_NS}}}{name}") for name in ("latin", "sym"))
+        if latin is not None and font_signs(latin.get("typeface")):
+            text = shown_signs(text, latin.get("typeface"))
+        elif sign is not None:
+            pieces = re.split("([" + "".join(map(chr, sorted(_ORDINARY_SIGNS))) + "])", text)
+            text = "".join(piece if index % 2 else shown_signs(piece, sign.get("typeface"), range(0x80, 0x100))
+                           for index, piece in enumerate(pieces))
+        place = re.match(r"\+?([0-9]+)", properties.get("baseline") or "")
+        return raised(text) if place and int(place[1]) else text
+
+    def number(paragraph: Any) -> str:
+        properties = paragraph.find(f"{{{DRAWING_NS}}}pPr")
+        level = int(properties.get("lvl") or 0) if properties is not None else 0
+        for deeper in [key for key in lists if key > level]:
+            del lists[deeper]
+        style = properties.find(f"{{{DRAWING_NS}}}buAutoNum") if properties is not None else None
+        if style is None:
+            lists.pop(level, None)
+            return ""
+        kind, first = style.get("type") or "arabicPeriod", int(style.get("startAt") or 1)
+        key = f"{kind}:{first}"
+        value = lists[level][1] + 1 if lists.get(level, ("", 0))[0] == key else first
+        lists[level] = (key, value)
+        return slide_number(value, kind)
+
+    def visit(node: Any) -> str:
+        tag = str(node.tag)
+        if tag == f"{{{MATH_NS}}}oMath":
+            return equation_text(node, equations)
+        if tag in {f"{{{DRAWING_NS}}}r", f"{{{DRAWING_NS}}}fld"}:
+            return run(node)
+        if tag == f"{{{DRAWING_NS}}}br":
+            return "\n"
+        return "".join(visit(child) for child in node)
+
+    lines = []
+    for paragraph in element.iter(f"{{{DRAWING_NS}}}p"):
+        text = visit(paragraph)
+        # An empty line does not end a numbered list.
+        lines.append(number(paragraph) + text if text.strip() else text)
+    return with_exponents("\n".join(lines)), equations
+
+
+def diagram_content(content: bytes) -> tuple[str, list[dict[str, Any]]]:
+    """The words of a SmartArt diagram as a list that keeps what belongs to what."""
+    root = office_xml(content)
+    points = {point.get("modelId"): point for point in root.iter(f"{{{DIAGRAM_NS}}}pt")}
+    children: dict[str, list[tuple[int, str]]] = {}
+    for link in root.iter(f"{{{DIAGRAM_NS}}}cxn"):
+        if (link.get("type") or "parOf") == "parOf":
+            children.setdefault(link.get("srcId") or "", []).append((int(link.get("srcOrd") or 0), link.get("destId") or ""))
+    equations: list[dict[str, Any]] = []
+    lines: list[str] = []
+    seen: set[str] = set()
+
+    def add(identifier: str, depth: int) -> None:
+        if identifier in seen or identifier not in points or depth > 32:
+            return
+        seen.add(identifier)
+        body = points[identifier].find(f"{{{DIAGRAM_NS}}}t")
+        text, found = slide_content(body) if body is not None else ("", [])
+        equations.extend(found)
+        if text.strip():
+            lines.append("  " * depth + "- " + " ".join(text.split()))
+        for _, child in sorted(children.get(identifier, ())):
+            add(child, depth + 1 if text.strip() else depth)
+
+    for identifier, point in points.items():
+        if point.get("type") == "doc":
+            add(identifier, 0)
+    for identifier, point in points.items():
+        if (point.get("type") or "node") in {"node", "asst"}:
+            add(identifier, 0)
+    return "\n".join(lines), equations
+
+
+def chart_content(content: bytes) -> str:
+    """The title and the numbers of a chart as a table."""
+    root = office_xml(content)
+
+    def words(node: Any) -> str:
+        if node is None:
+            return ""
+        text = "".join(item.text or "" for item in node.iter(f"{{{DRAWING_NS}}}t"))
+        return " ".join((text or "".join(item.text or "" for item in node.iter(f"{{{CHART_NS}}}v"))).split())
+
+    def number(value: str) -> str:
+        try:
+            return format(float(value), ".12g")
+        except ValueError:
+            return value
+
+    def points(node: Any) -> dict[int, str]:
+        """Values by their place; the levels of a grouped axis are joined."""
+        if node is None:
+            return {}
+        result: dict[int, str] = {}
+        for level in list(node.iter(f"{{{CHART_NS}}}lvl")) or [node]:
+            row = {int(point.get("idx") or 0): " ".join((point.findtext(f"{{{CHART_NS}}}v") or "").split())
+                   for point in level.iter(f"{{{CHART_NS}}}pt")}
+            if not result:
+                result = row
+                continue
+            group = ""
+            for index in sorted(result.keys() | row.keys()):
+                group = row.get(index, group)
+                result[index] = " ".join(filter(None, (group, result.get(index, ""))))
+        return result
+
+    def child(node: Any, *names: str) -> Any:
+        return next((found for name in names if (found := node.find(f"{{{CHART_NS}}}{name}")) is not None), None)
+
+    tables: list[tuple[dict[int, str], list[tuple[str, dict[int, str]]]]] = []
+    for position, series in enumerate(root.iter(f"{{{CHART_NS}}}ser"), 1):
+        labels = points(child(series, "cat", "xVal"))
+        column = (words(child(series, "tx")) or f"Series {position}", points(child(series, "val", "yVal")))
+        if tables and (tables[-1][0] == labels or not labels):
+            tables[-1][1].append(column)
+        else:
+            tables.append((labels, [column]))
+    title = words(root.find(f"{{{CHART_NS}}}chart/{{{CHART_NS}}}title"))
+    axes = [name for axis in ("catAx", "dateAx", "valAx", "serAx")
+            for node in root.iter(f"{{{CHART_NS}}}{axis}") if (name := words(child(node, "title")))]
+    lines = [" ".join(filter(None, ("[Chart]", title, f"({'; '.join(axes)})" if axes else "")))]
+    for labels, columns in tables:
+        lines.append("\t".join(["", *(name for name, _ in columns)]))
+        places = sorted(set(labels).union(*(values for _, values in columns)))
+        for index in places[:MAX_CHART_ROWS]:
+            lines.append("\t".join([number(labels.get(index, "")) or str(index + 1),
+                                    *(number(values.get(index, "")) for _, values in columns)]))
+        if len(places) > MAX_CHART_ROWS:
+            lines.append(f"[{len(places) - MAX_CHART_ROWS} more rows of this chart are in the original document]")
+    return "\n".join(lines) if len(lines) > 1 or title else ""
+
+
+def drawn_content(element: Any, part: Any, kind: str) -> tuple[list[str], list[dict[str, Any]], list[str]]:
+    """What the charts and diagrams in *element* say, their formulas and what could not be read."""
+    texts: list[str] = []
+    equations: list[dict[str, Any]] = []
+    unread: list[str] = []
+    for node in element.iter(f"{{{CHART_NS}}}chart", f"{{{DIAGRAM_NS}}}relIds"):
+        name = "chart" if str(node.tag).endswith("}chart") else "diagram"
+        relation = part.rels.get(node.get(f"{{{RELATION_NS}}}{'id' if name == 'chart' else 'dm'}") or "")
+        text = ""
+        try:
+            if relation is not None and not relation.is_external:
+                content = relation.target_part.blob
+                if name == "chart":
+                    text = chart_content(content)
+                else:
+                    text, found = diagram_content(content)
+                    text = "[Diagram]\n" + text if text else ""
+                    equations.extend(found)
+        except ReaderError:
+            raise
+        except Exception:  # one damaged drawing must not close the whole document
+            text = ""
+        texts.append(text) if text else unread.append(f"{kind}_object_{name}")
+    return texts, equations, unread
+
+
+def cell_text(source: Any, value: Any) -> str:
+    """A cell as the learner sees it, with its formula behind the value."""
+    if source is None:
+        return ""
+    formula = source if isinstance(source, str) else getattr(source, "text", None)
+    if isinstance(source, str):
+        computed = source.startswith("=") and source != value
+    else:
+        computed = hasattr(source, "ref")
+    if isinstance(value, float):
+        value = format(value, ".15g")
+    elif isinstance(value, datetime.datetime) and value.time() == datetime.time():
+        value = value.date()
+    if not computed:
+        return str(value if value is not None else source)
+    return " ".join(filter(None, ("" if value is None else str(value), f"({formula})" if formula and value is not None else formula)))
 
 
 class ReaderError(Exception):
@@ -838,6 +1256,7 @@ class Document:
         from docx.table import Table
 
         doc = DocxDocument(io.BytesIO(self.content))
+        keep_one_version(doc.element.body)
         outline = WordOutline(doc)
         paragraph_number, table_number = 0, 0
         def body_blocks(container: Any):
@@ -871,15 +1290,16 @@ class Document:
                 table_data = {"rows": table_rows, "merged_cells": "repeated_in_grid", "source_format": "word_table"}
                 kind = "table"
             images = self.office_images(element, doc.part, "docx-image", locator)
-            row = unit(kind, text, locator, images, equations=equations)
+            drawn, drawn_equations, unsupported = drawn_content(element, doc.part, "word")
+            text = "\n".join([*filter(None, [text]), *drawn]) if drawn else text
+            row = unit(kind, text, locator, images, equations=equations + drawn_equations)
             if table_data is not None:
                 row["table"] = table_data
             if heading_level:
                 row["heading_level"] = heading_level
-            unsupported = []
             for node in element.iter():
                 name = str(node.tag).rsplit("}", 1)[-1]
-                if name in {"OLEObject", "chart", "diagram", "smartTag", "altChunk", "sym"}:
+                if name in {"OLEObject", "altChunk"} or name == "sym" and not word_sign(node):
                     unsupported.append("word_object_" + name)
             if unsupported:
                 row["unresolved"] = sorted(set(unsupported))
@@ -898,8 +1318,8 @@ class Document:
             if name in seen_parts or not re.fullmatch(r"/word/(?:header\d+|footer\d+|footnotes|endnotes|comments)\.xml", name):
                 continue
             seen_parts.add(name)
-            from lxml import etree
-            tree = etree.fromstring(part.blob, parser=etree.XMLParser(resolve_entities=False, no_network=True))
+            tree = office_xml(part.blob)
+            keep_one_version(tree)
             locator = {"part": name, "section": "word_supplement"}
             text, equations = word_content(tree)
             images = self.office_images(tree, part, "docx-part-image:" + name.rsplit("/", 1)[-1], locator)
@@ -913,40 +1333,70 @@ class Document:
 
         doc = Presentation(io.BytesIO(self.content))
         for number, slide in enumerate(doc.slides, 1):
+            keep_one_version(slide.element)
             locator = {"slide": number}
             texts: list[str] = []
+            equations: list[dict[str, Any]] = []
+            unread: list[str] = []
+
+            def content(element: Any) -> str:
+                text, found = slide_content(element)
+                equations.extend(found)
+                return text
 
             def shapes(items: Any) -> None:
                 for shape in items:
                     if hasattr(shape, "shapes"):
                         shapes(shape.shapes)
                     elif shape.has_table:
-                        texts.append("\n".join("\t".join(cell.text for cell in row.cells) for row in shape.table.rows))
+                        # A line break inside a cell would end the row.
+                        texts.append("\n".join("\t".join(content(cell._tc).replace("\n", " ") for cell in row.cells)
+                                               for row in shape.table.rows))
                     elif shape.has_text_frame:
-                        texts.append(shape.text_frame.text)
+                        texts.append(content(shape.element))
+                    else:
+                        drawn, found, left_out = drawn_content(shape.element, slide.part, "slide")
+                        texts.extend(drawn)
+                        equations.extend(found)
+                        unread.extend(left_out)
 
             shapes(slide.shapes)
             if slide.has_notes_slide:
+                keep_one_version(slide.notes_slide.element)
                 notes = slide.notes_slide.notes_text_frame
-                if notes is not None and notes.text.strip():
-                    texts.append("[Speaker notes]\n" + notes.text)
+                said = content(notes._txBody) if notes is not None else ""
+                if said.strip():
+                    texts.append("[Speaker notes]\n" + said)
             images = self.office_images(slide.element, slide.part, f"pptx-image:{number}", locator)
-            self.append(unit("slide", "\n".join(texts), locator, images))
+            row = unit("slide", "\n".join(text for text in texts if text.strip()), locator, images, equations=equations)
+            if unread:
+                row["unresolved"] = sorted(set(unread))
+            self.append(row)
         self.warn("PPTX returns text, tables, notes, and embedded images, not a screenshot of the full slide layout.")
 
     def xlsx(self) -> None:
         from openpyxl import load_workbook
 
-        workbook = load_workbook(io.BytesIO(self.content), read_only=True, data_only=False, keep_links=False)
+        # A cell with a formula keeps the formula and the value that Excel shows.
+        written, shown = (load_workbook(io.BytesIO(self.content), read_only=True, data_only=values, keep_links=False)
+                          for values in (False, True))
         try:
-            for sheet in workbook:
-                if sheet.max_row > MAX_UNITS or sheet.max_column > 256:
-                    fail("DOCUMENT_LIMIT", "The worksheet range is too large. Split it or export the selected range.")
-                for row_number, values in enumerate(sheet.iter_rows(values_only=True), 1):
-                    text = "\t".join("" if value is None else str(value) for value in values)
-                    self.append(unit("worksheet_row", text, {"sheet": sheet.title, "row": row_number}))
+            for sheet, results in zip(written, shown):
+                # The size that a file gives for a sheet can be missing or wrong.
+                sheet.reset_dimensions()
+                results.reset_dimensions()
+                rows = zip(sheet.iter_rows(values_only=True), results.iter_rows(values_only=True))
+                for row_number, (sources, values) in enumerate(rows, 1):
+                    cells = [cell_text(source, value) for source, value in zip(sources, values)]
+                    while cells and not cells[-1]:
+                        cells.pop()
+                    if len(cells) > MAX_SHEET_COLUMNS:
+                        fail("DOCUMENT_LIMIT", "The worksheet range is too large. Split it or export the selected range.")
+                    if cells:
+                        self.append(unit("worksheet_row", "\t".join(cells), {"sheet": sheet.title, "row": row_number}))
         finally:
-            workbook.close()
+            written.close()
+            shown.close()
         self.warn("Worksheet reading returns cell values and formula text. It does not evaluate formulas or read embedded objects.")
 
     def local_ocr(self, page: Any = None, image_bytes: bytes | None = None) -> str:
@@ -1234,7 +1684,7 @@ class Document:
             return self.with_coverage(row)
         page = self.pdf[index]
         locator = {"page": index + 1, "page_kind": "pdf_physical"}
-        text = page.get_text("text", sort=True) or ""
+        text = page_text(page)
         assets = [asset_metadata(f"pdf-page:{index + 1}", locator)]
         result = unit("page", text, locator, assets)
         has_images = bool(page.get_images(full=False))

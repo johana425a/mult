@@ -246,7 +246,17 @@ def extract_docx_rich(data: bytes, *, budget: ImageBudget | None = None) -> Docx
     relationship target referenced by several paragraphs is extracted once but
     marked at every position, so repeated/floating figures stay anchored to
     the text around them.
+
+    DeepSteam: the words come from its document reader, which knows formulas,
+    signs and text boxes. A box belongs to the paragraph that holds it.
     """
+    from scripts.workspace_document_reader import (
+        WORD_NS,
+        keep_one_version,
+        office_xml,
+        word_content,
+    )
+
     budget = budget or ImageBudget()
     images: list[EmbeddedImage] = []
     by_target: dict[str, EmbeddedImage] = {}
@@ -255,38 +265,30 @@ def extract_docx_rich(data: bytes, *, budget: ImageBudget | None = None) -> Docx
     with zipfile.ZipFile(io.BytesIO(data)) as zf:
         names = set(zf.namelist())
         rel_targets = _office_rels(zf, "word/_rels/document.xml.rels")
-        root = _parse_xml(zf.read("word/document.xml"))
+        root = office_xml(zf.read("word/document.xml"))
+        keep_one_version(root)
 
         paragraphs: list[str] = []
-        for node in root.iter():
-            if _local_name(node.tag) != "p":
+        for node in root.iter(f"{{{WORD_NS}}}p"):
+            if next(node.iterancestors(f"{{{WORD_NS}}}p"), None) is not None:
                 continue
-            text_parts: list[str] = []
             markers: list[str] = []
             seen_rids: set[str] = set()
-            for child in node.iter():
-                name = _local_name(child.tag)
-                if name == "t" and child.text:
-                    text_parts.append(child.text)
-                elif name == "tab":
-                    text_parts.append("\t")
-                elif name in {"br", "cr"}:
-                    text_parts.append("\n")
-                elif name == "blip":
-                    rid = _blip_embed_rid(child)
-                    if not rid or rid in seen_rids:
-                        continue
-                    seen_rids.add(rid)
-                    target = rel_targets.get(rid, "")
-                    image = by_target.get(target)
-                    if image is None and target not in attempted:
-                        attempted.add(target)
-                        image = _load_office_image(zf, names, target, budget, images)
-                        if image is not None:
-                            by_target[target] = image
+            for blip in node.iter("{*}blip"):
+                rid = _blip_embed_rid(blip)
+                if not rid or rid in seen_rids:
+                    continue
+                seen_rids.add(rid)
+                target = rel_targets.get(rid, "")
+                image = by_target.get(target)
+                if image is None and target not in attempted:
+                    attempted.add(target)
+                    image = _load_office_image(zf, names, target, budget, images)
                     if image is not None:
-                        markers.append(build_marker(image))
-            paragraph = "".join(text_parts).strip()
+                        by_target[target] = image
+                if image is not None:
+                    markers.append(build_marker(image))
+            paragraph = word_content(node)[0].strip()
             if markers:
                 paragraph = (paragraph + "\n" if paragraph else "") + "\n".join(markers)
             if paragraph:
@@ -378,7 +380,12 @@ def extract_pptx_rich(data: bytes, *, budget: ImageBudget | None = None) -> Pptx
     only reports images actually placed on a slide (layout/master decoration
     stays out). The raw-OOXML fallback additionally catches background fills
     when python-pptx is missing or fails.
+
+    DeepSteam: the words come from its document reader. python-pptx itself does
+    not see a text box with a formula, a chart, a diagram or a list number.
     """
+    from scripts.workspace_document_reader import keep_one_version
+
     try:
         from pptx import Presentation
     except ImportError:
@@ -393,8 +400,9 @@ def extract_pptx_rich(data: bytes, *, budget: ImageBudget | None = None) -> Pptx
     images: list[EmbeddedImage] = []
     slides: list[str] = []
     for slide in prs.slides:
+        keep_one_version(slide.element)
         lines: list[str] = []
-        _collect_shape_rich(slide.shapes, lines, budget, images)
+        _collect_shape_rich(slide.shapes, slide.part, lines, budget, images)
         slides.append("\n".join(line for line in lines if line))
 
     return PptxRich(slides=tuple(slides), collection=_collection_from(budget, images))
@@ -402,14 +410,17 @@ def extract_pptx_rich(data: bytes, *, budget: ImageBudget | None = None) -> Pptx
 
 def _collect_shape_rich(
     shapes: Any,
+    part: Any,
     lines: list[str],
     budget: ImageBudget,
     images: list[EmbeddedImage],
 ) -> None:
+    from scripts.workspace_document_reader import drawn_content, slide_content
+
     for shape in shapes:
         sub_shapes = getattr(shape, "shapes", None)
         if sub_shapes is not None:
-            _collect_shape_rich(sub_shapes, lines, budget, images)
+            _collect_shape_rich(sub_shapes, part, lines, budget, images)
             continue
 
         try:
@@ -431,15 +442,20 @@ def _collect_shape_rich(
 
         if getattr(shape, "has_table", False):
             for row in shape.table.rows:
-                cells = [cell.text.strip() for cell in row.cells]
+                # A line break inside a cell would end the row.
+                words = (slide_content(cell._tc)[0] for cell in row.cells)
+                cells = [text.replace("\n", " ").strip() for text in words]
                 # Keep empty cells so each value stays under its column header;
                 # empty cells at the end of a row shift nothing, so they go.
                 if any(cells):
                     lines.append("\t".join(cells).rstrip("\t"))
             continue
-        text = getattr(shape, "text", "")
-        if text and text.strip():
-            lines.append(text.strip())
+        if getattr(shape, "has_text_frame", False):
+            text = slide_content(shape.element)[0].strip()
+            if text:
+                lines.append(text)
+        else:
+            lines.extend(drawn_content(shape.element, part, "slide")[0])
 
 
 def _extract_pptx_rich_ooxml(data: bytes, *, budget: ImageBudget | None = None) -> PptxRich:

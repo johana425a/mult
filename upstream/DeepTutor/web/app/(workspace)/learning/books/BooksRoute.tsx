@@ -295,6 +295,9 @@ function BookPageInner() {
       if (!current || current.book.id !== page.book_id) return current
       const index = current.pages.findIndex(p => p.id === page.id)
       if (index < 0) return current
+      // A slow answer can arrive after the one that says the chapter is done. Equal times
+      // are right: a summary gets its blocks, or a chapter being written gets another one.
+      if (page.updated_at < current.pages[index].updated_at) return current
       const pages = [...current.pages]
       pages[index] = page
       return {
