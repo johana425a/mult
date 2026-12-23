@@ -10,7 +10,7 @@ import { statedContextLimit } from './model_failures.mjs';
 
 const LEVELS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 const UNKNOWN = ['unsupported', 'not support', 'unknown parameter', 'unrecognized', 'not permitted', 'deprecated', '不支持'];
-const REFUSAL = [...UNKNOWN, 'only the default', 'is allowed', 'not allowed', 'conflict', 'invalid temperature'];
+const REFUSAL = [...UNKNOWN, 'only the default', 'is allowed', 'not allowed', 'conflict', 'invalid temperature', 'invalid reasoning'];
 /** DeepSeek and Kimi want a thought with every earlier answer. Other services do not know the field. */
 const THOUGHT_MISSING = /passed back|must be passed|is missing/, THOUGHT_UNKNOWN = [...UNKNOWN, 'unknown name', 'unexpected'];
 /** DeepSeek V4 Pro refuses an empty one. */
@@ -68,11 +68,13 @@ export function refusedSetting(error, request, extras = []) {
   // GPT-5.6 and later call tools over Chat Completions only without reasoning.
   if (request.tools && request.messages && request.reasoning_effort !== 'none' && text.includes('reasoning_effort') && text.includes('tools'))
     return ['reasoning_with_tools', null];
-  if (request.reasoning_effort && text.includes('reasoning_effort')) {
-    const words = message.split('supported values').slice(1).join('supported values').match(/[a-z]+/g) ?? [];
+  // Ollama speaks of a reasoning value, and of thinking when the model has none.
+  if (request.reasoning_effort && /reasoning_effort|invalid reasoning|not support (?:thinking|reasoning)/.test(text)) {
+    const words = message.split(/supported values|must be/).slice(1).join(' ').match(/[a-z]+/g) ?? [];
     const level = nearest(words.filter(word => LEVELS.includes(word)), request.reasoning_effort);
     return ['reasoning_effort', level !== request.reasoning_effort ? level : null];
   }
+  if (request.stream_options && /stream[_ ]options/.test(text)) return ['stream_options', null];
   if (text.includes('temperature') && 'temperature' in request) return ['temperature', null];
   if (UNKNOWN.some(word => text.includes(word))) {
     const name = extras.find(name => name in request && named(text, name));
@@ -92,6 +94,7 @@ function without(request, refused, extras) {
   if ('thoughts' in refused && result.messages) result.messages = result.messages.map(message => withThoughts(message, refused.thoughts));
   for (const name of extras) if (name in refused) delete result[name];
   if ('temperature' in refused) delete result.temperature;
+  if ('stream_options' in refused) delete result.stream_options;
   if ('max_tokens' in refused && 'max_tokens' in result) { result.max_completion_tokens = result.max_tokens; delete result.max_tokens; }
   const longest = Math.min(refused.length ?? Infinity, refused.room ?? Infinity);
   for (const name of LENGTHS) if (name in result) result[name] = Math.min(result[name], longest);

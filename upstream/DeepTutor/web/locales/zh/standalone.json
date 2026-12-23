@@ -883,6 +883,8 @@
   "The saved model selection changed or expired. Select the intended model again.": "之前选择的模型已经变了或失效，请重新选择模型。",
   "The request exceeds the context window of the selected model. Its maximum context length is {{count}} tokens.": "这次的内容对所选模型来说太长，它一次最多读 {{count}} 个 token。请缩小阅读范围，或者换一个上下文更大的模型。",
   "The context length of this model is too small. Raise it to 32K or more in the program that runs the model, such as Ollama or LM Studio, or choose another model.": "这个模型的上下文长度太小。如果它在这台电脑上运行（Ollama、LM Studio），请在那个程序的设置里把上下文长度（Context length）调到 32K 或更大；否则请换一个模型。",
+  "The selected model cannot call tools. Choose one that can, or turn on tool calling in the program that runs it.": "所选的模型不能调用工具。请换一个可以调用工具的模型，或在运行这个模型的程序里打开工具调用。",
+  "The selected model does not read pictures. Choose one that does, or leave the pictures out.": "所选的模型看不了图片。请换一个可以看图片的模型，或去掉图片。",
   "First choose a file above and press “Use the current reading range”.": "请先在上面选一个文件，再点“使用当前阅读范围”。",
   "First choose a material.": "请先选择一份资料。",
   "Now write what you want to learn.": "再写下你想学到什么，就能生成。",

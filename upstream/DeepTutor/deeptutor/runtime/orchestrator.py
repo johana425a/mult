@@ -620,6 +620,15 @@ class ChatOrchestrator:
                     text=" ".join([diagnostic, str(execution_error.get("code") or "")]),
                 )
                 partial = bool(held_meta.get("partial_response"))
+            if cause == recovery.IMAGE_UNSUPPORTED_CODE:
+                with contextlib.suppress(Exception):
+                    from integration.model_image_verification import note_refused_picture
+
+                    note_refused_picture()
+                if not context.runtime.asks_about_picture and not budget.repair_retries:
+                    # An earlier picture of the conversation, or one of the open
+                    # page: the question goes again without it.
+                    cause, kind = "", recovery.REJECTED
             visible = bus.attempt_visible or partial
             partial_seen = partial_seen or visible
             if not visible and not bus.attempt_side_effects:

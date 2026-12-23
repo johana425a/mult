@@ -9,8 +9,9 @@
 - 判断は `services/llm/openai_models.py` の 1 か所にまとめます。モデル名の一覧ではなく、名前の中の版番号を読みます。`gpt-5` 以降はすべて推論モデルとして扱います。
 - 思考の強さは、版ごとに OpenAI が受け付ける値だけを選べます。値は 2026-12-22 に OpenAI の返答で確かめました。受け付けない値が残っているときは、いちばん近い値を送ります。画面の一覧（`web/lib/reasoning-effort.ts`）も同じ表です。
 - 「思考なし」も明示して送ります。省くとモデルは既定の強さで考え、短い題名の生成が空で終わります。
-- 名前から分からないモデル（中継サービスや将来のモデル）のために、`services/llm/request_limits.py` が拒否の内容を読みます。サービスが名指しした設定（`temperature`、`max_tokens`、`reasoning_effort`、`enable_thinking` などの独自の項目、道具と思考の併用）だけを外して送り直し、同じ接続とモデルでは以後その設定を送りません。ほかの誤りはそのまま学習者へ伝えます。
-- 値だけが合わないときは、サービスが示した値に合わせます。回答の長さの上限が大きすぎるときは示された上限にし、思考の強さは示された中でいちばん近いものにします。以前は長さの拒否を「会話が長すぎる」と取り違えました。短い質問でも、内容を短くするように伝えて失敗していました。
+- 名前から分からないモデル（中継サービスや将来のモデル）のために、`services/llm/request_limits.py` が拒否の内容を読みます。サービスが名指しした設定（`temperature`、`max_tokens`、`reasoning_effort`、`stream_options`、`enable_thinking` などの独自の項目、道具と思考の併用）だけを外して送り直し、同じ接続とモデルでは以後その設定を送りません。ほかの誤りはそのまま学習者へ伝えます。
+- 値だけが合わないときは、サービスが示した値に合わせます。回答の長さの上限が大きすぎるときは示された上限にし、思考の強さは示された中でいちばん近いものにします。Ollama は設定の名前を書かずに `does not support thinking` や `invalid reasoning value` と答えるので、この二つも思考の強さの拒否として読みます。以前は長さの拒否を「会話が長すぎる」と取り違えました。短い質問でも、内容を短くするように伝えて失敗していました。
+- 道具を使えるかどうかを DeepSteam が知らないサービスとモデルは、使えるものとして扱います（`services/llm/capabilities.py`）。前は使えないものとして扱っていたので、Ollama、LM Studio、vLLM、llama.cpp、AiHubMix など 24 のサービスでは、提供元に尋ねる前に、すべての質問を「使えるモデルがまだありません」と断っていました。本当に使えないモデルは、提供元が断ったときに分かります（ADR 0101）。道具を受け付けない Perplexity と、学習者が「使えない」と設定したモデルは、これまでどおりです。
 - 前の回答の思考（`reasoning_content`）も、サービスによって扱いが逆です。DeepSeek と Kimi は、欠けていると断ります。その欄を知らないサービスは、あると断ります。拒否の内容を読んで、足りない回答に空白一文字を入れるか、欄を外すかして送り直し、同じ接続とモデルでは以後そのとおりに送ります。
 - vLLM のように、文章と回答の合計をモデルの上限と比べるサービスには、残りの長さを頼みます。残りが 4096 トークンより短いときは送り直さず、これまでどおり Host が会話を短くします。この値は会話ごとに違うため、覚えません。
 - Anthropic の API にも同じ規則を使います。思考の量は回答の長さに含まれるため、上限の半分までにします。
@@ -19,4 +20,4 @@
 
 ## 確認
 
-`tests/test_openai_model_limits.py`、`web/tests/reasoning-effort.test.ts`。`tests/test_json_answers_over_responses.py` は、送る内容を OpenAI のライブラリの本物の引数一覧と照らします。本物の `gpt-6-luna`（強さ low）で、接続テスト、会話、道具の呼び出し、題名、個別学習を確かめました。Azure OpenAI は本物では確かめていません。長さと `temperature` の拒否は、Alibaba Cloud の公式文書の文面と、OpenAI や Kimi などの利用者が報告した文面を使ったテストで確かめました。それらの本物のモデルでは確かめていません（NOT RUN）。
+`tests/test_openai_model_limits.py`、`web/tests/reasoning-effort.test.ts`。`tests/test_host_models.py` は、断られた設定を Host とバックエンドが同じように外すことを確かめます。`tests/test_unified_model_runtime.py` は、上の 24 のサービスのモデルで質問が始まることを確かめます。`tests/test_json_answers_over_responses.py` は、送る内容を OpenAI のライブラリの本物の引数一覧と照らします。本物の `gpt-6-luna`（強さ low）で、接続テスト、会話、道具の呼び出し、題名、個別学習を確かめました。Azure OpenAI は本物では確かめていません。長さと `temperature` の拒否は、Alibaba Cloud の公式文書の文面と、OpenAI や Kimi などの利用者が報告した文面を使ったテストで確かめました。それらの本物のモデルでは確かめていません（NOT RUN）。

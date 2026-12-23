@@ -620,6 +620,8 @@ MODEL_DECLINED = "model_declined"
 MODEL_UNREACHABLE = "model_unreachable"
 DISK_FULL = "disk_full"
 MODEL_REPEATS = "model_repeats_itself"
+TOOLS_UNSUPPORTED = "model_tools_unsupported"
+IMAGE_UNSUPPORTED_CODE = "image_input_unsupported"
 
 CAUSE_RETRYABLE: dict[str, bool] = {
     # The material changed under the request: retrying the same request
@@ -651,6 +653,10 @@ CAUSE_RETRYABLE: dict[str, bool] = {
     DISK_FULL: True,
     # The learner words the question differently, or chooses another model.
     MODEL_REPEATS: True,
+    # The learner picks a model that calls tools, or reads images, then retries
+    # the same question. No client retries it by itself.
+    TOOLS_UNSUPPORTED: True,
+    IMAGE_UNSUPPORTED_CODE: True,
 }
 CAUSE_CODES = frozenset(CAUSE_RETRYABLE)
 
@@ -678,7 +684,9 @@ _CAUSE_ALIASES: dict[str, str] = {
     # The chosen model disappeared, or cannot run a turn, after it was admitted.
     "model_selection_unavailable": MODEL_REQUIRED,
     "model_not_allowed": MODEL_REQUIRED,
-    "model_tools_unsupported": MODEL_REQUIRED,
+    TOOLS_UNSUPPORTED: TOOLS_UNSUPPORTED,
+    IMAGE_UNSUPPORTED_CODE: IMAGE_UNSUPPORTED_CODE,
+    "model_vision_unsupported": IMAGE_UNSUPPORTED_CODE,
     CERTIFICATE_REFUSED: CERTIFICATE_REFUSED,
     SPENDING_LIMIT: SPENDING_LIMIT,
     MODEL_DECLINED: MODEL_DECLINED,
@@ -770,6 +778,12 @@ _CAUSE_MESSAGES: dict[str, dict[str, str]] = {
         "en": "The model kept repeating the same step without getting further, so this answer was stopped. Word the question differently, or choose another model and press Retry; your question is saved.",
         "zh": "模型一直在重复同一个步骤，没有进展，所以停下了这次回答。换个说法再问，或者换一个模型后点「重试」；你的问题已经保存。",
         "ja": "モデルが同じ手順を繰り返すだけで進まなかったため、この回答を止めました。言い方を変えて質問するか、別のモデルを選んでから「再試行」を押してください。質問は保存されています。",
+    },
+    IMAGE_UNSUPPORTED_CODE: _MESSAGES["image_unsupported"],
+    TOOLS_UNSUPPORTED: {
+        "en": "The selected model cannot use tools, and DeepSteam reads material, searches and sets questions with them. Choose a model that supports tool calling (on Ollama's website these are marked \"tools\"), or turn on tool calling in the program that runs it, then press Retry; your question is saved.",
+        "zh": "所选的模型不能使用工具，而 DeepSteam 读资料、搜索和出题都要靠工具。请换一个支持工具调用的模型（Ollama 网站上标有「tools」的），或在运行这个模型的程序里打开工具调用，然后点「重试」；你的问题已经保存。",
+        "ja": "選んだモデルはツールを使えません。DeepSteam は、資料を読む、検索する、問題を作るときにツールを使います。ツール呼び出しに対応したモデル（Ollama のサイトで「tools」と付いているもの）を選ぶか、モデルを動かしているプログラムでツール呼び出しを有効にしてから、「再試行」を押してください。質問は保存されています。",
     },
     MODEL_UNREACHABLE: {
         "en": "The model service could not be reached, also after several attempts. Check the network, and that your proxy or VPN, or a model on your own computer, is running. If you no longer use a proxy, switch it off in the system settings. Then press Retry; your question is saved.",
@@ -909,11 +923,6 @@ def cause_blocks_retry(cause: str, code: Any = "") -> bool:
     if cause == HARNESS_UNAVAILABLE:
         return str(code or "").strip().lower() not in _IN_TURN_RETRY_CODES
     return True
-
-
-#: Like MODEL_REQUIRED: the learner picks a model that reads images, then retries
-#: the same question. No client retries it by itself.
-IMAGE_UNSUPPORTED_CODE = "image_input_unsupported"
 
 
 def terminal_retryable(code: Any = "", cause: Any = "") -> bool:
@@ -1138,6 +1147,35 @@ _MISSING_MODEL = re.compile(
     r"\bmodel\b[^\n]{0,160}?\b(?:not exist|not found|not available)\b|not found the model|\bunknown model\b|模型不存在",
     re.IGNORECASE,
 )
+
+
+#: A model that calls no tools: Ollama, OpenRouter, Groq, Gemma, SiliconFlow, and vLLM and llama.cpp where it is
+#: switched off. These two are the same as in integration/harness/model_failures.mjs.
+_NO_TOOLS = re.compile(
+    r"model_tools_unsupported|"
+    r"(?:does not|doesn't) support (?:native )?(?:tools?\b|tool[ -]?(?:use|call)|function[ -]?call)"
+    r"|(?<!parallel )(?:tools|tool use|tool calls?|tool calling|function[ -]?call(?:s|ing)?)['\"`]? (?:is|are) not (?:supported|enabled)"
+    r"|no endpoints found that support tool use|--enable-auto-tool-choice|tools param requires --jinja"
+    r"|(?:unknown|unsupported|unrecognized) (?:request )?(?:parameter|argument|field)s?(?: supplied)?:? ?['\"`]?tools\b(?![.\[])"
+    r"|不支持 ?(?:工具|函数调用|function|tools?\b)"
+)
+#: A model that reads no pictures: Ollama, DeepSeek, OpenRouter, vLLM, xAI, OpenAI, SiliconFlow, GLM.
+_NO_PICTURES = re.compile(
+    r"model_vision_unsupported|"
+    r"(?:does not|doesn't) support (?:the )?(?:vision|images?\b(?! (?:larger|bigger|above|over|in|of|with))|image[ _-]?(?:input|content|url)|multi-?modal)"
+    r"|image(?:_url|s| inputs?| content)?['\"`]? (?:is |are )?not (?:supported|enabled)"
+    r"|no endpoints found that support image input|image_url is only supported by|unknown variant ['\"`]image_url"
+    r"|missing data required for image input|at most 0 image|not a (?:multi-?modal|vision) model|not a vlm\b"
+    r"|content(?:\[\d+\])?\.type[^\n]*取值范围\W*text\W*\]|不支持 ?(?:图片|图像|视觉|多模态)"
+)
+
+
+def calls_no_tools(text: str) -> bool:
+    return bool(_NO_TOOLS.search((text or "").lower()))
+
+
+def reads_no_pictures(text: str) -> bool:
+    return bool(_NO_PICTURES.search((text or "").lower()))
 
 
 def is_missing_model(text: str) -> bool:

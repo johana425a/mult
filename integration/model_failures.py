@@ -44,7 +44,7 @@ UNREACHED=re.compile(r'connection refused|econnrefused|connection attempts faile
 def failure_details(exc):
     from fastapi import HTTPException
     from deeptutor.services.llm.provider_core.base import LLMProvider
-    from deeptutor.services.llm.turn_recovery import is_missing_model, is_oversized_request, is_used_up, names_used_up_account, stated_context_limit, stated_wait
+    from deeptutor.services.llm.turn_recovery import calls_no_tools, is_missing_model, is_oversized_request, is_used_up, reads_no_pictures, names_used_up_account, stated_context_limit, stated_wait
     if isinstance(exc, ModelExecutionFailure):
         return dict(exc.details)
     chain=[]; current=exc
@@ -81,6 +81,12 @@ def failure_details(exc):
         # declined before it asks the next question (declined_history.mjs).
         status=400;code='model_declined';phase='request'
         message=DECLINED
+    elif calls_no_tools(words):
+        status=status or 400;code='model_tools_unsupported';phase='configuration'
+        message='MODEL_TOOLS_UNSUPPORTED: The selected model cannot call tools. Choose one that can, or turn on tool calling in the program that runs it.'
+    elif reads_no_pictures(words):
+        status=status or 400;code='model_vision_unsupported';phase='request'
+        message='MODEL_VISION_UNSUPPORTED: The selected model does not read pictures. Choose one that does, or ask without the picture.'
     elif status==404 or status in (400,422) and is_missing_model(words):
         # Only the name and the address in the settings can be wrong here.
         code='model_not_found';phase='configuration'
