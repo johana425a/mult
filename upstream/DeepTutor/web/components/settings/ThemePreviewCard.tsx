@@ -1,203 +1,40 @@
-// Modified for DeepSteam on 2026-10-10: warm theme previews; upstream Apache-2.0 notices retained.
+// Modified for DeepSteam on 2026-12-22: previews read the theme's own tokens; upstream Apache-2.0 notices retained.
 "use client";
 
 import { Check } from "lucide-react";
 
 import type { UiSettings } from "@/features/settings/store/SettingsStore";
+import { THEME_CLASSES } from "@/lib/theme";
 
 type Theme = UiSettings["theme"];
 
-// Explicit palette values lifted from app/globals.css — kept here as plain
-// hex/rgba so each preview tile can render its theme's colours even while
-// the actual document theme is something else. Keep in sync with globals.css
-// when colours change there.
-type Palette = {
-  bg: string;
-  fg: string;
-  card: string;
-  primary: string;
-  muted: string;
-  border: string;
-  // True for translucent themes — adds a soft gradient/backdrop to convey
-  // the "frosted glass" treatment visually.
-  glass?: boolean;
-};
+/** Puts a theme's tokens on a tile, whatever theme the window itself wears.
+ *  No colour is repeated here, so a preview cannot drift from its theme. */
+function previewClasses(theme: Theme): string {
+  return THEME_CLASSES[theme].join(" ") || "theme-light";
+}
 
-const PALETTES: Record<Theme, Palette> = {
-  // theme id "light" applies no class → :root Cream palette (warm parchment,
-  // the default; renamed from generic "Light" to honestly signal its warmth)
-  light: {
-    bg: "#faf9f5",
-    fg: "#3d3d3a",
-    card: "#ffffff",
-    primary: "#b55236",
-    muted: "#eae8e0",
-    border: "#dedbd2",
-  },
-  // theme id "snow" applies the .theme-snow class → "Default": pure-white
-  // neutral palette, grey surfaces, blue primary (Codex-style chrome)
-  snow: {
-    bg: "#ffffff",
-    fg: "#0d0d0d",
-    card: "#ffffff",
-    primary: "#2563eb",
-    muted: "#f2f2f2",
-    border: "#e5e5e5",
-  },
-  dark: {
-    bg: "#1a1918",
-    fg: "#e8e4de",
-    card: "#242220",
-    primary: "#d4734b",
-    muted: "#2a2725",
-    border: "#3a3634",
-  },
-  glass: {
-    bg: "#0e0d1a",
-    fg: "#ffffff",
-    card: "rgba(255,255,255,0.06)",
-    primary: "#a855f7",
-    muted: "rgba(255,255,255,0.06)",
-    border: "rgba(255,255,255,0.12)",
-    glass: true,
-  },
-};
-
-// Renders a miniature DeepTutor UI mockup in the given theme's palette —
-// a left sidebar with one highlighted nav row, a content area with two
-// text lines and an accent button. Pure SVG so it stays crisp at any
-// device pixel ratio without leaking real interactive controls.
-function MiniPreview({ palette }: { palette: Palette }) {
-  const { bg, fg, card, primary, muted, border, glass } = palette;
+// A miniature of the app: the frame with one selected row, and a page with a
+// card and a button. The scenic themes add their river (app/scenic-themes.css).
+function MiniPreview() {
   return (
-    <svg viewBox="0 0 160 96" className="block h-full w-full" aria-hidden>
-      {/* Outer frame */}
-      <rect x="0" y="0" width="160" height="96" rx="6" fill={bg} />
-      {glass && (
-        <>
-          <defs>
-            <radialGradient id="glass-shine" cx="20%" cy="0%" r="80%">
-              <stop offset="0%" stopColor="rgba(168,85,247,0.38)" />
-              <stop offset="100%" stopColor="rgba(168,85,247,0)" />
-            </radialGradient>
-          </defs>
-          <rect
-            x="0"
-            y="0"
-            width="160"
-            height="96"
-            rx="6"
-            fill="url(#glass-shine)"
-          />
-        </>
-      )}
-
-      {/* Sidebar */}
-      <rect x="0" y="0" width="44" height="96" fill={muted} />
-      {/* Sidebar nav rows */}
-      <rect
-        x="8"
-        y="14"
-        width="28"
-        height="3"
-        rx="1.5"
-        fill={fg}
-        opacity="0.45"
-      />
-      <rect x="6" y="26" width="32" height="10" rx="3" fill={card} />
-      <rect
-        x="10"
-        y="30"
-        width="20"
-        height="2.5"
-        rx="1.25"
-        fill={fg}
-        opacity="0.9"
-      />
-      <circle cx="40" cy="31" r="1.5" fill={primary} />
-      <rect
-        x="8"
-        y="44"
-        width="24"
-        height="2.5"
-        rx="1.25"
-        fill={fg}
-        opacity="0.45"
-      />
-      <rect
-        x="8"
-        y="54"
-        width="26"
-        height="2.5"
-        rx="1.25"
-        fill={fg}
-        opacity="0.45"
-      />
-      <rect
-        x="8"
-        y="64"
-        width="22"
-        height="2.5"
-        rx="1.25"
-        fill={fg}
-        opacity="0.45"
-      />
-
-      {/* Sidebar divider */}
-      <line x1="44" y1="0" x2="44" y2="96" stroke={border} strokeWidth="0.5" />
-
-      {/* Content card */}
-      <rect
-        x="54"
-        y="14"
-        width="96"
-        height="68"
-        rx="4"
-        fill={card}
-        stroke={border}
-        strokeWidth="0.5"
-      />
-      {/* Title line */}
-      <rect
-        x="62"
-        y="22"
-        width="40"
-        height="3.5"
-        rx="1.5"
-        fill={fg}
-        opacity="0.85"
-      />
-      {/* Body lines */}
-      <rect
-        x="62"
-        y="34"
-        width="78"
-        height="2.5"
-        rx="1.25"
-        fill={fg}
-        opacity="0.35"
-      />
-      <rect
-        x="62"
-        y="42"
-        width="64"
-        height="2.5"
-        rx="1.25"
-        fill={fg}
-        opacity="0.35"
-      />
-      <rect
-        x="62"
-        y="50"
-        width="72"
-        height="2.5"
-        rx="1.25"
-        fill={fg}
-        opacity="0.35"
-      />
-      {/* Accent button */}
-      <rect x="62" y="64" width="22" height="9" rx="2.5" fill={primary} />
-    </svg>
+    <div className="ds-theme-preview" aria-hidden>
+      <div className="ds-theme-preview-rail">
+        <i style={{ width: "62%" }} />
+        <i data-active style={{ width: "88%" }} />
+        <i style={{ width: "54%" }} />
+        <i style={{ width: "66%" }} />
+        <i style={{ width: "46%" }} />
+      </div>
+      <div className="ds-theme-preview-page">
+        <div className="ds-theme-preview-card">
+          <i style={{ width: "44%" }} />
+          <i style={{ width: "86%" }} />
+          <i style={{ width: "68%" }} />
+          <b />
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -212,7 +49,6 @@ export function ThemePreviewCard({
   selected: boolean;
   onSelect: (theme: Theme) => void;
 }) {
-  const palette = PALETTES[theme];
   return (
     <button
       type="button"
@@ -225,22 +61,21 @@ export function ThemePreviewCard({
       }`}
     >
       <div
-        className="relative overflow-hidden rounded-lg ring-1"
-        style={{
-          aspectRatio: "5 / 3",
-          boxShadow: `inset 0 0 0 1px ${palette.border}`,
-        }}
+        className="relative overflow-hidden rounded-lg"
+        style={{ aspectRatio: "5 / 3" }}
       >
-        <MiniPreview palette={palette} />
+        <div data-theme-preview={theme} className={`ds-theme-tile ${previewClasses(theme)}`}>
+          <MiniPreview />
+        </div>
         {selected && (
           <div className="absolute right-1.5 top-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-[var(--foreground)] text-[var(--background)]">
             <Check className="h-2.5 w-2.5" strokeWidth={3} />
           </div>
         )}
       </div>
-      <div className="flex items-center justify-between px-1 pb-0.5">
+      <div className="flex items-center justify-between gap-2 px-1 pb-0.5">
         <span
-          className={`text-[12.5px] tracking-tight ${
+          className={`min-w-0 truncate text-[12.5px] tracking-tight ${
             selected
               ? "font-medium text-[var(--foreground)]"
               : "text-[var(--muted-foreground)] group-hover:text-[var(--foreground)]"
@@ -248,12 +83,12 @@ export function ThemePreviewCard({
         >
           {label}
         </span>
-        <div className="flex -space-x-1">
-          {[palette.primary, palette.fg, palette.muted].map((c, i) => (
+        <div className={`flex shrink-0 -space-x-1 ${previewClasses(theme)}`} data-theme-preview={theme}>
+          {["--primary", "--ds-accent2", "--ds-glow"].map((token) => (
             <span
-              key={i}
-              className="h-2.5 w-2.5 rounded-full ring-1 ring-[var(--background)]"
-              style={{ background: c }}
+              key={token}
+              className="h-2.5 w-2.5 rounded-full"
+              style={{ background: `var(${token}, var(--foreground))`, boxShadow: "0 0 0 1px rgba(120,120,130,.28)" }}
             />
           ))}
         </div>

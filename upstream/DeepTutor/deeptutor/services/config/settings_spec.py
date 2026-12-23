@@ -153,8 +153,8 @@ _RESPONSE_LANGUAGE_CHOICES: tuple[tuple[str, str, str], ...] = (
 )
 
 _THEME_CHOICES: tuple[tuple[str, str, str], ...] = (
-    ("snow", "Default", "Pure-white neutral theme."),
-    ("light", "Light", "Warm light theme."),
+    ("snow", "Moonlit River", "Moon-white pages beside a night river."),
+    ("light", "Sunrise River", "Warm paper with a red sun and many colours."),
     ("dark", "Dark", "Dark theme."),
     ("glass", "Glass", "Translucent theme with blur."),
 )
