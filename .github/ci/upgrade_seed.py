@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import sqlite3
+import subprocess
 import sys
 import time
 
@@ -110,6 +111,16 @@ prefs = state / "runtime" / "desktop-profile" / "desktop-preferences.json"
 prefs.parent.mkdir(parents=True, exist_ok=True)
 if not prefs.exists():
     prefs.write_text(json.dumps({"close_action": "quit"}), encoding="utf-8")
+
+# 5. A finished chat in the Harness, filed by the older version's own Host.
+from runtime_paths import node_executable  # noqa: E402
+chat_file = EXPECTED.with_name("harness-chat.json")
+seeded = subprocess.run([str(node_executable()), str(Path(__file__).resolve().with_name("upgrade_seed_chat.mjs")),
+                         str(OLD), str(state), str(chat_file)],
+                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=180)
+if seeded.returncode:
+    raise SystemExit("The older version's Host stored no chat:\n" + seeded.stdout.decode("utf-8", "replace")[-4000:])
+expected["harness_chat"] = json.loads(chat_file.read_text(encoding="utf-8"))
 
 EXPECTED.write_text(json.dumps(expected, indent=2), encoding="utf-8")
 print(json.dumps(expected, indent=2))

@@ -24,6 +24,7 @@ import { checkedDeepSeekStream } from './protocol.mjs';
 import { loadStepRetryPlugin, routeRetryPolicy } from './step_retry.mjs';
 import { fileJobStore } from './workspace_jobs.mjs';
 import { installQuestionLast } from './question_last.mjs';
+import { putConversationsInPlace } from './session_folders.mjs';
 
 export const COMMIT = 'd743267388641bc76f17c45ce8b4c231aed1d32c';
 export const TOOL_DESCRIPTIONS = Object.freeze({});
@@ -75,6 +76,8 @@ export async function createHost(options) {
   };
   await ctx.plugin(SessionStore);
   await ctx.plugin(SessionProjection);
+  // The store refuses to start over one conversation in the wrong folder (ADR 0108).
+  await putConversationsInPlace(options.sessions);
   await ctx.plugin(SessionJsonl, { root: options.sessions, compression: 'none' });
   await ctx.plugin(SystemPrompt, { personaPrefix: PERSONA });
   await ctx.plugin(Tools, { mode: 'native' });

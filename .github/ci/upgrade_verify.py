@@ -40,8 +40,8 @@ def file_hashes(state: Path) -> dict:
     return result
 
 
-def get(url: str):
-    request = urllib.request.Request(url)
+def get(url: str, token: str | None = None):
+    request = urllib.request.Request(url, headers={"Authorization": "Bearer " + token} if token else {})
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     with opener.open(request, timeout=20) as response:
         return response.status, response.read().decode("utf-8", "replace")
@@ -164,6 +164,19 @@ def check(new_root: Path, expected: dict, before: dict) -> dict:
         record("new version serves after the move", status == 200, status)
     except Exception as error:  # noqa: BLE001
         record("new version serves after the move", False, type(error).__name__)
+    # Without its Host the app opens and lists every chat, but answers none (issue 67).
+    try:
+        status, body = get("http://127.0.0.1:3796/health")
+        record("the Harness Host runs after the move", status == 200 and json.loads(body).get("healthy") is True, status)
+    except Exception as error:  # noqa: BLE001
+        record("the Harness Host runs after the move", False, type(error).__name__)
+    filed = expected["harness_chat"]
+    try:
+        token = (state / "runtime" / "harness-state" / "control-token").read_text(encoding="utf-8").strip()
+        _status, body = get(f"http://127.0.0.1:3796/sessions/{filed['session']}/events", token)
+        record("a chat of the older version opens in the Harness", filed["question"] in body and filed["answer"] in body, body[:300])
+    except Exception as error:  # noqa: BLE001
+        record("a chat of the older version opens in the Harness", False, error)
     return results
 
 
