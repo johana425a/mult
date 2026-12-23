@@ -68,6 +68,7 @@ build frontend
 | Install, start, health, stop, uninstall | 新しいランナーで自己診断、空のフォルダーへの導入（`--install-to <folder> --no-launch`）、`installer/competition_self_check.py`、`Start-DeepSteam.ps1 -NoBrowser`、各サービスの応答確認、停止と再起動、機能の確認（`.github/ci/feature_probe.py`）、停止、アンインストール画面の操作を順に行います。`.github/ci/payload_trace.py` は、その間に開かれたファイルを記録します。 |
 | Upgrade from r11.6.8 / r11.7 keeps learner data | 公開中の r11.6.8 と r11.7 を、それぞれ別のランナーにインストールして合成の学習データを作り、候補版を隣に入れて起動します。データの引き継ぎと、旧版が変わっていないことを確認します。r11.7 からは、引き継ぎを途中で止める確認も三つ行います（複製中に旧版のファイルが変わる場合、引き継ぎのプロセスが一度終了する場合、やり直しのプロセスも終了する場合）。止まった後に新しい版で記録を書き、もう一度起動して、新しい記録が残っていることを確かめます（`.github/ci/upgrade_interrupt.py`）。合格しないと下書きのリリースは作成されません。 |
 | Time two installers on one runner | `reuse_run` と `compare_run` の両方に実行 ID を指定したときだけ、このジョブを動かします。2 つのインストーラーを同じランナーに交互に入れ、導入、起動、停止の時間を `.github/ci/windows_compare.ps1` で測ります。ランナーでは止まっている Windows Defender の監視を有効にした場合も、家庭の PC に近い条件として測ります。このときは、Defender が時間をかけたファイルの一覧も記録します。ランナーの速さは実行ごとに 2 倍ほど違うため、別々の実行の時間どうしは比べません。 |
+| Upgrade from the installer of run … keeps learner data | `older_run` に実行 ID を指定したときだけ動きます。公開していない版（例：r11.8.1）のインストーラーを、その版を作った実行から受け取り、同じアップグレード検査を行います。`reuse_run` も指定すると、作り直さずに既存の候補を検査します。このときは、公開版からのアップグレード検査と導入の検査は行いません。 |
 
 ビルドしたインストーラーを使うジョブは、すべて `.github/ci/installer_artifact.py` で受け取ります。GitHub が記録した SHA-256 と照合し、途中で切れていれば 3 回まで受け取り直し、それでもそろわなければ、その場で失敗します。壊れたダウンロードを、インストーラーの不具合と取り違えないためです。
 
