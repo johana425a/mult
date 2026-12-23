@@ -24,12 +24,13 @@ from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, 
 from dataclasses import dataclass, replace
 from functools import cached_property, partial
 import hashlib
-from itertools import pairwise
+from itertools import groupby, pairwise
 import json
 import logging
 import os
 from pathlib import Path
 import re
+import sys
 import time
 import weakref
 
@@ -140,6 +141,11 @@ _BRACKET = (
     r"(?:\s*[-–—~～至到]\s*[\[【［]\s*(\d+)\s*[\]】］])?"
 )
 _ROW = re.compile(rf"^\s*(?:[-*•·]\s+)?\**\s*{_BRACKET}\**\s*[:：]?\s*(\S.*)$")
+#: What a plan names: ``A12``, ``A12-14``, ``A12–A14``, and ``A`` for all of it.
+_NAMED = re.compile(
+    r"(?<![A-Za-z0-9])([A-Z]{1,2})(?:\s?(\d+)(?:\s?[-–—~～至到]\s?(?:\1\s?)?(\d+))?)?(?![A-Za-z0-9])",
+    re.IGNORECASE,
+)
 _BAR = re.compile(r"\s*[｜|]\s*")
 #: Without a bar the title ends at the first colon, when that comes early.
 _COLON = re.compile(r"^([^:：]{2,40})[:：]\s*(\S.*)$")
@@ -150,7 +156,7 @@ class Stretch:
     """A page, or a passage where there are no pages."""
 
     material: str
-    #: Where it stands in the material, counted from 1.
+    #: The number of its page. Passages without pages are counted from 1.
     number: int
     place: tuple[str, ...]
     heading: str
@@ -172,10 +178,6 @@ class Note:
     @property
     def material(self) -> str:
         return self.stretches[0].material
-
-    def place(self, *, chinese: bool) -> str:
-        """Its pages, for a person: ``第 12–14 页``."""
-        return _span(self.stretches, chinese=chinese)
 
 
 @dataclass(frozen=True)
@@ -199,29 +201,30 @@ class _Part:
         return sum(map(_size, self.stretches))
 
     @cached_property
+    def several(self) -> bool:
+        return len({stretch.material for stretch in self.stretches}) > 1
+
+    @cached_property
     def paged(self) -> bool:
-        """Its passages are the pages of one material, and are called by their numbers.
+        """The numbers are those of pages, and nothing else has to be said about a place.
 
         With other numbers beside those of the pages, a model takes one for the other.
         """
-        places = [stretch.place for stretch in self.stretches]
-        numbers = [int(place[1]) for place in places if place[:1] in _PAGES and place[1].isdigit()]
-        return len(numbers) == len(places) and all(a < b for a, b in pairwise(numbers))
+        return not self.several and all(map(_is_page, self.stretches))
 
     @cached_property
     def numbers(self) -> list[int]:
         """What each passage is called in the request."""
-        if self.paged:
-            return [int(stretch.place[1]) for stretch in self.stretches]
-        return list(range(1, len(self.stretches) + 1))
+        if self.several:
+            return list(range(1, len(self.stretches) + 1))
+        return [stretch.number for stretch in self.stretches]
 
     def told(self, names: Mapping[str, str], language: str, first: int = 1) -> str:
         """The passages from the *first* on. Several materials are told apart by name."""
-        several = len({stretch.material for stretch in self.stretches}) > 1
         rows, material = [], ""
         for at in range(first - 1, len(self.stretches)):
             stretch = self.stretches[at]
-            if several and stretch.material != material:
+            if self.several and stretch.material != material:
                 material = stretch.material
                 rows.append(_SAY[language]["material"].format(name=names.get(material) or material))
             place = "" if self.paged else place_label(stretch.place, chinese=language == "zh")
@@ -257,7 +260,20 @@ def _stretches(texts: Mapping[str, str], names: Mapping[str, str]) -> list[Stret
         heading = chunk.heading_path[-1] if chunk.heading_path else ""
         number = before.number + 1 if before else 1
         found.append(Stretch(material, number, chunk.place, heading, chunk.text))
-    return found
+    return [stretch for group in _by_material(found) for stretch in _by_page(group)]
+
+
+def _by_page(stretches: tuple[Stretch, ...]) -> Iterable[Stretch]:
+    """A material with its pages for numbers, when that is how it is divided."""
+    places = [stretch.place for stretch in stretches]
+    pages = [int(place[1]) for place in places if place[:1] in _PAGES and place[1].isdigit()]
+    if len(pages) < len(places) or any(a >= b for a, b in pairwise(pages)):
+        return stretches
+    return map(lambda stretch, page: replace(stretch, number=page), stretches, pages)
+
+
+def _is_page(stretch: Stretch) -> bool:
+    return stretch.place[:1] in _PAGES and stretch.place[1] == str(stretch.number)
 
 
 def _shortened(stretches: list[Stretch], most: int) -> list[Stretch]:
@@ -456,39 +472,86 @@ def _span(stretches: Sequence[Stretch], *, chinese: bool) -> str:
 # -- what a plan gets ---------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class Pages:
+    """Neighbouring pages of one material that a plan has named."""
+
+    stretches: tuple[Stretch, ...]
+
+    @property
+    def material(self) -> str:
+        return self.stretches[0].material
+
+    def label(self, *, chinese: bool) -> str:
+        """For the learner: ``第 12–14 页``. Empty for a text without places."""
+        return _span(self.stretches, chinese=chinese)
+
+
+def letter_of(at: int) -> str:
+    """What the material at this place of the list is called: ``A`` to ``Z``, then ``AA``."""
+    first, last = divmod(at, 26)
+    return (chr(ord("A") + first - 1) if first else "") + chr(ord("A") + last)
+
+
+def find_pages(said: Iterable[str], texts: Mapping[str, str]) -> list[Pages]:
+    """The pages that a plan has named, such as ``A12-14``. Runs that touch become one.
+
+    A plan names them the way its notes did, which no model gets wrong the way it
+    does the title of a book. *texts* are the materials in the order that the
+    notes had them in.
+    """
+    letters = {letter_of(at): material for at, material in enumerate(texts)}
+    named: dict[str, list[tuple[int, int]]] = {}
+    for letter, first, last in _NAMED.findall(" ".join(map(str, said))):
+        ends = sorted((int(first), int(last or first))) if first else (0, sys.maxsize)
+        named.setdefault(letters.get(letter.upper(), ""), []).append((ends[0], ends[1]))
+    return [
+        Pages(run)
+        for group in _by_material(_stretches(texts, {}))
+        for run in _runs(
+            group,
+            lambda stretch: any(
+                first <= stretch.number <= last for first, last in named.get(stretch.material, ())
+            ),
+        )
+    ]
+
+
+def _runs(
+    stretches: Iterable[Stretch], chosen: Callable[[Stretch], bool]
+) -> list[tuple[Stretch, ...]]:
+    """The *chosen* ones, with neighbours together."""
+    return [tuple(run) for wanted, run in groupby(stretches, key=chosen) if wanted]
+
+
 class Notes:
     """The notes on all materials of one plan, in the order of the materials.
 
-    Each has a name, ``n1`` and on. A plan says with it where a point or a
-    chapter comes from, which no model gets wrong the way it does page numbers.
+    Each line begins with what a plan calls its pages: ``[A12-14]``.
     """
 
     def __init__(
-        self, notes: Iterable[Note] = (), *, language: str = "en", room: int = ROOM_TOKENS
+        self,
+        notes: Iterable[Note] = (),
+        *,
+        order: Sequence[str] = (),
+        language: str = "en",
+        room: int = ROOM_TOKENS,
     ) -> None:
         self.all = tuple(notes)
+        self._letters = {material: letter_of(at) for at, material in enumerate(order)}
         self._chinese = language == "zh"
         self._room = room
 
     def __bool__(self) -> bool:
         return bool(self.all)
 
-    def named(self, name: str) -> Note | None:
-        """The note called ``n12``, also when it is written ``[N12]`` or ``12``."""
-        match = re.fullmatch(r"\W*n?\s*(\d+)\W*", str(name).strip(), re.IGNORECASE)
-        at = int(match.group(1)) if match else 0
-        return self.all[at - 1] if 0 < at <= len(self.all) else None
-
     def unread(self, material: str) -> str:
         """The pages of *material* that have only their headings here."""
-        runs: list[tuple[Stretch, ...]] = []
-        for note in self.all:
-            if note.material != material or note.read:
-                continue
-            if runs and runs[-1][-1].number + 1 == note.stretches[0].number:
-                runs[-1] += note.stretches
-            else:
-                runs.append(note.stretches)
+        notes = [note for note in self.all if note.material == material]
+        pages = {stretch.number: stretch for note in notes for stretch in note.stretches}
+        unread = {stretch for note in notes if not note.read for stretch in note.stretches}
+        runs = _runs((pages[number] for number in sorted(pages)), unread.__contains__)
         comma = "、" if self._chinese else ", "
         return comma.join(filter(None, (_span(run, chinese=self._chinese) for run in runs)))
 
@@ -499,7 +562,7 @@ class Notes:
         only their titles. No page drops out, and short materials stay whole.
         """
         wanted = tokens_of(about)
-        said = [self._line(at, note) for at, note in enumerate(self.all, 1)]
+        said = [self._line(note) for note in self.all]
         sizes = [tokens_in(line) for line in said]
         notes = [at for at, note in enumerate(self.all) if not note.whole]
         concern = {at: sum(token in said[at].casefold() for token in wanted) for at in notes}
@@ -507,7 +570,7 @@ class Notes:
         for at in sorted(notes, key=lambda at: (concern[at], -sizes[at])):
             if over <= 0:
                 break
-            said[at] = self._line(at + 1, self.all[at], brief=True)
+            said[at] = self._line(self.all[at], brief=True)
             over -= sizes[at] - tokens_in(said[at])
         if over > 0:
             most = max(20, sum(tokens_in(said[at]) for at in notes) - over) // len(notes)
@@ -518,11 +581,16 @@ class Notes:
             rows.setdefault(note.material, []).append(line)
         return rows
 
-    def _line(self, at: int, note: Note, *, brief: bool = False) -> str:
+    def _line(self, note: Note, *, brief: bool = False) -> str:
+        first, last = note.stretches[0], note.stretches[-1]
+        letter = self._letters[note.material]
         if note.whole:
-            return f"[n{at}]\n{note.text}"
-        parts = [note.place(chinese=self._chinese), note.title, "" if brief else note.text]
-        return f"[n{at}] " + ("｜" if self._chinese else " | ").join(filter(None, parts))
+            return f"[{letter}]\n{note.text}"
+        numbers = f"{first.number}-{last.number}" if last is not first else str(first.number)
+        place = "" if _is_page(first) else _span(note.stretches, chinese=self._chinese)
+        parts = [place if place != note.title else "", note.title, "" if brief else note.text]
+        bar = "｜" if self._chinese else " | "
+        return f"[{letter}{numbers}] " + bar.join(filter(None, parts))
 
 
 class Reading:
@@ -607,7 +675,7 @@ class Reading:
         for at, part in enumerate(self._parts):
             found.extend(_notes(part, self._rows.get(at, ())))
         found.sort(key=lambda note: (self._order[note.material], note.stretches[0].number))
-        return Notes(found, language=self._language, room=self._room)
+        return Notes(found, order=list(self._order), language=self._language, room=self._room)
 
 
 async def read_materials(
@@ -804,4 +872,16 @@ def _make_room() -> None:
             file.unlink(missing_ok=True)
 
 
-__all__ = ["ROOM_TOKENS", "Ask", "Note", "Notes", "Reading", "Reply", "Tell", "read_materials"]
+__all__ = [
+    "ROOM_TOKENS",
+    "Ask",
+    "Note",
+    "Notes",
+    "Pages",
+    "Reading",
+    "Reply",
+    "Tell",
+    "find_pages",
+    "letter_of",
+    "read_materials",
+]

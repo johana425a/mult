@@ -9,7 +9,7 @@ import unittest
 from unittest import mock
 
 from deeptutor.learning import material_notes
-from deeptutor.learning.material_notes import Reply, read_materials
+from deeptutor.learning.material_notes import Reply, find_pages, letter_of, read_materials
 
 
 def pdf(pages: int, *, name: str = 'book.pdf', chars: int = 900, script: str = '糖') -> str:
@@ -93,7 +93,7 @@ class WholeMaterials(NotesCase):
         self.assertEqual(pages_of(notes), list(range(1, 301)))
         lines = notes.lines()['b']
         self.assertEqual({mark for line in lines for mark in re.findall(r'标记\d+', line)}, marks)
-        self.assertTrue(lines[0].startswith('[n1] 第 1–3 页｜小节1｜标记0001'), lines[0])
+        self.assertTrue(lines[0].startswith('[A1-3] 小节1｜标记0001'), lines[0])
         self.assertEqual(notes.unread('b'), '')
         # Every request is small enough for its notes to be good, and says what it holds.
         self.assertGreater(len(self.model.asked), 5)
@@ -193,13 +193,13 @@ class OtherMaterials(NotesCase):
         notes = self.notes({'b': pdf(4), 'n': '# 错题\n\n竞争性抑制剂使 Km 变大。'})
         self.assertEqual(self.model.asked, [])
         lines = notes.lines()
-        self.assertTrue(lines['n'][0].startswith('[n2]\n'), lines['n'])
+        self.assertTrue(lines['n'][0].startswith('[B]\n'), lines['n'])
         self.assertIn('竞争性抑制剂使 Km 变大。', lines['n'][0])
         self.assertIn('标记0004', lines['b'][0])
 
     def test_a_short_note_beside_a_book_is_whole(self):
         notes = self.notes({'b': pdf(200), 'n': '竞争性抑制剂使 Km 变大。'})
-        self.assertIn('[n68]\n竞争性抑制剂使 Km 变大。', '\n'.join(notes.lines()['n']))
+        self.assertEqual(notes.lines()['n'], ['[B]\n竞争性抑制剂使 Km 变大。'])
         self.assertTrue(all('竞争性抑制剂' not in prompt for _, prompt, _ in self.model.asked))
 
     def test_several_middling_files_share_a_request_and_keep_their_names(self):
@@ -220,7 +220,7 @@ class OtherMaterials(NotesCase):
     def test_english_pages_and_notes(self):
         notes = self.notes({'b': pdf(120, script='s', chars=2_500)}, language='en')
         self.assertEqual(self.model.read, {f'mark{page:04d}' for page in range(1, 121)})
-        self.assertRegex(notes.lines()['b'][0], r'^\[n1\] pages 1–3 \| 小节1 \| mark0001')
+        self.assertRegex(notes.lines()['b'][0], r'^\[A1-3\] 小节1 \| mark0001')
 
     def test_a_file_that_is_still_recognized_is_read_in_full_parts(self):
         reading = self.read({'b': pdf(70)}, growing={'b'})
@@ -245,15 +245,40 @@ class WhatAPlanGets(NotesCase):
         self.assertEqual(len(lines), 300)
         self.assertLess(sum(map(len, lines)), material_notes.ROOM_TOKENS * 1.3)
         self.assertIn('动力学', lines[249])
-        self.assertIn('[n300] 第 300 页｜小节300', lines[299])
+        self.assertIn('[A300] 小节300', lines[299])
         self.assertGreater(sum('别的内容' not in line for line in lines), 100)
 
-    def test_a_note_is_found_by_its_name(self):
-        notes = self.notes({'b': pdf(60)})
-        for said in ('n2', 'N2', '[n2]', ' n2 ', '2', 'n 2'):
-            self.assertIs(notes.named(said), notes.all[1], said)
-        for said in ('n0', 'n999', '', '第 2 页', 'x'):
-            self.assertIsNone(notes.named(said), said)
+    def test_a_plan_names_pages_the_way_the_notes_do(self):
+        texts = {'b': pdf(60), 'gone': '', 'n': '# 错题\n\n竞争性抑制剂使 Km 变大。\n\n# 笔记\n\n别构酶。'}
+
+        def named(*said):
+            return [(run.material, run.stretches[0].number, run.stretches[-1].number, run.label(chinese=True))
+                    for run in find_pages(said, texts)]
+
+        for said in ('A12-14', 'a12-14', '[A12-14]', 'A12–A14', 'A 12 至 14', 'A14-12', '《生化》A12-14 页'):
+            self.assertEqual(named(said), [('b', 12, 14, '第 12–14 页')], said)
+        # Runs that touch are one, wherever they stand in the list; others stay apart.
+        self.assertEqual(named('A20', 'C2', 'A12-14', 'A15-18'), [
+            ('b', 12, 18, '第 12–18 页'), ('b', 20, 20, '第 20 页'), ('n', 2, 2, '笔记')])
+        self.assertEqual(named('A'), [('b', 1, 60, '第 1–60 页')])
+        for said in ('', 'B', 'A99', 'D1', 'ATP 12', '12-14', 'vitamin'):
+            self.assertEqual(named(said), [], said)
+
+    def test_a_page_without_text_does_not_shift_the_others(self):
+        text = '\n'.join(row for row in pdf(60).split('[locator=') if '"page": 13}' not in row
+                         ).replace('{"page"', '[locator={"page"')
+        lines = self.notes({'b': text})
+        self.assertEqual(pages_of(lines), [page for page in range(1, 61) if page != 13])
+        self.assertTrue(any(line.startswith('[A10-12] ') for line in lines.lines()['b']))
+        (run,) = find_pages(['A12-14'], {'b': text})
+        self.assertEqual([stretch.number for stretch in run.stretches], [12, 14])
+        self.assertEqual(run.label(chinese=False), 'pages 12–14')
+
+    def test_the_letters_go_on_after_z(self):
+        self.assertEqual([letter_of(at) for at in (0, 25, 26, 27, 52)], ['A', 'Z', 'AA', 'AB', 'BA'])
+        texts = {f'f{at}': pdf(9, name=f'{at}.pdf') for at in range(30)}
+        (run,) = find_pages(['AB3'], texts)
+        self.assertEqual((run.material, run.stretches[0].number), ('f27', 3))
 
     def test_lines_as_models_write_them(self):
         part = material_notes._parts(material_notes._stretches({'b': pdf(20)}, {}), 40_000)[0]
