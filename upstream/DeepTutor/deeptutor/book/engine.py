@@ -149,6 +149,10 @@ _UNFINISHED_PAGE_STATUSES = frozenset(
 )
 
 
+# What a book's manifest says about a pause, until the book goes on.
+_PAUSE_KEYS = frozenset({"pause_reason", "pause_kind", "stopped_pages"})
+
+
 # Blocks whose content is a single run of prose the reader can correct in
 # place. Everything else carries structured payloads — a section's subsections,
 # a quiz's questions, a figure's source — where a plain text box would either
@@ -1211,7 +1215,7 @@ class BookEngine:
         metadata = {
             k: v
             for k, v in (book.metadata or {}).items()
-            if k not in {"pause_reason", "pause_kind"}
+            if k not in _PAUSE_KEYS
         }
         metadata["lazy_compile"] = not auto_compile
         # When this run started, durably. The reader's clock used to count
@@ -1294,6 +1298,11 @@ class BookEngine:
             **(book.metadata or {}),
             "pause_reason": reason,
             "pause_kind": "user",
+            "stopped_pages": [
+                page.id
+                for page in self.storage.list_pages(book_id)
+                if page.status in (PageStatus.PLANNING, PageStatus.GENERATING)
+            ],
         }
         book.updated_at = time.time()
         self.storage.save_book(book)
@@ -1334,6 +1343,10 @@ class BookEngine:
 
         Pages that are already ``READY`` are left exactly as they are, so
         resuming costs only the work that is genuinely missing.
+
+        A paused book whose chapters are written when they are opened goes on
+        with the chapters that the pause interrupted, and with no others: going
+        on after a pause used to write, and charge for, the whole book.
         """
         book = self.storage.load_book(book_id)
         if book is None:
@@ -1357,25 +1370,36 @@ class BookEngine:
             await self._maybe_finalize_book(book_id)
             return pages
 
+        metadata = book.metadata or {}
+        on_demand = book.status == BookStatus.PAUSED and bool(metadata.get("lazy_compile"))
+        if on_demand:
+            stopped = set(metadata.get("stopped_pages") or [])
+            pending = [
+                page
+                for page in pending
+                if page.blocks or page.status != PageStatus.PENDING or page.id in stopped
+            ]
         book.status = BookStatus.COMPILING
         book.metadata = {
             k: v
-            for k, v in (book.metadata or {}).items()
-            if k not in {"pause_reason", "pause_kind"}
+            for k, v in metadata.items()
+            if k not in _PAUSE_KEYS
         }
         # Resuming starts a new run: the clock counts this stretch of work,
         # not the wall time since the book was first confirmed.
         book.metadata["compile_started_at"] = time.time()
         book.updated_at = time.time()
-        # Resume queues every unfinished page, including in an on-demand book.
-        # Persist that choice so a new process can recover this background run.
-        book.metadata["lazy_compile"] = False
+        # Asked for while the book rests between two chapters, the rest of the
+        # book is written in one go. Persist that choice so a new process can
+        # recover this background run.
+        book.metadata["lazy_compile"] = on_demand
         self.storage.save_book(book)
         self.storage.append_log(
             book_id, f"resume requested ({len(pending)} unfinished pages)", op="resume"
         )
 
-        await self._enqueue_pending_pages(book_id, pending)
+        if pending:
+            await self._enqueue_pending_pages(book_id, pending)
         return self.storage.list_pages(book_id)
 
     async def maybe_resume_on_open(self, book_id: str) -> bool:
@@ -1897,7 +1921,7 @@ class BookEngine:
                 book.metadata = {
                     k: v
                     for k, v in (book.metadata or {}).items()
-                    if k not in {"pause_reason", "pause_kind"}
+                    if k not in _PAUSE_KEYS
                 }
                 self.storage.save_book(book)
                 self.storage.append_log(book_id, "all pages ready → status=READY", op="finalize")

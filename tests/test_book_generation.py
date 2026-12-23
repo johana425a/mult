@@ -312,6 +312,42 @@ class ABookWrittenAsItIsRead(ABook):
         with self.assertRaises(engine_module.BookPausedError):
             self.engine.set_model_selection('b1', None)
 
+    async def goes_on_with(self, *, paused: bool, **statuses: PageStatus) -> list[str]:
+        """The chapters that are written when the reader lets the book go on."""
+        for name, status in statuses.items():
+            self.storage.save_page(Page(id=name, book_id='b1', chapter_id='c1', title=name, status=status))
+        if paused:
+            await self.engine.pause_book(book_id='b1')
+        with mock.patch.object(self.engine, '_enqueue_pending_pages', mock.AsyncMock()) as queued:
+            await self.engine.resume_book(book_id='b1')
+        return [page.id for call in queued.await_args_list for page in call.args[1]]
+
+    async def test_after_a_pause_only_the_chapters_go_on_that_it_interrupted(self):
+        self.confirmed(on_demand=True)
+        half = self.page()
+        half.blocks = [Block(type=BlockType.SECTION, status=BlockStatus.PENDING)]
+        self.storage.save_page(half)
+        self.assertEqual(['p1', 'planning'], sorted(await self.goes_on_with(
+            paused=True, planning=PageStatus.PLANNING, unopened=PageStatus.PENDING, ready=PageStatus.READY)))
+        book = self.storage.load_book('b1')
+        self.assertEqual(BookStatus.COMPILING, book.status)
+        self.assertTrue(book.metadata['lazy_compile'])
+        self.assertFalse({'pause_reason', 'pause_kind', 'stopped_pages'} & set(book.metadata))
+
+    async def test_a_pause_between_two_chapters_leaves_the_others_unwritten(self):
+        self.confirmed(on_demand=True)
+        self.assertEqual([], await self.goes_on_with(paused=True, unopened=PageStatus.PENDING))
+        self.assertTrue(self.engine.generation_overview(self.storage.load_book('b1'))['on_demand'])
+
+    async def test_all_other_chapters_are_written_when_that_was_asked_for(self):
+        self.confirmed(on_demand=True)
+        self.assertEqual(['p1', 'unopened'], sorted(await self.goes_on_with(paused=False, unopened=PageStatus.PENDING)))
+        self.assertFalse(self.storage.load_book('b1').metadata['lazy_compile'])
+
+    async def test_a_whole_book_goes_on_as_a_whole(self):
+        self.confirmed(on_demand=False)
+        self.assertEqual(['p1', 'unopened'], sorted(await self.goes_on_with(paused=True, unopened=PageStatus.PENDING)))
+
     async def test_an_open_chapter_hears_it_too(self):
         self.confirmed(on_demand=True)
         with mock.patch.object(
