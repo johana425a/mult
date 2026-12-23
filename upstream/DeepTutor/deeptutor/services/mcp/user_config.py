@@ -32,6 +32,7 @@ from pathlib import Path
 import re
 import stat
 
+from deeptutor.services.file_io import _atomic_replace, read_text
 from deeptutor.services.mcp.config import MCPConfig, MCPServerConfig
 from deeptutor.services.mcp.network import approved_private_origin, validate_mcp_url
 
@@ -88,7 +89,7 @@ def load_user_mcp_config(owner_id: str) -> tuple[MCPConfig, list[RejectedServer]
     if not path.exists():
         return MCPConfig(), []
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = json.loads(read_text(path))
     except (OSError, json.JSONDecodeError):
         logger.warning("Unreadable per-user MCP config %s; treating as empty", path)
         return MCPConfig(), []
@@ -206,7 +207,7 @@ def _read_raw(owner_id: str) -> MCPConfig:
     if not path.exists():
         return MCPConfig()
     try:
-        return MCPConfig.model_validate(json.loads(path.read_text(encoding="utf-8")))
+        return MCPConfig.model_validate(json.loads(read_text(path)))
     except (OSError, json.JSONDecodeError, ValueError):
         return MCPConfig()
 
@@ -221,7 +222,7 @@ def _write_raw(owner_id: str, config: MCPConfig) -> None:
             handle.flush()
             os.fsync(handle.fileno())
         os.chmod(tmp, stat.S_IRUSR | stat.S_IWUSR)
-        os.replace(tmp, path)
+        _atomic_replace(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
 

@@ -40,6 +40,7 @@ import os
 from pathlib import Path
 import tempfile
 
+from deeptutor.services.file_io import _atomic_replace, read_text
 from deeptutor.services.memory import paths
 from deeptutor.services.memory.paths import L3Slot, Surface
 
@@ -155,7 +156,7 @@ def _read_json(path: Path) -> dict | None:
     if not path.exists():
         return None
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(read_text(path))
     except (OSError, json.JSONDecodeError) as exc:
         logger.warning("memory meta: failed to read %s: %s", path, exc)
         return None
@@ -169,7 +170,7 @@ def _atomic_write_json(path: Path, payload: dict) -> None:
             json.dump(payload, fh, ensure_ascii=False, indent=2, sort_keys=False)
             fh.flush()
             os.fsync(fh.fileno())
-        os.replace(tmp_str, path)
+        _atomic_replace(Path(tmp_str), path)
     finally:
         if os.path.exists(tmp_str):
             try:
