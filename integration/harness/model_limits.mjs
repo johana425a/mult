@@ -20,7 +20,29 @@ const LONGEST = /(?:at most|up to|no more than|less than or equal to|smaller tha
 const INPUT = /([\d,]+) (?:input tokens|(?:tokens )?(?:in|from) the (?:messages|input|prompt))|context limit: ([\d,]+) \+/;
 /** A shorter answer than this is not worth it: the conversation is shortened instead. */
 const LEAST_ROOM = 4096;
+/** Any service that takes DeepSteam at all takes an answer of this length. */
+const MODEST = 8192;
+/** Services that hold back the whole length asked for, from what an account may use in a minute or from its money. */
+const RESERVED = /tokens? per (?:min|day)|\btp[md]\b|too many tokens|每分钟.{0,12}token|token.{0,12}每分钟/;
+const PAID_AHEAD = /预扣费|剩余额度|pre-?consume|(?:need|remain) quota|insufficient_user_quota/;
+const LENGTH_REFUSED = /too (?:large|big|high|long)|invalid|exceed|must be|range|not allowed|超|范围|不合法|无效/;
 const number = digits => Number(digits.replaceAll(',', ''));
+
+const figure = (pattern, text) => { const digits = pattern.exec(text)?.[1]; return digits ? number(digits) : null; };
+
+/** A shorter answer where the service has no objection but to the length that is held back. */
+function lessReserved(status, text, asked) {
+  if (![402, 403, 413, 429].includes(status)) return null;
+  const affordable = figure(/can only afford (\d[\d,]*)/, text);
+  if (affordable) return affordable >= LEAST_ROOM && affordable < asked ? ['room', affordable] : null;
+  if (PAID_AHEAD.test(text)) return asked > MODEST ? ['room', MODEST] : null;
+  if (!RESERVED.test(text) || /input tokens per min/.test(text)) return null;
+  const limit = figure(/limit\W{0,3}(\d[\d,]*)/, text), requested = figure(/requested\W{0,3}(\d[\d,]*)/, text);
+  // A limit that the answer hardly touches is over in a moment.
+  if (asked > MODEST) return limit === null ? ['room', MODEST] : limit < 8 * asked ? ['length', MODEST] : null;
+  const room = asked - (requested - limit);
+  return limit && requested > limit && room >= LEAST_ROOM ? ['room', room] : null;
+}
 
 function longestAnswer(text, asked) {
   for (const found of text.matchAll(LONGEST)) {
@@ -46,19 +68,27 @@ function nearest(levels, effort) {
 
 /** `[setting, what it takes instead]` for the one setting that the service named, or null. */
 export function refusedSetting(error, request, extras = []) {
-  if (![400, 422].includes(error?.status)) return null;
+  if (typeof error?.text !== 'string') return null;
   const text = error.text.toLowerCase(), message = sentence(error.text);
+  if (![400, 422].includes(error.status)) {
+    const length = LENGTHS.find(name => name in request);
+    return length ? lessReserved(error.status, text, request[length]) : null;
+  }
   const refused = REFUSAL.some(word => text.includes(word));
   if (refused && 'max_tokens' in request && text.includes('max_completion_tokens') && !message.match(LONGEST)) return ['max_tokens', null];
   const length = LENGTHS.find(name => name in request);
   if (length) {
     const asked = request[length], window = statedContextLimit(message);
     if (window) {
-      const used = INPUT.exec(message), room = used ? window - number(used[1] ?? used[2]) : 0;
+      // Without the size of the text nobody knows what is left. Without room, the text is too long, and the Host shortens it.
+      const used = INPUT.exec(message), room = used ? window - number(used[1] ?? used[2]) : window > 2 * MODEST ? MODEST : 0;
       return room >= LEAST_ROOM && room < asked ? ['room', room] : null;
     }
-    const longest = LENGTHS.some(name => message.includes(name)) ? longestAnswer(message, asked) : null;
-    if (longest) return ['length', longest];
+    if (LENGTHS.some(name => message.includes(name))) {
+      const longest = longestAnswer(message, asked);
+      if (longest) return ['length', longest];
+      if (asked > MODEST && LENGTH_REFUSED.test(message)) return ['length', MODEST];
+    }
   }
   if (request.messages && text.includes('reasoning_content')) {
     if (THOUGHT_MISSING.test(text)) return ['thoughts', NO_THOUGHT];
@@ -118,8 +148,8 @@ export class RequestLimits {
       try { return await create(sent); }
       catch (error) {
         const setting = refusedSetting(error, sent, extras);
-        // A setting that is already left out cannot be the cause again.
-        if (!setting || setting[0] in refused) throw error;
+        // A setting that is already left out cannot be the cause again, but our own guess of a length can be.
+        if (!setting || setting[0] in refused && !(refused[setting[0]] === MODEST && setting[1] < MODEST)) throw error;
         refused[setting[0]] = setting[1];
         // The room is that of this one text.
         if (setting[0] !== 'room') known[setting[0]] = setting[1];

@@ -44,6 +44,12 @@ _INPUT = re.compile(
 )
 #: A shorter answer than this is not worth it: the conversation is shortened instead.
 _LEAST_ROOM = 4096
+#: Any service that takes DeepSteam at all takes an answer of this length.
+_MODEST = 8192
+#: Services that hold back the whole length asked for, from what an account may use in a minute or from its money.
+_RESERVED = re.compile(r"tokens? per (?:min|day)|\btp[md]\b|too many tokens|每分钟.{0,12}token|token.{0,12}每分钟")
+_PAID_AHEAD = re.compile(r"预扣费|剩余额度|pre-?consume|(?:need|remain) quota|insufficient_user_quota")
+_LENGTH_REFUSED = re.compile(r"too (?:large|big|high|long)|invalid|exceed|must be|range|not allowed|超|范围|不合法|无效")
 
 
 def _status(exc: Exception) -> Any:
@@ -69,14 +75,39 @@ def _longest_answer(text: str, asked: int) -> int | None:
     return None
 
 
-def _room(text: str, asked: int) -> int | None:
-    """What is left of the window for the answer, when a service that counts
-    the answer in names the window and the size of the text."""
-    window, used = stated_context_limit(text), _INPUT.search(text)
-    if not window or not used:
-        return None
-    room = window - int((used[1] or used[2]).replace(",", ""))
+def _room(text: str, asked: int, window: int) -> int | None:
+    """What is left of the window for the answer, for a service that counts the
+    answer in. Without the size of the text nobody knows that."""
+    used = _INPUT.search(text)
+    room = window - int((used[1] or used[2]).replace(",", "")) if used else _MODEST if window > 2 * _MODEST else 0
     return room if _LEAST_ROOM <= room < asked else None
+
+
+def _figure(pattern: str, text: str) -> int | None:
+    found = re.search(pattern, text)
+    return int(found[1].replace(",", "")) if found else None
+
+
+def _less_reserved(status: Any, text: str, asked: int) -> tuple[str, int] | None:
+    """A shorter answer where the service has no objection but to the length that is held back."""
+    if status not in {402, 403, 413, 429}:
+        return None
+    if affordable := _figure(r"can only afford (\d[\d,]*)", text):
+        return ("room", affordable) if _LEAST_ROOM <= affordable < asked else None
+    if _PAID_AHEAD.search(text):
+        return ("room", _MODEST) if asked > _MODEST else None
+    if not _RESERVED.search(text) or "input tokens per min" in text:
+        return None
+    limit, requested = _figure(r"limit\W{0,3}(\d[\d,]*)", text), _figure(r"requested\W{0,3}(\d[\d,]*)", text)
+    if asked > _MODEST:
+        if limit is None:
+            return "room", _MODEST
+        # A limit that the answer hardly touches is over in a moment.
+        return ("length", _MODEST) if limit < 8 * asked else None
+    if not limit or not requested or requested <= limit:
+        return None
+    room = asked - (requested - limit)
+    return ("room", room) if room >= _LEAST_ROOM else None
 
 
 def _names(text: str, setting: str) -> bool:
@@ -86,20 +117,24 @@ def _names(text: str, setting: str) -> bool:
 
 def refused_setting(exc: Exception, request: dict[str, Any]) -> tuple[str, int | str | None] | None:
     """The one setting that the service named in its refusal, and what it takes instead."""
-    if _status(exc) not in {400, 422}:
-        return None
+    length = next((name for name in _LENGTHS if name in request), None)
     text = error_text(exc)
+    if (status := _status(exc)) not in {400, 422}:
+        return _less_reserved(status, text, int(request[length])) if length else None
     message = _message(exc)
     refused = any(marker in text for marker in _REFUSAL)
     if refused and "max_tokens" in request and "max_completion_tokens" in text and not _LONGEST.search(message):
         return "max_tokens", None
-    if length := next((name for name in _LENGTHS if name in request), None):
+    if length:
         asked = int(request[length])
-        if stated_context_limit(message):
+        if window := stated_context_limit(message):
             # Without room, the text is too long, and the Host shortens it.
-            return ("room", room) if (room := _room(message, asked)) else None
-        if any(name in message for name in _LENGTHS) and (longest := _longest_answer(message, asked)):
-            return "length", longest
+            return ("room", room) if (room := _room(message, asked, window)) else None
+        if any(name in message for name in _LENGTHS):
+            if longest := _longest_answer(message, asked):
+                return "length", longest
+            if asked > _MODEST and _LENGTH_REFUSED.search(message):
+                return "length", _MODEST
     if request.get("messages") and ("reasoning_content" in text or "content[].thinking" in text):
         if any(marker in text for marker in _THOUGHT_MISSING):
             return "thoughts", _NO_THOUGHT
@@ -211,10 +246,12 @@ async def create_within_limits(
             return await create(**sent)
         except Exception as exc:
             setting = refused_setting(exc, sent)
-            # A setting that is already left out cannot be the cause again.
-            if setting is None or setting[0] in refused:
+            # A setting that is already left out cannot be the cause again, but our own guess of a length can be.
+            if setting is None:
                 raise
             name, instead = setting
+            if name in refused and not (refused[name] == _MODEST and isinstance(instead, int) and instead < _MODEST):
+                raise
             refused[name] = instead
             # The room is that of this one text.
             if name != "room":

@@ -43,15 +43,24 @@ function unfinishedAnswer(history) {
   const head = text.slice(0, 2000), tail = text.slice(head.length - LONGEST_UNFINISHED);
   return `${head}\n[... ${text.length - head.length - tail.length} characters left out here ...]\n${tail}`;
 }
+// A message that reached the longest length of the model is part of the session,
+// without a tool call that was not complete. Its text stays on the page, and the
+// backend attaches the next text to it (_DirectContinuation in orchestrator.py).
+const LOST_CALL = 'A tool call that was not complete is lost. Make it again, and write a long file in parts: first its beginning, then the rest. '
+  + 'If nothing of your answer is there yet, your thinking took the whole length: think briefly and write the answer. ';
+const CUT = 'Your last message stopped because it had reached the longest length that one message can have. '
+  + 'The learner reads it, and your next text is attached directly to its last character, also inside a sentence, a code block, a table or a formula. '
+  + 'Go on from that character: do not repeat anything, do not open the block again, and do not say that you go on. ';
 const resumeText = task => 'Resume the previous task. Check existing tool results and generated files first. '
   + 'Avoid repeating writes, submissions, or commands that already completed. Handle only unfinished work. '
   + (task.unfinished_answer ? 'The learner keeps the beginning of your answer on the page, in the message above:\n'
     + `<unfinished_answer>\n${task.unfinished_answer}\n</unfinished_answer>\n`
     + 'Go on from the exact place where it stops. Do not repeat it, sum it up or announce that you go on. '
-    + 'If it stops inside a code block, a table or a formula, start that part again. ' : '')
+    + 'If it stops inside a code block, a table or a formula, start that part again. ' : task.cut ? CUT : '')
+  + (task.cut ? LOST_CALL : '')
   + `Original task:\n${task.prompt}`;
 const nativeTip = task => task.native_tip ?? task.interaction?.native_branch;
-const publicTask = task => structuredClone({...Object.fromEntries(Object.entries(task).filter(([key]) => !['prompt', 'fingerprint', 'interaction', 'native_tip', 'unfinished_answer'].includes(key))),
+const publicTask = task => structuredClone({...Object.fromEntries(Object.entries(task).filter(([key]) => !['prompt', 'fingerprint', 'interaction', 'native_tip', 'unfinished_answer', 'cut'].includes(key))),
   request_hash:createHash('sha256').update(task.prompt).digest('hex'),
   resume_binding:{owner:task.owner,workspace_id:task.workspace_id,native_workspace_id:task.native_workspace_id,
     ...(nativeTip(task) ? {native_branch:nativeTip(task)} : {}),
@@ -275,10 +284,13 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
     const scoped = recent.filter(event => event.seq <= task.end_seq);
     task.status = cancelled(task) || ['aborted', 'user', 'cancelled'].includes(ending.outcome)
       ? stopped(task) : ending.outcome === 'completed' ? 'completed' : 'failed';
+    // An attempt that left no message in the session changes nothing about the one before it.
+    if (ending.outcome === 'max-tokens') { task.cut = true; delete task.unfinished_answer; }
+    else if (scoped.some(event => event.type === 'assistant/message' && event.text?.trim())) delete task.cut;
     task.result = scoped.filter(event => event.type === 'assistant/message').map(event => event.text).filter(Boolean).join('\n');
     if (task.status === 'failed' && task.stop_failure && cancelled(task)) failedByBridge(task);
     else if (task.status === 'failed') task.error = ending.error ?? executionError(ending.outcome === 'max-tokens'
-      ? { code: 'MODEL_OUTPUT_LIMIT', message: 'The model reached its output limit. Continue to finish the task.' }
+      ? { code: 'MODEL_OUTPUT_LIMIT', message: 'MODEL_OUTPUT_LIMIT: The answer is longer than the selected model can write, and its thinking counts too. Continue to get the rest, or ask for a smaller part.' }
       : { message: 'The agent ended before completing the task.' }, 'agent', task.id);
     task.artifacts = scoped.filter(event => event.type === 'deliverables/presented')
       .flatMap(event => (event.files ?? []).map((file, index) => ({ ...file, seq: event.seq, index,

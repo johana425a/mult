@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import re
 from typing import Any, AsyncIterator
 import uuid
 
@@ -101,6 +102,13 @@ def should_retry_provider(exc: Exception, context: Any, attempts: int) -> bool:
     return plan is not None and not plan.repair
 
 
+def _reached_the_limit(event: StreamEvent) -> bool:
+    """Whether the attempt ended because its last message got too long. What it wrote stands."""
+    from deeptutor.services.llm import turn_recovery as recovery
+
+    return recovery.normalize_cause((event.metadata or {}).get("error_code")) == recovery.OUTPUT_LIMIT
+
+
 def _is_answer_content(event: StreamEvent) -> bool:
     if event.type != StreamEventType.CONTENT:
         return False
@@ -139,6 +147,73 @@ class _ContinuationFilter:
         return self.pending
 
 
+#: Fewer letters than this (a Chinese character counts twice) can be the same by chance.
+_TELLING = 8
+
+
+def _weight(text: str) -> int:
+    return sum(2 if character > "\u2e7f" else 1 for character in text)
+
+
+def _tells(text: str) -> bool:
+    """Whether the same words a second time are a repetition, and not a row of dashes or zeros."""
+    return _weight(text) >= _TELLING and len(set(text)) > 2
+
+
+_BLOCK_START = re.compile(r"(#{1,6} |```)|(?:[-*+>] |\d{1,3}[.)] |\|)")
+
+
+class _DirectContinuation(_ContinuationFilter):
+    """Attach the rest of an answer that reached the longest length of the model.
+
+    The Host goes on at the character where the last message stopped, mostly
+    inside a sentence. Last words that it repeats are left out, and so is the
+    line that opens a code block which is still open.
+    """
+
+    def __init__(self, shown: str) -> None:
+        super().__init__(shown)
+        ending = shown[-600:]
+        self._repeats = [text for text in (shown, *(ending[at:] for at in range(len(ending)))) if _tells(text)]
+        self._in_code = len(re.findall(r"^ {0,3}```", shown, re.MULTILINE)) % 2 == 1
+        self._opened = False
+
+    def feed(self, text: str) -> str:
+        if not self.matching or not text:
+            return text
+        self.pending += text
+        words = self.pending.lstrip()
+        if self._in_code and not self._opened and words.startswith("```"):
+            line, end, rest = words.partition("\n")
+            if not end:
+                return ""
+            self._opened = True
+            if line.strip("` "):
+                self.pending = rest
+                words = rest.lstrip()
+        if _weight(words) < _TELLING:
+            return ""
+        if any(len(words) < len(known) and known.startswith(words) for known in self._repeats):
+            return ""
+        self.matching = False
+        repeated = [len(known) for known in self._repeats if words.startswith(known)]
+        return words[max(repeated) :] if repeated else self._joined(self.pending)
+
+    def _joined(self, text: str) -> str:
+        shown, block = self._shown[0], _BLOCK_START.match(text)
+        if self._in_code or not block or shown.endswith("\n"):
+            return text
+        if block[1]:
+            return "\n\n" + text
+        # "It takes 1" and "2. " belong together, after a full stop they do not.
+        return text if shown[-1].isalnum() else "\n" + text
+
+    def rest(self) -> str:
+        """What was held back when the answer ended: its last few characters, or words that stand there already."""
+        self.matching = False
+        return self._joined(self.pending) if _weight(self.pending.strip()) < _TELLING else ""
+
+
 class _RecoveringBus(StreamBus):
     """Stream bus that holds a failed attempt's terminal error for recovery.
 
@@ -160,6 +235,7 @@ class _RecoveringBus(StreamBus):
         self._unfinished: set[str] = set()
         self._continues: dict[str, set[str]] = {}
         self._new_run = False
+        self._goes_on = False
         self._swallowed: StreamEvent | None = None
         self.attempt_visible = False
         self.attempt_side_effects = False
@@ -173,12 +249,15 @@ class _RecoveringBus(StreamBus):
     def answer_text(self) -> str:
         return "".join(text for call_id, text in self._answer if call_id not in self._retracted)
 
-    def expect_rewrite(self, call_ids: Any, *, new_run: bool) -> None:
+    def expect_rewrite(self, call_ids: Any, *, new_run: bool, goes_on: bool = False) -> None:
         """Name the messages a failure cut off; the next attempt writes them again.
 
         ``new_run`` is False when the next attempt may reattach to the same
-        Host run, which goes on writing the same messages.
+        Host run, which goes on writing the same messages. ``goes_on`` is True
+        when the next attempt only writes the rest of the last message.
         """
+        # An attempt that wrote nothing changes nothing about the message before it.
+        self._goes_on = goes_on or (self._goes_on and not self.attempt_visible)
         # A message that an earlier retry only continued is still the same one.
         names = {str(call_id) for call_id in call_ids or ()}
         for call_id in list(names):
@@ -197,6 +276,9 @@ class _RecoveringBus(StreamBus):
 
     def _compare_from_start(self) -> None:
         shown = self.answer_text
+        if self._goes_on and shown:
+            self._filter = _DirectContinuation(shown)
+            return
         self._unfinished = {
             call_id for call_id, _ in self._answer if call_id in self._unfinished
         } - self._retracted
@@ -268,6 +350,12 @@ class _RecoveringBus(StreamBus):
     async def settle_rewrite(self) -> None:
         """The new run moved on, so its shorter version of the message stands."""
         text_filter, event = self._filter, self._swallowed
+        if isinstance(text_filter, _DirectContinuation):
+            self._filter = self._swallowed = None
+            if event:
+                event.content = text_filter.rest()
+                await self._emit_answer(event)
+            return
         if not (self._new_run and self._unfinished and text_filter and event):
             return
         self._filter = self._swallowed = None
@@ -578,7 +666,7 @@ class ChatOrchestrator:
                 raise
             except Exception as exc:  # noqa: BLE001 - every failure is recovered or reported
                 failure = exc
-            if failure is None and bus.held_terminal is None:
+            if failure is None and (bus.held_terminal is None or _reached_the_limit(bus.held_terminal)):
                 await bus.settle_rewrite()
             held, tail = bus.end_attempt()
             if failure is None and held is None:
@@ -648,6 +736,8 @@ class ChatOrchestrator:
             )
             if host_code in _GENERIC_HOST_CODES:
                 host_code = ""
+            # The answer is only longer than one message of the model.
+            cut = cause == recovery.OUTPUT_LIMIT
             plan = (
                 None
                 if recovery.cause_blocks_retry(cause, failure_code)
@@ -661,6 +751,7 @@ class ChatOrchestrator:
                     side_effects=bus.attempt_side_effects or _mastery_side_effects(context),
                     resumable=resumable,
                     rate_limited=recovery.is_rate_limited(text=diagnostic, code=failure_code),
+                    goes_on=cut and (visible or bus.attempt_side_effects),
                 )
             )
             logger.warning(
@@ -688,6 +779,7 @@ class ChatOrchestrator:
                 bus.expect_rewrite(
                     held_meta.get("uncommitted_call_ids"),
                     new_run=not held_meta.get("same_run_possible"),
+                    goes_on=cut,
                 )
                 if plan.repair:
                     changes = _repair_context_for_retry(context, diagnostic)

@@ -18,7 +18,9 @@ const TRANSIENT_CODES = new Set(['ECONNRESET', 'ETIMEDOUT', 'ECONNREFUSED', 'EPI
 export function executionError(cause, phase = 'execution', traceId = randomUUID()) {
   const inner = cause?.failure ?? cause?.error ?? cause ?? {};
   const code = /^[A-Za-z0-9_.:-]{1,100}$/.test(inner.code ?? '') ? inner.code : 'EXECUTION_FAILED';
-  return { code, phase, message: safeMessage(inner.message ?? String(cause)), trace_id: traceId,
+  // The library's own words for it name the route, which says nothing to a reader.
+  const message = code === 'EMPTY_RESPONSE' ? 'The model sent back an empty answer. Try again, or choose another model.' : inner.message ?? String(cause);
+  return { code, phase, message: safeMessage(message), trace_id: traceId,
     retryable: inner.retryable === true || TRANSIENT_CODES.has(code)
       || code === 'SERVER' && /HTTP (408|429|500|502|503|504)\b/.test(inner.message || ''),
     ...(Number.isInteger(inner.exit_code) ? { exit_code: inner.exit_code } : {}) };

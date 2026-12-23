@@ -764,6 +764,55 @@ class OrchestratorRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(done.metadata["error_code"], "operation_outcome_uncertain")
         self.assertTrue(recovery.is_learner_safe(error.content))
 
+    @staticmethod
+    def _cut(text):
+        return _host_failure("too long", before=text, code="MODEL_OUTPUT_LIMIT")
+
+    async def _answer(self, *steps):
+        capability = _Capability(*steps)
+        _, events = await self._run(capability)
+        return "".join(event.content for event in self._of(events, "content")), capability.calls, events
+
+    async def test_an_answer_longer_than_one_message_has_no_seam(self):
+        code = "看代码：\n\n```python\ndef f(x):\n    return"
+        for pieces, whole in (
+            (["线粒体的内膜上有", "电子传递链，它产生 ATP。"], "线粒体的内膜上有电子传递链，它产生 ATP。"),
+            # The model repeats its last words, or opens the block a second time.
+            (["线粒体的内膜上有许多", "内膜上有许多折叠，叫作嵴。"], "线粒体的内膜上有许多折叠，叫作嵴。"),
+            # The same few letters, or a row of zeros, are no repetition.
+            (["它有许多", "许多小的折叠，叫作嵴。"], "它有许多许多小的折叠，叫作嵴。"),
+            (["答案是 1000000000", "0000000000，后面没有了。"], "答案是 10000000000000000000，后面没有了。"),
+            (["线粒体是能量工厂，内膜上有许多", "能量工厂，内膜上有许多折叠，叫作嵴。"], "线粒体是能量工厂，内膜上有许多折叠，叫作嵴。"),
+            ([code, "```python\n x + 1\n```\n\n就是这样。"], code + " x + 1\n```\n\n就是这样。"),
+            ([code, " x\n```\n\n就是这样。"], code + " x\n```\n\n就是这样。"),
+            # A new part keeps its own line, and a short last piece is not lost.
+            (["第一部分讲完了。", "## 第二部分\n\n合成 ATP。"], "第一部分讲完了。\n\n## 第二部分\n\n合成 ATP。"),
+            (["1. 膜。", "2. 核糖体，它合成蛋白质。"], "1. 膜。\n2. 核糖体，它合成蛋白质。"),
+            (["一共有 1", "2. 接着讲核糖体。"], "一共有 12. 接着讲核糖体。"),
+            (["它", "它是一个细胞器，合成蛋白质。"], "它它是一个细胞器，合成蛋白质。"),
+            (["一，二，三，", "四，", "五，", "六。"], "一，二，三，四，五，六。"),
+        ):
+            answer, calls, events = await self._answer(*map(self._cut, pieces[:-1]), _say(pieces[-1]))
+            self.assertEqual(answer, whole)
+            self.assertEqual((calls, self._of(events, "error")), (len(pieces), []))
+
+    async def test_an_answer_without_end_stops_with_what_to_do(self):
+        answer, calls, events = await self._answer(*(self._cut(f"第{number}段很长的内容。") for number in range(9)))
+        self.assertEqual((calls, answer), (4, "".join(f"第{number}段很长的内容。" for number in range(4))))
+        error, _ = self._assert_no_auto_retry(events, side_effects=False)
+        self.assertEqual((error.metadata["cause_code"], error.metadata["retryable"]), ("model_output_limit", True))
+
+    async def test_a_dropped_connection_between_two_pieces_leaves_no_seam(self):
+        answer, calls, _ = await self._answer(
+            self._cut("线粒体的内膜上有"), _raise(ConnectionError("reset")), _say("电子传递链，它产生 ATP。"))
+        self.assertEqual((answer, calls), ("线粒体的内膜上有电子传递链，它产生 ATP。", 3))
+
+    async def test_a_model_that_sends_nothing_is_asked_again_and_then_named(self):
+        _, calls, events = await self._answer(*[_host_failure("no content", code="EMPTY_RESPONSE")] * 4)
+        self.assertEqual((calls, self._of(events, "error")[-1].metadata["cause_code"]), (4, "empty_response"))
+        answer, _, _ = await self._answer(_host_failure("no content", code="EMPTY_RESPONSE"), _say("ATP"))
+        self.assertEqual(answer, "ATP")
+
     async def test_specific_host_code_survives_a_spent_resume(self):
         capability = _Capability(
             _host_failure("worker exited", code="MODEL_OUTPUT_LIMIT"),

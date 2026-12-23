@@ -1189,5 +1189,8 @@
   "Tika server rate limit hit (429). Try again later.": "Tika 服务器现在请求太多。请过一会儿再试。",
   "Tika server returned HTTP {{count}}.": "Tika 服务器返回了错误 {{count}}。请检查地址，以及服务器是不是在运行。",
   "{{title}}. DeepSteam recommends Apache Tika >= {{detail}}; update the remote server to enable the current parser and format set.": "{{title}} 太旧了。DeepSteam 建议用 Apache Tika {{detail}} 或更新的版本，请更新那台服务器。",
-  "The model service takes no requests from this network, or the protection of its website stopped this one; the API key is not the reason. Check where your proxy or VPN leads, or choose a model of another provider.": "模型服务不接受从当前网络位置发来的请求，或者它的网站防护拦下了这一次，和 API 密钥无关。看看代理或 VPN 连到了哪里，或者换一个服务商的模型。"
+  "The model service takes no requests from this network, or the protection of its website stopped this one; the API key is not the reason. Check where your proxy or VPN leads, or choose a model of another provider.": "模型服务不接受从当前网络位置发来的请求，或者它的网站防护拦下了这一次，和 API 密钥无关。看看代理或 VPN 连到了哪里，或者换一个服务商的模型。",
+  "The answer is longer than the selected model can write, and its thinking counts too. Continue to get the rest, or ask for a smaller part.": "这次回答超出了所选模型能写的长度，思考的内容也算在里面。点继续可以接着写，也可以把任务拆小一点。",
+  "The model sent back an empty answer. Try again, or choose another model.": "模型返回了空白内容。请再试一次，或者换一个模型。",
+  "The agent ended before completing the task.": "任务还没有做完就停下了。"
 }

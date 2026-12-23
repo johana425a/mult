@@ -14,8 +14,9 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ModelConnections } from '../model_connections.mjs';
 import { ProviderError } from '../model_failures.mjs';
-import { refusedSetting } from '../model_limits.mjs';
+import { RequestLimits, refusedSetting } from '../model_limits.mjs';
 import { postJson } from '../model_network.mjs';
+import { longestAnswer } from '../workspaces.mjs';
 
 const harness = dirname(dirname(fileURLToPath(import.meta.url)));
 const KEY = 'sk-provider-secret-key', GUARD = 'guard-of-this-execution-0123456789';
@@ -328,6 +329,35 @@ test('a whole turn: the program itself asks the provider, runs the tool and keep
     for (const secret of [KEY, GUARD]) assert.ok(!content.includes(secret), `${name} holds a key`);
 });
 after(() => setTimeout(() => process.exit(), 200).unref());
+
+const lengths = JSON.parse(await readFile(new URL('../../../tests/fixtures/answer_lengths.json', import.meta.url), 'utf8')).cases;
+test('a service that refuses the length of the answer is asked for a shorter one, and for nothing else', () => {
+  for (const { from, status, asked, then, text } of lengths)
+    assert.deepEqual(refusedSetting(new ProviderError(JSON.stringify({ error: { message: text } }), { status }), { messages: [], max_tokens: asked }), then, from);
+});
+
+test('a question that costs more than the account holds is asked again for less, and the next one for the whole length', async () => {
+  const limits = new RequestLimits(), sent = [];
+  const affordable = 9000, refused = asked => new ProviderError(`This request requires more credits, or fewer max_tokens. You requested up to ${asked} tokens, but can only afford ${affordable}`, { status: 402 });
+  const create = async request => { sent.push(request.max_tokens); if (request.max_tokens > affordable) throw refused(request.max_tokens); return 'answer'; };
+  assert.equal(await limits.send('route', { model: 'm', messages: [], max_tokens: 32768 }, [], create), 'answer');
+  assert.equal(await limits.send('route', { model: 'm', messages: [], max_tokens: 32768 }, [], create), 'answer');
+  assert.deepEqual(sent, [32768, 9000, 32768, 9000]);
+});
+
+test('a length that was only our guess can become shorter once more', async () => {
+  const limits = new RequestLimits(), sent = [];
+  const words = ['Invalid value for max_tokens.', 'max_tokens must be less than or equal to 4096'];
+  const create = async request => { sent.push(request.max_tokens); if (words.length) throw new ProviderError(words.shift(), { status: 400 }); return 'answer'; };
+  for (let count = 0; count < 2; count += 1) await limits.send('route', { model: 'm', messages: [], max_tokens: 32768 }, [], create);
+  assert.deepEqual(sent, [32768, 8192, 4096, 4096]);
+});
+
+test('an answer gets a quarter of an unknown window, and what is known about the model', () => {
+  for (const [route, tokens] of [[{}, 16384], [{ context_window: 65536 }, 16384], [{ context_window: 16384 }, 8192], [{ context_window: 1_000_000 }, 32768],
+    [{ context_window: 128000, max_output_tokens: 4096 }, 4096], [{ context_window: 1_000_000, max_output_tokens: 384000 }, 384000],
+    [{ context_window: 128000, maxTokens: 1024 }, 1024]]) assert.equal(longestAnswer(route), tokens, JSON.stringify(route));
+});
 
 test('a text that leaves less room than asked gets a shorter answer, in the words of vLLM and of Claude', () => {
   for (const [text, room] of [["This model's maximum context length is 32768 tokens and your request has 500 input tokens (131072 > 32768 - 500).", 32268],

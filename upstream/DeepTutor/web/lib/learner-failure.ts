@@ -36,6 +36,10 @@ export type LearnerFailureKind =
   | "folder_read_only"
   /** The model went in circles, and the Host ended the answer. */
   | "repeating"
+  /** The answer is longer than the model can write; the rest comes with "continue". */
+  | "too_much"
+  /** The model sent back nothing, several times. */
+  | "no_answer"
   /** The model provider was briefly unavailable. */
   | "busy"
   /** DeepSteam's own task service did not answer. The model is not at fault. */
@@ -180,7 +184,7 @@ const CODE_KINDS: Record<string, LearnerFailureKind> = {
   model_overloaded: "busy",
   model_connection_failed: "connection",
   model_stream_incomplete: "incomplete",
-  model_output_limit: "incomplete",
+  model_output_limit: "too_much",
   malformed_response: "incomplete",
   structured_output_invalid: "incomplete",
   tool_stream_invalid: "incomplete",
@@ -246,7 +250,7 @@ const CODE_KINDS: Record<string, LearnerFailureKind> = {
   rate_limit: "busy",
   server: "busy",
   timeout: "connection",
-  empty_response: "incomplete",
+  empty_response: "no_answer",
   insufficient_quota: "usage_limit",
   insufficient_balance: "usage_limit",
   billing_hard_limit_reached: "usage_limit",
@@ -306,6 +310,8 @@ const SELF_EXPLAINED_KINDS = new Set<LearnerFailureKind>([
   "folder_missing",
   "folder_read_only",
   "repeating",
+  "too_much",
+  "no_answer",
   "unreachable",
   "unverified",
   "limit_reached",
@@ -529,6 +535,14 @@ const LEAD: Record<LearnerFailureKind, Pair> = {
   repeating: {
     zh: "模型一直在重复同一个步骤，没有进展，所以停下了这次回答。换个说法再问，或者换一个模型；你的问题已经保留。",
     en: "The model kept repeating the same step without getting further, so this answer was stopped. Word the question differently, or choose another model; your question is kept.",
+  },
+  too_much: {
+    zh: "这次回答超出了模型能写的长度，思考的内容也算在里面。如果已经写出一部分，发送「继续」就能接着写；也可以把问题拆小一点，或者调低思考强度再试。",
+    en: "This answer is longer than the model can write, and its thinking counts too. If part of it is there already, send “continue” to get the rest. Or ask about a smaller part, or lower the thinking strength.",
+  },
+  no_answer: {
+    zh: "模型连续几次都只返回了空白内容。稍后再试，或者换一个模型；你的问题已经保留。",
+    en: "The model sent back an empty answer several times. Try again a little later, or choose another model; your question is kept.",
   },
   busy: {
     zh: "模型服务这会儿有点忙，这次回复没完成。",
