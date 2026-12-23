@@ -635,7 +635,7 @@
   "Classroom generation started": "课堂开始生成",
   "Classroom generation failed; a source-unverified draft is retained for review": "课堂没有生成成功，未通过原文核对的草稿已保留",
   "Classroom generation failed": "课堂没有生成成功",
-  "TTS generation INCOMPLETE: {{written}} written, {{silent}} speech actions left silent": "配音没有全部完成：已生成 {{written}} 段，还有 {{silent}} 段没有声音，可以先看文字学习",
+  "TTS generation INCOMPLETE: {{written}} written, {{silent}} speech actions left silent": "配音没有全部完成：已生成 {{written}} 段，还有 {{silent}} 段没有声音，可以先看文字学习。",
   "{{written}} of {{total}} narration clips": "{{written}}/{{total}} 段",
   "Lines {{range}}": "第 {{range}} 行",
   "PDF page {{range}}": "PDF 第 {{range}} 页",
