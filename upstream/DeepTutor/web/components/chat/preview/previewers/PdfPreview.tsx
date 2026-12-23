@@ -16,9 +16,11 @@ import type { FilePreviewSource } from "../previewerFor";
 export default function PdfPreview({
   url,
   filename,
+  page,
 }: {
   url: string;
   filename: FilePreviewSource["filename"];
+  page?: FilePreviewSource["page"];
 }) {
   const { t } = useTranslation();
   const [loading, setLoading] = useState(true);
@@ -35,10 +37,18 @@ export default function PdfPreview({
       )}
       <iframe
         title={filename}
-        src={url}
+        src={viewerAddress(url, page)}
         className="h-full w-full border-0 bg-[var(--background)]"
         onLoad={() => setLoading(false)}
       />
     </div>
   );
+}
+
+/**
+ * The preview is a narrow panel, and the column of small pages took more than
+ * half of it: the text was too small to read, and a page to open at was off by one.
+ */
+function viewerAddress(url: string, page?: number): string {
+  return `${url}#${page ? `page=${page}&` : ""}navpanes=0`;
 }

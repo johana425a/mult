@@ -1,24 +1,27 @@
 """What a lesson is taught from, and the note on its card that names it.
 
-Before the tutor's first word the program looks up the current objective in the
-materials of the course, then in the text files of the workspace. What the
-tutor reads later in the turn is remembered as well. The note on the card is
-written from these two and from nothing else (ADR 0006, ADR 0060): it never
-names a passage the tutor did not have, and no file is opened to write it.
+Before the tutor's first word the program opens the pages that the outline names
+for the current objective (ADR 0099), looks it up in the materials of the course,
+then in the text files of the workspace. What the tutor reads later in the turn
+is remembered as well. The note on the card is written from these and from
+nothing else (ADR 0006, ADR 0060): it never names a passage the tutor did not
+have, and no file is opened to write it.
 """
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 from deeptutor.core.context import UnifiedContext
 from deeptutor.learning.corpus_index import (
+    Chunk,
     CorpusManifest,
     build_corpus_manifest,
     build_materials_manifest,
+    chunks_between,
     material_gap,
     material_path,
     units_of,
@@ -26,13 +29,18 @@ from deeptutor.learning.corpus_index import (
 )
 from deeptutor.learning.lesson_brief import (
     LessonBrief,
+    LessonExcerpt,
     brief_of_everything,
     build_lesson_brief,
+    comparable,
     expand_lesson_brief,
     place_label,
+    places_label,
     render_lesson_brief,
+    run_label,
     tokens_of,
 )
+from deeptutor.learning.models import SourcePlace
 from deeptutor.learning.topic_materials import material_names
 
 _STATE_KEY = "lesson_passages"
@@ -52,16 +60,68 @@ class Passage:
     text: str
 
 
+@dataclass(frozen=True)
+class _NamedPages:
+    """Pages that the outline gives for an objective, as this turn's materials have them."""
+
+    sid: str
+    name: str
+    chunks: tuple[Chunk, ...]
+
+    def line(self, shown: Collection[str]) -> str:
+        """For the tutor: which pages, and how to open what the brief had no room for."""
+        first, last = self.chunks[0].place, self.chunks[-1].place
+        where = run_label([first, last]) if first and last else ""
+        line = ", ".join(filter(None, [self.name, where])) + f" (source_id {self.sid}"
+        if all(chunk.chunk_id in shown for chunk in self.chunks):
+            return line + ")"
+        ends = "-".join(dict.fromkeys(place[1] for place in (first, last) if place))
+        call = f'pages="{ends}"' if first[:1] in {("page",), ("slide",)} else "its heading as query"
+        return line + f"). Only parts of it are shown here: read the rest with read_source, {call}"
+
+
+def _places_of(path_id: str, objective_id: str) -> list[SourcePlace]:
+    from deeptutor.learning.policy import find_knowledge_point
+    from deeptutor.learning.storage import LearningStore
+
+    progress = LearningStore().load(path_id) if path_id else None
+    point = find_knowledge_point(progress, objective_id)[0] if progress else None
+    return list(point.places) if point else []
+
+
+def _named_pages(
+    materials: Mapping[str, str], names: Mapping[str, str], places: Iterable[SourcePlace]
+) -> list[_NamedPages]:
+    """What the outline names, as far as it is still there.
+
+    A file that was saved again has another id and keeps its name. A passage
+    without a page is only known by its number, so its heading has to fit too.
+    """
+    manifest = build_materials_manifest(materials, names)
+    found = []
+    for place in places:
+        named = [sid for sid, name in names.items() if name == place.name]
+        sid = place.material if place.material in materials else "".join(named[:1])
+        chunks = chunks_between(manifest, sid, place.first, place.last)
+        if not chunks or place.first[:1] == ["passage"] and _heading(chunks[0]) != place.label:
+            continue
+        path = material_path(materials[sid]) or names.get(sid) or place.name
+        found.append(_NamedPages(sid, path, tuple(chunks)))
+    return found
+
+
 def _look_up(
     materials: Mapping[str, str],
     names: Mapping[str, str],
     workspace_root: str,
     objective: Mapping[str, str],
+    named: Sequence[_NamedPages] = (),
 ) -> tuple[LessonBrief, CorpusManifest | None]:
     """The chosen materials first; the rest of the workspace when they are silent.
 
     Short materials that are silent are handed over whole: the tutor reads them.
     """
+    on_page = {chunk.chunk_id for pages in named for chunk in pages.chunks}
 
     def look_in(manifest: CorpusManifest) -> LessonBrief:
         brief = build_lesson_brief(
@@ -69,6 +129,7 @@ def _look_up(
             objective_id=objective["id"],
             objective_name=objective["name"],
             context=objective["module"],
+            named=on_page,
         )
         return expand_lesson_brief(manifest, brief) if brief.coverage == "partial" else brief
 
@@ -92,32 +153,54 @@ async def prepare_brief(
     materials = context.metadata.get("mastery_topic_source_index") or {}
     names = material_names(context.source_manifest)
     root = str(getattr(getattr(context.runtime, "workspace", None), "root", "") or "")
+    path_id = str(context.metadata.get("mastery_path_id") or "")
     objective = {"id": objective_id, "name": objective_name, "module": module_name}
+
+    def in_the_outline() -> list[_NamedPages]:
+        places = _places_of(path_id, objective_id)
+        return _named_pages(materials, names, places) if places else []
+
     # Reading and ranking a library takes long enough to stop other turns.
-    brief, workspace = await asyncio.to_thread(_look_up, materials, names, root, objective)
+    named = await asyncio.to_thread(in_the_outline)
+    brief, workspace = await asyncio.to_thread(_look_up, materials, names, root, objective, named)
     chosen = {material_path(text) for text in materials.values()}
     gaps = [
-        f"{material_path(text)} ({gap})" for text in materials.values() if (gap := material_gap(text))
+        f"{material_path(text) or names.get(sid) or sid} ({gap})"
+        for sid, text in materials.items()
+        if (gap := material_gap(text) or _in_other_words(objective_name, text))
     ]
     unread = [path for path in workspace.unread if path not in chosen] if workspace else []
-    named = unread_first(
+    first = unread_first(
         unread, [*tokens_of(objective_name), *tokens_of(module_name)], limit=_MAX_UNREAD_NAMES
     )
     _remember(
-        context, [Passage(row.path, row.place or _heading(row), row.text) for row in brief.excerpts]
+        context, [Passage(row.path, row.place or _section(row), row.text) for row in brief.excerpts]
     )
+    shown = {row.chunk_id for row in brief.excerpts}
     return brief, render_lesson_brief(
         brief,
+        taught_from=[pages.line(shown) for pages in named],
         chosen_gaps=gaps[:_MAX_UNREAD_NAMES],
-        unread_documents=named,
-        more_unread=len(unread) - len(named),
+        unread_documents=first,
+        more_unread=len(unread) - len(first),
         searchable=bool(context.knowledge_bases),
         complete=workspace is None or workspace.complete,
     )
 
 
-def _heading(row: Any) -> tuple[str, ...]:
+def _heading(chunk: Chunk) -> str:
+    return chunk.heading_path[-1] if chunk.heading_path else ""
+
+
+def _section(row: LessonExcerpt) -> tuple[str, ...]:
     return ("section", row.chapter) if row.chapter else ()
+
+
+def _in_other_words(objective_name: str, text: str) -> str:
+    """Why a search for the words of an objective finds nothing in a foreign textbook."""
+    if comparable(objective_name, text):
+        return ""
+    return "written in another language: look up its own terms with read_source"
 
 
 def _remember(context: UnifiedContext, passages: Iterable[Passage]) -> None:
@@ -195,29 +278,49 @@ def source_note(context: UnifiedContext, lesson: str) -> str:
         return ""
     chinese = str(context.language or "").lower().startswith("zh")
     shared: dict[tuple[str, str], int] = {}
+    foreign: dict[str, list[tuple[str, ...]]] = {}
     for passage in context.extension("mastery").get(_STATE_KEY) or []:
+        if not comparable(lesson, passage.text):
+            foreign.setdefault(passage.source, []).append(passage.place)
+            continue
         own = set(tokens_of(passage.text))
         common = len(words & own)
         if common < _MIN_SHARED or common < _MIN_SHARE * min(len(words), len(own)):
             continue
         key = (passage.source, place_label(passage.place, chinese=chinese))
         shared[key] = max(shared.get(key, 0), common)
-    if not shared:
+    if not shared and not foreign:
         return (
             "没有找到与这段讲解相符的教材原文，以上内容来自模型的通用知识，请自行核对。"
             if chinese
             else "No passage of your materials matches this lesson. It comes from the model's "
             "general knowledge, so please check it."
         )
-    ranked = sorted(shared, key=lambda key: -shared[key])[:_MAX_NAMED]
-    lines = [" · ".join(filter(None, key)) for key in ranked]
-    closing = (
-        "（老师本轮读到、并且与讲解用词相符的段落。没有列出的内容属于模型补充，请自行核对。）"
-        if chinese
-        else "(Passages the tutor had this turn whose wording matches the lesson. "
-        "Anything not listed was added by the model, so please check it.)"
-    )
-    return "\n".join([*(f"- {line}" for line in lines), closing])
+    rows = []
+    if shared:
+        rows += [_row(*key) for key in sorted(shared, key=lambda key: -shared[key])[:_MAX_NAMED]]
+        rows.append(
+            "（老师本轮读到、并且与讲解用词相符的段落。没有列出的内容属于模型补充，请自行核对。）"
+            if chinese
+            else "(Passages the tutor had this turn whose wording matches the lesson. "
+            "Anything not listed was added by the model, so please check it.)"
+        )
+    if foreign:
+        rows += [
+            _row(source, places_label(places, chinese=chinese))
+            for source, places in list(foreign.items())[:_MAX_NAMED]
+        ]
+        rows.append(
+            "（老师本轮读到的外文段落。语言不同，程序没法逐句比对，请自行核对。）"
+            if chinese
+            else "(Passages in another language that the tutor had this turn. The program cannot "
+            "compare them with the lesson word by word, so please check it.)"
+        )
+    return "\n".join(rows)
+
+
+def _row(source: str, where: str) -> str:
+    return "- " + " · ".join(filter(None, [source, where]))
 
 
 __all__ = ["Passage", "prepare_brief", "remember_reading", "source_note"]

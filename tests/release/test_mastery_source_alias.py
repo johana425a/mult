@@ -9,18 +9,20 @@ ROOT = Path(__file__).parent
 sys.path[:0] = [str(APP), str(APP / 'upstream/DeepTutor')]
 
 from integration import native_formula_review as native
+from deeptutor.learning.models import TopicSource
 from deeptutor.tools import builtin
 
 class SourceAliasTests(unittest.IsolatedAsyncioTestCase):
     def fixture(self):
-        source = NS(id='source_attached', kind=NS(value='workspace_file'),
-                    metadata={'workspace_id': 'test-ws', 'path': 'formula.png'})
+        source = TopicSource(id='source_attached', kind='workspace_file', label='formula.png',
+                             metadata={'workspace_id': 'test-ws', 'path': 'formula.png'})
         grounded = NS(available=True, excerpt='Verified selected material',
                       metadata={**source.metadata, 'document_sha256': 'a' * 64})
         sid = 'wf-' + hashlib.sha256(('test-ws:formula.png:' + 'a' * 64).encode()).hexdigest()[:24]
         stack = ExitStack()
-        stack.enter_context(patch('deeptutor.learning.storage.LearningStore',
-                                 return_value=NS(get_topic=lambda _: NS(sources=[source]))))
+        topic = NS(sources=[source], metadata=NS(goal=''))
+        stack.enter_context(patch('deeptutor.learning.storage.LearningStore', return_value=NS(
+            load=lambda _: NS(name='', modules=[]), get_topic=lambda _, progress: topic)))
         stack.enter_context(patch('deeptutor.learning.workspace_sources._trusted_workspace_id', return_value='test-ws'))
         stack.enter_context(patch('deeptutor.learning.workspace_sources.current_workspace_id', return_value='test-ws'))
         read = stack.enter_context(patch('deeptutor.learning.workspace_sources.ground_workspace_source',

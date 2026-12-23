@@ -104,6 +104,8 @@ export function runBookSocketOperation<T extends BookWsEvent = BookWsEvent>(
       }
 
       armIdleTimeout();
+      // The server says so while a model thinks for minutes without a word.
+      if (event.type === "working") return;
 
       options.onEvent?.(event);
 

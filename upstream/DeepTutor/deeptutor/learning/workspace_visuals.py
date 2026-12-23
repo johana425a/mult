@@ -12,10 +12,9 @@ import hashlib
 import json
 from typing import Any
 
-from deeptutor.learning import reading_documents
 from deeptutor.learning.models import TopicSource
 from deeptutor.learning.whole_documents import document_key
-from deeptutor.learning.workspace_sources import validate_workspace_source
+from deeptutor.learning.workspace_sources import picture_of, validate_workspace_source
 
 MAX_VISUAL_IMAGES = 16
 MAX_VISUAL_BYTES = 16 * 1024 * 1024
@@ -70,12 +69,6 @@ class VisualEvidence:
                 *self.content,
             ]},
         ]
-
-
-async def _read_asset(workspace_id: str, **request) -> dict[str, Any]:
-    from integration.workspace_documents import document_request
-
-    return await document_request(workspace_id, "asset", **request)
 
 
 async def collect_workspace_visuals(
@@ -159,13 +152,9 @@ async def collect_workspace_visuals(
     manifest: list[dict[str, Any]] = []
     total = 0
     for identity, selected_asset in selected:
-        request = {"document_sha256": identity["document_sha256"],
-                   "asset_id": selected_asset["id"], "max_dimension": 1600}
-        if identity.get("material_id"):
-            result = await reading_documents.answer(identity, "asset", **request)
-        else:
-            result = await _read_asset(
-                identity["workspace_id"], path=identity["path"], **request)
+        result = await picture_of(
+            identity, document_sha256=identity["document_sha256"],
+            asset_id=selected_asset["id"], max_dimension=1600)
         if (not result.get("ok") or result.get("path") != identity["path"]
                 or result.get("workspace_id", identity["workspace_id"]) != identity["workspace_id"]
                 or (result.get("document") or {}).get("sha256") != identity["document_sha256"]):

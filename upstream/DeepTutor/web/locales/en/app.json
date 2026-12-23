@@ -6169,5 +6169,20 @@
   "Sections {{n}}": "Sections {{n}}",
   "Pages, {{count}} in all": "Pages, {{count}} in all",
   "For example 12–30, 45": "For example 12–30, 45",
-  "A message takes up to {{count}} pages or sections. The rest was not chosen.": "A message takes up to {{count}} pages or sections. The rest was not chosen."
+  "A message takes up to {{count}} pages or sections. The rest was not chosen.": "A message takes up to {{count}} pages or sections. The rest was not chosen.",
+  "Recognizing the text of your materials…": "Recognizing the text of your materials…",
+  "Going through all your materials": "Going through all your materials",
+  "Taught from": "Taught from",
+  "Written from": "Written from",
+  "{{name}} (knowledge base)": "{{name}} (knowledge base)",
+  "Your materials say nothing about this. It is general knowledge of the model.": "Your materials say nothing about this. It is general knowledge of the model.",
+  "Some pages of your materials are in no chapter.": "Some pages of your materials are in no chapter.",
+  "It names no pages. When it is written, its title and objectives are looked up in your materials.": "It names no pages. When it is written, its title and objectives are looked up in your materials.",
+  "Not in the book": "Not in the book",
+  "These pages of your materials are in no chapter. A cover, a table of contents or an index can stay here. If a topic is missing, make a chapter of its pages.": "These pages of your materials are in no chapter. A cover, a table of contents or an index can stay here. If a topic is missing, make a chapter of its pages.",
+  "Make it a chapter": "Make it a chapter",
+  "Put it back": "Put it back",
+  "Your materials say nothing about this chapter. It is general knowledge of the model.": "Your materials say nothing about this chapter. It is general knowledge of the model.",
+  "{{read}} of {{count}} documents": "{{read}} of {{count}} documents",
+  "None of its documents could be read in full. Only a search finds passages in them.": "None of its documents could be read in full. Only a search finds passages in them."
 }

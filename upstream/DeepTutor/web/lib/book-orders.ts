@@ -2,7 +2,7 @@ import i18n from 'i18next'
 import { fetchAuthStatus } from '@/lib/auth'
 import { bookApi, type BookWsEvent, type CreateBookPayload } from '@/lib/book-api'
 import { LearnerFacingError } from '@/lib/learner-failure'
-import { followMaterials, isFile, isUnusable, type MaterialProgress } from '@/lib/materials'
+import { followMaterials, hasFiles, isUnusable, type MaterialProgress } from '@/lib/materials'
 import { randomUuid } from '@/lib/random-uuid'
 import { browserStorage } from '@/shared/storage'
 
@@ -50,7 +50,7 @@ export function subscribeBookOrders(tell: () => void): () => void {
 }
 
 export function filesOf(order: BookOrder) {
-  return (order.payload.source_refs ?? []).filter(isFile)
+  return (order.payload.source_refs ?? []).filter(hasFiles)
 }
 
 /** Ask for a book. `made` is `null` when the order was dropped while its files were read. */
@@ -105,6 +105,7 @@ async function readFiles(order: BookOrder, signal: AbortSignal) {
   if (!files.length) return
   const rows = await followMaterials(files, {
     whole: true,
+    goal: order.payload.user_intent,
     workspaceId: order.workspaceId,
     signal,
     onProgress: progress => change(order.id, { progress }),

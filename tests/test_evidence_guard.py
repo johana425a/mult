@@ -353,6 +353,13 @@ class TurnContext(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.judge(self.CITES, rows=[row('deep_solve', type='file', extracted_text='长' * 5000)]), '')
         self.assertEqual(await self.judge(self.CITES, rows=[row(type='file')]), MATERIAL)
 
+    async def test_a_tool_of_an_earlier_turn_says_what_it_opened(self):
+        def row(**tool_metadata):
+            return {'role': 'assistant', 'events': [{'type': 'tool_result', 'content': '笔记',
+                    'metadata': {'tool_name': 'mastery_build', 'tool_metadata': tool_metadata}}]}
+        self.assertEqual(await self.judge(self.CITES, rows=[row(evidence_tool='read_source')]), '')
+        self.assertEqual(await self.judge(self.CITES, rows=[row(mastery_build={'status': 'built'})]), MATERIAL)
+
     async def test_the_record_read_by_the_server(self):
         question = '课程掌握情况怎么样'
         self.assertEqual(await self.judge('都掌握了。', question), record.MASTERY)

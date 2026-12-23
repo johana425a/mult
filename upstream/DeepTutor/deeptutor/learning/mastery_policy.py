@@ -144,6 +144,7 @@ def resolve_mastery_policy(
             allowed_tools=(
                 *BASE_TOOLS,
                 *SHARED_TOOLS,
+                "mastery_materials",
                 "mastery_build",
                 "mastery_revise",
                 *WORKSPACE_READ_TOOLS,

@@ -128,6 +128,7 @@ export function describeProviderTool(
 export const TOOL_VERBS: Record<string, string> = {
   // One-to-one learning
   mastery_status: "Checking your progress",
+  mastery_materials: "Going through all your materials",
   mastery_build: "Building the outline",
   mastery_revise: "Adjusting the outline",
   mastery_quiz: "Preparing a question",

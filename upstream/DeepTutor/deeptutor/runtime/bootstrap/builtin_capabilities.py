@@ -180,6 +180,7 @@ BUILTIN_CAPABILITY_SPECS: dict[str, BuiltinCapabilitySpec] = {
                 "mastery_repair_question",
                 "mastery_defer_objective",
                 "mastery_assess",
+                "mastery_materials",
                 "mastery_build",
                 "mastery_mode",
                 "mastery_profile",
