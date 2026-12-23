@@ -35,6 +35,7 @@ const CARD_METADATA_KEYS = [
   "course_handoff",
   "mastery_handoff",
   "reading_evidence",
+  "confirmed_outline",
   "workspace_items",
   "artifacts",
 ] as const;
@@ -292,6 +293,22 @@ export function omittedToolCalls(message: {
 }): number {
   const held = countToolCalls(message.events ?? []);
   return Math.max(0, (message.trace?.tool_calls ?? held) - held);
+}
+
+/** What is known of the record when two answers are drawn as one. The span
+ *  stays that of the first; the second is timed by its own events. */
+export function joinedTrace(
+  ...answers: Array<{ events?: StreamEvent[]; trace?: MessageTraceMetadata }>
+): MessageTraceMetadata | undefined {
+  if (!answers.some(({ trace }) => trace)) return undefined;
+  return {
+    ...answers[0].trace,
+    truncated: answers.some(hasStoredTrace),
+    tool_calls: answers.reduce(
+      (calls, { events, trace }) => calls + (trace?.tool_calls ?? countToolCalls(events ?? [])),
+      0,
+    ),
+  };
 }
 
 /**

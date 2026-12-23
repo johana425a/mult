@@ -22,6 +22,18 @@ class OutlineItem(BaseModel):
     overview: str = ""
 
 
+class OutlineOrigin(BaseModel):
+    """The turn that proposed an outline, and what the learner had asked it for.
+
+    DeepSteam: the page sends this back with the confirmation, as it came. A
+    learner may ask something else before they confirm, and then neither the
+    last answer nor the last question of the conversation is the right one.
+    """
+
+    turn_id: str = ""
+    request: str = ""
+
+
 class DeepResearchRequestConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -32,6 +44,7 @@ class DeepResearchRequestConfig(BaseModel):
     manual_max_iterations: int | None = None
 
     confirmed_outline: list[OutlineItem] | None = None
+    outline_origin: OutlineOrigin | None = None
 
     @field_validator("manual_subtopics")
     @classmethod
@@ -235,6 +248,7 @@ def _build_mode_policy(mode: ResearchMode, depth: ResearchDepth) -> dict[str, An
 __all__ = [
     "DeepResearchRequestConfig",
     "OutlineItem",
+    "OutlineOrigin",
     "ResearchDepth",
     "ResearchMode",
     "build_research_execution_policy",

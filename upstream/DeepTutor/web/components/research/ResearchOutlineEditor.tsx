@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import {
   ChevronDown,
   Plus,
@@ -11,26 +11,48 @@ import {
   AlertCircle,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { useFormDraft } from "@/hooks/useFormDraft";
 import type { OutlineItem } from "@/lib/research-types";
+import Tooltip from "@/shared/ui/Tooltip";
 
 type OutlineStatus = "editing" | "researching" | "done" | "failed";
 
 interface ResearchOutlineEditorProps {
+  /** Names the outline: what the learner changes in it outlives a reload. */
+  id: string;
+  /** As the model proposed it. */
   outline: OutlineItem[];
-  topic: string;
-  onConfirm: (outline: OutlineItem[]) => void;
+  /** As the learner last started the research with it. */
+  confirmed?: OutlineItem[];
+  /** Resolves to false when the research could not be started. */
+  onConfirm: (outline: OutlineItem[]) => void | Promise<boolean>;
   status?: OutlineStatus;
 }
 
+/** What the learner made of the outline, or nothing if they left it alone. */
+function readChanges(text: string): OutlineItem[] | null {
+  try {
+    return text ? (JSON.parse(text) as OutlineItem[]) : null;
+  } catch {
+    return null;
+  }
+}
+
 export default function ResearchOutlineEditor({
-  outline: initialOutline,
-  topic,
+  id,
+  outline,
+  confirmed,
   onConfirm,
-  status: externalStatus,
+  status: reportStatus = "editing",
 }: ResearchOutlineEditorProps) {
   const { t } = useTranslation();
-  const [items, setItems] = useState<OutlineItem[]>(initialOutline);
-  const [localConfirmed, setLocalConfirmed] = useState(false);
+  const [changes, keepChanges] = useFormDraft(`research-outline.${id}`);
+  const items = useMemo(
+    () => readChanges(changes) ?? confirmed ?? outline,
+    [changes, confirmed, outline],
+  );
+  const setItems = (next: OutlineItem[]) => keepChanges(JSON.stringify(next));
+  const [starting, setStarting] = useState(false);
   // Auto-collapse once the research is underway / done, but let the user
   // re-expand by clicking the summary header. While editing, stays open.
   // ``userToggled`` latches on the first user click so subsequent
@@ -38,11 +60,8 @@ export default function ResearchOutlineEditor({
   const [collapsed, setCollapsed] = useState(false);
   const [userToggled, setUserToggled] = useState(false);
 
-  const locked =
-    externalStatus !== "failed" &&
-    (externalStatus === "researching" ||
-      externalStatus === "done" ||
-      localConfirmed);
+  const status = starting ? "researching" : reportStatus;
+  const locked = status === "researching" || status === "done";
 
   const displayCollapsed = locked && (userToggled ? collapsed : true);
 
@@ -52,49 +71,40 @@ export default function ResearchOutlineEditor({
     setCollapsed((c) => (wasAutoCollapsed ? false : !c));
   }, [locked, userToggled]);
 
-  const updateItem = useCallback(
-    (index: number, field: keyof OutlineItem, value: string) => {
-      setItems((prev) =>
-        prev.map((item, i) =>
-          i === index ? { ...item, [field]: value } : item,
-        ),
-      );
-    },
-    [],
-  );
+  const updateItem = (index: number, field: keyof OutlineItem, value: string) =>
+    setItems(items.map((item, i) => (i === index ? { ...item, [field]: value } : item)));
 
-  const removeItem = useCallback((index: number) => {
-    setItems((prev) => prev.filter((_, i) => i !== index));
-  }, []);
+  const removeItem = (index: number) => setItems(items.filter((_, i) => i !== index));
 
-  const addItem = useCallback(() => {
-    setItems((prev) => [...prev, { title: "", overview: "" }]);
-  }, []);
+  const addItem = () => setItems([...items, { title: "", overview: "" }]);
 
-  const handleConfirm = useCallback(() => {
+  const handleConfirm = async () => {
     const valid = items.filter((item) => item.title.trim());
     if (valid.length === 0) return;
-    setLocalConfirmed(true);
-    onConfirm(valid);
-  }, [items, onConfirm]);
+    setStarting(true);
+    try {
+      await onConfirm(valid);
+    } finally {
+      // From here on the report itself says how far it is.
+      setStarting(false);
+    }
+  };
 
   const validItems = locked
-    ? initialOutline.filter((i) => i.title.trim())
+    ? (confirmed ?? items).filter((i) => i.title.trim())
     : items;
 
   const statusLabel = (() => {
-    if (externalStatus === "done") return t("Research Complete");
-    if (externalStatus === "failed")
-      return t("Research failed. You can retry.");
-    if (externalStatus === "researching" || localConfirmed)
-      return t("Researching");
+    if (status === "done") return t("Research Complete");
+    if (status === "failed") return t("Research failed. You can retry.");
+    if (status === "researching") return t("Researching");
     return null;
   })();
 
   const StatusIcon =
-    externalStatus === "failed"
+    status === "failed"
       ? AlertCircle
-      : externalStatus === "done"
+      : status === "done"
         ? CheckCircle2
         : Loader2;
 
@@ -135,12 +145,7 @@ export default function ResearchOutlineEditor({
             <span className="flex items-center gap-1.5 text-[11px] text-[var(--muted-foreground)]/60">
               <StatusIcon
                 size={12}
-                className={
-                  externalStatus === "researching" ||
-                  (!externalStatus && localConfirmed)
-                    ? "animate-spin"
-                    : ""
-                }
+                className={status === "researching" ? "animate-spin" : ""}
               />
               {statusLabel}
             </span>
@@ -204,13 +209,16 @@ export default function ResearchOutlineEditor({
                   )}
                 </div>
                 {!locked && items.length > 1 && (
-                  <button
-                    type="button"
-                    onClick={() => removeItem(index)}
-                    className="mt-0.5 shrink-0 rounded p-0.5 text-[var(--muted-foreground)]/20 opacity-0 transition-all hover:bg-red-500/10 hover:text-red-500/60 group-hover:opacity-100"
-                  >
-                    <Trash2 size={12} />
-                  </button>
+                  <Tooltip label={t("Remove")} side="top" className="mt-0.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => removeItem(index)}
+                      aria-label={t("Remove")}
+                      className="rounded p-0.5 text-[var(--muted-foreground)]/20 opacity-0 transition-all hover:bg-red-500/10 hover:text-red-500/60 focus-visible:opacity-100 group-hover:opacity-100"
+                    >
+                      <Trash2 size={12} />
+                    </button>
+                  </Tooltip>
                 )}
               </div>
             ))}
@@ -233,11 +241,7 @@ export default function ResearchOutlineEditor({
                 className="flex items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3 py-1.5 text-[11px] font-medium text-[var(--primary-foreground)] transition-all hover:opacity-90 disabled:opacity-40"
               >
                 <Play size={11} />
-                {t(
-                  externalStatus === "failed"
-                    ? "Retry Research"
-                    : "Start Research",
-                )}
+                {t(status === "failed" ? "Retry Research" : "Start Research")}
               </button>
             </div>
           )}

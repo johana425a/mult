@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildVisiblePath } from '../lib/message-branches'
+import { buildVisiblePath, withoutMessages } from '../lib/message-branches'
 
 type TreeMessage = {
   id: number
@@ -69,4 +69,34 @@ test("long continuations remain visible without overflowing the call stack", () 
   assert.equal(result.messages[0].id, 1)
   assert.equal(result.messages.at(-1)?.id, 5000)
   assert.deepEqual(buildVisiblePath([...chain, newerShortBranch], { null: 6000 }).messages, [newerShortBranch])
+})
+
+const row = (id: number, parentMessageId: number | null) => ({ id, parentMessageId })
+const ids = (rows: { id: number }[]) => rows.map(({ id }) => id)
+
+test('what followed a deleted message follows the message before it', () => {
+  const messages = [row(1, null), row(2, 1), row(3, 2), row(4, 3), row(5, 3), row(6, 5), row(7, 6)]
+  // The question 3 goes with both versions of its answer.
+  const left = withoutMessages(messages, { '3': 5 }, new Set(messages.slice(2, 5)))
+  assert.deepEqual(left.messages, [row(1, null), row(2, 1), row(6, 2), row(7, 6)])
+  assert.deepEqual(ids(buildVisiblePath(left.messages, left.selectedBranches).messages), [1, 2, 6, 7])
+  assert.deepEqual(left.selectedBranches, { '3': 5 })
+})
+
+test('a deletion does not change the branch that is on screen', () => {
+  const longer = [row(1, null), row(2, 1), row(3, 2), row(4, 3), row(5, 4)]
+  const shown = [row(6, null), row(7, 6), row(8, 7)]
+  const left = withoutMessages([...longer, ...shown], { null: 6 }, new Set(shown.slice(0, 2)))
+  assert.deepEqual(ids(buildVisiblePath(left.messages, left.selectedBranches).messages), [8])
+
+  // A message that moved in a branch nobody looks at chooses nothing.
+  const hidden = withoutMessages([...longer, ...shown], { null: 6 }, new Set(longer.slice(0, 2)))
+  assert.deepEqual(hidden.selectedBranches, { null: 6 })
+  assert.deepEqual(ids(buildVisiblePath(hidden.messages, hidden.selectedBranches).messages), [6, 7, 8])
+})
+
+test('a loop in damaged data does not hold a deletion', () => {
+  const messages = [row(1, 2), row(2, 1), row(3, 2)]
+  const left = withoutMessages(messages, {}, new Set(messages.slice(0, 2)))
+  assert.deepEqual(ids(buildVisiblePath(left.messages, left.selectedBranches).messages), [3])
 })

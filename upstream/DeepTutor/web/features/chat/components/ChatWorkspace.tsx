@@ -2155,10 +2155,10 @@ export default function ChatWorkspace() {
       originalSnapshot?: MessageRequestSnapshot | null,
     ) => {
       const { mode, depth } = researchConfig;
-      confirmResearchOutline(outline, topic, originalConfig ?? { mode, depth }, originalSnapshot);
-      shouldAutoScrollRef.current = true;
+      if (!state.isStreaming) shouldAutoScrollRef.current = true;
+      return confirmResearchOutline(outline, topic, originalConfig ?? { mode, depth }, originalSnapshot);
     },
-    [confirmResearchOutline, researchConfig, shouldAutoScrollRef],
+    [confirmResearchOutline, researchConfig, shouldAutoScrollRef, state.isStreaming],
   );
 
   // Answering a mastery card starts the next turn rather than resuming a

@@ -27,6 +27,7 @@ from typing import Any
 from deeptutor.agents._shared.turn_sources import asked, told_by, turn_sources
 from deeptutor.agents.research.pipeline import ResearchPipeline, SubTopicItem
 from deeptutor.agents.research.request_config import (
+    OutlineOrigin,
     build_research_runtime_config,
     validate_research_request_config,
 )
@@ -43,6 +44,8 @@ logger = logging.getLogger(__name__)
 
 #: How much of the conversation the planning steps read: its end.
 _CONVERSATION_CHARS = 6_000
+#: A longer request does not travel with its outline.
+_REQUEST_CHARS = 4_000
 
 
 class DeepResearchCapability(TurnCapability):
@@ -86,9 +89,28 @@ class DeepResearchCapability(TurnCapability):
             ]
 
         planned = confirmed_outline_items is not None
+        origin = request_config.outline_origin or OutlineOrigin()
+        if confirmed_outline_items is not None:
+            # DeepSteam: a report has no message of the learner above it. This
+            # row says which outline it was written from, and how the learner
+            # had changed that outline. It stays when the trace is shortened.
+            await stream.progress(
+                "",
+                source=self.name,
+                stage="researching",
+                metadata={
+                    "confirmed_outline": {
+                        "turn_id": origin.turn_id,
+                        "sub_topics": [
+                            {"title": item.title, "overview": item.overview}
+                            for item in confirmed_outline_items
+                        ],
+                    }
+                },
+            )
         sources = await turn_sources(
             context,
-            request=_request_of_the_outline(context) if planned else "",
+            request=(origin.request or _request_of_the_outline(context)) if planned else "",
             llm_config=get_llm_config(),
             tell=told_by(
                 stream, source=self.name, stage="researching" if planned else "rephrasing"
@@ -133,6 +155,7 @@ class DeepResearchCapability(TurnCapability):
             research_config: dict[str, Any] = {
                 "mode": request_config.mode,
                 "depth": request_config.depth,
+                "outline_origin": _origin(context).model_dump(),
             }
             if request_config.manual_subtopics is not None:
                 research_config["manual_subtopics"] = request_config.manual_subtopics
@@ -157,6 +180,15 @@ def _open_document(context: UnifiedContext) -> TopicSource | None:
     except ValueError as error:
         logger.info("The open document %s is no source of the report: %s", material_id, error)
         return None
+
+
+def _origin(context: UnifiedContext) -> OutlineOrigin:
+    """What the confirmation of this turn's outline brings back."""
+    request = asked(context)
+    return OutlineOrigin(
+        turn_id=str((context.metadata or {}).get("turn_id") or ""),
+        request=request if len(request) <= _REQUEST_CHARS else "",
+    )
 
 
 def _request_of_the_outline(context: UnifiedContext) -> str:

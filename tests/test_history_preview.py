@@ -70,6 +70,14 @@ class PreviewRules(unittest.TestCase):
                     self.assertEqual((shown["tool_metadata"] if nested else shown)[key], card)
                     self.assertEqual([r["type"] for r in rows], ["tool_result", "tool_result", "done"])
 
+    def test_a_report_still_says_which_outline_it_follows(self):
+        """Without a search, nothing else in its events told it from any other answer."""
+        confirmed = event("progress", confirmed_outline={"turn_id": "t1", "sub_topics": [{"title": "Km", "overview": ""}]})
+        rows, _ = self.preview([event("progress"), confirmed, event("stage_start"), event("result", response="ok"),
+                                event("done", status="completed")])
+        self.assertEqual([row["type"] for row in rows], ["progress", "result", "done"])
+        self.assertEqual(rows[0], confirmed)
+
     def test_a_large_result_is_returned_whole(self):
         quiz = {"response": LONG, "summary": {"questions": [{"question": "Km?"}] * 40}}
         rows, truncated = self.preview([event("result", **quiz), event("done", status="completed")])

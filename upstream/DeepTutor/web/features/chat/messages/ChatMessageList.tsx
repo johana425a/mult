@@ -127,6 +127,7 @@ import {
 import { hasSettledFinalRound } from "@/features/chat/trace/selectors";
 import {
   hasStoredTrace,
+  joinedTrace,
   omittedToolCalls,
   type MessageTraceMetadata,
 } from "@/features/chat/trace/memory";
@@ -145,8 +146,10 @@ import { useConsultationReference } from "@/hooks/useConsultationReference";
 import { useConnectedAgentKinds } from "@/hooks/useConnectedAgentKinds";
 import {
   authoritativeResearchReport,
-  isConfirmedResearchFollowup,
-  researchFollowupStatus,
+  confirmedOutline,
+  outlineEvent,
+  researchCards,
+  type ResearchCard,
 } from "@/lib/deep-research-report";
 
 const MathAnimatorViewer = dynamic(
@@ -680,6 +683,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   msg,
   isStreaming,
   outlineStatus,
+  reportBelow = false,
   sessionId,
   language,
   onConfirmOutline,
@@ -719,6 +723,8 @@ export const AssistantMessage = memo(function AssistantMessage({
   /** The verdict each question follows, by the new question's id. */
   precedingGrades?: Map<string, MasteryGradeResult>;
   outlineStatus?: "editing" | "researching" | "done" | "failed";
+  /** The report of this outline is a later answer. */
+  reportBelow?: boolean;
   sessionId?: string | null;
   language?: string;
   researchRequestSnapshot?: MessageRequestSnapshot | null;
@@ -730,7 +736,7 @@ export const AssistantMessage = memo(function AssistantMessage({
     topic: string,
     researchConfig?: Record<string, unknown> | null,
     requestSnapshot?: MessageRequestSnapshot | null,
-  ) => void;
+  ) => void | Promise<boolean>;
   /**
    * Submit a reply for a turn that is paused on ``ask_user``. Wired
    * through from the page so the card's option-buttons / free-text
@@ -807,6 +813,7 @@ export const AssistantMessage = memo(function AssistantMessage({
       > | null,
     };
   }, [msg.capability, resultEvent]);
+  const confirmed = useMemo(() => confirmedOutline(msg.events), [msg.events]);
 
   const quizQuestions = useMemo(() => {
     if (msg.capability !== "deep_question") return null;
@@ -1159,7 +1166,8 @@ export const AssistantMessage = memo(function AssistantMessage({
     outlineStatus === "done" ||
     outlineStatus === "failed";
   const showResearchBody =
-    Boolean(outlinePreview) && researchInProgress && Boolean(msg.content);
+    Boolean(outlinePreview) && researchInProgress && !reportBelow && Boolean(msg.content);
+  const outlineId = confirmed?.turnId || resultEvent?.turn_id || String(msg.id ?? "");
 
   return (
     <>
@@ -1217,8 +1225,10 @@ export const AssistantMessage = memo(function AssistantMessage({
           ) : null}
           <PartBoundary part="research outline" content={outlinePreview}>
             <ResearchOutlineEditor
+              key={outlineId}
+              id={outlineId}
               outline={outlinePreview.sub_topics}
-              topic={outlinePreview.topic}
+              confirmed={confirmed?.items}
               onConfirm={(items) =>
                 onConfirmOutline?.(
                   items,
@@ -2207,19 +2217,57 @@ function WrittenConversation({ messages }: { messages: ChatMessageItem[] }) {
 /** The conversation, or its text should the list itself fail. */
 type ChatMessageListProps = ComponentProps<typeof ChatMessageRows>;
 
-/** The plan and the report of a deep research in one message. The same two
- *  messages give the same one, so it is not drawn again for each later event. */
-const researchMessages = new WeakMap<ChatMessageItem, { plan: ChatMessageItem; whole: ChatMessageItem }>();
-function researchInOneMessage(plan: ChatMessageItem, report: ChatMessageItem): ChatMessageItem {
-  const known = researchMessages.get(report);
-  if (known?.plan === plan) return known.whole;
-  const whole = {
-    ...plan,
-    events: [...(plan.events ?? []), ...(report.events ?? [])],
-    content: authoritativeResearchReport(report.events, report.content || plan.content),
+/** Rows of a deep research by their report. The same two messages give the same
+ *  one, so it is not drawn again for each later event. */
+const researchMessages = new WeakMap<
+  ChatMessageItem,
+  { plan: ChatMessageItem; rows: Partial<Record<"both" | "outline" | "report", ChatMessageItem>> }
+>();
+
+/** The message that a row with an outline shows: see `researchCards`. */
+function researchMessage(
+  plan: ChatMessageItem,
+  { report, outlineAt, reportBelow }: ResearchCard<ChatMessageItem>,
+  row: number,
+): ChatMessageItem {
+  if (!report) return plan;
+  let known = researchMessages.get(report);
+  if (known?.plan !== plan) {
+    known = { plan, rows: {} };
+    researchMessages.set(report, known);
+  }
+  const shown = row !== outlineAt ? "report" : reportBelow ? "outline" : "both";
+  return (known.rows[shown] ??= withResearch(plan, report, shown));
+}
+
+function withResearch(
+  plan: ChatMessageItem,
+  report: ChatMessageItem,
+  shown: "both" | "outline" | "report",
+): ChatMessageItem {
+  const planned = plan.events ?? [];
+  const written = report.events ?? [];
+  if (shown === "outline") {
+    const changed = confirmedOutline(written);
+    return changed ? { ...plan, events: [...planned, changed.event] } : plan;
+  }
+  if (shown === "both") {
+    return {
+      ...plan,
+      attachments: [...(plan.attachments ?? []), ...(report.attachments ?? [])],
+      events: [...planned, ...written],
+      trace: joinedTrace(plan, report),
+      content: authoritativeResearchReport(written, report.content),
+    };
+  }
+  // The outline as a part of this turn: the time before it is not its own.
+  const { turn_id, timestamp } = written[0] ?? {};
+  const outline = { ...outlineEvent(planned), turn_id, timestamp } as StreamEvent;
+  return {
+    ...report,
+    events: [outline, ...written],
+    content: authoritativeResearchReport(written, report.content),
   };
-  researchMessages.set(report, { plan, whole });
-  return whole;
 }
 
 /** What each row of a conversation gets from the list. */
@@ -2372,6 +2420,7 @@ const AssistantRow = memo(function AssistantRow({
   autoRetriedFailure,
   retryingSilently,
   outlineStatus,
+  reportBelow,
   openMasteryQuestion,
   hostsOpenQuestion,
   hasLaterCard,
@@ -2409,6 +2458,7 @@ const AssistantRow = memo(function AssistantRow({
   Pick<
     Parameters<typeof AssistantMessage>[0],
     | "outlineStatus"
+    | "reportBelow"
     | "hostsOpenQuestion"
     | "hasLaterCard"
     | "replyRunning"
@@ -2485,6 +2535,7 @@ const AssistantRow = memo(function AssistantRow({
             msg={msg}
             isStreaming={isActiveAssistant}
             outlineStatus={outlineStatus}
+            reportBelow={reportBelow}
             sessionId={sessionId}
             language={language}
             onConfirmOutline={onConfirmOutline}
@@ -2775,7 +2826,6 @@ const ChatMessageRows = memo(function ChatMessageRows({
     onSkipMasteryQuestion,
     onChallengeMasteryQuestion,
   });
-  const trace = useSteadyCallbacks({ onLoadMessageTrace, onReleaseMessageTrace });
   const steadyKbNames = useSteadySet(availableKbNames);
   // Visible path: when no branching has happened the result is identical
   // to the input. After an edit, sibling branches are filtered out so the
@@ -2787,57 +2837,20 @@ const ChatMessageRows = memo(function ChatMessageRows({
   );
   const siblingsByMessageId = useSteadyMap(siblingsNow);
 
-  // Deep-research two-turn merge.
-  //
-  // The capability runs in two BE turns: turn-1 emits rephrase +
-  // decompose + an outline-preview result; turn-2 (after the user
-  // confirms the outline) emits the research blocks + the final
-  // report. The user wants both turns to live in ONE assistant
-  // bubble so the rephrase trace, the Q&A summary, the (collapsed)
-  // outline editor, and the research / reporting traces are all
-  // visually contiguous instead of split across two bubbles.
-  //
-  // For each parent (outline-preview) msg with a followup
-  // deep_research msg, we synthesise a merged msg with:
-  //
-  // * events  — parent.events ++ followup.events (preserving order
-  //   so TraceFlow's call_id grouping keeps working).
-  // * content — followup.content (the report). The parent's
-  //   rephrase preface is already represented inside the trace card,
-  //   so concatenating again would duplicate it above the report.
-  //
-  // The followup is dropped from the visible row list so only the
-  // merged bubble renders.
-  const handleTraceToggle = useCallback(
-    (messageId: number, open: boolean) =>
-      open ? trace.onLoadMessageTrace?.(messageId) : trace.onReleaseMessageTrace?.(messageId),
-    [trace],
+  const research = useMemo(
+    () => researchCards(visibleMessages, Boolean(isStreaming)),
+    [visibleMessages, isStreaming],
   );
 
-  const deepResearchMergeMap = useMemo(() => {
-    const map = new Map<number, ChatMessageItem>();
-    const followupIndices = new Set<number>();
-    for (let i = 0; i < visibleMessages.length; i++) {
-      const msg = visibleMessages[i];
-      if (msg.role !== "assistant" || msg.capability !== "deep_research")
-        continue;
-      const resultEv = msg.events?.find((e) => e.type === "result");
-      const meta = resultEv?.metadata as Record<string, unknown> | undefined;
-      if (!meta?.outline_preview) continue;
-      const nextResearchAssistantIdx = visibleMessages
-        .slice(i + 1)
-        .findIndex(
-          (m) => m.role === "assistant" && m.capability === "deep_research",
-        );
-      if (nextResearchAssistantIdx === -1) continue;
-      const absoluteFollowupIdx = i + 1 + nextResearchAssistantIdx;
-      const followup = visibleMessages[absoluteFollowupIdx];
-      if (!isConfirmedResearchFollowup(followup.events)) continue;
-      map.set(i, researchInOneMessage(msg, followup));
-      followupIndices.add(absoluteFollowupIdx);
-    }
-    return { mergedByParent: map, followupIndices };
-  }, [visibleMessages]);
+  const { handleTraceToggle } = useSteadyCallbacks({
+    handleTraceToggle: async (messageId: number, open: boolean) => {
+      const card = research.cards.get(visibleMessages.findIndex(({ id }) => id === messageId));
+      // A row with an outline and its report shows the work of two answers.
+      const answers = new Set([messageId, card?.reportBelow ? undefined : card?.report?.id]);
+      await Promise.all([...answers].map((id) =>
+        id === undefined ? undefined : open ? onLoadMessageTrace?.(id) : onReleaseMessageTrace?.(id)));
+    },
+  });
 
   // One pass for the whole conversation: a question posed in one turn can be
   // graded in a later one, and the card that asked it shows the verdict.
@@ -2862,68 +2875,37 @@ const ChatMessageRows = memo(function ChatMessageRows({
     [visibleMessages],
   );
 
-  const outlineStatusByIndex = useMemo(() => {
-    const map = new Map<
-      number,
-      "editing" | "researching" | "done" | "failed"
-    >();
-    for (let i = 0; i < visibleMessages.length; i++) {
-      const msg = visibleMessages[i];
-      if (msg.role !== "assistant" || msg.capability !== "deep_research")
-        continue;
-      const resultEv = msg.events?.find((e) => e.type === "result");
-      const meta = resultEv?.metadata as Record<string, unknown> | undefined;
-      if (!meta?.outline_preview) continue;
-      const followup = visibleMessages
-        .slice(i + 1)
-        .find(
-          (m) => m.role === "assistant" && m.capability === "deep_research",
-        );
-      if (followup && isConfirmedResearchFollowup(followup.events)) {
-        map.set(i, researchFollowupStatus(followup.events));
-      } else {
-        // The first deep_research turn only plans/rephrases/decomposes and
-        // returns an outline preview. While that turn is still flushing
-        // post-result events, the outline must already be editable; only the
-        // hidden follow-up turn created by "Start Research" means research is
-        // actually underway.
-        map.set(i, "editing");
-      }
-    }
-    return map;
-  }, [visibleMessages]);
-
   const messageRows = useMemo(() => {
-    // System messages are backend grounding (e.g. quiz follow-up context) and
-    // must never be rendered as a chat bubble. Filter them out defensively in
-    // addition to the hydration-time filter in UnifiedChatContext.
     const rows: {
       msg: ChatMessageItem;
       originalIndex: number;
       pairedUserMessage: ChatMessageItem | null;
     }[] = [];
+    const questions: (ChatMessageItem | null)[] = [];
     let asked: ChatMessageItem | null = null;
     for (const [originalIndex, msg] of visibleMessages.entries()) {
-      const isQuestion = msg.role === "user";
-      rows.push({ msg, originalIndex, pairedUserMessage: isQuestion ? null : asked });
-      if (isQuestion) asked = msg;
+      questions.push(asked);
+      if (msg.role === "user") asked = msg;
+      // System messages are backend grounding (e.g. quiz follow-up context) and
+      // must never be rendered as a chat bubble. Filter them out defensively in
+      // addition to the hydration-time filter in UnifiedChatContext.
+      if (msg.role === "system" || research.absorbed.has(originalIndex)) continue;
+      const card = research.cards.get(originalIndex);
+      rows.push(card
+        ? {
+            msg: researchMessage(visibleMessages[card.outlineAt], card, originalIndex),
+            originalIndex,
+            // A report belongs to the question that its outline answers.
+            pairedUserMessage: questions[card.outlineAt],
+          }
+        : {
+            msg,
+            originalIndex,
+            pairedUserMessage: msg.role === "user" ? null : questions[originalIndex],
+          });
     }
-    return rows
-      .filter(({ msg, originalIndex }) => {
-        if (msg.role === "system") return false;
-        // Drop deep_research followup msgs — their events were merged
-        // into the parent (outline-preview) bubble.
-        if (deepResearchMergeMap.followupIndices.has(originalIndex))
-          return false;
-        return true;
-      })
-      .map((row) => {
-        // Splice in the merged message when this row owns a
-        // deep_research two-turn pair.
-        const merged = deepResearchMergeMap.mergedByParent.get(row.originalIndex);
-        return merged ? { ...row, msg: merged } : row;
-      });
-  }, [visibleMessages, deepResearchMergeMap]);
+    return rows;
+  }, [visibleMessages, research]);
 
   const { transcriptOf } = useSteadyCallbacks({
     transcriptOf: (row: number) => messageTranscripts(messageRows.map(({ msg }) => msg))[row],
@@ -3014,7 +2996,8 @@ const ChatMessageRows = memo(function ChatMessageRows({
             canResendLastTurn={isLastAssistant && canResendLastTurn}
             autoRetriedFailure={isLastAssistant && autoRetriedFailure}
             retryingSilently={isLastAssistant && retryingSilently}
-            outlineStatus={outlineStatusByIndex.get(i)}
+            outlineStatus={research.cards.get(i)?.status}
+            reportBelow={research.cards.get(i)?.reportBelow}
             openMasteryQuestion={openMasteryQuestion}
             hostsOpenQuestion={i === openQuestionIndex}
             hasLaterCard={i < lastCardIndex}

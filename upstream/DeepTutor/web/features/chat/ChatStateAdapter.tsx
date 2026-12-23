@@ -74,6 +74,7 @@ import {
   persistedBranchSelections,
   selectChildBranch,
   tipMessageId,
+  withoutMessages,
 } from "@/lib/message-branches";
 import { nextOptimisticId, resolvePersistedMessage } from "@/lib/optimistic-id";
 import {
@@ -123,6 +124,7 @@ import {
   isSpecificSubmissionKind,
   learnerNotice,
 } from "@/lib/learner-failure";
+import { calmActionError } from "@/lib/learner-copy";
 import {
   REGENERATE_FINGERPRINT,
   isDuplicateSend,
@@ -550,6 +552,8 @@ type Action =
       key: string;
       sessionId: string;
       turnId?: string | null;
+      /** The mode of a turn that no message of the learner asks for. */
+      continues?: string;
     }
   | ({ type: "LOAD_SESSION" } & SessionSnapshot)
   | ({ type: "REVALIDATE_SESSION" } & SessionSnapshot)
@@ -576,7 +580,9 @@ type Action =
       messageId: number;
       turnId: string | null;
     }
-  | { type: "DELETE_TURN"; key: string; messageId: number }
+  /** `deleted` is what the server deleted with it. */
+  /** `deleted`: the question and every answer that went with it. */
+  | { type: "DELETE_TURN"; key: string; deleted: number[] }
   | {
       type: "NEW_SESSION";
       key: string;
@@ -1356,6 +1362,23 @@ function reducer(state: ProviderState, action: Action): ProviderState {
         status: current.isStreaming ? "running" : current.status,
         updatedAt: Date.now(),
       };
+      const last = current.messages.at(-1);
+      if (action.continues && last?.role === "assistant" && (last.id ?? 0) > 0 &&
+          last.trace?.turn_id !== action.turnId) {
+        // The conversation was opened while a report was being written: its
+        // events are not a part of the answer that was given before it.
+        merged.messages = [...current.messages, {
+          id: nextOptimisticId(),
+          role: "assistant",
+          content: "",
+          rawContent: "",
+          events: [],
+          capability: action.continues,
+          parentMessageId: tipMessageId(
+            buildVisiblePath(current.messages, current.selectedBranches).messages,
+          ),
+        }];
+      }
       const nextSessions = { ...state.sessions };
       delete nextSessions[action.key];
       nextSessions[targetKey] = merged;
@@ -1621,37 +1644,15 @@ function reducer(state: ProviderState, action: Action): ProviderState {
     case "DELETE_TURN": {
       const session = state.sessions[action.key];
       if (!session) return state;
-      const idx = session.messages.findIndex((m) => m.id === action.messageId);
-      if (idx === -1) return state;
-      const msg = session.messages[idx];
-      const toRemove = new Set<number>();
-      toRemove.add(idx);
-      if (msg.role === "user") {
-        // Every version of its answer goes with the question.
-        session.messages.forEach((row, at) => {
-          if (row.role === "assistant" && row.parentMessageId === action.messageId) toRemove.add(at);
-        });
-      }
-      if (msg.role === "user") {
-        if (
-          idx + 1 < session.messages.length &&
-          session.messages[idx + 1].role === "assistant"
-        ) {
-          toRemove.add(idx + 1);
-        }
-      } else if (msg.role === "assistant") {
-        if (idx - 1 >= 0 && session.messages[idx - 1].role === "user") {
-          toRemove.add(idx - 1);
-        }
-      }
-      const nextMessages = session.messages.filter((_, i) => !toRemove.has(i));
+      const left = withoutTurn(session, action.deleted);
+      if (left.messages.length === session.messages.length) return state;
       return {
         ...state,
         sessions: {
           ...state.sessions,
           [action.key]: {
             ...session,
-            messages: nextMessages,
+            ...left,
             isStreaming: false,
             status: "idle",
             updatedAt: Date.now(),
@@ -1755,6 +1756,7 @@ interface ChatContextValue {
   restoreUnsentControls: (sessionId: string, controls: UnsentControl[]) => void;
   setLanguage: (lang: string) => void;
   setReplyLanguageOverride: (language: string | null) => Promise<void>;
+  /** Resolves to false when nothing was sent. */
   sendMessage: (
     content: string,
     attachments?: OutgoingAttachment[],
@@ -1765,7 +1767,7 @@ interface ChatContextValue {
     questionNotebookReferences?: QuestionNotebookReferencePayload,
     persona?: string,
     memoryReferences?: MemoryReferencePayload,
-  ) => void;
+  ) => void | Promise<boolean>;
   cancelStreamingTurn: () => void;
   /**
    * Deliver the user's reply for a turn that is paused on an
@@ -1894,6 +1896,24 @@ function asLLMSelection(value: unknown): LLMSelection | null {
   return profileId && modelId
     ? { profile_id: profileId, model_id: modelId }
     : null;
+}
+
+/** A conversation without a question and the answers that went with it. */
+function withoutTurn(
+  session: Pick<SessionEntry, "messages" | "selectedBranches">,
+  deletedIds: readonly number[],
+): Pick<SessionEntry, "messages" | "selectedBranches"> {
+  const ids = new Set(deletedIds);
+  const deleted = new Set<MessageItem>();
+  for (const row of session.messages) {
+    if (row.id === undefined) continue;
+    // A report that failed at once is a row of this page only.
+    const unsaved = row.role === "assistant" && row.id < 0 && ids.has(row.parentMessageId ?? 0);
+    if (!unsaved && !ids.has(row.id)) continue;
+    ids.add(row.id);
+    deleted.add(row);
+  }
+  return withoutMessages(session.messages, session.selectedBranches, deleted);
 }
 
 function normalizeSelectedBranches(value: unknown): Record<string, number> {
@@ -2595,6 +2615,8 @@ export function ChatStateAdapterProvider({
             key: effectiveKey,
             sessionId,
             turnId,
+            continues: (event.metadata as { continuation?: { capability?: string } } | undefined)
+              ?.continuation?.capability,
           });
           moveRunner(effectiveKey, sessionId);
         }
@@ -5049,7 +5071,12 @@ export function ChatStateAdapterProvider({
       if (!key) return;
       const session = currentState.sessions[key];
       if (!session || !session.sessionId) return;
-      if (session.isStreaming) return;
+      if (session.isStreaming) {
+        notify(i18n.t(
+          "An answer is still being written. Wait for it or press Stop, then delete.",
+        ), { tone: "info" });
+        return;
+      }
       // Same optimistic-id race as editMessage (#739): after loadSession
       // dispatches, stateRef can still hold the negative sentinel until
       // React commits. Resolve from the returned snapshot instead.
@@ -5070,10 +5097,17 @@ export function ChatStateAdapterProvider({
       if (!target || typeof target.id !== "number" || target.id < 0 || generation !== runtimeGeneration.current) return;
       const effectiveId = target.id;
       try {
-        await deleteMessage(session.sessionId, effectiveId);
-        dispatch({ type: "DELETE_TURN", key, messageId: effectiveId });
+        const deleted = [effectiveId, ...await deleteMessage(session.sessionId, effectiveId)];
+        const shown = stateRef.current.sessions[key];
+        dispatch({ type: "DELETE_TURN", key, deleted });
+        const chosen = shown && withoutTurn(shown, deleted).selectedBranches;
+        if (!chosen || chosen === shown.selectedBranches) return;
+        updateBranchSelection(session.sessionId, persistedBranchSelections(chosen)).catch(
+          (err) => console.warn("Failed to persist branch selection:", err),
+        );
       } catch (err) {
         console.error("Failed to delete turn:", err);
+        notify(calmActionError(err, "delete"), { tone: "error" });
       }
     },
     [loadSession],

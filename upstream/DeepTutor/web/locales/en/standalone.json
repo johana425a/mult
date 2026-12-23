@@ -901,5 +901,6 @@
   "This knowledge base ID is reserved by an earlier move.": "This knowledge base ID is reserved by an earlier move.",
   "The list of knowledge bases cannot be read at the moment. Try again.": "The list of knowledge bases cannot be read at the moment. Try again.",
   "Workspace data is busy. Wait for active requests and tasks before retrying.": "Workspace data is busy. Wait for active requests and tasks before retrying.",
-  "Restore this workspace before changing its data.": "Restore this workspace before changing its data."
+  "Restore this workspace before changing its data.": "Restore this workspace before changing its data.",
+  "Cannot delete a message while its turn is running or waiting for input": "This answer is still being written or waits for your reply. Press Stop first, then delete."
 }

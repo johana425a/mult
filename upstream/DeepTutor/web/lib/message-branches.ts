@@ -237,6 +237,51 @@ export function selectChildBranch(
   }
 }
 
+/** What is left of a conversation after some of its messages were deleted.
+ *
+ *  As on the server, the messages that followed a deleted one now follow the
+ *  message before it. Where that gives them siblings, the branch that was on
+ *  screen stays the chosen one.
+ */
+export function withoutMessages<T extends BranchMessage>(
+  allMessages: T[],
+  selectedBranches: Record<string, number>,
+  deleted: ReadonlySet<T>
+): { messages: T[]; selectedBranches: Record<string, number> } {
+  const parentOfDeleted = new Map<number, number | null>()
+  for (const msg of deleted) {
+    if (msg.id !== undefined) parentOfDeleted.set(msg.id, msg.parentMessageId ?? null)
+  }
+  const keptParent = (id: number | null | undefined): number | null => {
+    let parent = id ?? null
+    // Bounded, so that a loop in damaged data cannot hold the page.
+    for (let step = 0; parent !== null && step <= parentOfDeleted.size; step += 1) {
+      const above = parentOfDeleted.get(parent)
+      if (above === undefined) return parent
+      parent = above
+    }
+    return parent
+  }
+
+  const moved = new Map<T, T>()
+  const messages = allMessages.filter(msg => !deleted.has(msg)).map(msg => {
+    if (msg.parentMessageId == null || !parentOfDeleted.has(msg.parentMessageId)) return msg
+    const next = { ...msg, parentMessageId: keptParent(msg.parentMessageId) }
+    moved.set(msg, next)
+    return next
+  })
+
+  let selection = selectedBranches
+  for (const shown of buildVisiblePath(allMessages, selectedBranches).messages) {
+    const next = moved.get(shown)
+    if (next?.id === undefined) continue
+    const parentId = next.parentMessageId ?? null
+    const siblings = messages.filter(msg => parentKey(msg.parentMessageId) === parentKey(parentId))
+    if (siblings.length > 1) selection = selectChildBranch(selection, parentId, next.id)
+  }
+  return { messages, selectedBranches: selection }
+}
+
 /**
  * Find the most recent child id under ``parentId`` from a flat message
  * list. Used after an edit to auto-select the freshly persisted sibling.

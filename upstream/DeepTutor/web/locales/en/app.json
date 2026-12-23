@@ -6206,5 +6206,7 @@
   "It is damaged.": "It is damaged.",
   "Its name is too long for this computer.": "Its name is too long for this computer.",
   "Its place in the archive is not valid.": "Its place in the archive is not valid.",
-  "Quiz me on \"{{name}}\". Start with one multiple-choice question.": "Quiz me on \"{{name}}\". Start with one multiple-choice question."
+  "Quiz me on \"{{name}}\". Start with one multiple-choice question.": "Quiz me on \"{{name}}\". Start with one multiple-choice question.",
+  "An answer is still being written. Wait for it or press Stop, then start the research. Your outline is kept.": "An answer is still being written. Wait for it or press Stop, then start the research. Your outline is kept.",
+  "An answer is still being written. Wait for it or press Stop, then delete.": "An answer is still being written. Wait for it or press Stop, then delete."
 }
