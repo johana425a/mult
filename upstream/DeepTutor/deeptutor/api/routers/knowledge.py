@@ -2180,7 +2180,12 @@ async def set_rag_active_model(payload: ActiveModelUpdate):
 async def get_supported_file_types():
     """Return the current upload policy so the web client stays in sync."""
     allow_any_extension = FileTypeRouter.active_parser_accepts_any_format()
-    extensions = [] if allow_any_extension else sorted(FileTypeRouter.get_supported_extensions())
+    # The first time, this loads every reader of documents to ask it for its formats.
+    extensions = (
+        []
+        if allow_any_extension
+        else sorted(await asyncio.to_thread(FileTypeRouter.get_supported_extensions))
+    )
     accept_items = (
         []
         if allow_any_extension
@@ -3635,7 +3640,7 @@ async def upload_files(
         allowed_extensions = (
             set()
             if FileTypeRouter.active_parser_accepts_any_format()
-            else FileTypeRouter.get_supported_extensions()
+            else await asyncio.to_thread(FileTypeRouter.get_supported_extensions)
         )
         # ``.zip`` is accepted as an upload container; its members are
         # validated against ``allowed_extensions`` during extraction and the
@@ -3853,7 +3858,7 @@ async def _create_knowledge_base_owned(
         allowed_extensions = (
             set()
             if FileTypeRouter.active_parser_accepts_any_format()
-            else FileTypeRouter.get_supported_extensions()
+            else await asyncio.to_thread(FileTypeRouter.get_supported_extensions)
         )
         _validate_upload_batch(files, allowed_extensions=allowed_extensions, rel_paths=rel_paths)
 

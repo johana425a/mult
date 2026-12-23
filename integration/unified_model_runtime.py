@@ -245,7 +245,7 @@ class UnifiedModelRuntime:
     async def invoke(self, lease, body, *, on_content=None, on_reasoning=None):
         from deeptutor.multi_user.context import set_current_user, reset_current_user
         from deeptutor.services.llm.config import set_scoped_llm_config, reset_scoped_llm_config
-        from deeptutor.services.llm.provider_factory import borrow_runtime_provider
+        from deeptutor.services.llm.provider_factory import borrow_runtime_provider, load_library
         from deeptutor.services.llm.metrics import TurnUsage, current_usage, measurement_active
         config = lease.config
         user_token = set_current_user(lease.user)
@@ -255,6 +255,8 @@ class UnifiedModelRuntime:
         # uses. A second record here had another id and counted every answer twice.
         measured = measurement_active.set(lease.host or measurement_active.get())
         try:
+            if not self.provider_factory:
+                await load_library(config)
             provider_scope = (nullcontext(self.provider_factory(config)) if self.provider_factory
                               else borrow_runtime_provider(config))
             maximum = body.get('max_completion_tokens', body.get('max_tokens'))
