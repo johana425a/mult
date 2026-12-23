@@ -57,7 +57,7 @@ def allow_long_paths(allowed: bool = True) -> bool:
 
 
 def print_every_character() -> None:
-    if sys.stdout is not None and sys.stdout.errors == "strict":
+    if sys.stdout is not None:
         sys.stdout.reconfigure(errors="backslashreplace")
 
 

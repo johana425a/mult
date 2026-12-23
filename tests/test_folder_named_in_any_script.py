@@ -21,9 +21,9 @@ NAME = "学习 软件 ☕"
 
 PRINTS = """
 import json, runpy, sys
-runpy.run_path(sys.argv[1])
-if sys.argv[2] == "before":
-    sys.stdout.reconfigure(errors="strict")
+sys.stdout.reconfigure(errors="surrogateescape")  # as on Windows, whatever starts this test
+if sys.argv[2] == "now":
+    runpy.run_path(sys.argv[1])
 print(json.dumps({"folder": sys.argv[3]}, ensure_ascii=False))
 """
 
