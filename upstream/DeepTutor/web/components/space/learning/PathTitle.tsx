@@ -50,11 +50,11 @@ export function PathTitle({
   const [saving, setSaving] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  // Reopen on a different path (or after a rename lands) with that path's name,
-  // never with whatever was half-typed for the previous one.
-  useEffect(() => {
-    if (!editing) setDraft(storedName);
-  }, [storedName, editing]);
+  // It opens with the stored name, never with what was half-typed before.
+  const open = () => {
+    setDraft(storedName);
+    setEditing(true);
+  };
 
   useEffect(() => {
     if (editing) inputRef.current?.select();
@@ -73,10 +73,7 @@ export function PathTitle({
     setSaving(false);
   };
 
-  const cancel = () => {
-    setDraft(storedName);
-    setEditing(false);
-  };
+  const cancel = () => setEditing(false);
 
   const TITLE_TYPE = PAGE_TITLE_CLASS;
 
@@ -89,7 +86,7 @@ export function PathTitle({
         <Tooltip label={t("Rename")}>
           <button
             type="button"
-            onClick={() => setEditing(true)}
+            onClick={open}
             aria-label={t("Rename")}
             className="shrink-0 cursor-pointer rounded-lg p-1.5 text-[var(--muted-foreground)]/60 transition-colors hover:bg-[var(--accent)] hover:text-[var(--foreground)]"
           >
