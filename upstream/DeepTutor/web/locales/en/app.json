@@ -888,6 +888,7 @@
   "Generating {{label}}": "Generating {{label}}",
   "Writing {{label}}": "Writing {{label}}",
   "Question {{n}}": "Question {{n}}",
+  "Checking question {{n}}": "Checking question {{n}}",
   "research.stage.understand.title": "Understand the question",
   "research.stage.understand.hint": "Clarify the topic and research goal first.",
   "research.stage.decompose.title": "Decompose the topic",

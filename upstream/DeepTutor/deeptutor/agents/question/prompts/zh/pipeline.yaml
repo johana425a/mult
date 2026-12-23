@@ -136,7 +136,7 @@ plan:
 
     回复**必须**以 ``PLAN`` 开头，第一行用两个反引号包裹。标签之后输出**恰好一个** JSON 对象：
 
-      {{"analysis": "一段简短的题型/难度搭配说明", "templates": [{{"question_id": "q_1", "topic": "本题考查的具体内容", "question_type": "choice|concept|fill_in_blank|short_answer|written|coding", "difficulty": "easy|medium|hard"}}, ...]}}
+      {{"analysis": "一两句话告诉学习者这组题怎样搭配，不写 choice 这类字段名", "templates": [{{"question_id": "q_1", "topic": "本题考查的具体内容", "question_type": "choice|concept|fill_in_blank|short_answer|written|coding", "difficulty": "easy|medium|hard"}}, ...]}}
 
     规则：
 
@@ -285,7 +285,7 @@ sources:
     - 哪里都找不到可以仿照的题目时，``templates`` 写空数组 ``[]``，**不要**自己另外出题。
   imitate_question: |-
     ## 仿写这道题
-    template 的 topic 写明了要仿的是试卷里的哪道题。保留它的题型、难度和考查点，换一组数据、换一个情境或换一种问法，**不要**照抄原题。答案和解析按新题重新推出，解析里不用写出处。
+    template 的 topic 写明了要仿的是试卷里的哪道题。保留它的题型、难度和考查点，换一组数据、换一个情境或换一种问法，**不要**照抄原题。答案和解析按新题重新推出。试卷里只有题目，不是依据：解析里**不要**提它的名称和题号。
 
 # ---------------------------------------------------------------------------
 # 这次对话里已经出过的题（不论用户有没有作答）

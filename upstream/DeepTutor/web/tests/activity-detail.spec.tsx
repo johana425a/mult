@@ -66,3 +66,15 @@ it("keeps the lines of the code that was run", () => {
   expect(rows.code.textContent).toBe(code);
   expect(rows.code.className).toContain("whitespace-pre-wrap");
 });
+
+it("says which question is read again, not that something was thought", () => {
+  const metadata = {
+    call_id: "quiz-check-q_3", label: "Checking question 3", call_kind: "llm_reasoning",
+    trace_role: "quiz_check", trace_group: "quiz", question_index: 2, trace_kind: "llm_chunk",
+  };
+  const events = [{ type: "thinking", content: "没有发现错误。", source: "deep_question", stage: "quizzing", timestamp: 1, metadata }];
+  const { container } = render(<TraceFlow events={events as unknown as StreamEvent[]} />);
+  expect(container.textContent).toContain("核对第 3 题");
+  expect(container.textContent).toContain("没有发现错误。");
+  expect(container.textContent).not.toContain("思考");
+});

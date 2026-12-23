@@ -139,6 +139,7 @@ LABEL_PLAN = "PLAN"
 # Pairs with TracePanels.tsx's getTraceHeader extension (call_kind/role).
 CALL_KIND_QUIZ_QUESTION = "quiz_question_emitted"
 TRACE_ROLE_QUIZ_QUESTION = "quiz_question"
+TRACE_ROLE_QUIZ_CHECK = "quiz_check"
 TRACE_GROUP_QUIZ = "quiz"
 
 _PROTOCOL_EXPLORE = LabelProtocol(
@@ -155,6 +156,8 @@ _PROTOCOL_PLAN = LabelProtocol(
     final=frozenset(),
     tool_label=None,
     unshown=frozenset({LABEL_PLAN, LABEL_UNKNOWN}),
+    # The row shows the finished plan (_show_plan), not how its JSON was thought out.
+    unshown_thoughts=True,
 )
 _PROTOCOL_QUIZ = LabelProtocol(
     allowed=(LABEL_THINK, LABEL_TOOL, LABEL_FINISH),
@@ -1239,8 +1242,10 @@ class QuestionPipeline:
             call_id_root=f"quiz-check-{template.question_id}",
             label=self._t("labels.second_look", number=number),
             stage=STAGE_QUIZZING,
+            trace_role=TRACE_ROLE_QUIZ_CHECK,
             trace_group=TRACE_GROUP_QUIZ,
             question_id=template.question_id,
+            question_index=number - 1,
         )
 
         async def ask(system_prompt: str, user_prompt: str) -> str:

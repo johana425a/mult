@@ -190,8 +190,10 @@ def shown(stream):
 
 
 def rows(stream):
-    """What the activity list says about each second look."""
-    return [event.content for event in stream._history if event.type.value == 'thinking' and '核对第' in str(event.metadata.get('label'))]
+    """What the activity list says about each second look; the page names the row by its role and number."""
+    looks = [event for event in stream._history if event.type.value == 'thinking' and event.metadata.get('trace_role') == 'quiz_check']
+    assert all(look.metadata['label'] == f'核对第 {look.metadata["question_index"] + 1} 题' for look in looks)
+    return [look.content for look in looks]
 
 
 async def test_questions_are_read_beside_the_writing_and_shown_in_order(monkeypatch):

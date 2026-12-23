@@ -63,8 +63,11 @@ class Model:
             reply = reply(request)
         if isinstance(reply, Exception):
             raise reply
+        thought, reply = reply if isinstance(reply, tuple) else ('', reply)
 
         async def chunks():
+            if thought:
+                yield NS(choices=[NS(delta=NS(content=None, reasoning_content=thought, tool_calls=None), finish_reason=None)], usage=None)
             if isinstance(reply, list):
                 yield NS(choices=[NS(delta=NS(content='``TOOL``\n', tool_calls=None), finish_reason=None)], usage=None)
                 yield NS(choices=[NS(delta=NS(content=None, tool_calls=[
@@ -331,6 +334,14 @@ async def test_a_paper_is_followed_question_by_question(monkeypatch, tmp_path):
     assert result['summary']['completed'] == 2 and len(model.requests) == 3
     assert all(paper in model.user(number) for number in range(3))
     assert '最多 10 个' in model.user(0) and '不要**照抄原题' in model.user(1) and '恰好输出' not in model.system(0) + model.user(0)
+
+
+async def test_the_row_of_the_plan_holds_the_plan(monkeypatch, tmp_path):
+    """It began with how the model works out the JSON that the program wants."""
+    reply = '第一行要用两个反引号包裹 PLAN。', plan(('仿第 1 题：酶的本质', {}))
+    _, stream, _ = await make(monkeypatch, tmp_path, reply, question(1), sources={'at-1': '1. 酶的本质是？'}, count=10, imitate=True)
+    said = [event.content for event in stream._history if event.type.value == 'thinking' and event.metadata.get('trace_role') == 'plan']
+    assert len(said) == 1 and '1. 仿第 1 题：酶的本质' in said[0]
 
 
 async def test_a_paper_with_more_questions_than_allowed_is_said_to_have_them(monkeypatch, tmp_path):

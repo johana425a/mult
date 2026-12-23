@@ -7,6 +7,7 @@ r11.8.1 の後の修正をまとめた版です。モデルが知識を間違え
 ## 主な変更
 
 - **質問をよく読んでから答える**　同じモデルに直接聞くと正しいのに、DeepSteam の中では間違えることが増えていた原因を三つ直しました（[ADR 0093](https://github.com/johana425a/mult/blob/main/docs/adr-0093-a-question-is-read-before-it-is-answered.md)）。
+- **参考答案をもう一度確かめる**　書き終えた問題を同じモデルがもう一度解き、答えや解説の誤りを直してから出します。解き直しても答えが合わない問題は出しません（[ADR 0095](https://github.com/johana425a/mult/blob/main/docs/adr-0095-a-question-is-read-again.md)）。
 - **長い資料を最後まで読む**　長い PDF、Word、電子書籍を、要約、出題、調査レポートのどれでも終わりまで読みます。スキャンの文字の読み取りは会話の裏で進みます（[ADR 0089](https://github.com/johana425a/mult/blob/main/docs/adr-0089-only-the-pages-a-step-needs.md)、[ADR 0092](https://github.com/johana425a/mult/blob/main/docs/adr-0092-a-task-with-many-files.md)）。
 - **授業は選んだモデルで作る**　授業の画面で選んだモデルが使われず、いつも既定のモデルが作っていた問題を直しました。
 - **計算やファイルの一覧で許可を求めない**　計算は専用の計算機能で行い、単位の取り違えも指摘します。資料を一覧にするだけのコマンドも、実行の許可を尋ねずに済むようにしました（[ADR 0088](https://github.com/johana425a/mult/blob/main/docs/adr-0088-arithmetic-without-permission.md)）。

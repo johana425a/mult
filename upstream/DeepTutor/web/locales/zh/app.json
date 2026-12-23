@@ -912,6 +912,7 @@
   "Generating {{label}}": "正在生成 {{label}}",
   "Writing {{label}}": "正在撰写 {{label}}",
   "Question {{n}}": "问题 {{n}}",
+  "Checking question {{n}}": "核对第 {{n}} 题",
   "research.stage.understand.title": "理解问题",
   "research.stage.understand.hint": "先澄清主题与研究目标。",
   "research.stage.decompose.title": "拆解主题",

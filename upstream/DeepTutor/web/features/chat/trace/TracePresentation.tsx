@@ -462,6 +462,8 @@ function getTraceHeader(
     title = Number.isFinite(idx)
       ? t("Question {{n}}", { n: idx + 1 })
       : t("Question");
+  } else if (role === "quiz_check") {
+    title = t("Checking question {{n}}", { n: Number(meta.question_index) + 1 });
   } else if (role === "response" || kind === "llm_final_response") {
     title = t("Response");
   } else if (role === "reflection" || kind === "tool_result_reflection") {

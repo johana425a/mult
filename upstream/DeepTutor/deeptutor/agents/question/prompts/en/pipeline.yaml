@@ -155,7 +155,7 @@ plan:
 
     Reply MUST begin with ``PLAN`` on the very first line. After the label, output exactly one JSON object of the form:
 
-      {{"analysis": "one short paragraph explaining the question mix", "templates": [{{"question_id": "q_1", "topic": "what this question focuses on", "question_type": "choice|concept|fill_in_blank|short_answer|written|coding", "difficulty": "easy|medium|hard"}}, ...]}}
+      {{"analysis": "one or two sentences that tell the learner how the questions are mixed, without field values such as choice", "templates": [{{"question_id": "q_1", "topic": "what this question focuses on", "question_type": "choice|concept|fill_in_blank|short_answer|written|coding", "difficulty": "easy|medium|hard"}}, ...]}}
 
     Rules:
 
@@ -304,7 +304,7 @@ sources:
     - When there is no question to follow anywhere, make ``templates`` an empty array ``[]`` and do not write questions of your own.
   imitate_question: |-
     ## Write a question like that one
-    The topic of the template says which question of the paper to follow. Keep its type, its difficulty and what it tests; change the data, the setting or the way of asking, and never copy it. Work out the answer and the explanation anew for the new question. The explanation needs no source.
+    The topic of the template says which question of the paper to follow. Keep its type, its difficulty and what it tests; change the data, the setting or the way of asking, and never copy it. Work out the answer and the explanation anew for the new question. The paper holds questions, not evidence: the explanation does **not** mention its name or its numbers.
 
 # ---------------------------------------------------------------------------
 # Questions that this conversation has had already, answered or not
