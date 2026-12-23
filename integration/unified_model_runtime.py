@@ -17,7 +17,7 @@ import time
 from typing import Any
 
 from fastapi import Depends, HTTPException, Request
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from integration.kept_thoughts import KeptThoughts
 
@@ -39,6 +39,28 @@ class ExecutionLease:
 #: model may think longer than that, and the provider client has its own limit
 #: for a dead one, so a waiting request says from time to time that it is alive.
 SIGN_OF_LIFE_S = 15
+
+
+async def while_connected(request, work):
+    """Do `work` for as long as somebody waits for its answer.
+
+    An answer that is streamed notices by itself that its reader has gone. One
+    that is sent whole did not: a lesson that was deleted while a page was being
+    written had that page written to its end, and the provider charged for it.
+    """
+    async def hung_up():
+        while (await request.receive())['type'] != 'http.disconnect':
+            pass
+    work, gone = asyncio.ensure_future(work), asyncio.ensure_future(hung_up())
+    try:
+        await asyncio.wait({work, gone}, return_when=asyncio.FIRST_COMPLETED)
+        return work.result() if work.done() else Response(status_code=499)
+    finally:
+        gone.cancel()
+        if not work.done():
+            work.cancel()
+            # It closes its connection to the provider before this returns.
+            await asyncio.wait({work})
 
 
 def _completion_usage(usage):
@@ -547,7 +569,9 @@ def install_unified_model_routes(app, authenticate, *, runtime=None):
     async def complete(request: Request):
         if request.headers.get('origin'):
             raise HTTPException(403, 'Service-only model execution')
-        return await runtime.completion(await body_of(request, None), request.headers.get('authorization'))
+        body = await body_of(request, None)
+        answer = runtime.completion(body, request.headers.get('authorization'))
+        return await (answer if body.get('stream') else while_connected(request, answer))
 
     return runtime
 
