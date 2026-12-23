@@ -8,6 +8,7 @@ import {
   type SideChatState,
 } from "@/features/chat/side-chat/SideChatRunner";
 import type { StreamEvent } from "@/features/chat/model/protocol";
+import { AFTER_ANSWER_MS } from "@/lib/answer-addition";
 import type { SessionDetail } from "@/lib/session-api";
 
 type Sent = Record<string, unknown>;
@@ -92,7 +93,6 @@ describe("a conversation beside the main chat", () => {
     expect(chat.state).toMatchObject({ isStreaming: false, activeTurnId: null, end: null });
     expect(chat.state.messages.map((m) => m.content)).toEqual(["Why?", "Because."]);
     expect(chat.sessions).toEqual(["s1"]);
-    expect(line().open).toBe(false);
   });
 
   it("remembers the model of its last question", () => {
@@ -128,6 +128,48 @@ describe("a conversation beside the main chat", () => {
     line().receive(event("content", { content: "final", metadata: { call_id: "c2", call_kind: "agent_loop_round" } }));
     line().receive(done());
     expect(chat.state.messages[1]!.content).toBe("final");
+  });
+});
+
+describe("a finished answer", () => {
+  const NOTE = "\n\n> **Correction**: a concentration.";
+  const added = () => event("content", { content: NOTE, metadata: { added_to_message: 2 } });
+  const answered = () => {
+    vi.useFakeTimers();
+    const chat = sideChat();
+    chat.ask();
+    [session(), text("Km is a rate."), event("done", {
+      metadata: { status: "completed", user_message_id: 1, assistant_message_id: 2 },
+    })].forEach((e) => line().receive(e));
+    return chat;
+  };
+
+  it("takes in its correction and nothing else", () => {
+    const chat = answered();
+    [text("stray"), added(), added(), done("failed")].forEach((e) => line().receive(e));
+    expect(chat.state).toMatchObject({ isStreaming: false, end: null });
+    expect(chat.state.messages.map((m) => m.content)).toEqual(["Why?", "Km is a rate." + NOTE]);
+    vi.advanceTimersByTime(AFTER_ANSWER_MS - 1);
+    expect(line().open).toBe(true);
+    vi.advanceTimersByTime(1);
+    expect(line().open).toBe(false);
+  });
+
+  it("does not hold up the next question", () => {
+    const chat = answered();
+    const before = line();
+    expect(chat.ask("And now?")).toBe(true);
+    expect(before.open).toBe(false);
+    before.receive(added());
+    vi.advanceTimersByTime(AFTER_ANSWER_MS);
+    expect(line().open).toBe(true);
+    expect(chat.state.messages.map((m) => m.content)).toEqual(["Why?", "Km is a rate.", "And now?"]);
+  });
+
+  it("is let go when its panel closes", () => {
+    const chat = answered();
+    chat.runner.dispose();
+    expect(line().open).toBe(false);
   });
 });
 

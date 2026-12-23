@@ -1352,6 +1352,103 @@ class KeptAnswerTests(JourneyCase):
         await self.assertNextSendWorks()
 
 
+class SecondReadingTests(JourneyCase):
+    """What the second reading of an answer puts below it, after the turn (ADR 0098)."""
+
+    ANSWER = "米氏常数是反应速率。"
+    NOTE = "> **更正**：米氏常数是底物浓度，不是速率。"
+
+    def answers(self, reading):
+        async def step(context, bus):
+            context.runtime.second_reading = reading
+            await bus.content(self.ANSWER, source="chat")
+
+        self.cap.script(step)
+
+    async def ended(self, turn_id):
+        async def reached():
+            return (await self.app.store.get_turn(turn_id))["status"] == "completed"
+
+        await self.wait_until(reached, "the answer is saved")
+
+    async def saved(self):
+        return [m["content"] for m in await self.app.store.get_messages("s") if m["role"] == "assistant"]
+
+    async def test_a_correction_follows_the_saved_answer(self):
+        async def reading():
+            await asyncio.sleep(0.2)
+            return self.NOTE
+
+        self.answers(reading)
+        turn = await self.app.send("米氏常数是什么？")
+        events = await self.app.stream(turn["id"])
+        ended, _ = await self.assertJourneyHealthy(
+            turn["id"], status="completed", answer=f"{self.ANSWER}\n\n{self.NOTE}", events=events)
+        done = next(e for e in events if e["type"] == "done")
+        added = next(e for e in events if e["type"] == "content" and e["seq"] > done["seq"])
+        self.assertEqual(ended["assistant_message_id"], added["metadata"]["added_to_message"])
+        self.assertEqual("llm_final_response", added["metadata"]["call_kind"])
+        # How long an answer took is read from its last event.
+        self.assertEqual(done["timestamp"], added["timestamp"])
+        self.app.runtime._maybe_generate_session_title.assert_awaited_once()
+        # Who opens the conversation later sees the same.
+        self.assertEqual([self.NOTE], [e["content"].strip() for e in await self.app.stream(turn["id"], done["seq"])
+                                       if e["type"] == "content"])
+        await self.assertNextSendWorks()
+
+    async def test_a_new_version_of_an_answer_is_read_too(self):
+        await self.app.settle((await self.app.send("米氏常数是什么？"))["id"])
+        self.app.runtime._maybe_generate_session_title.reset_mock()
+        self.answers(AsyncMock(return_value=self.NOTE))
+        turn = await self.app.regenerate()
+        await self.assertJourneyHealthy(turn["id"], status="completed", answer=f"{self.ANSWER}\n\n{self.NOTE}")
+        self.app.runtime._maybe_generate_session_title.assert_not_awaited()
+
+    async def test_nothing_is_added_when_nothing_is_wrong_or_the_reading_fails(self):
+        for reading in (AsyncMock(return_value=None), AsyncMock(side_effect=_HTTPError("Unauthorized", 401))):
+            self.answers(reading)
+            turn = await self.app.send("米氏常数是什么？")
+            await self.assertJourneyHealthy(turn["id"], status="completed", answer=self.ANSWER)
+            reading.assert_awaited_once()
+        self.assertEqual(2, self.app.runtime._maybe_generate_session_title.await_count)
+        await self.assertNextSendWorks()
+
+    async def test_a_message_sent_during_the_reading_goes_out_at_once(self):
+        stopped = asyncio.Event()
+
+        async def reading():
+            try:
+                await asyncio.Event().wait()
+            finally:
+                stopped.set()
+
+        self.answers(reading)
+        turn = await self.app.send("米氏常数是什么？")
+        await self.ended(turn["id"])
+        await self.assertNextSendWorks()
+        self.assertTrue(stopped.is_set())
+        self.assertEqual([self.ANSWER, "下一条回答。"], await self.saved())
+
+    async def test_closing_the_app_does_not_wait_for_the_reading(self):
+        self.answers(asyncio.Event().wait)
+        turn = await self.app.send("米氏常数是什么？")
+        await self.ended(turn["id"])
+        await asyncio.wait_for(self.app.runtime.close(drain_timeout_seconds=2 * PATIENCE), PATIENCE)
+        self.assertEqual([self.ANSWER], await self.saved())
+
+    async def test_an_answer_that_was_deleted_meanwhile_stays_deleted(self):
+        async def reading():
+            with self.app.store._connect() as conn:
+                conn.execute("DELETE FROM messages WHERE role='assistant'")
+                conn.commit()
+            return self.NOTE
+
+        self.answers(reading)
+        turn = await self.app.send("米氏常数是什么？")
+        self.assertEqual(self.ANSWER, self.answer_of(await self.app.stream(turn["id"])))
+        self.assertEqual([], await self.saved())
+
+
 class ContinuedAnswerTests(JourneyCase):
     """A research report follows its confirmed outline, without a message in between."""
 

@@ -186,7 +186,7 @@ class TurnRequestPreparer:
 
         Stop sends ``cancel_turn`` and closes the socket, and the next message
         arrives on a new socket before the stopped turn has unwound. A finished
-        answer also keeps its session while the conversation title is written.
+        answer also keeps its session for what follows it (``after_answer``).
         Both used to reject the new message ("not sent"). A turn that is still
         generating its answer is not waited for.
         """
@@ -201,9 +201,9 @@ class TurnRequestPreparer:
                         if execution.session_id == session_id
                     ]
                 for execution in tails:
-                    title_task = getattr(execution, "title_task", None)
-                    if title_task is not None and not title_task.done():
-                        title_task.cancel()
+                    for task in (execution.title_task, execution.reading_task):
+                        if task is not None:
+                            task.cancel()
             else:
                 active_id = str(active.get("id") or active.get("turn_id") or "")
                 commands = await self.coordinator.read_commands(active_id) if active_id else []

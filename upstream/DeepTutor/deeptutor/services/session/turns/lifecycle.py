@@ -98,6 +98,8 @@ class TurnLifecycle:
             if execution.task is not None and not execution.task.done():
                 execution.shutdown_requested = True
                 tasks.append(execution.task)
+            if execution.reading_task is not None:
+                execution.reading_task.cancel()
         for queue in reply_queues:
             with contextlib.suppress(asyncio.QueueFull):
                 queue.put_nowait(None)
