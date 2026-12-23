@@ -366,7 +366,7 @@ def error(message, **fields):
 FAILURES = {
     'wrong key': ([(401, error('Incorrect API key provided'))], 'model_authentication_required'),
     'empty balance': ([(402, error('Insufficient Balance'))], 'model_rate_or_quota_limit'),
-    'used up': ([(429, error('You exceeded your current quota, please check your plan and billing details'))] * 2, 'model_rate_or_quota_limit'),
+    'used up': ([(429, error('You exceeded your current quota, please check your plan and billing details'))], 'model_rate_or_quota_limit'),
     'no such model': ([(404, error('The model `x` does not exist'))], 'model_not_found'),
     'no service there': ([(404, error('Invalid URL (POST /chat/completions)'))], 'model_address_wrong'),
     'too long': ([(400, error("This model's maximum context length is 65536 tokens. However, you requested 70000 tokens"))], 'model_context_exceeded'),
@@ -402,7 +402,7 @@ def test_a_provider_that_asks_for_a_long_wait_is_not_asked_again(both):
 
 def test_what_passes_is_tried_again_and_what_was_shown_is_not(both):
     pair = both(name='custom', model='some-local-model')
-    asked, got = pair.agree(QUESTION, [(503, error('Server is overloaded')), (429, error('Rate limit reached')), (429, error('Rate limit reached')), CHAT])
+    asked, got = pair.agree(QUESTION, [(503, error('Server is overloaded')), (429, error('Rate limit reached')), CHAT])
     assert got['content'] == '你好，细胞膜。' and got['error'] is None
     asked, got = pair.agree(QUESTION, [(200, sse(chunk({'content': '半句'}), {'error': {'message': 'overloaded'}}))])
     assert got['content'] == '半句' and got['error']['partial_output'] is True

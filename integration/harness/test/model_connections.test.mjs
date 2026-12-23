@@ -237,6 +237,17 @@ test('a website and a key that cannot be sent are named, and nothing is asked tw
   assert.equal(asked, 1);
 });
 
+test('a busy service is asked once with each key', async t => {
+  const asked = [];
+  const busy = await serve(t, (_, res, req) => { asked.push(req.headers.authorization); res.writeHead(429); res.end('{"error":{"message":"Rate limit reached for requests"}}'); });
+  const connections = new ModelConnections({ retry: { delays: [] } });
+  for (const keys of [['a'], ['b', 'c']]) {
+    asked.length = 0;
+    await assert.rejects(connections.ask({ ...plan(busy.url), keys }, QUESTION), { code: 'model_rate_or_quota_limit' });
+    assert.deepEqual(asked, keys.map(key => `Bearer ${key}`));
+  }
+});
+
 test('a service that is far away has time to answer the first packet', () => {
   // Node's own 250 ms for each address let every question fail on a slow network. No test here can slow one down:
   // the trial with a lost first packet is in docs/adr-0100-the-host-calls-the-model.md.

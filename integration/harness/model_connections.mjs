@@ -223,7 +223,9 @@ export class ModelConnections {
     const id = JSON.stringify([plan.base_url, plan.keys]);
     if (!this.#keys.has(id)) this.#keys.set(id, new Keys(plan.keys));
     const keys = this.#keys.get(id);
-    for (let left = Math.max(2, plan.keys.length); ; left -= 1) {
+    // Once with each key. A refused rate asked again at once was refused again, and
+    // counted against the limit. Only a place in line is worth another request.
+    for (let left = plan.keys.length, stood = false; ; left -= 1) {
       const key = keys.next();
       // The learner waits for this answer: it takes its seat at once.
       const seat = await takeSeat(this.seats, connectionName(plan.base_url, key), { priority: 'now', model: body.model, signal });
@@ -234,10 +236,11 @@ export class ModelConnections {
         this.#seatOf.set(response, seat);
         return response;
       } catch (error) {
-        seat.release(error);
+        const inLine = seat.release(error);
         if (error?.status !== 429) throw error;
         keys.limited(key);
-        if (left <= 1) throw error;
+        if (left <= 1 && (stood || !inLine)) throw error;
+        stood ||= inLine;
       }
     }
   }

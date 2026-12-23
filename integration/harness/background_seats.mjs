@@ -117,14 +117,15 @@ export function createSeats({ describe = () => ({}), clock = Date.now, quietMs =
     if (seat.priority === 'now') giveWay(connection, 1);
     return !learned || most < limit;
   }
+  /** Whether the request can stand in line at once, because only the number of requests was refused. */
   function refused(connection, seat, failure) {
     const { again, scope } = failure;
     // Then nobody has to wait for a time to pass.
-    if (failure.full && full(connection, seat)) return;
+    if (failure.full && full(connection, seat)) return true;
     // A missing model is told to each work that asks for it. It pauses nobody.
-    if (scope === 'request' || scope === 'model' && (again === 'never' || !seat.model)) return;
+    if (scope === 'request' || scope === 'model' && (again === 'never' || !seat.model)) return false;
     const own = gate(connection, scope === 'model' ? seat.model : ''), round = seat.rounds.get(own);
-    if (again === 'never') { own.round++; pauseFor(connection, own, failure, Infinity); return; }
+    if (again === 'never') { own.round++; pauseFor(connection, own, failure, Infinity); return false; }
     // Three requests refused together are one refusal, not three. Nor is it one more
     // when the learner asks again during the pause: only who has waited can tell.
     if (round === own.round) { own.round++; if (!own.pause || isOver(own.pause, clock())) own.failures++; }
@@ -134,6 +135,7 @@ export function createSeats({ describe = () => ({}), clock = Date.now, quietMs =
     const until = clock() + (asked > 0 ? Math.max(asked, Math.min(grown, asked * 4 ** (own.failures - 1))) : grown);
     const current = own.pause && !isOver(own.pause, clock()) ? own.pause.until : 0;
     pauseFor(connection, own, failure, Math.max(until, current));
+    return false;
   }
   function proved(connection, seat) {
     for (const own of gates(connection, seat.model)) {
@@ -151,13 +153,16 @@ export function createSeats({ describe = () => ({}), clock = Date.now, quietMs =
     connection.holders.add(seat);
     return {
       signal: controller.signal,
-      /** `'answered'`, the failure, or nothing when the request was cut on purpose. */
+      /** `'answered'`, the failure, or nothing when the request was cut on purpose.
+       * Says after a failure whether the request only has to stand in line. */
       release(outcome) {
-        if (!connection.holders.delete(seat)) return;
+        if (!connection.holders.delete(seat)) return false;
+        let inLine = false;
         if (outcome === 'answered') proved(connection, seat);
-        else if (outcome && outcome.name !== SEAT_NEEDED) { const failure = toldFailure(outcome); if (failure) refused(connection, seat, failure); }
+        else if (outcome && outcome.name !== SEAT_NEEDED) { const failure = toldFailure(outcome); if (failure) inLine = refused(connection, seat, failure); }
         if (priority === 'now') connection.quiet = settings(connection).alone ? { from: clock(), until: clock() + quietMs } : null;
         drain(connection); changed(connection);
+        return inLine;
       },
     };
   }
