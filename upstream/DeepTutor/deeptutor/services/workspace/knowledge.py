@@ -65,7 +65,11 @@ def move_aliases() -> dict[str, str]:
 
 
 def canonical_kb_id(value: str) -> str:
-    aliases = move_aliases()
+    return follow_moves(value, move_aliases())
+
+
+def follow_moves(value: str, aliases: dict[str, str]) -> str:
+    """The present ID behind an ID that a knowledge base had before a move."""
     seen = set()
     while value in aliases:
         if value in seen:

@@ -5381,7 +5381,7 @@
   "Move knowledge base": "Move knowledge base",
   "Move this knowledge base with its documents, settings, and indexes. Existing workspace assignments are updated.": "Move this knowledge base with its documents, settings, and indexes. Existing workspace assignments are updated.",
   "Review move": "Review move",
-  "{{count}} files · {{bytes}} bytes": "{{count}} files · {{bytes}} bytes",
+  "{{count}} files · {{size}}": "{{count}} files · {{size}}",
   "Assignments updated: {{names}}": "Assignments updated: {{names}}",
   "Could not search chat history. Try again.": "Could not search chat history. Try again.",
   "Quiz stars: {{count}}": "Quiz stars: {{count}}",

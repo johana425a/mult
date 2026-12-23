@@ -887,5 +887,16 @@
   "The names of these files are too long for this computer. Shorten them, then try again.": "这些文件的名字太长，这台电脑存不下。请改短一些再试。",
   "The disk is full. Free some space, then try again.": "磁盘已满。请腾出一些空间，再试一次。",
   "The files of the knowledge base could not be written. Close programs that use them, then try again.": "知识库的文件写不进去。请关闭正在使用这些文件的程序，再试一次。",
-  "The knowledge base could not be prepared. Try again; if it fails again, restart DeepSteam.": "知识库没有处理成功。请再试一次；如果仍然失败，请重新启动 DeepSteam。"
+  "The knowledge base could not be prepared. Try again; if it fails again, restart DeepSteam.": "知识库没有处理成功。请再试一次；如果仍然失败，请重新启动 DeepSteam。",
+  "Choose a different storage workspace.": "请选另一个位置。",
+  "Restore the workspace before moving its knowledge base.": "这个工作区已归档。请先恢复它，再移动里面的知识库。",
+  "The source knowledge base is missing from its configuration.": "找不到这个知识库的登记信息。请刷新页面，再试一次。",
+  "MarginNote 4 stores its synced database outside the knowledge-base folder. Move is unavailable until that database can be transferred safely.": "MarginNote 4 的同步数据不在知识库的文件夹里，所以这个知识库暂时不能移动。",
+  "This knowledge base has a nonstandard storage path and cannot be moved safely.": "这个知识库存放在自定义的位置，不能移动。",
+  "The source knowledge base directory is unavailable.": "找不到这个知识库的文件夹，暂时不能移动。",
+  "Wait for this knowledge base to finish processing before moving it.": "这个知识库还在处理资料。请等它处理完再移动。",
+  "Destination already contains a knowledge base named '{{title}}'.": "那个位置已经有一个叫“{{title}}”的知识库。",
+  "Destination ID is reserved by an earlier knowledge-base move.": "那个位置以前有过同名的知识库，后来移走了，旧链接还指向它。请换一个位置。",
+  "This knowledge base is shared with other accounts. Remove those grants before moving it.": "这个知识库共享给了别的账号。请先取消共享，再移动。",
+  "This knowledge base ID is reserved by an earlier move.": "以前有过同名的知识库，后来移到了别处，旧链接还指向它。请换个名字。"
 }

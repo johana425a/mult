@@ -41,6 +41,8 @@ export const SERVICE_MESSAGE_TEMPLATES = [
   '"{{title}}" is protected by a password. Unpack it and upload its files.',
   '"{{title}}" holds no file that a knowledge base can read.',
   "Knowledge base '{{title}}' already exists",
+  // Moving a knowledge base (deeptutor/services/workspace/kb_move.py)
+  "Destination already contains a knowledge base named '{{title}}'.",
   // Document reading
   'Local scan OCR stopped after {{pages}} page(s) in this request so one read stays bounded and responsive. Continue with the cursor for the next pages; every original page image stays viewable.',
   'Unit {{number}} changed length since the previous page of results, so it is returned again from its beginning.',

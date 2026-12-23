@@ -887,5 +887,16 @@
   "The names of these files are too long for this computer. Shorten them, then try again.": "The names of these files are too long for this computer. Shorten them, then try again.",
   "The disk is full. Free some space, then try again.": "The disk is full. Free some space, then try again.",
   "The files of the knowledge base could not be written. Close programs that use them, then try again.": "The files of the knowledge base could not be written. Close programs that use them, then try again.",
-  "The knowledge base could not be prepared. Try again; if it fails again, restart DeepSteam.": "The knowledge base could not be prepared. Try again; if it fails again, restart DeepSteam."
+  "The knowledge base could not be prepared. Try again; if it fails again, restart DeepSteam.": "The knowledge base could not be prepared. Try again; if it fails again, restart DeepSteam.",
+  "Choose a different storage workspace.": "Choose a different storage workspace.",
+  "Restore the workspace before moving its knowledge base.": "Restore the workspace before moving its knowledge base.",
+  "The source knowledge base is missing from its configuration.": "The source knowledge base is missing from its configuration.",
+  "MarginNote 4 stores its synced database outside the knowledge-base folder. Move is unavailable until that database can be transferred safely.": "MarginNote 4 stores its synced database outside the knowledge-base folder. Move is unavailable until that database can be transferred safely.",
+  "This knowledge base has a nonstandard storage path and cannot be moved safely.": "This knowledge base has a nonstandard storage path and cannot be moved safely.",
+  "The source knowledge base directory is unavailable.": "The source knowledge base directory is unavailable.",
+  "Wait for this knowledge base to finish processing before moving it.": "Wait for this knowledge base to finish processing before moving it.",
+  "Destination already contains a knowledge base named '{{title}}'.": "Destination already contains a knowledge base named '{{title}}'.",
+  "Destination ID is reserved by an earlier knowledge-base move.": "Destination ID is reserved by an earlier knowledge-base move.",
+  "This knowledge base is shared with other accounts. Remove those grants before moving it.": "This knowledge base is shared with other accounts. Remove those grants before moving it.",
+  "This knowledge base ID is reserved by an earlier move.": "This knowledge base ID is reserved by an earlier move."
 }
