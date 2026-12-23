@@ -163,6 +163,25 @@ def test_everything_else_is_asked_once(request_, reply):
     assert len(asked) == 1 and not room_to_think._THINK_LONG
 
 
+@pytest.mark.parametrize('model, request_, reply', [
+    ('m', {'stream': True}, [row(reasoning_content='Hm.'), row(content='Half a ques'), row('length')]),
+    ('m', {'stream': True}, [row(content='<think>Hm.'), row(content='</think>Half a ques'), row('length')]),
+    ('gpt-6-mini', {'stream': True}, [row(content='Half a ques'), row('length')]),
+    ('gpt-6-mini', {}, whole('length', content='Half a ques')),
+])
+def test_after_half_an_answer_the_next_request_has_room(model, request_, reply):
+    """The learner may have seen it, so it is not asked for again; but the repair of a quiz question was cut too."""
+    client, asked = client_of(reply, reply)
+
+    async def twice():
+        for _ in range(2):
+            made = await client.chat.completions.create(model=model, messages=[], max_tokens=3_000, **request_)
+            if request_:
+                [_ async for _ in made]
+    asyncio.run(twice())
+    assert [request.get('max_tokens') or request.get('max_completion_tokens') for request in asked] == [3_000, 3_000 + ROOM]
+
+
 async def _writes(pieces, pause):
     async def rows():
         for piece in range(pieces):

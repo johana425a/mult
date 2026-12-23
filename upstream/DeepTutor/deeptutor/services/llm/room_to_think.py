@@ -4,7 +4,8 @@ A quiz, a translation or a title asks for a short answer. Most services count
 the thinking as a part of it, so a model that thinks long reached the limit
 before the answer began, and the learner got "no question that can be used".
 Which models do that, and how long they think, nobody tells us in advance. The
-answer itself shows it: it was cut, and there is nothing but thoughts.
+answer itself shows it: it was cut. With nothing but thoughts in it, it is asked
+for again. With half an answer after them, the next request to the model gets the room.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from typing import Any
 
 from loguru import logger
 
+from .openai_models import is_openai_reasoning_model
 from .types import finish_was_truncated
 
 #: What such a model gets on top of the length that the answer needs.
@@ -25,6 +27,12 @@ _LEAST = 80
 _MOST = 8_192
 #: The routes and models that needed room since the program started.
 _THINK_LONG: set[tuple[str, str]] = set()
+
+
+def _thinks(response: Any, model: str) -> bool:
+    """Whether some of the length went to thoughts. OpenAI's models do not show theirs."""
+    seen = response.reasoning_content or (response.content or "").lstrip().startswith("<think>")
+    return bool(seen) or is_openai_reasoning_model(model)
 
 
 def _only_thoughts(response: Any, *, shown: bool) -> bool:
@@ -50,15 +58,17 @@ async def with_room_to_think(
     if key in _THINK_LONG:
         return await send(max_tokens + ROOM)
     response = await send(max_tokens)
-    if not _only_thoughts(response, shown=shown):
+    only_thoughts = _only_thoughts(response, shown=shown)
+    if only_thoughts or finish_was_truncated(response.finish_reason) and _thinks(response, key[1]):
+        _remember(key, max_tokens)
+    if not only_thoughts:
         return response
-    _remember(key, max_tokens)
     return await send(max_tokens + ROOM)
 
 
 def _remember(key: tuple[str, str], max_tokens: int) -> None:
     _THINK_LONG.add(key)
-    logger.warning("model={} used {} tokens for thinking; asking again with more", key[1], max_tokens)
+    logger.warning("model={} needed more than {} tokens; it gets room to think from now on", key[1], max_tokens)
 
 
 async def completion_with_room(
@@ -90,18 +100,23 @@ async def completion_with_room(
     if not fits or known:
         return stream
 
-    async def again() -> Any:
-        _remember(key, longest)
-        return await send({**request, name: longest + ROOM})
-
-    return _StreamWithRoom(stream, again)
+    return _StreamWithRoom(
+        stream,
+        model=key[1],
+        remember=lambda: _remember(key, longest),
+        again=lambda: send({**request, name: longest + ROOM}),
+    )
 
 
 class _StreamWithRoom:
     """A stream that goes on with a second one when the first held nothing but thoughts."""
 
-    def __init__(self, stream: Any, again: Callable[[], Awaitable[Any]]) -> None:
+    def __init__(
+        self, stream: Any, *, model: str, remember: Callable[[], None], again: Callable[[], Awaitable[Any]]
+    ) -> None:
         self._stream = stream
+        self._model = model
+        self._remember = remember
         self._again = again
         self._chunks: AsyncIterator[Any] | None = None
 
@@ -117,16 +132,22 @@ class _StreamWithRoom:
         return await self._chunks.__anext__()
 
     async def _both(self) -> AsyncIterator[Any]:
-        answered = cut = False
+        answered = only_thoughts = False
+        begun = SimpleNamespace(content="", reasoning_content="")
         async for chunk in self._stream:
             choice = next(iter(getattr(chunk, "choices", None) or []), None)
             delta = getattr(choice, "delta", None)
             answered = answered or bool((getattr(delta, "content", None) or "").strip() or getattr(delta, "tool_calls", None))
-            if not answered and finish_was_truncated(getattr(choice, "finish_reason", None)):
-                cut = True  # What follows is only the count of the tokens.
-                continue
+            for name in ("content", "reasoning_content"):
+                setattr(begun, name, getattr(begun, name) or getattr(delta, name, None) or "")
+            if finish_was_truncated(getattr(choice, "finish_reason", None)):
+                only_thoughts = not answered
+                if only_thoughts or _thinks(begun, self._model):
+                    self._remember()
+                if only_thoughts:
+                    continue  # What follows is only the count of the tokens.
             yield chunk
-        if cut:
+        if only_thoughts:
             await self._stream.close()
             self._stream = await self._again()
             async for chunk in self._stream:
