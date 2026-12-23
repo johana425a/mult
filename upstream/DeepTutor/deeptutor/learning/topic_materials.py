@@ -31,7 +31,8 @@ in them are read like files, each with a row of its own (ADR 0099).
 from __future__ import annotations
 
 import ast
-from collections.abc import Collection, Sequence
+import asyncio
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 import logging
 import re
@@ -89,6 +90,8 @@ class TopicMaterial:
     source: str = ""
     #: Of a file with pages or slides: how many have been read, and how many it has.
     pages: tuple[int, int] = (0, 0)
+    #: Of a file in the folder of the workspace: where it is there.
+    path: str = ""
 
     @property
     def readable(self) -> bool:
@@ -284,8 +287,6 @@ def _run_sync(coro: Any) -> Any:
     deadlocking the turn — a missing material degrades the lesson, a wedged
     turn ends it.
     """
-    import asyncio
-
     try:
         asyncio.get_running_loop()
     except RuntimeError:
@@ -446,8 +447,6 @@ def _kind_of(source: Any) -> str:
 
 def _read_files(sources: Sequence[Any], waits: Sequence[float]) -> list[Any]:
     """The text of each file, as far as it has been read within its *waits* seconds."""
-    import asyncio
-
     from deeptutor.learning.workspace_sources import ground_workspace_source
 
     async def all_of_them() -> list[Any]:
@@ -493,6 +492,17 @@ def _is_there(document: Any) -> bool:
     return document.available or file_note(document.metadata).startswith(STILL_BEING_READ)
 
 
+def _why_not(metadata: Mapping[str, Any]) -> str:
+    return str(metadata.get("read_error") or "document could not be read")
+
+
+def _place_in_workspace(metadata: Mapping[str, Any]) -> str:
+    """Where a file is that other tools can open too; the library and bases keep theirs."""
+    if metadata.get("material_id") or metadata.get("kb_name"):
+        return ""
+    return str(metadata.get("path") or "")
+
+
 def _pages_read(metadata: dict[str, Any]) -> tuple[int, int]:
     if metadata.get("format") not in {"pdf", "pptx"}:
         return 0, 0
@@ -529,8 +539,9 @@ class _Files:
             name=name,
             full_text=text,
             available=there,
-            note=note if there else metadata.get("read_error", "document could not be read"),
+            note=note if there else _why_not(metadata),
             pages=_pages_read(metadata),
+            path=_place_in_workspace(metadata),
         )
 
     def rows_of_base(
@@ -632,7 +643,7 @@ def build_topic_materials(
         if kind == "workspace_file":
             add(files.row(documents[0], label, kind))
             if not result.materials[-1].available:
-                result.warnings.append(f"{kind}:{source_id}")
+                result.warnings.append(f"{kind}:{source_id} ({result.materials[-1].note})")
             continue
         # The files of a base are there also when its index was not.
         if not source_id or not (available or any(map(_is_there, documents))):
@@ -765,6 +776,57 @@ def documents_of(path_id: str) -> list[Any]:
     return [document for files in chosen_for(path_id).files() for document in files.documents]
 
 
+async def open_document(
+    path_id: str, asked: str, texts: Mapping[str, str], *, wait: float = TURN_SECONDS
+) -> TopicMaterial | None:
+    """The document of a goal that the tutor asks for and that *texts*, those of its turn, lack.
+
+    The state of a lesson names a material by its row in the goal, the list of the turn by the
+    version of its text. A file that could not be read while the turn was prepared, or not in
+    the time a turn waits for it, has no id in that list at all: it is opened here, when the
+    tutor needs it. ``None`` when *asked* names no document of the goal, or more than one, or
+    a file that was saved again since the turn began: its old text is still there.
+    """
+    from deeptutor.learning.corpus_index import material_path
+    from deeptutor.learning.workspace_sources import (
+        ground_workspace_source,
+        readable_id,
+        validate_workspace_source,
+    )
+
+    documents = await asyncio.to_thread(documents_of, path_id)
+    # The row of a knowledge base stands for more than one document.
+    found = [row for row in documents if not asked or asked in _names_of(row)]
+    if len(found) != 1:
+        return None
+    [source] = found
+    path = validate_workspace_source(source)["path"]
+    grounded = await ground_workspace_source(
+        source, max_chars=MAX_BOOK_CHARS, whole=True, library=True, wait=wait
+    )
+    opened = TopicMaterial(
+        sid="",
+        kind=_kind_of(source),
+        name=_clean_name(source.label) or path,
+        source=source.id,
+        path=_place_in_workspace(source.metadata),
+    )
+    note = file_note(grounded.metadata)
+    if not grounded.available:
+        there = _is_there(grounded)
+        return replace(opened, available=there, note=note if there else _why_not(grounded.metadata))
+    sid = readable_id(validate_workspace_source(grounded))
+    if sid in texts:  # As the turn has it: offsets from an earlier call stay true.
+        return replace(opened, sid=sid, full_text=texts[sid])
+    if path in map(material_path, texts.values()):
+        return None
+    return replace(opened, sid=sid, full_text=grounded.excerpt, note=note)
+
+
+def _names_of(document: Any) -> set[str]:
+    return {document.id, document.label, document.source_id, document.metadata.get("path")}
+
+
 def materials_of(path_id: str, *, wait: float = TURN_SECONDS) -> TopicMaterials:
     """The materials of a goal; none when there is no such goal."""
     chosen = chosen_for(path_id)
@@ -802,6 +864,8 @@ def render_topic_manifest(materials: TopicMaterials) -> tuple[str, dict[str, str
                 f"- type={material.kind}  name={material.name!r}"
                 f"  unavailable: {material.note or 'unknown reason'}"
             )
+        if not material.readable and material.kind == "workspace_file" and material.source:
+            row += f"; read_source({material.source!r}) tries again"
         if material.outline:
             row += f"\n  about: {material.outline!r}"
         rows.append(row)
@@ -815,8 +879,9 @@ def render_topic_manifest(materials: TopicMaterials) -> tuple[str, dict[str, str
         "knowledge point actually needs. Do not read them all up front.\n"
         "- Rows marked `search with rag` are knowledge bases: query them with the "
         "rag tool using the kb_name shown.\n"
-        "- Rows marked `unavailable` cannot be read at all. Never describe or "
-        "quote their contents. Say plainly that the material is not readable and "
+        "- Rows marked `unavailable` have no text. When you need one that names a "
+        "read_source call, make that call once. Never describe or quote what you "
+        "have not read. Say plainly that the material is not readable and "
         "offer to teach from what is available."
         + (
             f"\n- Rows marked `{STILL_BEING_READ}` get the rest of their text while the "

@@ -59,6 +59,10 @@ ENGLISH = (
     "their motion and lowers the fluidity of the membrane; below it, cholesterol keeps the chains "
     "from packing into a gel."
 )
+JAPANESE = (
+    "コレステロールは脂肪酸鎖の間に入り込む。相転移温度より高いときは脂肪酸鎖の運動を抑えて"
+    "膜の流動性を下げ、低いときは鎖が密に並ぶのを防いで流動性を保つ。"
+)
 LESSON = (
     "胆固醇夹在脂肪酸链之间。高温时它抑制脂肪酸链的运动，降低膜的流动性；低温时它阻止膜脂"
     "变成凝胶状态，使膜保持流动性。"
@@ -298,12 +302,17 @@ class TheBrief(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(L.source_note(context, LESSON).startswith(words))
 
     async def test_a_textbook_in_another_language_is_no_missing_textbook(self):
-        # The words of a Chinese objective never stand in an English book.
-        pages = {page: f"{ENGLISH} Section {page}. " * 9 for page in range(10, 20)}
-        context = self.context({"wf-1": textbook(pages, "MBOC.pdf")})
+        for name, passage in (("MBOC.pdf", ENGLISH), ("細胞の分子生物学.pdf", JAPANESE)):
+            with self.subTest(name):
+                await self.a_foreign_textbook(name, passage)
+
+    async def a_foreign_textbook(self, name, passage):
+        # The words of a Chinese objective never stand in a book of another language.
+        pages = {page: f"{passage} Section {page}. " * 9 for page in range(10, 20)}
+        context = self.context({"wf-1": textbook(pages, name)})
         _, shown = await self.brief(context)
         self.assertNotIn("NO TEXTBOOK EVIDENCE", shown)
-        self.assertIn("- MBOC.pdf (written in another language: look up its own terms", shown)
+        self.assertIn(f"- {name} (written in another language: look up its own terms", shown)
         # What the tutor opened of it is named, and not called the model's own knowledge.
         text = context.metadata["mastery_topic_source_index"]["wf-1"]
         opened, details = source_places(text, "12-14")
@@ -313,9 +322,19 @@ class TheBrief(unittest.IsolatedAsyncioTestCase):
             sources_by_id={},
         ))
         note = L.source_note(context, LESSON)
-        self.assertEqual(note.splitlines()[0], "- MBOC.pdf · 第 12–14 页")
+        self.assertEqual(note.splitlines()[0], f"- {name} · 第 12–14 页")
         self.assertIn("语言不同", note)
         self.assertNotIn("通用知识", note)
+
+    async def test_a_document_that_was_opened_during_the_turn_is_named_by_its_path(self):
+        context = self.context({})
+        MasteryLoopCapability().after_tools(context, SimpleNamespace(
+            tool_messages=[{"tool_call_id": "c1", "name": "read_source",
+                            "content": textbook({12: CHOLESTEROL}, "膜.pdf")}],
+            tool_metadata_by_id={"c1": {"source_id": "wf-2", "source_path": "膜.pdf"}},
+            sources_by_id={},
+        ))
+        self.assertIn("- 膜.pdf · 第 12 页", L.source_note(context, LESSON))
 
     async def test_what_the_tutor_reads_in_the_turn_counts_too(self):
         book = textbook({12: CHOLESTEROL})

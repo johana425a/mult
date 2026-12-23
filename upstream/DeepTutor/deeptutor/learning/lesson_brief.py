@@ -15,6 +15,7 @@ import math
 import re
 
 from deeptutor.learning.corpus_index import Chunk, CorpusManifest
+from deeptutor.learning.text_languages import comparable
 from deeptutor.utils.plain_math import plain_math
 
 #: Words that say how to learn something, not what.
@@ -417,28 +418,6 @@ _HAN_RE = re.compile(r"[\u3400-\u9fff]")
 _LONG_LATIN_RE = re.compile(r"[^\W\d_]{5,}", re.ASCII)
 
 
-#: A text is written in a script when it has one word of it for ten of the other.
-_SCRIPT_SHARE = 10
-_SAMPLES = 20
-_SAMPLE_CHARS = 1_000
-
-
-def comparable(words: str, text: str) -> bool:
-    """Whether *words* could stand in *text*: a Chinese term never does in an English book."""
-    step = max(_SAMPLE_CHARS, len(text) // _SAMPLES)
-    sample = "".join(text[at : at + _SAMPLE_CHARS] for at in range(0, len(text), step))
-    han, latin = _scripts(sample)
-    in_han, in_latin = _scripts(words)
-    if in_han > 1 and in_latin <= in_han * _SCRIPT_SHARE:
-        return latin <= han * _SCRIPT_SHARE
-    return not in_latin or han <= latin * _SCRIPT_SHARE
-
-
-def _scripts(text: str) -> tuple[int, int]:
-    """How many Chinese characters it has, and how many words of five letters and more."""
-    return len(_HAN_RE.findall(text)), len(_LONG_LATIN_RE.findall(text))
-
-
 def answer_is_worded(answer: str, excerpts: str) -> bool:
     """Whether comparing the answer's words with the excerpts can say anything.
 
@@ -446,9 +425,9 @@ def answer_is_worded(answer: str, excerpts: str) -> bool:
     a language the excerpts are not written in never shares a word with them.
     """
     text = str(answer or "")
-    if len(_HAN_RE.findall(text)) >= 2:
-        return bool(_HAN_RE.search(excerpts))
-    return bool(_LONG_LATIN_RE.search(text) and _LONG_LATIN_RE.search(excerpts))
+    letters = _HAN_RE if len(_HAN_RE.findall(text)) >= 2 else _LONG_LATIN_RE
+    both = letters.search(text) and letters.search(excerpts)
+    return bool(both) and comparable(text, excerpts)
 
 
 def answer_supported_by_brief(answer: str, brief_text: str) -> bool:

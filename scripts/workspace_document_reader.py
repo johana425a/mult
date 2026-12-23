@@ -958,10 +958,20 @@ def _filesystem_path(path: Path) -> Path:
     return Path("\\\\?\\" + value)
 
 
+def leads_elsewhere(info: os.stat_result) -> bool:
+    """Whether a folder entry stands for another place: a symbolic link or a junction.
+
+    Windows marks more than these as reparse points. The files and folders that
+    OneDrive keeps are what they seem, and some programs see the mark on them.
+    The bit that Windows calls "name surrogate" tells the difference.
+    """
+    marked = getattr(info, "st_file_attributes", 0) & 0x400
+    return stat.S_ISLNK(info.st_mode) or bool(marked and getattr(info, "st_reparse_tag", 0) & 0x20000000)
+
+
 def _plain_ancestors(path: Path) -> None:
     for item in [path, *path.parents]:
-        info = item.lstat()
-        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
+        if leads_elsewhere(item.lstat()):
             fail("PATH_REPARSE_POINT", "Symbolic links and junctions are not read. Select the actual workspace directory.")
 
 

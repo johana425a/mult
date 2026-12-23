@@ -198,36 +198,6 @@ async def present_mastery_source(grounded):
     return await asyncio.to_thread(snapshot)
 
 
-async def resolve_mastery_source_id(path_id, source_id, source_index):
-    """Resolve a persisted topic row only to a verified source in this turn.
-
-    The mastery status includes topic source row ids while Attached Sources uses
-    content-versioned wf ids. Both may be visible to the tutor. Do not resolve
-    arbitrary paths or a row from another topic, nor accept a changed file that
-    no longer matches the current turn's manifest.
-    """
-    from deeptutor.learning.topic_materials import MAX_BOOK_CHARS, documents_of
-    from deeptutor.learning.workspace_sources import (
-        ground_workspace_source, readable_id, validate_workspace_source)
-
-    if not source_id.startswith('source_') or not source_index:
-        return None
-    # The row of a knowledge base stands for more than one document.
-    matches = [document for document in await asyncio.to_thread(documents_of, path_id)
-               if document.id == source_id]
-    if len(matches) != 1:
-        return None
-    source = matches[0]
-    validate_workspace_source(source)
-    # Only the version of the file is needed here. The text that this turn
-    # already has carries it, so the file is not opened again.
-    grounded = await ground_workspace_source(source, max_chars=MAX_BOOK_CHARS, whole=True, library=True)
-    if not grounded.available:
-        return None
-    expected = readable_id(validate_workspace_source(grounded))
-    return expected if source_index.get(expected) else None
-
-
 async def mastery_source_evidence(path_id, source_id, *, shown=None, path=''):
     """Resolve a source id from this topic; callers cannot supply paths/bytes.
 
