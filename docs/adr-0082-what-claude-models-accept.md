@@ -26,4 +26,4 @@ Claude への要求は、世代ごとに受け付ける設定が変わります�
 
 `tests/test_claude_models.py`、`tests/test_turn_recovery.py`、`tests/test_unified_model_runtime.py`、`tests/test_openai_model_limits.py`、`web/tests/reasoning-effort.test.ts`。
 
-本物の Claude では確かめていません。このクラウド環境は外部の Claude の鍵を受け付けないためです。学習者のパソコンで、接続テスト、会話、道具を使う質問、授業の生成を試す必要があります。Harness は思考の署名を返さないので、道具の結果を受け取ったあとの Claude は、前の思考を引き継ぎません。
+本物の Claude では確かめていません。このクラウド環境は外部の Claude の鍵を受け付けないためです。学習者のパソコンで、接続テスト、会話、道具を使う質問、授業の生成を試す必要があります。道具の結果と一緒に前の思考を返す仕組みは [ADR 0093](adr-0093-a-question-is-read-before-it-is-answered.md) で加えましたが、これも本物では確かめていません。

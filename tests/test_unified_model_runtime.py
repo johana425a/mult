@@ -24,6 +24,7 @@ class FixtureProvider(LLMProvider):
         self.cancelled = False
         self.mode = 'success'
         self.usage = {'prompt_tokens': 8, 'completion_tokens': 4}
+        self.items = []
 
     def get_default_model(self):
         return 'actual-model-a'
@@ -48,7 +49,8 @@ class FixtureProvider(LLMProvider):
         if self.mode == 'fail':
             raise RuntimeError('HTTP 503 fixture-private-key https://private.invalid')
         return LLMResponse('fixture answer', [ToolCallRequest('tool-1', 'read_file', {'path': 'fixture.txt'})],
-            finish_reason='tool_calls', usage=dict(self.usage), reasoning_content='fixture reasoning')
+            finish_reason='tool_calls', usage=dict(self.usage), reasoning_content='fixture reasoning',
+            provider_specific_fields={'native_output_items': self.items})
 
 
 @pytest.fixture
@@ -216,6 +218,22 @@ async def test_the_rules_of_the_host_reach_every_adapter_as_system_text(runtime)
     await broker.completion(body(execution, messages=sent), authorization(execution))
     assert provider.calls[0]['messages'] == [{'role': 'system', 'content': 'fixture rules'}, sent[1]]
     assert sent[0]['role'] == 'developer'
+
+
+@pytest.mark.anyio
+async def test_the_model_finds_its_thought_beside_the_result_of_its_tool(runtime):
+    """The Host cannot write such a thought down, so it never sees one (ADR 0093)."""
+    broker, provider, _ = runtime
+    items = [{'type': 'reasoning', 'id': 'rs_1', 'summary': [], 'encrypted_content': 'sealed thought'},
+             {'type': 'function_call', 'id': 'fc_1', 'call_id': 'tool-1', 'name': 'read_file', 'arguments': '{}'}]
+    provider.items = items
+    execution = broker.freeze()
+    first = await broker.completion(body(execution), authorization(execution))
+    assert b'sealed thought' not in first.body
+    message = json.loads(first.body)['choices'][0]['message']
+    await broker.completion(body(execution, messages=[{'role': 'user', 'content': 'fixture'}, message,
+        {'role': 'tool', 'tool_call_id': 'tool-1', 'content': 'fixture text'}]), authorization(execution))
+    assert provider.calls[1]['messages'][1]['_provider_response_state'] == {'responses_output_items': items}
 
 
 @pytest.mark.anyio

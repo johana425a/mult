@@ -17,6 +17,7 @@ from .parsing import (
     iter_sse,
     map_finish_reason,
     parse_response_output,
+    provider_fields,
 )
 
 __all__ = [
@@ -32,6 +33,7 @@ __all__ = [
     "consume_sdk_stream",
     "map_finish_reason",
     "parse_response_output",
+    "provider_fields",
     "FINISH_REASON_MAP",
     "ToolArgsDeltaHook",
 ]

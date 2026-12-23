@@ -22,6 +22,7 @@ from deeptutor.services.llm.provider_core.openai_responses import (
     convert_messages,
     convert_tool_choice,
     convert_tools,
+    provider_fields,
 )
 from deeptutor.services.llm.request_compat import is_transient_transport_error
 
@@ -128,9 +129,16 @@ class OpenAICodexProvider(LLMProvider):
 
         service = get_codex_oauth_service()
         reported_usage: dict[str, int] = {}
+        items: list[dict[str, Any]] = []
+        citations: list[dict[str, Any]] = []
+
         def provider_event(kind: str, value: dict[str, Any]) -> None:
             if kind == "usage":
                 reported_usage.update(value)
+            elif kind == "output_item":
+                items.append(value)
+            elif kind == "citation":
+                citations.append(value)
 
         async with service.inference_guard():
             try:
@@ -169,6 +177,7 @@ class OpenAICodexProvider(LLMProvider):
                     tool_calls=tool_calls,
                     finish_reason="tool_calls" if tool_calls and finish_reason == "stop" else finish_reason,
                     usage=reported_usage,
+                    provider_specific_fields=provider_fields(items, citations),
                 )
             except CodexHTTPError as exc:
                 return LLMResponse(
