@@ -3,6 +3,7 @@
 import { doneOrTold } from "@/lib/done-or-told";
 import { calmActionError } from "@/lib/learner-copy";
 import { learningLibrary, libraryItemKey } from "@/lib/learning-library";
+import { byNumber } from "@/lib/natural-order";
 import { activeWorkspaceId } from "@/lib/workspace-scope";
 import { useCreateRequest, useLibraryFilter, workspaceName } from "@/components/learning/LibraryWorkspace";
 
@@ -138,7 +139,7 @@ export function ReadingLibraryPage() {
     );
     sorted.sort((a, b) =>
       sort === "name"
-        ? a.title.localeCompare(b.title, i18n.language)
+        ? byNumber(a.title, b.title, i18n.language)
         : b.updated_at - a.updated_at
     );
     return sorted;

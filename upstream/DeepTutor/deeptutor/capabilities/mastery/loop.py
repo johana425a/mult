@@ -422,7 +422,7 @@ async def _wrong_answers(context: UnifiedContext) -> str:
     # The counts and the entries only: the tool's next steps cannot be taken here.
     overview = found[0].text.split("\n")[0]
     listed = found[1].text.split("\n\nThe number in [brackets]")[0]
-    listed = listed.replace("; raise `limit` or narrow with `search`", "")
+    listed = re.sub(r"; go on with offset=\d+, or narrow with `search`", "", listed)
     return (
         "[Current-turn question_bank read: the learner's wrong answers from every course]\n"
         "The runtime has already read these for this turn. Answer from them; the "

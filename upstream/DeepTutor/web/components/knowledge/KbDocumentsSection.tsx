@@ -18,6 +18,7 @@ import {
   validateFiles,
   type KnowledgeBase,
 } from "@/lib/knowledge-helpers";
+import { byNumber } from "@/lib/natural-order";
 import type { TaskState } from "@/hooks/useKnowledgeProgress";
 import type { HistoryEntry } from "@/hooks/useKnowledgeHistory";
 import FileDropZone from "./FileDropZone";
@@ -67,7 +68,7 @@ export default function KbDocumentsSection({
           entries
             .filter((entry) => entry.type === "folder")
             .map((entry) => entry.name)
-            .sort((a, b) => a.localeCompare(b)),
+            .sort((a, b) => byNumber(a, b)),
         );
       })
       .catch(() => {

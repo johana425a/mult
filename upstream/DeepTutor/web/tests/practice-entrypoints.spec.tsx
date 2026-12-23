@@ -142,10 +142,10 @@ it("starts manual practice from the collection and returns to the same course an
   render(<SpaceQuestionsPage />);
   await screen.findByRole("tab", { name: "Mistakes42" });
   fireEvent.click(screen.getByRole("button", { name: "Practice this page" }));
-  expect(await screen.findByRole("button", { name: "Back to library" })).toBeVisible();
+  expect(await screen.findByRole("button", { name: "Back to the question bank" })).toBeVisible();
   expect(api.getPracticeQuestion).toHaveBeenCalledWith(1, undefined);
   expect(screen.queryByText("Stored mistakes")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Back to library" }));
+  fireEvent.click(screen.getByRole("button", { name: "Back to the question bank" }));
   expect(await screen.findByText("Stored mistakes")).toBeVisible();
   expect(screen.getByRole("tab", { name: "Mistakes42" })).toHaveAttribute("aria-selected", "true");
   expect(screen.getByText("This course")).toBeVisible();

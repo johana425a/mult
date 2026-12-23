@@ -6216,5 +6216,6 @@
   "Reading the added files. You can send the question when they are here.": "Reading the added files. You can send the question when they are here.",
   "Choose an existing folder on this computer first.": "Choose an existing folder on this computer first.",
   "The workspace uses {{path}}": "The workspace uses {{path}}",
-  "The workspace uses the selected folder directly. Files stay where they are.": "The workspace uses the selected folder directly. Files stay where they are."
+  "The workspace uses the selected folder directly. Files stay where they are.": "The workspace uses the selected folder directly. Files stay where they are.",
+  "Back to the question bank": "Back to the question bank"
 }

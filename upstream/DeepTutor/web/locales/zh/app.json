@@ -6216,5 +6216,6 @@
   "Reading the added files. You can send the question when they are here.": "正在读取刚添加的文件，读完就能发送。",
   "Choose an existing folder on this computer first.": "请先选择这台电脑上已有的文件夹。",
   "The workspace uses {{path}}": "工作区使用这个文件夹：{{path}}",
-  "The workspace uses the selected folder directly. Files stay where they are.": "直接使用选中的文件夹，里面的文件留在原处，不会移动或复制。"
+  "The workspace uses the selected folder directly. Files stay where they are.": "直接使用选中的文件夹，里面的文件留在原处，不会移动或复制。",
+  "Back to the question bank": "返回题库"
 }
