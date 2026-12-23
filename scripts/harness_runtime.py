@@ -17,7 +17,7 @@ import psutil
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from storage_paths import select_storage
-from runtime_paths import node_executable, python_executable
+from runtime_paths import node_executable, node_options, python_executable
 from runtime_lifecycle import operation_lock, record_child, terminate_owned
 
 STORAGE = select_storage(ROOT)
@@ -169,7 +169,7 @@ def _start(replace_hung=False):
     if not node.is_file():
         raise RuntimeError("Bundled Node runtime is missing")
     with (STORAGE.logs / "harness.log").open("ab") as log:
-        process = subprocess.Popen([str(node), str(entry)], cwd=str(ROOT), env=env, stdout=log, stderr=log,
+        process = subprocess.Popen([str(node), *node_options(), str(entry)], cwd=str(ROOT), env=env, stdout=log, stderr=log,
                                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
     try:
         record_child(RECORD, process, entry=str(entry), executable=str(node), root=str(ROOT), started_at=time.time())
