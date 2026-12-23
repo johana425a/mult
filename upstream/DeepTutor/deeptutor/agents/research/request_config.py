@@ -123,7 +123,6 @@ def build_research_runtime_config(
     *,
     base_config: dict[str, Any],
     request_config: DeepResearchRequestConfig,
-    kb_name: str | None,
 ) -> dict[str, Any]:
     capabilities = (
         base_config.get("capabilities", {})
@@ -143,7 +142,6 @@ def build_research_runtime_config(
         if isinstance(research_root.get("reporting"), dict)
         else {}
     )
-    rag_root: dict = {}
     policy = build_research_execution_policy(request_config=request_config)
 
     runtime_config = dict(base_config)
@@ -166,10 +164,6 @@ def build_research_runtime_config(
         **policy["reporting"],
     }
     runtime_config["queue"] = policy["queue"]
-    runtime_config["rag"] = {
-        **rag_root,
-        "kb_name": kb_name or rag_root.get("kb_name"),
-    }
     runtime_config["intent"] = policy["intent"]
 
     system_cfg = dict(runtime_config.get("system", {}) or {})

@@ -102,7 +102,7 @@ def tokens_of(text: str) -> list[str]:
     return list(dict.fromkeys(token for token in found if token and token not in _STOP_WORDS))
 
 
-def _subjects(name: str) -> list[str]:
+def subjects_of(name: str) -> list[str]:
     """The things an objective is about, as phrases a reader would recognise."""
     parts: list[str] = []
     for phrase in _SEPARATOR_RE.split(_INSTRUCTION_RE.sub(" ", plain_math(str(name or "")))):
@@ -201,7 +201,7 @@ def build_lesson_brief(
     ``context`` is the module the objective belongs to. It helps to choose
     between two passages and is never counted as covered or missing.
     """
-    subjects = list(dict.fromkeys(keywords)) if keywords else _subjects(objective_name)
+    subjects = list(dict.fromkeys(keywords)) if keywords else subjects_of(objective_name)
     # "Definition and principle" alone names nothing more specific.
     subjects = subjects or [objective_name.strip()]
     nothing = LessonBrief(
@@ -221,7 +221,7 @@ def build_lesson_brief(
     ranked = [
         chunk
         for chunk in ranked[: max_excerpts * 8]
-        if any(_mentions(s, _searchable(chunk)) for s in subjects)
+        if mentions(subjects, chunk)
     ]
     if not ranked:
         return nothing
@@ -265,6 +265,12 @@ def build_lesson_brief(
 
 def _searchable(chunk: Chunk) -> str:
     return _folded(" ".join([*chunk.heading_path, chunk.text]))
+
+
+def mentions(subjects: Iterable[str], chunk: Chunk) -> bool:
+    """Whether a passage or its heading is about one of *subjects*."""
+    text = _searchable(chunk)
+    return any(_mentions(subject, text) for subject in subjects)
 
 
 def brief_of_everything(
@@ -404,6 +410,7 @@ _PLACES = {
     "lines": ("lines {}", "第 {} 行"),
     "paragraphs": ("paragraphs {}", "第 {} 段"),
     "section": ("{}", "{}"),
+    "unit": ("section {}", "第 {} 节"),
 }
 
 
@@ -416,6 +423,34 @@ def place_label(place: Sequence[str], *, chinese: bool = False) -> str:
     if len(place) > 2:
         label += (f" 第 {place[2]} 行" if chinese else f" rows {place[2]}").replace("-", "–")
     return label
+
+
+#: Kinds of places that carry a number, for several of them in English.
+_MANY = {"page": "pages {}", "slide": "slides {}", "image": "images {}", "unit": "sections {}"}
+
+
+def places_label(places: Iterable[Sequence[str]], *, chinese: bool = False) -> str:
+    """Several places of one document, neighbours as one run: ``pages 3–5, 9``."""
+    comma = "、" if chinese else ", "
+    numbers: dict[str, set[int]] = {}
+    labels: dict[str, None] = {}
+    for place in places:
+        if len(place) == 2 and place[0] in _MANY and str(place[1]).isdigit():
+            numbers.setdefault(place[0], set()).add(int(place[1]))
+        elif label := place_label(place, chinese=chinese):
+            labels[label] = None
+    said = []
+    for kind, found in numbers.items():
+        runs: list[list[int]] = []
+        for number in sorted(found):
+            if runs and runs[-1][-1] == number - 1:
+                runs[-1][1:] = [number]
+            else:
+                runs.append([number])
+        span = comma.join("–".join(map(str, run)) for run in runs)
+        form = _PLACES[kind][1] if chinese else _MANY[kind] if len(found) > 1 else _PLACES[kind][0]
+        said.append(form.format(span))
+    return comma.join([*said, *labels])
 
 
 def render_lesson_brief(

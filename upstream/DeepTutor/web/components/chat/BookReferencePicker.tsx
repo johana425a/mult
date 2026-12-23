@@ -223,7 +223,7 @@ export default function BookReferencePicker({
       className="p-4 backdrop-blur-md"
       backdropClass="bg-[var(--background)]/65"
     >
-      <div className="surface-card flex h-[78vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--card)] text-[var(--card-foreground)] shadow-[0_22px_70px_rgba(0,0,0,0.18)]">
+      <div className="surface-card flex h-[78vh] w-[min(64rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--card)] text-[var(--card-foreground)] shadow-[0_22px_70px_rgba(0,0,0,0.18)]">
         <PickerHeader
           resourceKind="books"
           icon={BookOpen}

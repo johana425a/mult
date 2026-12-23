@@ -21,6 +21,7 @@ from deeptutor.capabilities.audio_overview import pipeline as overview
 from deeptutor.core.context import UnifiedContext
 from deeptutor.core.stream import StreamEventType
 from deeptutor.runtime.stream_bus import StreamBus
+from tests.library_shelf import shelf
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIM = "deeptutor.agents.math_animator.availability.manim_available"
@@ -96,8 +97,9 @@ class MissingParts(unittest.TestCase):
 
     def test_an_overview_says_what_to_set_up_first(self):
         speech = "deeptutor.capabilities.audio_overview.capability.speech_configured"
-        for bases, voice, said in (([], True, "知识库"), (["生化"], False, "语音")):
-            with self.subTest(said), patch(speech, return_value=voice):
+        cases = (([], True, "知识库"), (["生化"], False, "语音"), (["旧资料"], True, "「旧资料」已经不在了"))
+        for bases, voice, said in cases:
+            with self.subTest(said), patch(speech, return_value=voice), shelf(生化="llamaindex"):
                 events = asyncio.run(run(AudioOverviewCapability(), self.context(knowledge_bases=bases)))
                 self.assertIn(said, answer(events))
                 self.assertFalse([event for event in events if event.type == StreamEventType.ERROR])
@@ -126,7 +128,7 @@ class AnOverview(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name)
 
-    def create(self, *scripts, formats=("wav",), speech=None, retrieved=None):
+    def create(self, *scripts, formats=("wav",), speech=None, retrieved=None, bases=("生化",)):
         self.asked, self.spoken = [], []
 
         async def complete(_config, prompt, **_):
@@ -140,6 +142,8 @@ class AnOverview(unittest.TestCase):
 
         async def search(query, kb_name, **_):
             self.query = query
+            if isinstance(retrieved, dict) and kb_name in retrieved:
+                return retrieved[kb_name]
             return retrieved or {"answer": "三羧酸循环在线粒体", "sources": [{"title": "生化.pdf", "page": 3}]}
 
         config = SimpleNamespace(
@@ -150,10 +154,11 @@ class AnOverview(unittest.TestCase):
             output_dir=str(self.folder), logical_output_dir="", workspace_id=""
         )
         context = UnifiedContext(
-            user_message="细胞呼吸", language="zh", knowledge_bases=["生化"],
+            user_message="细胞呼吸", language="zh", knowledge_bases=list(bases),
             runtime=SimpleNamespace(workspace=workspace),
         )
         with (
+            shelf(生化="llamaindex", 细胞="llamaindex"),
             patch("deeptutor.capabilities.audio_overview.capability.speech_configured", return_value=True),
             patch("deeptutor.tools.rag_tool.rag_search", search),
             patch("deeptutor.services.llm.config.get_llm_config", return_value=config),
@@ -212,6 +217,16 @@ class AnOverview(unittest.TestCase):
         self.assertIn("不能检索", answer(events))
         self.assertNotIn("stale", answer(events))
         self.assertEqual(self.asked, [])
+
+    def test_what_is_missing_stands_above_the_script(self):
+        found = {"生化": {"answer": "三羧酸循环", "sources": [{"title": "生化.pdf"}]}, "细胞": {"needs_reindex": True, "answer": "stale"}}
+        events = self.create(self.SCRIPT, retrieved=found, bases=["旧资料", "生化", "细胞"])
+        said = answer(events)
+        for part in ("「旧资料」已经不在了", "「细胞」这次没能打开", "三羧酸循环。 [S1]"):
+            self.assertIn(part, said)
+        self.assertLess(said.index("旧资料"), said.index("# 细胞呼吸"))
+        sources = [event.metadata["sources"] for event in events if event.type == StreamEventType.SOURCES]
+        self.assertEqual([row["kb_name"] for row in sources[0]], ["生化"])
 
     def test_two_parts_of_one_speaker_are_one_part(self):
         script = parse_script(

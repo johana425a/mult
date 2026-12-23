@@ -79,6 +79,14 @@ export function getSystemTheme(): Theme {
     : "snow";
 }
 
+/** The classes that carry each theme's colours; "light" is the bare :root. */
+export const THEME_CLASSES: Record<Theme, readonly string[]> = {
+  snow: ["theme-snow"],
+  light: [],
+  dark: ["dark"],
+  glass: ["dark", "theme-glass"],
+};
+
 /**
  * Apply theme to document
  */
@@ -88,14 +96,7 @@ export function applyThemeToDocument(theme: Theme): void {
   const html = document.documentElement;
 
   html.classList.remove("dark", "theme-glass", "theme-snow");
-
-  if (theme === "dark") {
-    html.classList.add("dark");
-  } else if (theme === "glass") {
-    html.classList.add("dark", "theme-glass");
-  } else if (theme === "snow") {
-    html.classList.add("theme-snow");
-  }
+  html.classList.add(...THEME_CLASSES[theme]);
 }
 
 /** Cross-fades the window to a new theme; anything else applies at once. */

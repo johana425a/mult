@@ -1,7 +1,7 @@
 /** Synthetic documents and local Python only. No model, account, or user files. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, symlink } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile, symlink } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readDocument, workspaceFileCatalog, runReaderProcess, packagedDependencies, documentModelView, documentPending, joinedUnits, withoutPageBudget } from '../documents.mjs';
@@ -40,7 +40,15 @@ test('a note is one unit with one range, not one unit for each line', () => {
   assert.equal(units[0].text, 'a\n', 'the logged result is not changed');
   const lines = Array.from({ length: 300 }, (_, index) => line(index + 1, `Line ${index + 1} makes one point.\n`));
   const view = documentModelView({ ok: true, units: lines, truncated: false, coverage: { returned_locators: lines.map(unit => unit.locator) } });
-  assert.equal(view.units.length, 1); assert.deepEqual(view.coverage.returned_locators, [{ line_start: 1, line_end: 300 }]);
+  assert.equal(view.units.length, 1); assert.deepEqual(view.units[0].locator, { line_start: 1, line_end: 300 });
+});
+
+test('the view of a reading is its text, how to go on and what is unusual', async () => {
+  // tests/test_local_documents_in_full.py holds the Python view to the same cases.
+  const cases = JSON.parse(await readFile(join(dirname(fileURLToPath(import.meta.url)), 'fixtures/reading-view.json'), 'utf8'));
+  for (const { name, result, view } of cases) assert.deepEqual(documentModelView(result), view, name);
+  const text = cases[0].result.text.length, answer = JSON.stringify(documentModelView(cases[0].result)).length;
+  assert.ok(answer < text + 450, `${answer} characters for a note of ${text}`);
 });
 
 test('a page budget from the model does not end the read of a format without pages', () => {

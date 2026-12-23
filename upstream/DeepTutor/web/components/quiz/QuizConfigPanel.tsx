@@ -27,13 +27,16 @@ import {
   Field,
   INPUT_CLS,
 } from "@/components/chat/home/composer-field";
+import { ATTACHMENT_ACCEPT } from "@/lib/doc-attachments";
 import Tooltip from "@/shared/ui/Tooltip";
 
 interface QuizConfigPanelProps {
   value: DeepQuestionFormConfig;
   onChange: (next: DeepQuestionFormConfig) => void;
-  uploadedPdf: File | null;
-  onUploadPdf: (file: File | null) => void;
+  /** The files that go with the message. The paper to follow is among them. */
+  papers: readonly string[];
+  onAddPapers: (files: File[]) => void;
+  onRemovePaper: (index: number) => void;
   /**
    * When provided, the panel is wrapped in a `CollapsibleConfigSection`.
    * Omit both to render the bare form inside a parent card that supplies its
@@ -102,13 +105,13 @@ function rebalanceCounts(
 export default memo(function QuizConfigPanel({
   value,
   onChange,
-  uploadedPdf,
-  onUploadPdf,
+  papers,
+  onAddPapers,
+  onRemovePaper,
   collapsed,
   onToggleCollapsed,
 }: QuizConfigPanelProps) {
   const { t } = useTranslation();
-  const fileRef = useRef<HTMLInputElement>(null);
   const [dragOver, setDragOver] = useState(false);
 
   const update = <K extends keyof DeepQuestionFormConfig>(
@@ -260,32 +263,14 @@ export default memo(function QuizConfigPanel({
           )}
         </div>
       ) : (
-        <div className="flex flex-wrap items-end gap-x-3 gap-y-2">
-          <Field label={t("Paper")} width="min-w-[180px] flex-[1.3]">
-            {uploadedPdf ? (
-              <div className="flex h-[30px] items-center gap-2 rounded-lg border border-[var(--border)]/30 bg-[var(--background)]/50 px-2.5 text-[12px]">
-                <FileText
-                  size={12}
-                  className="shrink-0 text-[var(--primary)]/60"
-                />
-                <span className="min-w-0 truncate text-[var(--foreground)]">
-                  {uploadedPdf.name}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => onUploadPdf(null)}
-                  className="ml-auto shrink-0 text-[var(--muted-foreground)]/40 transition-colors hover:text-[var(--foreground)]"
-                  aria-label={t("Remove PDF")}
-                >
-                  <X size={11} />
-                </button>
-              </div>
-            ) : (
+        <div className="space-y-2">
+          <div className="flex items-end gap-x-3">
+            <Field label={t("Paper")} width="min-w-0 flex-1">
               <label
                 className={`flex h-[30px] cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-dashed px-2.5 text-[12px] transition-colors ${
                   dragOver
                     ? "border-[var(--primary)]/35 text-[var(--primary)]"
-                    : "border-[var(--border)]/35 text-[var(--muted-foreground)]/50 hover:border-[var(--border)]/55 hover:text-[var(--foreground)]"
+                    : "border-[var(--border)]/35 text-[var(--muted-foreground)]/70 hover:border-[var(--border)]/55 hover:text-[var(--foreground)]"
                 }`}
                 onDragOver={(e) => {
                   e.preventDefault();
@@ -293,63 +278,74 @@ export default memo(function QuizConfigPanel({
                 }}
                 onDragLeave={() => setDragOver(false)}
                 onDrop={(e) => {
+                  // The page takes dropped files as well: they must not come twice.
                   e.preventDefault();
+                  e.stopPropagation();
                   setDragOver(false);
-                  const f = e.dataTransfer.files[0];
-                  if (f?.type === "application/pdf") {
-                    onUploadPdf(f);
-                    update("paper_path", "");
-                  }
+                  onAddPapers(Array.from(e.dataTransfer.files));
                 }}
               >
-                <Upload size={11} />
-                <span>{t("Upload PDF")}</span>
+                <Upload size={11} className="shrink-0" />
+                <span className="truncate">
+                  {papers.length ? t("Add another file") : t("Add an exam paper")}
+                </span>
                 <input
-                  ref={fileRef}
                   type="file"
-                  accept=".pdf,application/pdf"
+                  multiple
+                  accept={ATTACHMENT_ACCEPT}
                   className="hidden"
                   onChange={(e) => {
-                    const f = e.target.files?.[0] ?? null;
-                    if (f) {
-                      onUploadPdf(f);
-                      update("paper_path", "");
-                    }
+                    onAddPapers(Array.from(e.target.files ?? []));
                     e.target.value = "";
                   }}
                 />
               </label>
-            )}
-          </Field>
+            </Field>
 
-          <Field label={t("Parsed Dir")} width="min-w-[120px] flex-1">
-            <input
-              type="text"
-              value={value.paper_path}
-              onChange={(e) => {
-                onUploadPdf(null);
-                update("paper_path", e.target.value);
-              }}
-              placeholder={t("e.g. 2211asm1")}
-              className={`${INPUT_CLS} w-full`}
-            />
-          </Field>
+            <Field label={t("Max")} width="w-[60px]">
+              <input
+                type="number"
+                min={1}
+                max={100}
+                value={value.max_questions}
+                onChange={(e) =>
+                  update(
+                    "max_questions",
+                    Math.max(1, Number(e.target.value) || 1),
+                  )
+                }
+                className={`${INPUT_CLS} w-full`}
+              />
+            </Field>
+          </div>
 
-          <Field label={t("Max")} width="w-[60px]">
-            <input
-              type="number"
-              min={1}
-              max={100}
-              value={value.max_questions}
-              onChange={(e) =>
-                update(
-                  "max_questions",
-                  Math.max(1, Number(e.target.value) || 1),
-                )
-              }
-              className={`${INPUT_CLS} w-full`}
-            />
-          </Field>
+          {papers.length ? (
+            <ul className="space-y-1">
+              {papers.map((name, index) => (
+                <li
+                  key={`${index}-${name}`}
+                  className="flex h-[26px] items-center gap-2 rounded-lg border border-[var(--border)]/30 bg-[var(--background)]/50 px-2.5 text-[12px]"
+                >
+                  <FileText size={12} className="shrink-0 text-[var(--primary)]/60" />
+                  <span className="min-w-0 truncate text-[var(--foreground)]">{name}</span>
+                  <button
+                    type="button"
+                    onClick={() => onRemovePaper(index)}
+                    className="ml-auto shrink-0 text-[var(--muted-foreground)]/60 transition-colors hover:text-[var(--foreground)]"
+                    aria-label={t("Remove {{name}}", { name })}
+                  >
+                    <X size={11} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-[11px] leading-relaxed text-[var(--muted-foreground)]">
+              {t(
+                "Every new question follows one of the paper. It keeps the type, the difficulty and the point, and changes the numbers or the situation. PDF, Word and photos all work, and so do questions pasted into the message.",
+              )}
+            </p>
+          )}
         </div>
       )}
     </>

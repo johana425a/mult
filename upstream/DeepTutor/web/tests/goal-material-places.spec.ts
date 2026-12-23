@@ -1,0 +1,120 @@
+import { beforeEach, expect, it, vi } from 'vitest'
+
+const apiFetch = vi.hoisted(() => vi.fn())
+const follow = vi.hoisted(() => vi.fn())
+const progress = vi.hoisted(() => vi.fn())
+const notify = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/api', async original => ({ ...(await original<typeof import('@/lib/api')>()), apiFetch }))
+vi.mock('@/lib/notifications', async original => ({ ...(await original<typeof import('@/lib/notifications')>()), notify }))
+vi.mock('@/lib/materials', async original => ({
+  ...(await original<typeof import('@/lib/materials')>()), followMaterials: follow, materialProgress: progress,
+}))
+
+import { initI18n } from '@/i18n/init'
+import { materialsTakeLong, placeOfMaterial, tellWhenRead } from '@/lib/goal-materials'
+import type { TopicSource, TopicSourceKind } from '@/lib/learning-api'
+
+initI18n('en')
+const source = (kind: TopicSourceKind, id: string, metadata: Record<string, unknown> = { content_workspace_id: 'w1' }): TopicSource => ({
+  id: 'source_1', kind, source_id: id, label: 'Enzymes', excerpt: '', position: 0, available: true, metadata, created_at: 0,
+})
+const at = async (kind: TopicSourceKind, id: string, metadata?: Record<string, unknown>) => {
+  const place = await placeOfMaterial('p1', source(kind, id, metadata))
+  return 'route' in place ? place.route : place
+}
+const reply = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status })
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  window.history.replaceState(null, '', '/learning/mastery/p1?dt_workspace=here')
+})
+
+it('knows the page of each kind of material, in the workspace where it lives', async () => {
+  expect(await at('book', 'b1')).toBe('/learning/books/b1?dt_workspace=w1')
+  expect(await at('notebook', 'n1')).toBe('/notebooks/n1?dt_workspace=w1')
+  expect(await at('knowledge_base', 'account:kb:生化')).toBe(`/knowledge-bases/${encodeURIComponent('account:kb:生化')}?dt_workspace=w1`)
+  expect(await at('file', 'a.pdf', { content_workspace_id: 'w1', kb_name: 'bio', path: 'a.pdf' })).toBe('/knowledge-bases/bio?dt_workspace=w1')
+  expect(await at('cowriter', 'd1')).toBe('/co-writer/d1?dt_workspace=w1')
+  expect(await at('question_bank', '12')).toBe('/space/questions?question=12&dt_workspace=w1')
+  expect(await at('partner_group', 'g1:web-1')).toMatch(/^\/partners\/groups\/g1\?/)
+  expect(await at('chat', 'partner:p1:web-1')).toMatch(/^\/partners\/p1\?/)
+  // The default workspace has an empty name; it is not the one the learner is in.
+  expect(await at('book', 'b1', { content_workspace_id: '' })).toBe('/learning/books/b1?dt_workspace=')
+  expect(apiFetch).not.toHaveBeenCalled()
+})
+
+it('opens a conversation where it was held', async () => {
+  apiFetch.mockResolvedValueOnce(reply({ session_id: 's1', preferences: {} }))
+  expect(await at('chat', 's1')).toBe('/chat/s1?dt_workspace=w1')
+  expect(apiFetch.mock.calls[0][0]).toContain('dt_workspace=w1')
+  apiFetch.mockResolvedValueOnce(reply({ session_id: 's2', preferences: { workspace_mode: 'mastery_path', mastery_path_id: 'p2' } }))
+  expect(await at('chat', 's2')).toBe('/learning/mastery/p2/sessions/s2?dt_workspace=w1')
+  apiFetch.mockResolvedValueOnce(reply({ detail: 'Session not found' }, 404))
+  await expect(at('chat', 's3')).rejects.toBeDefined()
+})
+
+it('opens a document of the reading library in the reader', async () => {
+  const own = { workspace_id: 'rw_1', title: 'Enzymes', updated_at: 1, tabs: [{ material: { material_id: 'rm_1' } }] }
+  apiFetch.mockResolvedValueOnce(reply({ workspaces: [own] }))
+  expect(await at('workspace_file', 'rm_1', { content_workspace_id: 'w1', material_id: 'rm_1', path: 'Enzymes' })).toBe('/learning/reading/rw_1?dt_workspace=w1')
+  expect(apiFetch.mock.calls[0][0]).toContain('dt_workspace=w1')
+})
+
+it('shows a file of a folder beside the goal, or says why it is not there', async () => {
+  const file = { workspace_id: 'here', path: 'a.pdf' }
+  apiFetch.mockResolvedValueOnce(reply({ item: { filename: 'a.pdf', mime_type: 'application/pdf', url: '/files/a.pdf', size_bytes: 7 } }))
+  expect(await at('workspace_file', 'a.pdf', file)).toEqual({ file: { filename: 'a.pdf', mimeType: 'application/pdf', url: '/files/a.pdf', size: 7 } })
+  expect(apiFetch).toHaveBeenCalledWith(expect.stringContaining('/api/mastery-paths/topics/p1/sources/source_1/open'), { method: 'POST' })
+  apiFetch.mockResolvedValueOnce(reply({ detail: { code: 'workspace_document_gone' } }, 404))
+  await expect(at('workspace_file', 'a.pdf', file)).rejects.toThrow(/cannot be found/)
+})
+
+it('lets an outline wait only for files that take long', async () => {
+  vi.useFakeTimers()
+  const files = [source('workspace_file', 'a.pdf'), source('notebook', 'n1')]
+  const takes = async (...said: Array<[string, number | null]>) => {
+    progress.mockReset()
+    for (const [state, seconds_left] of said) progress.mockResolvedValueOnce([{ state, seconds_left }])
+    progress.mockResolvedValue([{ state: 'reading', seconds_left: null }])
+    const answer = materialsTakeLong(files)
+    await vi.runAllTimersAsync()
+    return answer
+  }
+  expect(await takes(['reading', 600])).toBe(true)
+  expect(await takes(['reading', 20])).toBe(false)
+  expect(await takes(['ready', null])).toBe(false)
+  expect(progress.mock.calls[0][0]).toHaveLength(1)
+  // Its first pages have not been read yet.
+  expect(await takes(['reading', null], ['reading', null], ['reading', 600])).toBe(true)
+  expect(await takes(['reading', null], ['ready', null])).toBe(false)
+  expect(await takes()).toBe(true)
+  expect(progress.mock.calls.length).toBeLessThan(15)
+  progress.mockReset()
+  progress.mockRejectedValue(new Error('offline'))
+  expect(await materialsTakeLong(files)).toBe(false)
+  expect(await materialsTakeLong([source('notebook', 'n1')])).toBe(false)
+  vi.useRealTimers()
+})
+
+it('tells the learner once that everything has been read, unless they are looking at the goal', async () => {
+  const files = [source('workspace_file', 'a.pdf')]
+  let end: (rows: unknown[]) => void = () => {}
+  const wait = () => follow.mockImplementationOnce(() => new Promise(resolve => { end = resolve }))
+  wait()
+  const told = tellWhenRead('p1', 'Biochemistry', files)
+  await tellWhenRead('p1', 'Biochemistry', files)
+  expect(follow).toHaveBeenCalledTimes(1)
+  window.history.replaceState(null, '', '/notebooks?dt_workspace=here')
+  end([{ state: 'ready' }])
+  await told
+  expect(notify).toHaveBeenCalledWith('All materials of “Biochemistry” have been read.', {
+    link: { label: 'Open', href: '/learning/mastery/p1?dt_workspace=here' },
+  })
+  notify.mockClear()
+  wait()
+  const seen = tellWhenRead('p1', 'Biochemistry', files)
+  window.history.replaceState(null, '', '/learning/mastery/p1?dt_workspace=here')
+  end([{ state: 'ready' }])
+  await seen
+  expect(notify).not.toHaveBeenCalled()
+})

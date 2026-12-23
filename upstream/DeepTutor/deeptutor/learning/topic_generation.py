@@ -295,16 +295,20 @@ async def ground_topic_sources(
     async def ground(source: TopicSource) -> TopicSource:
         if source.kind == TopicSourceKind.WORKSPACE_FILE:
             from deeptutor.learning.topic_materials import MAX_BOOK_CHARS
+            from deeptutor.learning.whole_documents import OUTLINE_SECONDS
             from deeptutor.learning.workspace_sources import (
                 ground_workspace_source,
                 overview_of_source,
             )
 
             # The whole document, cut down to an overview: a route planned from
-            # the first pages of a textbook covers its preface. A book too long
-            # for that is read to its end now, before its first lesson.
+            # the first pages of a textbook covers its preface.
             grounded = await ground_workspace_source(
-                source, max_chars=MAX_BOOK_CHARS, whole=True, library=not whole
+                source,
+                max_chars=MAX_BOOK_CHARS,
+                whole=True,
+                library=not whole,
+                wait=OUTLINE_SECONDS,
             )
             if whole:
                 return grounded

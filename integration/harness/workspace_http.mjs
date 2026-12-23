@@ -33,7 +33,7 @@ export async function workspaceRequest(adapter, method, path, query, body, signa
     const action = documentMatch[2];
     fields(body, ['list', 'search'].includes(action) ? ['path', 'depth', 'limit', 'query']
       : ['prepare', 'queue'].includes(action) ? ['paths', 'engine', 'tier', 'cancel']
-        : ['path', 'cursor', 'start_unit', 'ocr', 'max_chars', 'max_units', 'asset_id', 'document_sha256', 'max_dimension', 'engine', 'job_id', 'tier', 'coverage_cursor', 'limit', 'refresh', 'wait_seconds']);
+        : ['path', 'cursor', 'start_unit', 'ocr', 'max_chars', 'max_units', 'max_recognized', 'asset_id', 'document_sha256', 'max_dimension', 'engine', 'job_id', 'tier', 'coverage_cursor', 'limit', 'refresh', 'wait_seconds']);
     if (body.path !== undefined && (typeof body.path !== 'string' || body.path.length > 2048)) throw Object.assign(new Error('Invalid document path'), { code: 'document_path_invalid', status: 422 });
     if (body.paths !== undefined && (!Array.isArray(body.paths) || body.paths.length > 50 || body.paths.some(item => typeof item !== 'string' || !item || item.length > 2048))) {
       throw Object.assign(new Error('Invalid document paths'), { code: 'document_path_invalid', status: 422 });

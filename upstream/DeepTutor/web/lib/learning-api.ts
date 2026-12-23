@@ -881,6 +881,25 @@ export function createMasteryTopic(
   );
 }
 
+/** Materials of one goal; the server counts the row that states the goal too. */
+export const MAX_GOAL_MATERIALS = 31;
+
+/** Give a goal other materials. Its outline and what was learned stay. */
+export function changeTopicSources(
+  pathId: string,
+  change: { add: TopicSourceInput[]; remove: string[] },
+): Promise<MasteryTopic> {
+  return masteryJson(
+    `/api/mastery-paths/topics/${encodeURIComponent(pathId)}/sources`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(change),
+    },
+    "change materials",
+  );
+}
+
 export function updateMasteryTopicMap(
   pathId: string,
   modules: ModuleInit[],

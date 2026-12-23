@@ -40,8 +40,10 @@ function requestOverSocket<T extends BookWsEvent>(
   message: BookWsEvent,
   resultType: string,
   onEvent?: (event: BookWsEvent) => void,
+  workspaceId = activeWorkspaceId(),
 ): Promise<T> {
-  return runBookSocketOperation<T>(() => new WebSocket(wsUrl(BOOK_WS_PATH)), {
+  const address = wsUrl(scopedUrl(BOOK_WS_PATH, workspaceId));
+  return runBookSocketOperation<T>(() => new WebSocket(address), {
     message,
     resultType,
     onEvent,
@@ -165,12 +167,13 @@ export const bookApi = {
   create: (
     payload: CreateBookPayload,
     onEvent?: (event: BookWsEvent) => void,
+    workspaceId?: string,
   ) =>
     requestOverSocket<{
       type: "create_result";
       book: Book;
       proposal: BookProposal;
-    }>({ type: "create", ...payload }, "create_result", onEvent),
+    }>({ type: "create", ...payload }, "create_result", onEvent, workspaceId),
   confirmProposal: (
     book_id: string,
     proposal?: BookProposal,

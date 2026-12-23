@@ -52,15 +52,14 @@ class QuizGenerator(BlockGenerator):
 
             from ..event_hub import get_book_bus
 
-            # Mirrors the facade's `_active_kb_name`: no KB when RAG is off.
-            effective_kb = ctx.primary_kb if (ctx.rag_enabled and ctx.primary_kb) else None
-            pipeline = QuestionPipeline(language=ctx.language, kb_name=effective_kb)
+            libraries = list(ctx.knowledge_bases) if ctx.rag_enabled else []
+            pipeline = QuestionPipeline(language=ctx.language, knowledge_bases=libraries)
             result = await pipeline.run(
                 context=UnifiedContext(
                     session_id=f"book-{ctx.book_id}",
                     user_message=topic,
                     active_capability="deep_question",
-                    knowledge_bases=[effective_kb] if effective_kb else [],
+                    knowledge_bases=libraries,
                     language=ctx.language,
                 ),
                 user_message=topic,

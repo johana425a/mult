@@ -45,6 +45,7 @@ from deeptutor.utils.document_images import (
     image_index_from_name,
     ordered_pptx_slide_members,
 )
+from deeptutor.utils.extracted_text import CUT
 
 logger = logging.getLogger(__name__)
 
@@ -244,9 +245,12 @@ def within_quota(text: str, limit: int, note: str = "") -> tuple[str, str]:
     if len(text) + len(note) <= limit:
         return text + note, ""
     kept = max(0, limit - len(note))
+    # It may have been cut before, and says how long it was then.
+    before = CUT.search(text)
+    total = before[1] if before else len(text)
     return (
-        text[:kept] + f"... (truncated, {len(text)} chars total)" + note,
-        f"Only the first {kept} of {len(text)} characters were read. Attach only the part you need.",
+        text[:kept] + f"... (truncated, {total} chars total)" + note,
+        f"Only the first {kept} of {total} characters were read. Attach only the part you need.",
     )
 
 
@@ -1412,8 +1416,13 @@ def embedded_image_id(document_id: str, index: int) -> str:
 
 def embedded_image_source(attachment_id: str) -> str:
     """The id of the document that a picture was taken out of, or ``""``."""
-    match = re.fullmatch(r"(.+)-e\d{2,}", attachment_id or "")
-    return match.group(1) if match else ""
+    return embedded_image_mark(attachment_id)[0]
+
+
+def embedded_image_mark(attachment_id: str) -> tuple[str, int]:
+    """The document that a picture was taken out of, and the number of its mark there."""
+    match = re.fullmatch(r"(.+)-e(\d{2,})", attachment_id or "")
+    return (match.group(1), int(match.group(2))) if match else ("", 0)
 
 
 def extract_documents_from_records(
@@ -1518,19 +1527,12 @@ def extract_documents_from_records(
             updated.append(record)
             continue
 
-        remaining_budget = max_chars_total - total_chars
-        if remaining_budget <= 0:
-            doc_texts.append(f"[File: {filename} — skipped: total extracted-text quota exceeded]")
-            record["extraction_error"] = "skipped: the attachments of this message hold too much text together"
-            record["reading_notice"] = TOGETHER_NOTICE
-            record["base64"] = ""
-            record["extracted_chars"] = 0
-            updated.append(record)
-            continue
-
+        # A file for which there is no room keeps the mark of the cut alone. A
+        # turn that opens its sources reads all of it nevertheless.
+        remaining_budget = max(0, max_chars_total - total_chars)
         text, notice = within_quota(text, min(max_chars_per_doc, remaining_budget))
         if notice:
-            record["reading_notice"] = notice
+            record["reading_notice"] = notice if remaining_budget else TOGETHER_NOTICE
 
         # Harvest embedded pictures and emit them as image-type records right
         # after the document, so vision models see what the text refers to and

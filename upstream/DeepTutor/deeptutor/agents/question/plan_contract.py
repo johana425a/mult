@@ -39,13 +39,21 @@ def plan_payload(raw):
     return '', []
 
 
-def plan_issues(plan, step, requested, counts):
+def says_there_is_nothing(raw):
+    """A complete plan without a question: the answer to "imitate this" with nothing to imitate."""
+    data = parse_json_response(raw, fallback=None)
+    return isinstance(data, dict) and data.get('templates') == []
+
+
+def plan_issues(plan, step, requested, counts, *, at_most=False):
     problems = []
     if step.reasoning_only:
         problems.append('No final plan was returned.')
     if step.finish_reason in {'length', 'max_tokens', 'max_output_tokens'} or step.stream_idle_timeout:
         problems.append('The plan response was truncated or its stream did not finish.')
-    if len(plan.templates) != requested:
+    if at_most and plan.templates and len(plan.templates) <= requested:
+        pass  # An exam paper has as many questions as it has.
+    elif len(plan.templates) != requested:
         problems.append(f'Expected exactly {requested} valid, distinct templates; received {len(plan.templates)}.')
     actual = Counter(t.question_type for t in plan.templates)
     if counts and actual != Counter(counts):

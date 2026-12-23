@@ -13,23 +13,21 @@ import {
   X,
 } from "lucide-react";
 
-import { SaveDestination } from "@/components/learning/LibraryWorkspace";
+import { SaveDestination, useCreationStart } from "@/components/learning/LibraryWorkspace";
 import { useCarriedState } from "@/hooks/useCarriedState";
 import { useFormDraft } from "@/hooks/useFormDraft";
 import { useModalDialog } from "@/hooks/useModalDialog";
-import { useSourceSelection } from "@/hooks/useSourceSelection";
-import {
-  hydrateTopicSource,
-  useTopicSourceLibrary,
-} from "@/hooks/useTopicSourceLibrary";
+import { useMaterialPicker } from "@/hooks/useMaterialPicker";
+import { fileSource, hydrateTopicSource } from "@/hooks/useTopicSourceLibrary";
 import {
   createMasteryTopic,
+  MAX_GOAL_MATERIALS,
   type CreateTopicInput,
   type MasteryTopic,
   type TopicSourceInput,
 } from "@/lib/learning-api";
-import { activeWorkspaceId } from "@/lib/workspace-scope";
 
+import { ChosenMaterials } from "./ChosenMaterials";
 import { GoalStep, SourcesStep } from "./TopicWizardSteps";
 import { WorkspaceSourceStatus } from "@/components/workspaces/WorkspaceSourceStatus";
 
@@ -57,21 +55,18 @@ export function CreateTopicWizard({
   returnFocusRef: RefObject<HTMLElement | null>;
 }) {
   const { t } = useTranslation();
+  const start = useCreationStart("new-goal");
   const [step, setStep] = useCarriedState("new-goal.step", () => 1);
-  const [goal, setGoal, forgetGoal] = useFormDraft("learning-goal");
-  const [emoji, setEmoji] = useCarriedState("new-goal.emoji", () => "🧭");
-  const {
-    library,
-    loading: libraryLoading,
-    candidates,
-    childLists,
-    loadChildren,
-  } = useTopicSourceLibrary(t);
-  const { selected, toggle, chosen, leftOut } = useSourceSelection(
-    "new-goal",
-    candidates,
-    activeWorkspaceId(),
+  const [goal, setGoal, forgetGoal] = useFormDraft(
+    "learning-goal",
+    undefined,
+    start.about && t("Master what is in “{{title}}”", { title: start.about }),
   );
+  const [emoji, setEmoji] = useCarriedState("new-goal.emoji", () => "🧭");
+  const { picker, picked, pending } = useMaterialPicker("new-goal", {
+    limit: MAX_GOAL_MATERIALS,
+    brought: start.materials,
+  });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const dialogRef = useModalDialog(onClose, busy, returnFocusRef);
@@ -80,7 +75,7 @@ export function CreateTopicWizard({
     setBusy(true);
     setError(null);
     try {
-      const hydrated = await Promise.all(chosen.map(hydrateTopicSource));
+      const hydrated = await Promise.all(picked.map(hydrateTopicSource));
       const sources: TopicSourceInput[] = [
         {
           kind: "goal",
@@ -185,7 +180,7 @@ export function CreateTopicWizard({
 
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-6 sm:px-7">
           <div className="mb-4 space-y-3">
-            <SaveDestination disabled={busy} />
+            <SaveDestination disabled={busy || pending} />
             <WorkspaceSourceStatus />
           </div>
           {step === 1 && (
@@ -194,19 +189,16 @@ export function CreateTopicWizard({
               emoji={emoji}
               onGoal={setGoal}
               onEmoji={setEmoji}
-            />
+            >
+              <ChosenMaterials
+                title={t("Chosen materials")}
+                items={picked.map((item) => ({ key: item.key, label: item.label, source: fileSource(item) }))}
+                onRemove={picker.onToggle}
+              />
+            </GoalStep>
           )}
           {step === 2 && (
-            <SourcesStep
-              library={library}
-              loading={libraryLoading}
-              selected={selected}
-              chosen={chosen}
-              leftOut={leftOut}
-              onToggle={toggle}
-              childLists={childLists}
-              onExpand={loadChildren}
-            />
+            <SourcesStep {...picker} />
           )}
           {error && (
             <div className="mt-5 flex items-start gap-2 rounded-xl border border-red-500/20 bg-red-500/[0.06] p-3 text-xs leading-5 text-red-700 dark:text-red-300">
@@ -240,7 +232,7 @@ export function CreateTopicWizard({
             <button
               type="button"
               onClick={() => void create()}
-              disabled={busy}
+              disabled={busy || pending}
               className="inline-flex h-10 items-center gap-2 rounded-xl bg-[var(--primary)] px-4 text-sm font-medium text-[var(--primary-foreground)] disabled:opacity-50"
             >
               {busy ? (

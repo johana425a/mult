@@ -189,7 +189,9 @@ def extract_material(path: str | Path, *, data: bytes | None = None) -> Extracti
     return extraction
 
 
-_SHARED_READER_REASONS = {
+#: What the document reader says about a file that it does not open, as the
+#: reason that a learner is told.
+READER_REASONS = {
     "ENCRYPTED_DOCUMENT": "locked",
     "CORRUPT_DOCUMENT": "damaged",
     "FORMAT_MISMATCH": "damaged",
@@ -214,7 +216,7 @@ def _extract_bundled_document(source: Path) -> Extraction:
     try:
         result = extract_document(source, include_assets=suffix != ".pdf")
     except SharedDocumentError as exc:
-        raise ReadingError(str(exc), reason=_SHARED_READER_REASONS.get(exc.code, "")) from exc
+        raise ReadingError(str(exc), reason=READER_REASONS.get(exc.code, "")) from exc
     rows = result['units']
     if suffix == '.pdf':
         from integration.shared_document_extraction import warning_note

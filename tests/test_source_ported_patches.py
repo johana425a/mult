@@ -251,7 +251,7 @@ PORTED = [
      "<SidebarAddWorkspace variant=\"rail\" />"),
     ("20261015-sidebar-workspace: Ctrl+O", "components/sidebar/SidebarAddWorkspace.tsx",
      "aria-keyshortcuts=\"Control+O\""),
-    ("20261015-ui-refresh: theme", "app/deepsteam-theme.css", "--background:#fcf9f4"),
+    ("20261015-ui-refresh: theme", "app/deepsteam-theme.css", "--background:#1c1814"),
     ("20261015-ui-refresh: provider icons", "lib/provider-branding.ts",
      "vercel_ai_gateway: { file: \"vercel.svg\", mono: true },"),
     ("20261016-dialog-fix", "app/globals.css",

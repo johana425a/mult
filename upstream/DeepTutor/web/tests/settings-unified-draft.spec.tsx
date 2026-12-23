@@ -30,7 +30,8 @@ const t = (key: string) => key;
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t, i18n: { language: "en" } }),
 }));
-vi.mock("@/lib/theme", () => ({
+vi.mock("@/lib/theme", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/theme")>()),
   setTheme: (...args: unknown[]) => mocks.theme(...args),
 }));
 vi.mock("@/context/AppShellContext", () => ({
@@ -222,7 +223,7 @@ it("saves language and appearance independently without applying unrelated draft
 it("theme tile clicks change the selected palette and persist without a disabled Apply dependency", async () => {
   const view = render(<App page="appearance" />);
   await ready();
-  for (const [name, id] of [["Cream", "light"], ["Dark", "dark"], ["Glass", "glass"], ["Default", "snow"]]) {
+  for (const [name, id] of [["Sunrise River", "light"], ["Dark", "dark"], ["Glass", "glass"], ["Moonlit River", "snow"]]) {
     const button = screen.getByRole("button", { name });
     expect(button).toBeEnabled();
     fireEvent.click(button);
@@ -233,7 +234,7 @@ it("theme tile clicks change the selected palette and persist without a disabled
   }
   view.rerender(<App page="" />);
   view.rerender(<App page="appearance" />);
-  expect(screen.getByRole("button", { name: "Default" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("button", { name: "Moonlit River" })).toHaveAttribute("aria-pressed", "true");
   expect(mocks.fetch.mock.calls.filter(([url]) => url === "/api/settings/apply")).toHaveLength(0);
 });
 

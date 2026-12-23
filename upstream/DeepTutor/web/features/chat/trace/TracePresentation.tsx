@@ -1568,6 +1568,16 @@ function getQuietPhaseStatusLabel(
         ? t("Condensing the earlier conversation…")
         : null;
     }
+    if (event.source === "attachment_parsing") {
+      const over = ["completed", "partial", "fallback", "failed"].includes(String(meta.phase));
+      return over ? null : t("Reading your materials…");
+    }
+    if (meta.trace_kind === "materials_reading") {
+      if (meta.call_state !== "running") return null;
+      const { units_read: read, unit_count: count } = meta;
+      const pages = read && count ? t("{{read}} of {{count}} pages", { read, count }) : "";
+      return [t("Reading your materials…"), pages].filter(Boolean).join(" ");
+    }
     if (
       meta.trace_kind === "call_status" &&
       (meta.call_state === "running" || meta.call_state === "complete")

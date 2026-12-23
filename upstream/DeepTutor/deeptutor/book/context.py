@@ -147,9 +147,10 @@ def _book_source_image_inventory(store: BookStorage, book_id: str) -> str:
     references = getattr(inputs, 'source_refs', []) or []
     lines = []
     for source in references:
-        if source.get('kind') != 'workspace_file':
-            continue
         metadata = source.get('metadata') or {}
+        # The tool named below opens files of a workspace, not of the reading library.
+        if source.get('kind') != 'workspace_file' or metadata.get('material_id'):
+            continue
         for unit in metadata.get('units') or []:
             for asset in unit.get('assets') or []:
                 lines.append('Source image reference: ' + str({

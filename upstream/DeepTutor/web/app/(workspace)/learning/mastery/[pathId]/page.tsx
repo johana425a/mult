@@ -11,7 +11,6 @@ import { useTranslation } from "react-i18next";
 import {
   ArrowLeft,
   ArrowRight,
-  BookOpen,
   Compass,
   LayoutGrid,
   List,
@@ -36,6 +35,7 @@ import { LearnerProfileCard } from "@/components/space/learning/LearnerProfileCa
 import { ModuleOutline } from "@/components/space/learning/ModuleOutline";
 import { ConfirmDialog } from "@/components/space/learning/ConfirmDialog";
 import { EditTopicRouteDialog } from "@/components/space/learning/EditTopicRouteDialog";
+import { GoalMaterials } from "@/components/space/learning/GoalMaterials";
 import { LearningBoard } from "@/components/space/learning/LearningBoard";
 import {
   topicDisplayName,
@@ -45,6 +45,7 @@ import { PathTitle } from "@/components/space/learning/PathTitle";
 import { ReviewTrail } from "@/components/space/learning/ReviewTrail";
 import { SessionCamp } from "@/components/space/learning/SessionCamp";
 import { useMasteryPathActivity } from "@/hooks/useMasteryPathActivity";
+import { useMaterialProgress } from "@/hooks/useMaterialProgress";
 import {
   deleteProgress,
   fetchMasteryTopic,
@@ -60,6 +61,7 @@ import {
   type BoardResult,
   type TopicSession,
 } from "@/lib/learning-api";
+import { tellWhenRead } from "@/lib/goal-materials";
 import { setPendingPrompt } from "@/lib/pending-prompt";
 import { startMasteryReview, startMasteryStudy } from "@/lib/mastery-review-start";
 import { NEXT_CTA_LABELS, NEXT_LABELS } from "@/components/space/learning/next-step-copy";
@@ -166,13 +168,19 @@ export default function MasteryTopicPage() {
     if (!stillThere) setSelectedId(null);
   }, [selectedId, topic]);
 
-  const sourceLabels = useMemo(
-    () =>
-      topic?.sources.filter((source) => source.kind !== "goal").slice(0, 5) ??
-      [],
+  const materials = useMemo(
+    () => topic?.sources.map((source) => ({ key: source.id, source })) ?? [],
     [topic],
   );
+  // The lessons need all of a file, so a goal's page sees to it that it is read.
+  const materialProgress = useMaterialProgress(materials, true);
+  const stillReading = [...materialProgress.values()].some(
+    ({ state }) => state === "reading" || state === "waiting",
+  );
   const displayName = topic ? topicDisplayName(topic, t) : "";
+  useEffect(() => {
+    if (stillReading && topic) void tellWhenRead(pathId, displayName, topic.sources);
+  }, [displayName, pathId, stillReading, topic]);
 
   const refresh = async () => {
     await Promise.all([loadTopic(), loadSessions()]);
@@ -388,18 +396,14 @@ export default function MasteryTopicPage() {
                 </p>
               </div>
             </div>
-            {sourceLabels.length > 0 && (
-              <div className="mt-4 flex flex-wrap items-center gap-2">
-                {sourceLabels.map((source) => (
-                  <span
-                    key={source.id}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-[var(--muted)] px-2.5 py-1 text-[10px] text-[var(--muted-foreground)]"
-                  >
-                    <BookOpen className="h-3 w-3" /> {source.label}
-                  </span>
-                ))}
-              </div>
-            )}
+            <GoalMaterials
+              topic={topic}
+              progress={materialProgress}
+              onChanged={(next) => {
+                setTopic(next);
+                activity.refresh();
+              }}
+            />
             {keepingUp && (
               <p className="mt-3 text-[12px] text-[var(--muted-foreground)]">{keepingUp}</p>
             )}
@@ -424,40 +428,22 @@ export default function MasteryTopicPage() {
           </div>
         </header>
 
-        <section className="fixed bottom-3 left-4 right-4 z-20 flex flex-col gap-3 rounded-xl border border-[var(--border)] bg-[var(--card)]/95 p-4 backdrop-blur sm:static sm:mt-6 sm:flex-row sm:items-center sm:justify-between sm:gap-6 sm:rounded-none sm:border-0 sm:border-y sm:border-[var(--border)] sm:bg-transparent sm:px-0 sm:py-4 sm:backdrop-blur-none">
-          <div className="flex min-w-0 items-baseline gap-3">
-            <span className="shrink-0 text-[12px] text-[var(--muted-foreground)]">
-              {t("Next up")}
-            </span>
-            <div className="min-w-0">
-              <div className="truncate text-[14px] font-medium text-[var(--foreground)]">
-                {needsRouteRepair
-                  ? t("Design the outline")
-                  : topic.next.knowledge_point_name ||
-                    t("Celebrate completion")}
+        {/* Without an outline there is one next step, and the space below is all about it. */}
+        {!needsRouteRepair && (
+          <section className="fixed bottom-3 left-4 right-4 z-20 flex flex-col gap-3 rounded-xl border border-[var(--border)] bg-[var(--popover)] p-4 backdrop-blur sm:static sm:mt-6 sm:flex-row sm:items-center sm:justify-between sm:gap-6 sm:rounded-none sm:border-0 sm:border-y sm:border-[var(--border)] sm:bg-transparent sm:px-0 sm:py-4 sm:backdrop-blur-none">
+            <div className="flex min-w-0 items-baseline gap-3">
+              <span className="shrink-0 text-[12px] text-[var(--muted-foreground)]">
+                {t("Next up")}
+              </span>
+              <div className="min-w-0">
+                <div className="truncate text-[14px] font-medium text-[var(--foreground)]">
+                  {topic.next.knowledge_point_name || t("Celebrate completion")}
+                </div>
+                <p className="mt-0.5 truncate text-[12px] text-[var(--muted-foreground)]">
+                  {zh ? nextCopy.zh : nextCopy.en}
+                </p>
               </div>
-              <p className="mt-0.5 truncate text-[12px] text-[var(--muted-foreground)]">
-                {needsRouteRepair
-                  ? t(
-                      "This goal has no outline yet. Open a session and the tutor will design one with you.",
-                    )
-                  : zh
-                    ? nextCopy.zh
-                    : nextCopy.en}
-              </p>
             </div>
-          </div>
-          {needsRouteRepair ? (
-            <button
-              type="button"
-              onClick={(event) => openEditor(event.currentTarget)}
-              className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[var(--primary)] px-3.5 text-[13px] font-medium text-[var(--primary-foreground)] transition hover:opacity-90"
-            >
-              <PencilRuler className="h-4 w-4" />
-              {t("Add modules")}
-              <ArrowRight className="h-3.5 w-3.5" />
-            </button>
-          ) : (
             <button
               type="button"
               onClick={() => {
@@ -495,8 +481,8 @@ export default function MasteryTopicPage() {
                   : t("Begin first waypoint")}
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
-          )}
-        </section>
+          </section>
+        )}
 
         <div className="mt-6 grid flex-1 grid-cols-1 items-start gap-7 lg:min-h-0 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-stretch">
           {needsRouteRepair ? (
@@ -514,6 +500,13 @@ export default function MasteryTopicPage() {
                   ? t("Open a session and the tutor will read your materials, ask what you already know and how much time you have, then design the outline with you.")
                   : t("Open a session and the tutor will ask what you already know and how much time you have, then design the outline with you.")}
               </p>
+              {stillReading && (
+                <p role="status" className="mt-3 max-w-md text-xs leading-5 text-[var(--muted-foreground)]">
+                  {t(
+                    "Your materials are still being read, and you will be told when that is done. An outline made now covers only what has been read so far.",
+                  )}
+                </p>
+              )}
               <Link
                 onClick={() =>
                   setPendingPrompt(

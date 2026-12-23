@@ -2,6 +2,7 @@ import { render, waitFor } from "@testing-library/react";
 import mermaid from "mermaid";
 import { describe, expect, it, vi } from "vitest";
 import { Mermaid } from "@/components/Mermaid";
+import { renderConceptGraphMermaid } from "@/lib/concept-graph";
 import { prepareMermaid, repairMermaid } from "@/lib/mermaid-repair";
 
 const readable = async (source: string) => {
@@ -19,6 +20,8 @@ const BROKEN: [string, string, string[]][] = [
   ["brackets in every shape", "graph TD\n A(酶 (E)) --> B((底物 (S)))\n B --> C{是否(检查)} --> D[(库 (x))]", ['A("酶 (E)")', 'B(("底物 (S)"))']],
   ["a word the grammar keeps", "graph TD\n A[开始] --> end[结束]\n end --> class", ['node_1["结束"]', 'node_2["class"]']],
   ["words instead of a name", "graph TD\n 酶（活性） --> K⁺\n K⁺ --> 酶（活性）", ['node_1["酶（活性）"]', 'node_2["K⁺"]']],
+  ["small and Roman digits in a name", "graph TD\n CO₂ --> 葡萄糖\n 复合体Ⅱ[琥珀酸脱氢酶] --> 复合体Ⅲ\n CO₂ --> 复合体Ⅱ", ['node_1["CO₂"] --> 葡萄糖', 'node_2["琥珀酸脱氢酶"] --> node_3["复合体Ⅲ"]', "node_1 --> node_2"]],
+  ["a hyphen in the name of a state", "stateDiagram-v2\n [*] --> 6-磷酸葡萄糖\n 6-磷酸葡萄糖 --> 果糖-6-磷酸：异构酶\n 果糖-6-磷酸 --> 终态\n 果糖-6-磷酸 : 第三步的底物", ['state "6-磷酸葡萄糖" as state_1', "state_1 --> state_2: 异构酶", "state_2 --> 终态", "state_2 : 第三步的底物"]],
   ["a title with brackets", "graph TD\n subgraph 细胞质 (胞浆)\n A[a] --> B\n end", ['subgraph node_1["细胞质 (胞浆)"]']],
   ["other arrows", "graph TD\n A[a] → B[b]\n B -> C[c]；", ['A["a"] --> B["b"]', 'B --> C["c"]']],
   ["a comment behind a line", "graph TD\n A[a] --> B[b] %% 说明", ['A["a"] --> B["b"]']],
@@ -50,6 +53,59 @@ describe("Mermaid as models write it", () => {
     expect(prepared).toContain("n1[方框]");
     expect(prepared).toContain("B((圆))");
     expect(await readable(prepared)).toBe(true);
+  });
+
+  it("keeps the words behind a smaller-than sign", async () => {
+    // Mermaid takes "<K" for the start of a tag and drew only "[S]".
+    const prepared = prepareMermaid(
+      'graph TD\n A["[S]<Km时，v与[S]成正比"] -->|ΔG<G0| B["第一行<br>第二行"]\n B <--> C["<b>慢</b>：k1 < k2"]',
+    );
+    expect(prepared).toContain('A["[S]#lt;Km时，v与[S]成正比"] -->|ΔG#lt;G0| B["第一行<br>第二行"]');
+    expect(prepared).toContain('B <--> C["<b>慢</b>：k1 < k2"]');
+    expect(await readable(prepared)).toBe(true);
+    const states = prepareMermaid("stateDiagram-v2\n state 判断 <<choice>>\n 判断 --> b: [S]<Km");
+    expect(states).toContain("<<choice>>");
+    expect(states).toContain("[S]#lt;Km");
+    expect(await readable(states)).toBe(true);
+    expect(prepareMermaid("mindmap\n  root((酶))\n    S<Km 时")).toContain("S#lt;Km 时");
+    // The same after a repair: this one also has brackets without quotes.
+    expect(repairMermaid("graph TD\n A[底物(S)<Km] --> B")).toContain('A["底物(S)#lt;Km"]');
+  });
+
+  it("writes small digits instead of their mark-up", () => {
+    // On an arrow Mermaid wrote "<sup> 2+ </sup>" out.
+    expect(
+      prepareMermaid('graph TD\n A["CO<sub>2</sub>"] -->|"Ca<sup>2+</sup> 与 K<sub>m</sub>"| B["V<sub>max</sub>"]'),
+    ).toContain('A["CO₂"] -->|"Ca²⁺ 与 Km"| B["V<sub>max</sub>"]');
+  });
+
+  it("writes formulas the way a person writes a label", async () => {
+    const prepared = prepareMermaid(
+      'graph TD\n A["$K_m$ 越小，亲和力越大"] -->|"$[S]<K_m$"| B["$$v = \\frac{V_{max}[S]}{K_m + [S]}$$"]',
+    );
+    expect(prepared).toContain('A["Km 越小，亲和力越大"] -->|"[S]#lt;Km"| B["v = Vmax[S]/(Km + [S])"]');
+    expect(await readable(prepared)).toBe(true);
+    // This one stopped the whole mind map.
+    const map = "mindmap\n  root((酶))\n    $\\Delta G^{\\circ\\prime}$ 标准自由能";
+    expect(await readable(map)).toBe(false);
+    expect(prepareMermaid(map)).toContain("ΔG°′ 标准自由能");
+    expect(await readable(prepareMermaid(map))).toBe(true);
+    // Without quotes the brackets of the written fraction need them.
+    const bare = "graph TD\n A[$v = \\frac{V_{max}[S]}{K_m + [S]}$] --> B";
+    expect(repairMermaid(bare)).toContain('A["v = Vmax[S]/(Km + [S])"]');
+    expect(await readable(repairMermaid(bare))).toBe(true);
+  });
+
+  it("draws the chapter map of a book whatever its chapters are called", async () => {
+    const titles = ["CO₂ 的固定", "复合体Ⅱ", "end", "Graph", "① 绪论", "ΔG<G0 与自发"];
+    const node = (id: string, label: string, chapter_id: string) => ({ id, label, chapter_id, description: "", weight: 1 });
+    const map = renderConceptGraphMermaid({
+      nodes: [node("生物化学", "生物化学", ""), ...titles.map((title) => node(title.toLowerCase(), title, `c-${title}`))],
+      edges: titles.map((title) => ({ src: "生物化学", dst: title.toLowerCase(), relation: "depends_on" as const, rationale: "" })),
+    });
+    expect(await readable(map)).toBe(true);
+    expect(map).toContain('n2["01 · CO₂ 的固定"]');
+    expect(map).toContain("n1 --> n4");
   });
 
   it("leaves a diagram that works as it is", () => {

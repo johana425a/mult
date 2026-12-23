@@ -14,8 +14,10 @@ Reuses:
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
 import logging
+import time
 from typing import Any
 
 from deeptutor.core.assessment import RESULT_MARKS, result_of
@@ -34,6 +36,8 @@ logger = logging.getLogger(__name__)
 _MAX_WORKSPACE_CHARS = 600_000
 #: One file in the prompt that proposes the book.
 _MAX_BRIEF_CHARS = 6_000
+#: For callers that did not have the files read before they ask for the book.
+_READ_SECONDS = 90.0
 
 
 def _brief_text(text: str) -> str:
@@ -315,6 +319,34 @@ def _normalize_chat_selections(
     return sels
 
 
+async def _read_to_the_end(files: list[Any]) -> None:
+    """Have the chosen files read, all of them side by side.
+
+    The page that asks for a book waits for them and shows how far they are. For
+    other callers there is a limit, and never a book from the first pages of a
+    scanned textbook. What has been read is kept for the next try.
+    """
+    from deeptutor.learning.workspace_sources import reading_progress
+
+    until = time.monotonic() + _READ_SECONDS
+    while files:
+        rows = await asyncio.gather(*(reading_progress(source, whole=True) for source in files))
+        unread = [
+            (source, row)
+            for source, row in zip(files, rows, strict=True)
+            if row.state == "reading"
+        ]
+        if not unread:
+            return
+        if time.monotonic() > until:
+            source, row = unread[0]
+            count = f" ({row.units_read} of {row.unit_count} pages are done)" if row.unit_count else ""
+            raise ValueError(
+                f"“{source.label}” is still being read{count}. Create the book again when it is ready."
+            )
+        await asyncio.sleep(1.0)
+
+
 async def build_book_inputs(
     *,
     user_intent: str,
@@ -360,8 +392,6 @@ async def build_book_inputs(
     source_inventory = {}
     captured_source_refs = source_refs or []
     if source_refs:
-        import asyncio
-
         from deeptutor.learning.models import TopicSource, TopicSourceKind
         from deeptutor.learning.topic_generation import ground_topic_sources
         from deeptutor.learning.topic_materials import build_topic_materials
@@ -378,6 +408,7 @@ async def build_book_inputs(
         # Persist reader-supplied version/locators, not client excerpts. A book
         # needs the whole file: 4,000 characters are two pages of a textbook.
         workspace_files = [s for s in sources if s.kind == TopicSourceKind.WORKSPACE_FILE]
+        await _read_to_the_end(workspace_files)
         budget = _MAX_WORKSPACE_CHARS
         for index, source in enumerate(sources):
             if source.kind == TopicSourceKind.WORKSPACE_FILE:

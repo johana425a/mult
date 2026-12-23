@@ -11,6 +11,7 @@ import {
   knowledgeBaseName,
   providerUsesEmbeddingMetadata,
   resolveKnowledgeIndexFailure,
+  resourcePlace,
   taskFailureMessage,
   uploadPolicyForProvider,
   validateFiles,
@@ -289,4 +290,12 @@ test("a library that is not in the list at hand is named, not shown as a referen
   assert.equal(knowledgeBaseName("workspace:ws_1a2b:kb:Notes: part 2"), "Notes: part 2");
   assert.equal(knowledgeBaseName("admin:kb:Shared"), "Shared");
   assert.equal(knowledgeBaseName("Plain name"), "Plain name");
+});
+
+test("the service's own places are translated, a workspace keeps the name it was given", () => {
+  const t = (key: string) => `(${key})`;
+  assert.equal(resourcePlace("Account library", t), "(Account library)");
+  assert.equal(resourcePlace("Assigned by admin", t), "(Assigned by admin)");
+  assert.equal(resourcePlace("Biochemistry", t), "Biochemistry");
+  assert.equal(resourcePlace(undefined, t), "");
 });

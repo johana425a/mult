@@ -1,83 +1,144 @@
+/** What the model is told about the files of a task (ADR 0092). Synthetic names only. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createTaskLedger } from '../task_ledger.mjs';
 
-const folder = '/lectures';
-const owner = 'learner', scope = 'workspace';
-/** The answers of the workspace: files by their path in the folder, materials only with their own binding. */
-async function resolveSource(_id, path, result) {
-  if (result?._source_binding) return result._source_binding;
-  if (String(path).startsWith('reading:')) return null;
-  const relative = String(path).replace(folder + '/', '');
-  if (relative.startsWith('..')) throw new Error('workspace_path_outside');
-  return { owner, scope, source_id: `${folder}/${relative}`, sha256: result?.document?.sha256,
-    aliases: [path, `${folder}/${relative}`, relative] };
-}
+const temporary = () => mkdtemp(join(process.env.DEEPSTEAM_HARNESS_TEST_ROOT || tmpdir(), 'ledger-view-'));
+/** Stands for the Host: /course is the opened folder, and only the named files exist. */
+const folderOf = files => async (_id, path, result) => {
+  const place = String(path).replace(/^\/course\//, '').replace(/^\.$/, '');
+  if (place.startsWith('..')) throw new Error('workspace_path_outside');
+  return { owner: 'learner', scope: 'course', source_id: '/course/' + place, sha256: result?.document?.sha256, location: place,
+    exists: files.some(file => file === place || file.startsWith(place + '/')), aliases: [path, '/course/' + place] };
+};
+const listing = (path, more = {}) => ({ path, kind: 'file', supported: true, bytes: 180, mtime_ns: 1, ...more });
+const reading = (digest, count = 1) => ({ ok: true, status: 'ready', document: { sha256: digest, unit_count: count },
+  units: [{ unit_index: 1, char_start: 0, char_end: 4, total_chars: 4, unit_text_sha256: 'text', locator: { page: 1 }, coverage: { unresolved: [] } }] });
+const paths = value => value.sources.map(source => source.path);
+/** A page of the reading library, with the files that hold the same document. */
 const material = (id, revision, digest, files = []) => ({ type: 'reading', material_id: id, material_revision: revision, page: 1, title: '第一讲',
-  _source_binding: { owner, scope, source_id: files[0] ?? `reading:${id}@${revision}`, version: revision, sha256: digest,
+  _source_binding: { owner: 'learner', scope: 'course', source_id: files[0] ?? `reading:${id}@${revision}`, version: revision, sha256: digest,
     aliases: [...files, `reading:${id}@${revision}`] } });
-const listed = (path, changes = {}) => ({ path, kind: 'file', supported: true, bytes: 10, mtime_ns: 1, ...changes });
-const delivered = (digest, unit = 1, units = 1) => ({ ok: true, document: { sha256: digest, unit_count: units },
-  coverage: { returned_locators: [{ page: unit }], document_fully_read: false },
-  units: [{ unit_index: unit, char_start: 0, char_end: 4, total_chars: 4, unit_text_sha256: digest + unit, locator: { page: unit } }] });
-async function fixture() {
-  const profile = await mkdtemp(join(process.env.DEEPSTEAM_HARNESS_TEST_ROOT || tmpdir(), 'ledger-'));
-  return { profile, ledger: await createTaskLedger(profile, { resolveSource }) };
-}
-const paths = state => state.sources.map(source => source.path);
-const names = count => Array.from({ length: count }, (_, i) => `第${i + 1}讲.pdf`);
+const withMaterials = files => async (id, path, result) => result?._source_binding ?? (String(path).startsWith('reading:') ? null : folderOf(files)(id, path, result));
 
-test('every list names a file by the path that read_document takes', async () => {
-  const { ledger } = await fixture(), files = names(12);
-  await ledger.manifest('s', files.map(path => listed(path)), true);
-  await ledger.recordDocument('s', files[0], delivered('a'));
-  await ledger.recordDocument('s', `${folder}/${files[1]}`, delivered('b', 1, 2));
-  const state = await ledger.read('s');
-  assert.deepEqual(paths(state), files);
-  assert.equal(state.sources[0].complete, true); assert.equal(state.sources[1].pending_unit_count, 1);
-  for (const text of [JSON.stringify(state), await ledger.context('s')]) assert.doesNotMatch(text, /source:[0-9a-f]{8}|source_identity|sha256|returned_locators/);
-  await assert.rejects(ledger.update('s', { source_path: 'source:' + '0'.repeat(64), source_summary: 'x' }),
-    error => error.code === 'task_progress_source_unknown' && error.message.includes(files[0]) && !error.message.includes('source:0'));
+test('a list of files names them as read_document takes them, in the order of their names', async () => {
+  const names = ['notes/section 10.md', 'notes/section 2.md', 'notes/section 1.md', 'notes/lecture.mp4', 'slides/week 1.pdf'];
+  const ledger = await createTaskLedger(await temporary(), { resolveSource: folderOf(names) });
+  await ledger.manifest('s', names.map(name => listing(name, { supported: !name.endsWith('.mp4') })), true);
+  await ledger.recordDocument('s', 'notes/section 1.md', reading('one'));
+  const all = await ledger.read('s');
+  assert.deepEqual(paths(all), ['notes/lecture.mp4', 'notes/section 1.md', 'notes/section 2.md', 'notes/section 10.md', 'slides/week 1.pdf']);
+  assert.deepEqual(all.next_unread, ['notes/section 2.md', 'notes/section 10.md', 'slides/week 1.pdf']);
+  const notes = await ledger.read('s', 0, 100, 'notes/');
+  assert.deepEqual(paths(notes), ['notes/lecture.mp4', 'notes/section 1.md', 'notes/section 2.md', 'notes/section 10.md']);
+  assert.deepEqual(notes.next_unread, ['notes/section 2.md', 'notes/section 10.md']);
+  assert.equal(notes.folder_source_count, 4); assert.equal(notes.coverage.source_count, 5);
+  assert.deepEqual(paths(await ledger.read('s', 0, 100, '/course/slides')), ['slides/week 1.pdf'], 'a whole path names the same folder');
+  assert.equal(paths(await ledger.read('s', 0, 100, '.')).length, 5);
+  assert.equal((await ledger.source('s', 'notes/section 1.md')).complete, true);
+});
+
+test('a long document says which pages are left, and a source from the reading library which pages it gave', async () => {
+  const ledger = await createTaskLedger(await temporary(), { resolveSource: async (id, path, result) => result?._source_binding ?? folderOf(['book.pdf'])(id, path, result) });
+  await ledger.recordDocument('s', 'book.pdf', { ...reading('book', 40), units: [1, 2, 3, 7].map(page => ({ ...reading('x').units[0], unit_index: page, locator: { page } })) });
+  const binding = { owner: 'learner', scope: 'course', source_id: '/library/raw.pdf', version: 2, sha256: 'library', aliases: ['reading:abc@2'] };
+  for (const page of [4, 5, 9]) await ledger.recordTeaching('s', [{ type: 'reading', material_id: 'abc', material_revision: 2, page, title: 'Enzymes', _source_binding: binding }]);
+  const [book, library] = (await ledger.read('s')).sources;
+  assert.equal(book.pending_units, '4-6, 8-40'); assert.equal(book.delivered_unit_count, 4); assert.equal(book.unit_count, 40);
+  assert.deepEqual([library.path, library.title, library.pages_returned], ['reading:abc@2', 'Enzymes', '4-5, 9']);
+  await ledger.update('s', { source_path: library.path, source_summary: 'Km is on page 4.' });
+  assert.equal((await ledger.source('s', 'reading:abc@2')).source_summary, 'Km is on page 4.');
+});
+
+test('three hundred files read and noted one by one do not fill the conversation', async () => {
+  const names = Array.from({ length: 300 }, (_, index) => `notes/section ${index + 1}.md`);
+  const profile = await temporary();
+  const ledger = await createTaskLedger(profile, { resolveSource: folderOf(names) });
+  await ledger.manifest('s', names.map(name => listing(name)), true);
+  const listed = JSON.stringify(await ledger.read('s', 0, 100, 'notes')).length;
+  assert.ok(listed < 12000, `100 names took ${listed} characters`);
+  let saved;
+  for (const [index, name] of names.slice(0, 299).entries()) {
+    await ledger.recordDocument('s', name, reading('digest-' + index));
+    saved = await ledger.update('s', { source_path: name, source_summary: 'One finding.' });
+  }
+  assert.equal(saved.saved, true); assert.equal(saved.source_path, names[298]); assert.deepEqual(saved.next_unread, [names[299]]);
+  assert.ok(JSON.stringify(saved).length < 700, JSON.stringify(saved));
+  const context = await ledger.context('s');
+  assert.ok(context.length < 2500, `${context.length} characters`);
+  // The keys are checksums. No tool takes them, and one more for every file read made each answer longer.
+  assert.doesNotMatch(context + JSON.stringify(saved) + JSON.stringify(await ledger.read('s')), /source:[0-9a-f]{8}/);
+  const [file] = [createHash('sha256').update('s').digest('hex') + '.json'];
+  const kept = JSON.parse(await readFile(join(profile, 'source-ledgers', file), 'utf8'));
+  assert.equal(Object.keys(kept.sources).length, 300, 'a file that was only listed is not kept beside its reading');
 });
 
 test('reading files page by page reaches every one of them', async () => {
-  const { ledger } = await fixture(), files = names(90), reached = [];
-  await ledger.manifest('s', files.map(path => listed(path)), true);
+  const names = Array.from({ length: 90 }, (_, index) => `第${index + 1}讲.pdf`), reached = [];
+  const ledger = await createTaskLedger(await temporary(), { resolveSource: folderOf(names) });
+  await ledger.manifest('s', names.map(name => listing(name)), true);
   for (let offset = 0; offset != null;) {
     const page = await ledger.read('s', offset, 30);
-    for (const path of paths(page)) { reached.push(path); await ledger.recordDocument('s', path, delivered(path)); }
+    for (const name of paths(page)) { reached.push(name); await ledger.recordDocument('s', name, reading(name)); }
     offset = page.next_offset;
   }
-  assert.deepEqual(reached, files);
+  assert.deepEqual(reached, names);
   assert.equal((await ledger.read('s')).coverage.reading_complete, true);
 });
 
-test('the text for every request stays small and shows what is left', async () => {
-  const { ledger } = await fixture(), files = names(400);
-  assert.equal(await ledger.context('s'), '', 'nothing recorded, nothing to say');
-  await ledger.manifest('s', [...files.map(path => listed(path)), listed('旧版.doc', { supported: false })], true);
-  for (const path of files.slice(0, 300)) await ledger.recordDocument('s', path, delivered(path));
+test('the instructions of a turn stay small and name the files that are left', async () => {
+  const names = Array.from({ length: 400 }, (_, index) => `第${index + 1}讲.pdf`);
+  const ledger = await createTaskLedger(await temporary(), { resolveSource: folderOf([...names, '旧版.doc']) });
+  await ledger.manifest('s', [...names.map(name => listing(name)), listing('旧版.doc', { supported: false })], true);
+  for (const name of names.slice(0, 300)) await ledger.recordDocument('s', name, reading(name));
   const text = await ledger.context('s'), state = JSON.parse(text.slice(text.indexOf('{')));
-  assert.deepEqual(paths(state), files.slice(300, 308)); assert.equal(state.coverage.pending_count, 100);
+  assert.deepEqual(paths(state), names.slice(300, 308)); assert.equal(state.coverage.pending_count, 100);
   assert.ok(text.length < 4000, String(text.length));
 });
 
-test('a file that changed after it was read is read again, and the same contents bring its notes back', async () => {
-  const { ledger } = await fixture();
-  await ledger.manifest('s', [listed('a.md'), listed('b.md')], true);
-  for (const path of ['a.md', 'b.md']) {
-    await ledger.recordDocument('s', path, delivered(path));
-    await ledger.update('s', { source_path: path, source_summary: 'Notes about ' + path });
+test('looking a source up adds none, and notes need a file that exists', async () => {
+  const ledger = await createTaskLedger(await temporary(), { resolveSource: folderOf(['a.md', 'b.md']) });
+  await ledger.manifest('s', [listing('a.md')], true);
+  const missing = await ledger.source('s', 'everything');
+  assert.deepEqual([missing.found, missing.known_paths], [false, ['a.md']]);
+  for (const name of ['../elsewhere.md', 'reading:unknown@1', 'source:' + '0'.repeat(64)]) assert.equal((await ledger.source('s', name)).found, false);
+  await assert.rejects(ledger.update('s', { source_path: 'c.md', source_summary: 'x' }), { code: 'task_progress_source_unknown', message: /Known paths: a\.md/ });
+  await assert.rejects(ledger.update('s', { source_path: 'reading:unknown@1', source_summary: 'x' }), { code: 'task_progress_source_unknown' });
+  assert.equal((await ledger.read('s')).coverage.source_count, 1);
+  // Read with another tool, so the ledger has not seen it yet.
+  assert.equal((await ledger.update('s', { source_path: 'b.md', source_summary: 'x' })).source_path, 'b.md');
+});
+
+test('a file that was changed after it was read is unread again and keeps its path', async () => {
+  const ledger = await createTaskLedger(await temporary(), { resolveSource: folderOf(['a.md']) });
+  await ledger.manifest('s', [listing('a.md')], true);
+  await ledger.recordDocument('s', 'a.md', reading('first'));
+  await ledger.manifest('s', [listing('a.md')], true);
+  assert.equal((await ledger.read('s')).coverage.complete_count, 1);
+  await ledger.manifest('s', [listing('a.md', { mtime_ns: 2, bytes: 200 })], true);
+  const changed = await ledger.read('s');
+  assert.deepEqual([paths(changed), changed.coverage.pending_count, changed.coverage.source_count], [['a.md'], 1, 1]);
+  await ledger.recordDocument('s', 'a.md', reading('second'));
+  assert.equal((await ledger.read('s')).coverage.complete_count, 1);
+});
+
+test('the same contents bring the notes of a file back, and other contents start a new version', async () => {
+  const ledger = await createTaskLedger(await temporary(), { resolveSource: folderOf(['a.md', 'b.md']) });
+  await ledger.manifest('s', [listing('a.md'), listing('b.md')], true);
+  for (const name of ['a.md', 'b.md']) {
+    await ledger.recordDocument('s', name, reading(name));
+    await ledger.update('s', { source_path: name, source_summary: 'Notes about ' + name });
   }
-  await ledger.manifest('s', [listed('a.md', { mtime_ns: 2 }), listed('b.md', { bytes: 11 })], true);
+  await ledger.manifest('s', [listing('a.md', { mtime_ns: 2 }), listing('b.md', { bytes: 200 })], true);
   let state = await ledger.read('s');
   assert.deepEqual(state.sources.map(source => source.status), ['changed_since_read', 'changed_since_read']);
   assert.equal(state.coverage.pending_count, 2); assert.equal(state.coverage.reading_complete, false);
-  await ledger.recordDocument('s', 'a.md', delivered('a.md'));
-  await ledger.recordDocument('s', 'b.md', delivered('b.md, second edition'));
+  await ledger.recordDocument('s', 'a.md', reading('a.md'));
+  await ledger.recordDocument('s', 'b.md', reading('b.md, second edition'));
   state = await ledger.read('s');
   assert.deepEqual(paths(state), ['a.md', 'b.md']); assert.equal(state.coverage.reading_complete, true);
   assert.equal((await ledger.source('s', 'a.md')).source_summary, 'Notes about a.md');
@@ -85,56 +146,75 @@ test('a file that changed after it was read is read again, and the same contents
   assert.equal(second.source_summary, ''); assert.equal(second.earlier_versions.length, 1);
   assert.equal((await ledger.source('s', second.earlier_versions[0].source_path)).source_summary, 'Notes about b.md');
   // The first edition comes back: it is one current source again, with its notes.
-  await ledger.recordDocument('s', 'b.md', delivered('b.md'));
+  await ledger.recordDocument('s', 'b.md', reading('b.md'));
   state = await ledger.read('s');
   assert.deepEqual(paths(state), ['a.md', 'b.md']); assert.equal(state.sources[1].has_saved_summary, true);
 });
 
-test('notes written before the first read stay, and asking about an unknown name adds nothing', async () => {
-  const { ledger } = await fixture();
-  await ledger.manifest('s', [listed('a.md')], true);
+test('notes written before the first read stay', async () => {
+  const ledger = await createTaskLedger(await temporary(), { resolveSource: folderOf(['a.md']) });
+  await ledger.manifest('s', [listing('a.md')], true);
   await ledger.update('s', { source_path: 'a.md', source_summary: 'Read as plain text', output_references: ['out.md'] });
-  await ledger.recordDocument('s', 'a.md', delivered('a'));
-  assert.equal((await ledger.source('s', 'a.md')).source_summary, 'Read as plain text');
-  assert.deepEqual(await ledger.source('s', 'typo.md'), { found: false, path: 'typo.md' });
-  assert.equal((await ledger.source('s', 'reading:unknown@1')).found, false);
-  await assert.rejects(ledger.update('s', { source_path: 'reading:unknown@1', source_summary: 'x' }), { code: 'task_progress_source_unknown' });
+  await ledger.recordDocument('s', 'a.md', reading('a'));
+  const source = await ledger.source('s', 'a.md');
+  assert.deepEqual([source.source_summary, source.output_references, source.complete], ['Read as plain text', ['out.md'], true]);
   assert.equal((await ledger.read('s')).coverage.source_count, 1);
 });
 
 test('a reading material goes by its own name until its file in the folder is known', async () => {
-  const { ledger } = await fixture();
+  const ledger = await createTaskLedger(await temporary(), { resolveSource: withMaterials(['第一讲.pdf']) });
   const own = id => `/app/reading/.document-sources/${id}.pdf`;
   assert.deepEqual(await ledger.recordTeaching('s', [material('m1', 3, 'one', [own('m1')])]), ['reading:m1@3']);
   await ledger.update('s', { source_path: 'reading:m1@3', source_summary: 'Page 1: enzymes' });
   assert.equal((await ledger.source('s', 'reading:m1@3')).source_summary, 'Page 1: enzymes');
   assert.equal((await ledger.read('s')).sources[0].title, '第一讲');
   // The same lecture lies in the folder: one source, under the path that both kinds of tools understand.
-  await ledger.manifest('s', [listed('第一讲.pdf')], true);
-  assert.deepEqual(await ledger.recordTeaching('s', [material('m2', 1, 'two', [`${folder}/第一讲.pdf`, own('m2')])]), ['第一讲.pdf']);
+  await ledger.manifest('s', [listing('第一讲.pdf')], true);
+  assert.deepEqual(await ledger.recordTeaching('s', [material('m2', 1, 'two', ['/course/第一讲.pdf', own('m2')])]), ['第一讲.pdf']);
   assert.deepEqual(paths(await ledger.read('s')), ['reading:m1@3', '第一讲.pdf']);
   assert.equal((await ledger.source('s', 'reading:m2@1')).found, true);
 });
 
-test('a ledger that an earlier version saved opens with paths and without its empty second entries', async () => {
-  const { profile, ledger } = await fixture();
-  await ledger.manifest('s', [listed('a.md'), listed('b.md')], true);
-  await ledger.recordDocument('s', 'a.md', delivered('a'));
-  const [file] = await readdir(join(profile, 'source-ledgers')), saved = join(profile, 'source-ledgers', file);
+test('a listed entry that an earlier version kept beside its reading hands over the date of the listing', async () => {
+  const profile = await temporary(), ledger = await createTaskLedger(profile, { resolveSource: folderOf(['a.md', 'b.md']) });
+  await ledger.manifest('s', [listing('a.md'), listing('b.md')], true);
+  await ledger.recordDocument('s', 'a.md', reading('a'));
+  const saved = join(profile, 'source-ledgers', createHash('sha256').update('s').digest('hex') + '.json');
   const old = JSON.parse(await readFile(saved, 'utf8'));
-  // As written until now: the listed entry stayed behind, archived, and the read one knew no date.
   const read = Object.values(old.sources).find(source => source.sha256), empty = 'source:' + '1'.repeat(64);
   const { bytes, mtime_ns, supported } = read;
   for (const field of ['bytes', 'mtime_ns', 'supported']) delete read[field];
   old.sources = { [empty]: { path: empty, units: [], complete: false, status: 'pending', source_identity: { ...read.source_identity, sha256: null }, sha256: null,
     bytes, mtime_ns, supported, archived: true, superseded_by: read.path }, ...old.sources };
-  old.version_aliases = { anything: read.path };
   await writeFile(saved, JSON.stringify(old));
-  const reopened = await createTaskLedger(profile, { resolveSource });
+  const reopened = await createTaskLedger(profile, { resolveSource: folderOf(['a.md', 'b.md']) });
   const state = await reopened.read('s');
-  assert.deepEqual(paths(state).sort(), ['a.md', 'b.md']); assert.equal(state.coverage.complete_count, 1);
+  assert.deepEqual(paths(state), ['a.md', 'b.md']); assert.equal(state.coverage.complete_count, 1);
   assert.equal((await reopened.source('s', empty)).found, false);
-  await reopened.manifest('s', [listed('a.md', { mtime_ns: 2 }), listed('b.md')], true);
-  assert.equal((await reopened.read('s')).coverage.complete_count, 0, 'the date of the listing moved to the entry that was read');
-  assert.doesNotMatch(await readFile(saved, 'utf8'), /version_aliases/);
+  await reopened.manifest('s', [listing('a.md', { mtime_ns: 2 }), listing('b.md')], true);
+  assert.equal((await reopened.read('s')).coverage.complete_count, 0);
+});
+
+test('a ledger saved by an earlier version is read without its dead lists', async () => {
+  const profile = await temporary(); await mkdir(join(profile, 'source-ledgers'));
+  const identity = (path, sha256) => ({ owner: 'learner', scope: 'course', source_id: '/course/' + path, version: null, sha256 });
+  const file = join(profile, 'source-ledgers', createHash('sha256').update('s').digest('hex') + '.json');
+  await writeFile(file, JSON.stringify({ schema: 1, session_id: 's', manifest_complete: true, summary: '', next_steps: [], version_aliases: { x: 'source:1' },
+    aliases: { '["learner","course"]:a.md': 'source:2' }, sources: {
+      'source:1': { path: 'source:1', units: [], complete: false, status: 'pending', archived: true, superseded_by: 'source:2', source_identity: identity('a.md', null) },
+      'source:2': { path: 'source:2', units: [{ page: 1 }], unit_count: 1, delivered_units: { 1: { delivered: true } }, complete: true, status: 'ready', source_summary: 'Kept.', sha256: 'one', source_identity: identity('a.md', 'one') } } }));
+  const ledger = await createTaskLedger(profile, { resolveSource: folderOf(['a.md']) });
+  assert.deepEqual(paths(await ledger.read('s')), ['/course/a.md'], 'the whole path until the file is seen again');
+  assert.equal((await ledger.source('s', 'a.md')).source_summary, 'Kept.');
+  assert.deepEqual(paths(await ledger.read('s')), ['a.md']);
+  await ledger.update('s', { summary: 'Going on.' });
+  const saved = JSON.parse(await readFile(file, 'utf8'));
+  assert.deepEqual([Object.keys(saved.sources), saved.version_aliases], [['source:2'], undefined]);
+});
+
+test('a conversation without files says nothing about files', async () => {
+  const ledger = await createTaskLedger(await temporary());
+  assert.equal(await ledger.context('s'), '');
+  await ledger.update('s', { next_steps: ['Read chapter 3'] });
+  assert.match(await ledger.context('s'), /Read chapter 3/);
 });

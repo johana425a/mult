@@ -1938,6 +1938,8 @@ function hydrateRequestSnapshot(
   );
   if (!stored) return undefined;
 
+  // The server takes the embedded pictures out of its documents again.
+  const sent = attachments.filter((item) => !item.embedded);
   const snapshot: MessageRequestSnapshot = {
     content: typeof stored.content === "string" ? stored.content : content,
     capability:
@@ -1951,7 +1953,7 @@ function hydrateRequestSnapshot(
     enabledTools: asStringArray(stored.enabledTools),
     knowledgeBases: asStringArray(stored.knowledgeBases),
     language: typeof stored.language === "string" ? stored.language : "en",
-    ...(attachments.length ? { attachments } : {}),
+    ...(sent.length ? { attachments: sent } : {}),
   };
 
   const config = {

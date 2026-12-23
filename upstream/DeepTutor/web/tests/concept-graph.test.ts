@@ -33,8 +33,8 @@ test("stored concept graphs render complete chapter titles", () => {
     ],
   });
 
-  assert.match(rendered, /root\(\["A 'quoted' book"\]\)/);
-  assert.ok(rendered.includes(`chapter_one["01 · ${title}"]`));
-  assert.ok(rendered.includes("root --> chapter_one"));
+  assert.match(rendered, /n1\(\["A 'quoted' book"\]\)/);
+  assert.ok(rendered.includes(`n2["01 · ${title}"]`));
+  assert.ok(rendered.includes("n1 --> n2"));
   assert.equal(rendered.includes("…"), false);
 });

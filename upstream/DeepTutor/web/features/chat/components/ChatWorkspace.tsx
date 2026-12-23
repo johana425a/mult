@@ -82,10 +82,6 @@ import type { FilePreviewSource } from "@/components/chat/preview/previewerFor";
 import type { LLMSelection, StreamEvent } from "@/features/chat/model/protocol";
 import { selectAttachmentProcessing } from "@/features/chat/selectors/attachment-processing";
 import {
-  extractBase64FromDataUrl,
-  readFileAsDataUrl,
-} from "@/lib/file-attachments";
-import {
   attachmentRejectionText,
   fileToPendingAttachment,
   overlongPasteAsFile,
@@ -116,6 +112,7 @@ import { sameLLMSelection } from "@/lib/llm-options";
 import { useMeasuredHeight } from "@/hooks/useMeasuredHeight";
 import { useNextLine } from "@/hooks/useNextLine";
 import { useOwnSurface } from "@/hooks/useOwnSurface";
+import { useResearchOutlineContinuation } from "@/hooks/useResearchOutlineContinuation";
 import { useReturnToChat } from "@/hooks/useReturnToChat";
 import { useSetupSync } from "@/hooks/useSetupSync";
 import { listCourses, type StudyCourse } from "@/lib/courses-api";
@@ -512,7 +509,6 @@ export default function ChatWorkspace() {
   const [quizValidationErrors, setQuizValidationErrors] = useState<string[]>(
     [],
   );
-  const [quizPdf, setQuizPdf] = useState<File | null>(null);
   const [visualizeConfig, setVisualizeConfig] = useState<VisualizeFormConfig>({
     ...DEFAULT_VISUALIZE_CONFIG,
   });
@@ -1564,6 +1560,16 @@ export default function ChatWorkspace() {
     [attachments, fileToAttachment, filterAndReportFiles, t],
   );
 
+  const handleAddFiles = useCallback(
+    async (files: File[]) => {
+      const accepted = filterAndReportFiles(files);
+      if (!accepted.length) return;
+      const next = await Promise.all(accepted.map(fileToAttachment));
+      setAttachments((prev) => [...prev, ...next]);
+    },
+    [fileToAttachment, filterAndReportFiles],
+  );
+
   const removeAttachment = useCallback((index: number) => {
     setAttachments((prev) => prev.filter((_, i) => i !== index));
   }, []);
@@ -1623,8 +1629,9 @@ export default function ChatWorkspace() {
           <QuizConfigPanel
             value={quizConfig}
             onChange={handleChangeQuizConfig}
-            uploadedPdf={quizPdf}
-            onUploadPdf={setQuizPdf}
+            papers={attachments.map((item) => item.filename)}
+            onAddPapers={handleAddFiles}
+            onRemovePaper={removeAttachment}
           />
         </CapabilityConfigCard>
       );
@@ -1657,7 +1664,9 @@ export default function ChatWorkspace() {
     isVisualizeMode,
     quizConfig,
     quizValidationErrors,
-    quizPdf,
+    attachments,
+    handleAddFiles,
+    removeAttachment,
     handleChangeQuizConfig,
     visualizeConfig,
     researchConfig,
@@ -1825,16 +1834,6 @@ export default function ChatWorkspace() {
       setDragging(false);
       dragCounter.current = 0;
       const accepted = filterAndReportFiles(Array.from(e.dataTransfer.files));
-      if (!accepted.length) return;
-      const next = await Promise.all(accepted.map(fileToAttachment));
-      setAttachments((prev) => [...prev, ...next]);
-    },
-    [fileToAttachment, filterAndReportFiles],
-  );
-
-  const handleAddFiles = useCallback(
-    async (files: File[]) => {
-      const accepted = filterAndReportFiles(files);
       if (!accepted.length) return;
       const next = await Promise.all(accepted.map(fileToAttachment));
       setAttachments((prev) => [...prev, ...next]);
@@ -2024,7 +2023,7 @@ export default function ChatWorkspace() {
         return;
       }
 
-      let extraAttachments = attachments.map((a) => ({
+      const extraAttachments = attachments.map((a) => ({
         type: a.type,
         filename: a.filename,
         base64: a.base64,
@@ -2034,20 +2033,6 @@ export default function ChatWorkspace() {
 
       if (isQuizMode) {
         config = buildQuizWSConfig(quizConfig, content);
-        if (quizConfig.mode === "mimic" && quizPdf) {
-          const b64 = extractBase64FromDataUrl(
-            await readFileAsDataUrl(quizPdf),
-          );
-          extraAttachments = [
-            ...extraAttachments,
-            {
-              type: "pdf",
-              filename: quizPdf.name,
-              base64: b64,
-              mime_type: "application/pdf",
-            },
-          ];
-        }
       }
       if (isVisualizeMode) config = buildVisualizeWSConfig(visualizeConfig);
       if (isResearchMode) {
@@ -2133,7 +2118,6 @@ export default function ChatWorkspace() {
       notebookReferencesPayload,
       questionNotebookReferencesPayload,
       quizConfig,
-      quizPdf,
       researchConfig,
       ensureActivityPanelOpen,
       selectedAgent,
@@ -2162,49 +2146,19 @@ export default function ChatWorkspace() {
     ],
   );
 
+  const confirmResearchOutline = useResearchOutlineContinuation();
   const handleConfirmOutline = useCallback(
     (
       outline: OutlineItem[],
-      _topic: string,
+      topic: string,
       originalConfig?: Record<string, unknown> | null,
       originalSnapshot?: MessageRequestSnapshot | null,
     ) => {
-      const config: Record<string, unknown> = {
-        ...(originalConfig ?? {
-          mode: researchConfig.mode,
-          depth: researchConfig.depth,
-        }),
-        confirmed_outline: outline,
-      };
-      const requestSnapshotOverride: MessageRequestSnapshot | undefined =
-        originalSnapshot
-          ? {
-              ...originalSnapshot,
-              content: _topic,
-              capability: "deep_research",
-              config,
-            }
-          : undefined;
-      sendMessage(
-        _topic,
-        originalSnapshot?.attachments ?? [],
-        config,
-        originalSnapshot?.notebookReferences,
-        originalSnapshot?.historyReferences,
-        {
-          displayUserMessage: false,
-          persistUserMessage: false,
-          requestSnapshotOverride,
-          bookReferences: originalSnapshot?.bookReferences,
-          readingReferences: originalSnapshot?.readingReferences,
-        },
-        originalSnapshot?.questionNotebookReferences,
-        originalSnapshot?.persona,
-        originalSnapshot?.memoryReferences,
-      );
+      const { mode, depth } = researchConfig;
+      confirmResearchOutline(outline, topic, originalConfig ?? { mode, depth }, originalSnapshot);
       shouldAutoScrollRef.current = true;
     },
-    [researchConfig, sendMessage, shouldAutoScrollRef],
+    [confirmResearchOutline, researchConfig, shouldAutoScrollRef],
   );
 
   // Answering a mastery card starts the next turn rather than resuming a
@@ -2958,6 +2912,7 @@ export default function ChatWorkspace() {
               ) : null}
               <div
                 aria-hidden="true"
+                data-chat-horizon
                 className="shrink-0"
                 style={{
                   flexGrow: hasMessages ? 0 : 1.4,

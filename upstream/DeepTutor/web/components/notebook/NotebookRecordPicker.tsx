@@ -13,14 +13,12 @@ interface NotebookRecordPickerProps {
   open: boolean;
   onClose: () => void;
   onApply: (records: SelectedRecord[]) => void;
-  actionLabel?: string;
 }
 
 export default function NotebookRecordPicker({
   open,
   onClose,
   onApply,
-  actionLabel = "Use Selected Records ({n})",
 }: NotebookRecordPickerProps) {
   const { t } = useTranslation();
   const {
@@ -51,7 +49,7 @@ export default function NotebookRecordPicker({
       className="p-4 backdrop-blur-md"
       backdropClass="bg-[var(--background)]/65"
     >
-      <div className="surface-card w-full max-w-4xl overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--card)] text-[var(--card-foreground)] shadow-[0_22px_70px_rgba(0,0,0,0.18)]">
+      <div className="surface-card w-[min(56rem,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--card)] text-[var(--card-foreground)] shadow-[0_22px_70px_rgba(0,0,0,0.18)]">
         <PickerHeader
           resourceKind="notebooks"
           icon={Layers}
@@ -80,7 +78,6 @@ export default function NotebookRecordPicker({
               onApply(Array.from(selectedRecords.values()) as SelectedRecord[]);
               onClose();
             }}
-            actionLabel={actionLabel}
           />
         </div>
       </div>

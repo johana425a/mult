@@ -39,10 +39,6 @@ import {
   type SelectedBookReference,
 } from "@/lib/book-references";
 import {
-  extractBase64FromDataUrl,
-  readFileAsDataUrl,
-} from "@/lib/file-attachments";
-import {
   attachmentRejectionText,
   fileToPendingAttachment,
   overlongPasteAsFile,
@@ -281,7 +277,6 @@ function StandaloneComposerImpl({
   const [quizConfig, setQuizConfig] = useState<DeepQuestionFormConfig>({
     ...DEFAULT_QUIZ_CONFIG,
   });
-  const [quizPdf, setQuizPdf] = useState<File | null>(null);
   const [visualizeConfig, setVisualizeConfig] = useState<VisualizeFormConfig>({
     ...DEFAULT_VISUALIZE_CONFIG,
   });
@@ -680,10 +675,6 @@ function StandaloneComposerImpl({
   const capabilityNeedsConfig = workspaceActionNeedsConfiguration(
     activeCap.value,
   );
-  const quizValidationErrors =
-    quizConfig.mode === "mimic" && !quizPdf
-      ? [t("Upload a PDF to mimic its question style.")]
-      : [];
 
   const selectCapability = useCallback(
     (value: string) => {
@@ -707,7 +698,7 @@ function StandaloneComposerImpl({
       if (!content.trim() && (awaitingUserReply || !hasReferences)) return;
 
       let config: Record<string, unknown> | undefined;
-      let outgoingAttachments = attachments.map((attachment) => ({
+      const outgoingAttachments = attachments.map((attachment) => ({
         type: attachment.type,
         filename: attachment.filename,
         base64: attachment.base64,
@@ -715,18 +706,6 @@ function StandaloneComposerImpl({
       }));
       if (isQuizMode) {
         config = buildQuizWSConfig(quizConfig, content);
-        if (quizConfig.mode === "mimic" && quizPdf) {
-          const raw = await readFileAsDataUrl(quizPdf);
-          outgoingAttachments = [
-            ...outgoingAttachments,
-            {
-              type: "pdf",
-              filename: quizPdf.name,
-              base64: extractBase64FromDataUrl(raw),
-              mime_type: "application/pdf",
-            },
-          ];
-        }
       } else if (isVisualizeMode) {
         config = buildVisualizeWSConfig(visualizeConfig);
       } else if (isResearchMode) {
@@ -790,7 +769,6 @@ function StandaloneComposerImpl({
       notebookReferencesPayload,
       onSubmit,
       quizConfig,
-      quizPdf,
       researchConfig,
       selectedAgent,
       selectedBookReferences,
@@ -811,15 +789,13 @@ function StandaloneComposerImpl({
   const capabilityConfigSection = capabilityNeedsConfig ? (
     <div className="mx-auto mb-2 w-full max-w-[720px] px-3">
       {isQuizMode ? (
-        <CapabilityConfigCard
-          capability="deep_question"
-          validationErrors={quizValidationErrors}
-        >
+        <CapabilityConfigCard capability="deep_question">
           <QuizConfigPanel
             value={quizConfig}
             onChange={setQuizConfig}
-            uploadedPdf={quizPdf}
-            onUploadPdf={setQuizPdf}
+            papers={attachments.map((item) => item.filename)}
+            onAddPapers={handleAddFiles}
+            onRemovePaper={removeAttachment}
           />
         </CapabilityConfigCard>
       ) : isVisualizeMode ? (

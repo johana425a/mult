@@ -33,7 +33,9 @@ const MUTED_TEXT = 'color-mix(in srgb, var(--muted-foreground) calc(max(<alpha-v
 const percents = Object.fromEntries(Array.from({ length: 101 }, (_, i) => [i, String(i / 100)]))
 
 module.exports = {
-  darkMode: 'class',
+  // `dark:` also applies on the night sidebar of the light Moonlit River theme
+  // (app/scenic-themes.css). `:where` keeps the specificity `.dark` alone had.
+  darkMode: ['variant', '&:is(.dark *, :where(.theme-snow [data-app-sidebar]) *)'],
   content: [
     './pages/**/*.{js,ts,jsx,tsx,mdx}',
     './components/**/*.{js,ts,jsx,tsx,mdx}',

@@ -6,7 +6,7 @@ import { apiFetch, apiUrl } from '@/lib/api'
 import { activeWorkspaceId, scopedUrl } from '@/lib/workspace-scope'
 import { deepsteamJSON, deepsteamRequest } from '@/lib/deepsteam-api'
 import { listWorkspaces } from '@/lib/workspaces-api'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { SUBAGENT_KB_TYPE } from '@/lib/knowledge-helpers'
 import type { TopicSourceInput, TopicSourceKind } from '@/lib/learning-api'
@@ -15,7 +15,11 @@ import { entryVerdict } from '@/lib/quiz-verdict'
 import { listPartnerGroups, listPartnerGroupSessions } from '@/lib/partner-groups-api'
 import { getPartnerSessions, listPartners } from '@/lib/partners-api'
 
-export type SourceCandidateKind = Exclude<TopicSourceKind, 'goal'>
+/**
+ * `reading` is a document of the reading library. It is saved as a workspace
+ * file with a `material_id`, but unlike one it can be used from anywhere.
+ */
+export type SourceCandidateKind = Exclude<TopicSourceKind, 'goal'> | 'reading'
 
 /**
  * A row that only exists to be opened: a question-bank category, a study
@@ -31,6 +35,8 @@ export interface SourceCandidate extends LearningOrigin {
   label: string
   detail: string
   available: boolean
+  /** Said in place of "currently unavailable" where the reason is known, as a translation key. */
+  whyUnavailable?: string
   /**
    * False for a container row — one that is opened rather than chosen. The
    * selection and the hydration both skip these, so a partner or a category
@@ -60,6 +66,8 @@ export interface SourceCandidate extends LearningOrigin {
 export interface SourceLibrary {
   /** On-disk files in the bound workspace; not uploaded copies. */
   workspaceFiles?: SourceCandidate[]
+  /** What was uploaded to the reading library: documents, web pages, videos. */
+  readings: SourceCandidate[]
   books: SourceCandidate[]
   notebooks: SourceCandidate[]
   knowledgeBases: SourceCandidate[]
@@ -87,6 +95,7 @@ export interface SourceChildren {
 export type KnowledgeBaseFiles = SourceChildren
 
 const EMPTY_LIBRARY: SourceLibrary = {
+  readings: [],
   books: [],
   notebooks: [],
   knowledgeBases: [],
@@ -102,14 +111,103 @@ const MAX_CATEGORY_ENTRIES = 50
 
 type Translate = (sentence: string, values?: Record<string, unknown>) => string
 
+interface ReadingRow {
+  material_id: string
+  title: string
+  filename: string
+  render_mode: string
+  unit_count: number
+  /** Not said of a document that was added just now: then it is ready. */
+  status?: string
+}
+
+/** Under which a document of the reading library is listed. */
+export const readingKey = (workspaceId: string, materialId: string) =>
+  JSON.stringify([workspaceId, 'reading', materialId])
+
+/** A document of the reading library. */
+export function readingCandidate(
+  row: ReadingRow,
+  workspaceId: string,
+  t: Translate
+): SourceCandidate {
+  return {
+    key: readingKey(workspaceId, row.material_id),
+    kind: 'reading',
+    sourceId: row.material_id,
+    label: row.title || row.filename || t('Untitled'),
+    detail: row.render_mode === 'pdf' && row.unit_count ? t('{{count}} pages', { count: row.unit_count }) : '',
+    available: (row.status ?? 'ready') === 'ready',
+    whyUnavailable: row.status === 'failed'
+      ? 'This could not be prepared. Try again in Immersive Reading.'
+      : 'Still being prepared',
+    content_workspace_id: workspaceId,
+  }
+}
+
+//: Coming back to the window asks again, but not at every click into it.
+const REFRESH_MS = 3_000
+
 export function useTopicSourceLibrary(t: Translate, workspaceId = activeWorkspaceId()) {
   const [library, setLibrary] = useState<SourceLibrary>(() => ({ ...EMPTY_LIBRARY, workspaceFiles: workspaceId ? [] : undefined }))
   const [loading, setLoading] = useState(true)
+  const [round, setRound] = useState(0)
+  /** Look again, behind what is shown: a file was added meanwhile. */
+  const refresh = useCallback(() => setRound(value => value + 1), [])
+  const shown = useRef<string | null>(null)
+
+  // Child lists are fetched per row, only when the learner opens one: a
+  // workspace with a dozen libraries, categories and partners would otherwise
+  // pay for every listing to answer a question about one of them.
+  const [childLists, setChildLists] = useState<Record<string, SourceChildren>>({})
+
+  const openedFolders = useRef(new Map<string, SourceCandidate>())
+
+  const loadChildren = useCallback(
+    async (candidate: SourceCandidate) => {
+      const parentKey = candidate.key
+      if (candidate.kind === 'workspace_directory') openedFolders.current.set(parentKey, candidate)
+      setChildLists(previous =>
+        previous[parentKey]?.candidates.length
+          ? previous
+          : {
+              ...previous,
+              [parentKey]: { candidates: [], loading: true, error: '' },
+            }
+      )
+      try {
+        const listed = await fetchChildren(candidate, t)
+        setChildLists(previous => ({
+          ...previous,
+          [parentKey]: { loading: false, error: '', candidates: listed },
+        }))
+      } catch (reason) {
+        setChildLists(previous =>
+          previous[parentKey]?.candidates.length
+            ? previous
+            : {
+                ...previous,
+                [parentKey]: {
+                  candidates: [],
+                  loading: false,
+                  error: calmActionError(reason, 'load'),
+                },
+              }
+        )
+      }
+    },
+    [t]
+  )
 
   useEffect(() => {
     let disposed = false
-    setLoading(true)
-    const kinds = ['books', 'notebooks', 'knowledge', 'chats', 'practice', 'drafts'] as const
+    const again = shown.current === workspaceId
+    if (again) openedFolders.current.forEach(folder => void loadChildren(folder))
+    else {
+      openedFolders.current.clear()
+      setLoading(true)
+    }
+    const kinds = ['books', 'notebooks', 'knowledge', 'chats', 'practice', 'drafts', 'materials'] as const
     Promise.all([
       Promise.allSettled(
         kinds.map(kind =>
@@ -124,6 +222,8 @@ export function useTopicSourceLibrary(t: Translate, workspaceId = activeWorkspac
       workspaceId ? registeredName(workspaceId).then(name => listWorkspaceFiles(workspaceId, '', name)).then(value => ({ ...value, error: '' })).catch(reason => ({ candidates: [], truncated: false, error: calmActionError(reason, "action") })) : Promise.resolve({ candidates: [], truncated: false, error: '' }),
     ]).then(([results, partners, groups, workspace]) => {
       if (disposed) return
+      // What is shown stays when looking again does not work.
+      if (again && (workspace.error || results.some(result => result.status === 'rejected'))) return
       const failures: string[] = []
       const rows = (index: number) => {
         const result = results[index]
@@ -154,6 +254,10 @@ export function useTopicSourceLibrary(t: Translate, workspaceId = activeWorkspac
         workspaceFiles: workspaceId ? workspace.candidates : undefined,
         workspaceTruncated: workspace.truncated,
         workspaceError: workspace.error,
+        readings: rows(6).map(row => ({
+          ...readingCandidate(row as unknown as ReadingRow, String(row.content_workspace_id ?? ''), t),
+          content_workspace_name: String(row.content_workspace_name || ''),
+        })),
         books: rows(0).map(row => candidate(row, 'book', row.id, row.title)),
         notebooks: rows(1).map(row => candidate(row, 'notebook', row.id, row.name)),
         knowledgeBases: rows(2)
@@ -200,53 +304,36 @@ export function useTopicSourceLibrary(t: Translate, workspaceId = activeWorkspac
         ],
         failures: workspace.error ? [...failures, workspace.error] : failures,
       })
+      shown.current = workspaceId
       setLoading(false)
     })
     return () => {
       disposed = true
     }
-  }, [t, workspaceId])
+  }, [t, workspaceId, round, loadChildren])
 
-  // Child lists are fetched per row, only when the learner opens one: a
-  // workspace with a dozen libraries, categories and partners would otherwise
-  // pay for every listing to answer a question about one of them.
-  const [childLists, setChildLists] = useState<Record<string, SourceChildren>>({})
-
-  const loadChildren = useCallback(
-    async (candidate: SourceCandidate) => {
-      const parentKey = candidate.key
-      setChildLists(previous =>
-        previous[parentKey]?.candidates.length
-          ? previous
-          : {
-              ...previous,
-              [parentKey]: { candidates: [], loading: true, error: '' },
-            }
-      )
-      try {
-        const listed = await fetchChildren(candidate, t)
-        setChildLists(previous => ({
-          ...previous,
-          [parentKey]: { loading: false, error: '', candidates: listed },
-        }))
-      } catch (reason) {
-        setChildLists(previous => ({
-          ...previous,
-          [parentKey]: {
-            candidates: [],
-            loading: false,
-            error: calmActionError(reason, 'load'),
-          },
-        }))
-      }
-    },
-    [t]
-  )
+  // A file that was saved into the folder, or a document that has been prepared,
+  // while this form stood open.
+  useEffect(() => {
+    let last = Date.now()
+    const back = () => {
+      if (document.visibilityState !== 'visible' || Date.now() - last < REFRESH_MS) return
+      last = Date.now()
+      refresh()
+    }
+    window.addEventListener('focus', back)
+    document.addEventListener('visibilitychange', back)
+    return () => {
+      window.removeEventListener('focus', back)
+      document.removeEventListener('visibilitychange', back)
+    }
+  }, [refresh])
 
   const candidates = useMemo(
     () =>
       [
         ...(library.workspaceFiles ?? []),
+        ...library.readings,
         ...library.books,
         ...library.notebooks,
         ...library.knowledgeBases,
@@ -260,7 +347,7 @@ export function useTopicSourceLibrary(t: Translate, workspaceId = activeWorkspac
       ].filter(candidate => candidate.selectable !== false),
     [library, childLists]
   )
-  return { library, loading, candidates, childLists, loadChildren }
+  return { library, loading, candidates, childLists, loadChildren, refresh }
 }
 
 /** One expandable row's children, by kind. Throws so the caller can show why. */
@@ -380,9 +467,28 @@ export function toggleSourceSelection(
   return next
 }
 
+/** A file as the server knows it: its text is read there, so nothing is fetched for it here. */
+export function fileSource(candidate: SourceCandidate): TopicSourceInput | null {
+  const { kind, sourceId, label, available, content_workspace_id: origin } = candidate
+  if (kind !== 'workspace_file' && kind !== 'reading') return null
+  const path = kind === 'reading' ? label : candidate.path || sourceId
+  return {
+    kind: 'workspace_file',
+    source_id: kind === 'reading' ? sourceId : path,
+    label,
+    excerpt: '',
+    available,
+    metadata: {
+      ...(kind === 'reading' ? { material_id: sourceId } : { workspace_id: origin ?? '' }),
+      path,
+      ...(origin === undefined ? {} : { content_workspace_id: origin }),
+    },
+  }
+}
+
 /** Resolve a selected source to bounded prompt context; failures stay visible. */
 export async function hydrateTopicSource(candidate: SourceCandidate): Promise<TopicSourceInput> {
-  const source = await hydrateSource(candidate)
+  const source = fileSource(candidate) ?? (await hydrateSource(candidate))
   return candidate.content_workspace_id === undefined
     ? source
     : {
@@ -393,16 +499,6 @@ export async function hydrateTopicSource(candidate: SourceCandidate): Promise<To
 
 async function hydrateSource(candidate: SourceCandidate): Promise<TopicSourceInput> {
   try {
-    if (candidate.kind === 'workspace_file') {
-      return {
-        kind: 'workspace_file',
-        source_id: candidate.path || candidate.sourceId,
-        label: candidate.label,
-        excerpt: '',
-        available: candidate.available,
-        metadata: { workspace_id: candidate.content_workspace_id ?? '', path: candidate.path || candidate.sourceId },
-      }
-    }
     if (candidate.kind === 'book') {
       const { spine } = await sourceRequest<{
         spine: { chapters: { title: string; learning_objectives: string[]; summary: string }[] }
@@ -529,6 +625,7 @@ export async function listWorkspaceFiles(workspaceId: string, path: string, work
     // At the top of the folder the path is the name again.
     detail: entry.path === entry.name ? '' : entry.path,
     available: entry.is_dir || entry.supported !== false,
+    whyUnavailable: 'This kind of file cannot be read here.',
     selectable: !entry.is_dir,
     expandable: entry.is_dir,
     content_workspace_id: workspaceId,

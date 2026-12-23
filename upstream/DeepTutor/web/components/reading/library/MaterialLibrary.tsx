@@ -11,6 +11,7 @@ import { learningLibrary, libraryItemKey } from "@/lib/learning-library";
 import { activeWorkspaceId, scopedUrl } from "@/lib/workspace-scope";
 import { SaveDestination, useLearningCreation, requestedLearningCreation, useLibraryFilter } from "@/components/learning/LibraryWorkspace";
 import { readingCollectionRoute, readingFolderRoute } from "@/lib/learning-routes";
+import { useMakeFrom } from "@/hooks/useMakeFrom";
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -343,6 +344,7 @@ function MaterialRow({
 }) {
   const { t } = useTranslation();
   const router = useRouter();
+  const makeFrom = useMakeFrom();
   const collections = material.collections ?? [];
   const tag = formatTag(material);
   const duration = formatDuration(material.duration_seconds);
@@ -513,7 +515,7 @@ function MaterialRow({
       </div>
 
       {menuOpen && (
-        <div data-anim="pop" className="absolute right-1 top-[calc(100%-8px)] z-10 w-44 rounded-lg border border-[var(--border)] bg-[var(--card)] p-1 text-[11.5px] shadow-md dark:bg-[var(--popover)]">
+        <div data-anim="pop" className="absolute right-1 top-[calc(100%-8px)] z-10 w-52 rounded-lg border border-[var(--border)] bg-[var(--card)] p-1 text-[11.5px] shadow-md dark:bg-[var(--popover)]">
           <button
             type="button"
             onClick={onAssign}
@@ -522,6 +524,19 @@ function MaterialRow({
             <FolderPlus size={12} />
             {t("Add to a collection")}
           </button>
+          {makeFrom([material], material.title, {
+            workspaceId: material.content_workspace_id ?? "",
+          }).map(({ key, icon: Icon, label, onSelect }) => (
+            <button
+              key={key}
+              type="button"
+              onClick={onSelect}
+              className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left hover:bg-[var(--muted)]"
+            >
+              <Icon size={12} />
+              {label}
+            </button>
+          ))}
           <button
             type="button"
             onClick={onDelete}

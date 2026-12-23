@@ -50,7 +50,7 @@ export function runReaderProcess(python, argv, payload, signal, timeoutMs = 9000
 
 export function readDocument(python, helper, root, action, input, signal) {
   if (!isAbsolute(helper ?? '')) return Promise.resolve(failure('document_runtime_unavailable', 'The packaged document reader is unavailable.'));
-  const allowed = ['path', 'cursor', 'start_unit', 'ocr', 'max_chars', 'max_units', 'asset_id', 'document_sha256', 'max_dimension', 'engine', 'job_id', 'tier', 'limit', 'refresh', 'coverage_cursor', 'paths', 'cancel', 'wait_seconds'];
+  const allowed = ['path', 'cursor', 'start_unit', 'ocr', 'max_chars', 'max_units', 'max_recognized', 'asset_id', 'document_sha256', 'max_dimension', 'engine', 'job_id', 'tier', 'limit', 'refresh', 'coverage_cursor', 'paths', 'cancel', 'wait_seconds'];
   const request = Object.fromEntries(Object.entries(input).filter(([key]) => allowed.includes(key)));
   // This short-lived process is only a waiter. The durable Python dispatcher
   // owns the read and parse lanes and outlives HTTP disconnects/aborted waiters.
@@ -105,11 +105,39 @@ export function joinedUnits(units) {
   return joined;
 }
 
+// Facts of a reading that the model already has or cannot use: bookkeeping of
+// the job, the settings, and what the units and the navigation say themselves.
+const RESULT_BOOKKEEPING = new Set(['ok', 'text', 'units', 'navigation', 'next_cursor', 'next_start_unit', 'next_tool', 'truncated', 'visual_pending',
+  'document_sha256', 'format', 'image_reading', 'reading_policy', 'schema_version', 'job_id', 'job_status', 'stage', 'attempt']);
+const COVERAGE_BOOKKEEPING = new Set(['scope', 'semantic_completeness', 'source_units_enumerated', 'returned_unit_count', 'returned_locators', 'text_units',
+  'visual_units', 'ocr_units', 'ocr_filtered_lines', 'ocr_watermark_lines', 'vision_verification']);
+const UNIT_BOOKKEEPING = new Set(['unit_text_sha256', 'ocr_applied', 'visual_verification', 'image_reading']);
+const UNIT_COVERAGE_BOOKKEEPING = new Set(['table_structure', 'text_method', 'visual_assets', 'visual_review_required', 'visual_verification', 'visual_status']);
+// The answer "no" to these is news. Of everything else only a "yes" is.
+const WHOLE = new Set(['document_fully_read', 'text_extraction_complete', 'text_layer_complete', 'visual_fully_read']);
+const USUAL = { status: ['ready', 'empty'], engine: ['builtin'], extraction: ['text'], visual_status: ['not_requested', 'ocr_text_available'] };
+const nothing = value => value == null || value === '' || value === 0 || value === false
+  || (Array.isArray(value) ? !value.length : typeof value === 'object' && !Object.keys(value).length);
+const news = (facts, bookkeeping) => Object.fromEntries(Object.entries(facts ?? {}).filter(([name, value]) =>
+  !bookkeeping.has(name) && (WHOLE.has(name) ? value === false : !nothing(value) && !USUAL[name]?.includes(value))));
+const sameValue = (one, other) => JSON.stringify(one) === JSON.stringify(other);
+
+function unitView({ kind, locator, unit_index: index, text, assets, coverage, char_start: start, char_end: end, total_chars: total, ...unit }) {
+  const part = unit.truncated_unit || start ? { char_start: start, char_end: end, total_chars: total } : {};
+  const facts = news(coverage, UNIT_COVERAGE_BOOKKEEPING);
+  return { ...(kind ? { kind } : {}), ...(locator ? { locator } : {}), ...(index === undefined ? {} : { unit_index: index }), ...part, text,
+    ...news(unit, UNIT_BOOKKEEPING), ...(nothing(facts) ? {} : { coverage: facts }),
+    ...(assets?.length ? { assets: assets.map(({ mime_type: _type, locator: place, ...asset }) => ({ ...asset, ...(place && !sameValue(place, locator) ? { locator: place } : {}) })) } : {}) };
+}
+
 /**
- * Model-facing view of a read result. The full result stays in the session log
- * and task ledger; this view removes the duplicated top-level text and repeats
- * the navigation block at both ends, so the official result pruner (which keeps
- * a head and a tail of long tool output) can never cut away the next position.
+ * Model-facing view of a read result: the text with its places, how to go on,
+ * and what is unusual. The full result stays in the session log and the task
+ * ledger. The bookkeeping around a short note was twenty times the note, and
+ * around the pages of a book half as long as the text. The next position stands
+ * in front and, after a long text, also at the end: the official result pruner
+ * keeps a head and a tail of long tool output. integration/workspace_documents.py
+ * makes the same view; test/fixtures/reading-view.json is the contract of both.
  */
 export function documentModelView(value) {
   if (documentPending(value)) {
@@ -119,16 +147,24 @@ export function documentModelView(value) {
       + `To continue, call read_document again with the same arguments (it resumes job ${value.job_id}); document_queue shows progress.` };
   }
   if (!value || typeof value !== 'object' || !Array.isArray(value.units)) return value;
-  const { text: _duplicate, units: everyUnit, navigation, ...rest } = value;
-  const units = joinedUnits(everyUnit);
-  if (units.length < everyUnit.length && rest.coverage) rest.coverage = { ...rest.coverage, returned_locators: units.map(unit => unit.locator ?? {}) };
-  const nav = navigation ?? { next_cursor: value.next_cursor ?? null, next_start_unit: value.next_start_unit ?? null, done: !value.truncated };
+  const units = joinedUnits(value.units).map(unitView);
+  const nav = value.navigation ?? { next_cursor: value.next_cursor ?? null, next_start_unit: value.next_start_unit ?? null, done: !value.truncated };
   const next = nav.done ? (value.visual_pending || value.vision_pending?.length
     ? 'Text-layer extraction is complete, but visual content remains unread. Call read_document_image for each vision_pending asset using the selected, image-verified model; do not mark the document fully read.'
     : 'Requested document data has been delivered. Delivery is not proof of semantic comprehension.')
-    : `Continue with cursor="${nav.next_cursor}" or, equivalently, start_unit=${nav.next_start_unit}.`;
-  return { navigation: { ...nav, how_to_continue: next }, ...rest,
-    units: units.map(({ unit_text_sha256: _hash, ...unit }) => unit), navigation_end: { ...nav, how_to_continue: next } };
+    : `Continue with cursor=navigation.next_cursor or, equivalently, start_unit=${nav.next_start_unit}.`;
+  const { coverage, document, ...rest } = value;
+  const { document_fully_read: whole, ...facts } = coverage ?? {};
+  // While pages are left, the navigation says that the text is not complete.
+  if (!nav.done) { delete facts.text_extraction_complete; delete facts.text_layer_complete; }
+  const told = { ...(whole === undefined ? {} : { document_fully_read: whole }), ...news(facts, COVERAGE_BOOKKEEPING) };
+  // read_document_image asks for the checksum. Without pictures nothing does.
+  const pictures = units.some(unit => unit.assets) || value.vision_pending?.length;
+  const long = units.reduce((sum, unit) => sum + (unit.text?.length ?? 0), 0) > 4000;
+  return { navigation: { done: Boolean(nav.done), ...news(nav, new Set(['done', 'complete_through_unit'])), how_to_continue: next },
+    ...news(rest, RESULT_BOOKKEEPING), ...(nothing(told) ? {} : { coverage: told }),
+    ...(pictures && document?.sha256 ? { document: { sha256: document.sha256 } } : {}),
+    units, ...(long && !nav.done ? { navigation_end: { next_start_unit: nav.next_start_unit, how_to_continue: next } } : {}) };
 }
 
 /** Local MinerU readiness: model, llama.cpp backend, default tier. No network. */

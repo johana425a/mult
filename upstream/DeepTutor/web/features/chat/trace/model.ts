@@ -8,6 +8,9 @@ export interface TraceMetadata {
   trace_role?: string;
   trace_group?: string;
   trace_kind?: string;
+  /** Of the learner's files, while they are being read. */
+  units_read?: number;
+  unit_count?: number;
   trace_id?: string;
   call_state?: string;
   call_role?: string;

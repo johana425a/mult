@@ -923,6 +923,84 @@ class AttachedDocumentTests(JourneyCase):
         self.assertEqual(first, [(a.id, a.url) for a in self.cap.contexts[-1].attachments])
 
 
+class LessonMaterialTests(JourneyCase):
+    """A lesson does not stand still while a textbook is being read (ADR 0069)."""
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        from deeptutor.capabilities.mastery import tools
+        from deeptutor.learning.models import KnowledgePoint, KnowledgeType, LearningModule
+        from deeptutor.learning.service import LearningService
+        from deeptutor.learning.storage import LearningStore
+
+        root = self.dir / "learning"
+        root.mkdir()
+        self.enterContext(patch.object(LearningStore, "__init__", lambda store, *_a: setattr(store, "_root", root)))
+        self.enterContext(patch.object(tools, "_sync_mastery_attempt_to_question_bank", AsyncMock()))
+        point = KnowledgePoint(id="k", name="膜", type=KnowledgeType.MEMORY, module_id="m")
+        LearningService(LearningStore()).replace_modules_for_path(
+            "p", [LearningModule(id="m", name="模块", order=0, knowledge_points=[point])],
+            identity_mode="explicit")
+        posed = await tools.MasteryQuizTool().execute(
+            _mastery_path_id="p", _mastery_session_mode="study", _session_id="s", knowledge_point_id="k",
+            question="关于细胞膜流动性，哪一项说法是正确的？", question_type="choice", expected_answer="A",
+            options=[{"label": "A", "body": "胆固醇调节膜流动性"}, {"label": "B", "body": "膜蛋白固定不动"}],
+            explanation="胆固醇两头都管。")
+        self.assertTrue(posed.success, posed.content)
+        self.question = LearningStore().load("p").pending_question.question_id
+        self.waits: list[float] = []
+
+    async def lesson(self, read, **extra):
+        def materials(_path_id, wait):
+            self.waits.append(wait)
+            return read()
+
+        with patch("deeptutor.services.session.turns.learning_adapter._topic_material_manifest", materials):
+            turn = await self.app.send(
+                "A", workspace_mode="mastery_path", mastery_path_id="p", **extra)
+            _turn, events = await self.assertJourneyHealthy(turn["id"], status="completed")
+        steps = [(meta.get("tool") or meta.get("trace_kind"), meta.get("call_state"))
+                 for meta in (event.get("metadata") or {} for event in events)
+                 if meta.get("trace_kind") in {"materials_reading", "tool_result"}]
+        return steps, self.cap.contexts[-1]
+
+    async def test_right_or_wrong_is_shown_while_the_textbook_is_opened(self):
+        shown = threading.Event()
+
+        def read():
+            self.assertTrue(shown.wait(10), "the verdict waited for the materials")
+            time.sleep(0.05)
+            return "[Topic Materials]\n- id=wf-1", {"wf-1": "课本"}
+
+        publish = self.app.runtime._publish_live_event
+
+        async def seen(execution, event):
+            if (event.metadata or {}).get("call_state") == "running":
+                shown.set()
+            return await publish(execution, event)
+
+        self.app.runtime._publish_live_event = seen
+        steps, context = await self.lesson(
+            read, mastery_answer={"question_id": self.question, "text": "A"})
+        self.assertEqual(steps, [("mastery_grade", None), ("materials_reading", "running"),
+                                 ("materials_reading", "complete")])
+        self.assertIn("wf-1", context.source_manifest)
+        self.assertEqual(context.metadata["mastery_topic_source_index"], {"wf-1": "课本"})
+
+    async def test_materials_that_are_there_are_not_worth_a_word(self):
+        from deeptutor.learning.whole_documents import TURN_SECONDS
+
+        steps, _context = await self.lesson(lambda: ("", {}))
+        self.assertEqual([step for step in steps if step[0] == "materials_reading"], [])
+        self.assertEqual(self.waits, [TURN_SECONDS])
+
+    async def test_the_outline_is_worth_a_longer_wait(self):
+        from deeptutor.learning.whole_documents import OUTLINE_SECONDS
+
+        await self.lesson(lambda: ("", {}), mastery_session_mode="outline")
+        self.assertEqual(self.waits, [OUTLINE_SECONDS])
+
+
 class StopAndRegenerateTests(JourneyCase):
     async def test_stop_mid_stream_keeps_text_then_regenerate(self):
         self.cap.script(hang("一半的", "回答"))
@@ -1980,6 +2058,7 @@ class RestartTests(JourneyCase):
 
     async def test_what_a_lesson_said_on_its_cards_stays_in_the_conversation(self):
         from deeptutor.core.stream import StreamEvent, StreamEventType
+        from deeptutor.learning.question_card import build_grade_result
         from deeptutor.services.session.context_builder import (
             expand_message_context, format_messages_as_transcript)
 
@@ -1997,8 +2076,9 @@ class RestartTests(JourneyCase):
             "question_id": "q1", "teaching_text": "膜由两层磷脂组成。", "prompt": "膜的骨架是什么？",
             "options": [{"label": "A", "body": "磷脂双分子层"}, {"label": "B", "body": "纤维素"}]})
         shown = "[Shown to the learner on a card]\n膜由两层磷脂组成。\n膜的骨架是什么？\nA. 磷脂双分子层\nB. 纤维素"
-        grade = ("mastery_grade", {"question_id": "q1", "is_correct": False, "correct_label": "A",
-                                   "correct_body": "磷脂双分子层", "explanation": "纤维素在细胞壁里。"})
+        grade = ("mastery_grade", {"question_id": "q1", "is_correct": False, "result": build_grade_result(
+            question_id="q1", is_correct=False, learner_answer="我选B", correct_label="A",
+            choice_options={"A": "磷脂双分子层", "B": "纤维素"}, explanation="纤维素在细胞壁里。")})
         retold = ("mastery_explain", {"kind": "reteach", "prompt": "细胞壁不是膜。", "options": ["甲", "乙"]})
         graded = ("[The learner's answer was graded: wrong]\nReference answer: A 磷脂双分子层\n纤维素在细胞壁里。"
                   "\n\n[Shown to the learner on a card]\n细胞壁不是膜。\n甲\n乙")
