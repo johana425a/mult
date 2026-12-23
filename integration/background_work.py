@@ -300,8 +300,8 @@ async def _do(work: Work, kind: Kind) -> None:
         if exc.code == 'WORK_NUMBER_OLD':
             return  # Somebody else has it now, and ends it.
         log.warning('Background work was refused: %s', exc.code)
-    except HostAway:
-        pass  # What is left is handed out again.
+    except HostAway as exc:
+        log.warning('Background work is handed out again, the Host gave no answer: %s', exc)
     except Exception as exc:
         log.exception('Background work broke off')
         await _quietly(work, 'failed', failure=_failure(exc))
@@ -374,6 +374,8 @@ async def _next(work: Work, running: set[asyncio.Task[None]]) -> dict[str, Any]:
 async def _plan(work: Work, kind: Kind) -> None:
     try:
         steps = await kind.steps(work)
+    except HostAway:
+        raise  # No fault of the work: what is left is handed out again, as after a step.
     except Exception as exc:
         await _surely(work, 'failed', failure=_failure(exc))
         return
@@ -427,6 +429,8 @@ async def _all(running: set[asyncio.Task[None]]) -> None:
 async def _opened(kind: Kind, work: Work) -> Any:
     try:
         return await kind.product(work)
+    except HostAway:
+        raise  # Nobody knows whether the result is there. "None" would have all of it made again.
     except Exception as exc:
         log.warning('The result of background work cannot be opened: %s', type(exc).__name__)
         return None

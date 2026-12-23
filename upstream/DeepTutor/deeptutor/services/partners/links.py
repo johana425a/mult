@@ -28,7 +28,7 @@ import threading
 from typing import Any
 
 from deeptutor.partners.config.paths import get_partner_dir
-from deeptutor.services.file_io import atomic_write_json
+from deeptutor.services.file_io import atomic_write_json, read_text
 
 # Unambiguous when read aloud or retyped: no O/0, I/1, or similar look-alikes.
 _CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
@@ -71,7 +71,7 @@ def _read(path: Path) -> dict[str, Any]:
     if not path.exists():
         return {"links": {}, "codes": {}}
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(read_text(path))
     except (OSError, json.JSONDecodeError):
         return {"links": {}, "codes": {}}
     if not isinstance(data, dict):

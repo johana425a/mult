@@ -1,5 +1,6 @@
 // Modified for DeepSteam on 2026-10-10: visible branding; upstream Apache-2.0 notices retained.
 "use client";
+import { plainLine } from "@/lib/message-content";
 import { planText } from "@/lib/plan-text";
 import { isInReadersLanguage } from "@/lib/readers-language";
 import { readPages } from "@/lib/page-list";
@@ -101,27 +102,6 @@ function titleCase(value: string) {
 }
 
 /** Collapse whitespace and clip to ``max`` chars with an ellipsis. */
-/**
- * Flatten markdown-ish prose into one line of plain text for a folded row.
- *
- * Not a markdown parser — it strips the few marks that would otherwise show
- * up as literal punctuation in a preview (emphasis, headings, list bullets,
- * code fences) and collapses whitespace. Anything it misses degrades to
- * showing the raw character, which is acceptable in a one-line teaser.
- */
-function plainPreview(value: string, max = 140) {
-  const flat = value
-    .replace(/```[\s\S]*?```/g, " ")
-    .replace(/`([^`]*)`/g, "$1")
-    .replace(/^\s{0,3}#{1,6}\s+/gm, "")
-    .replace(/^\s{0,3}[-*+]\s+/gm, "")
-    .replace(/\*\*([^*]*)\*\*/g, "$1")
-    .replace(/[*_]{1,2}([^*_]*)[*_]{1,2}/g, "$1")
-    .replace(/\s+/g, " ")
-    .trim();
-  return flat.length > max ? `${flat.slice(0, max)}…` : flat;
-}
-
 function clip(value: string, max = 56) {
   const text = value.replace(/\s+/g, " ").trim();
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
@@ -1233,7 +1213,7 @@ function TraceRowItem({
         // opening on the title line prints the same sentence twice — which is
         // what a short deliberation looks like the whole time it streams.
         (isThinking && readable.length && !open
-          ? plainPreview(readable[0])
+          ? plainLine(readable[0])
           : undefined)
       }
       detailMono={chip?.mono ?? false}

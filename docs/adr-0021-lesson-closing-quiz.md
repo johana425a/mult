@@ -12,14 +12,20 @@
 
 ## 決定
 
-### 1. すべての授業は 3～5 問の小テストで終わる
+### 1. 授業は 3～5 問の小テストで終わる。学習者の希望が先に立つ
 
 授業の構成（アウトライン）を作った直後に `ensureLessonCheck` を適用します。
 
 ```text
-last outline is a quiz  -> keep it, 3..5 questions, at least one short answer
-otherwise               -> append "Lesson check" / 「课后小测」 covering the lesson's key points
+the learner refuses a quiz          -> no quiz in the lesson
+number or kinds were asked for      -> keep them as planned, at most 20 questions
+last outline is a quiz              -> keep it, 3..5 questions, at least one short answer
+otherwise                           -> append "Lesson check" / 「课后小测」 covering the lesson's key points
 ```
+
+学習者の希望は、構成を書くモデルが `closingQuiz`（`open`、`asked`、`refused`）として答えます。はじめは希望を見ずに 3～5 問に揃えていました。「不要小测」と頼んだ授業にも小テストが付き、二人目の読み手がその問題を消して、問題のないページだけが残りました。「10 道单选题」も 5 問になりました（2026-12-23）。
+
+問題のない小テストは、授業に入れません。三回書いても使えない小テストは省き、ほかのページは残します。
 
 記述式の問題には、採点の観点（採点ポイント）を一行ずつ配点付きで `commentPrompt` に書かせます。採点（`/api/quiz-grade`）は、ポイントごとに独立して点を与え、書かれていないポイントには点を与えません。
 
@@ -44,6 +50,7 @@ DeepTutor            /api/question-notebook/classroom-assessments -> record_asse
 
 - 取り決めのテスト：`upstream/OpenMAIC/tests/deepsteam-lesson-check.test.ts`、`tests/test_classroom_evidence_portal.py`、`deeptutor/learning/tests/test_classroom_evidence.py`、`web/tests/education-objective-link.spec.ts`。
 - 既存の授業には最後の小テストが追加されません。新しく生成した授業から適用されます。
+- 希望の読み取りは、`gpt-6-luna`（強さ low）で確かめました。断る、数を決める、種類を決める、何も言わない、の七通りの頼み方を 2 回ずつ試し、14 件とも合っていました。
 - 実際のモデルによる記述式の採点の質は、この環境では確認していません。
 
 ## 採用しなかった案

@@ -259,8 +259,8 @@ def atomic_update(
                 # A corrupt file is replaced rather than inherited: reads already
                 # fall back to defaults, so preserving the broken bytes would only
                 # keep the user stuck with settings that do not apply. A file that
-                # another program holds is not corrupt: this write fails then, and
-                # every other setting stays.
+                # another program holds is none: this change fails, and the rest of
+                # the settings stays.
                 stored = {}
         payload = dict(mutate(stored))
         settings_file.parent.mkdir(parents=True, exist_ok=True)

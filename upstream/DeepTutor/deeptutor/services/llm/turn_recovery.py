@@ -618,6 +618,7 @@ SPENDING_LIMIT = "spending_limit_reached"
 MODEL_DECLINED = "model_declined"
 MODEL_UNREACHABLE = "model_unreachable"
 DISK_FULL = "disk_full"
+MODEL_REPEATS = "model_repeats_itself"
 
 CAUSE_RETRYABLE: dict[str, bool] = {
     # The material changed under the request: retrying the same request
@@ -645,6 +646,8 @@ CAUSE_RETRYABLE: dict[str, bool] = {
     MODEL_UNREACHABLE: True,
     # The learner makes room, then sends the question again.
     DISK_FULL: True,
+    # The learner words the question differently, or chooses another model.
+    MODEL_REPEATS: True,
 }
 CAUSE_CODES = frozenset(CAUSE_RETRYABLE)
 
@@ -678,6 +681,7 @@ _CAUSE_ALIASES: dict[str, str] = {
     MODEL_UNREACHABLE: MODEL_UNREACHABLE,
     DISK_FULL: DISK_FULL,
     "enospc": DISK_FULL,
+    MODEL_REPEATS: MODEL_REPEATS,
 }
 #: Codes whose cause may still be retried inside the turn (a Host that is
 #: briefly restarting). Every other named cause ends the attempt at once:
@@ -752,6 +756,11 @@ _CAUSE_MESSAGES: dict[str, dict[str, str]] = {
         "en": "The disk of this computer is full, so nothing new can be saved. Your earlier chats are safe. Make some room on it, then send the question again.",
         "zh": "这台电脑的硬盘满了，新的内容存不下来；以前的对话都还在。请先腾出一些空间，再重新提问。",
         "ja": "このパソコンのディスクがいっぱいで、新しい内容を保存できません。これまでの会話は残っています。空きを作ってから、もう一度質問してください。",
+    },
+    MODEL_REPEATS: {
+        "en": "The model kept repeating the same step without getting further, so this answer was stopped. Word the question differently, or choose another model and press Retry; your question is saved.",
+        "zh": "模型一直在重复同一个步骤，没有进展，所以停下了这次回答。换个说法再问，或者换一个模型后点「重试」；你的问题已经保存。",
+        "ja": "モデルが同じ手順を繰り返すだけで進まなかったため、この回答を止めました。言い方を変えて質問するか、別のモデルを選んでから「再試行」を押してください。質問は保存されています。",
     },
     MODEL_UNREACHABLE: {
         "en": "The model service could not be reached, also after several attempts. Check the network, and that your proxy or VPN, or a model on your own computer, is running. If you no longer use a proxy, switch it off in the system settings. Then press Retry; your question is saved.",

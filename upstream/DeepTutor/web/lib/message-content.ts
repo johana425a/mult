@@ -49,3 +49,20 @@ export function truncateText(text: string, maxLength: number = 100): string {
   if (text.length <= maxLength) return text;
   return text.substring(0, maxLength) + "…";
 }
+
+/**
+ * A message in one line, for a list: the marks of its Markdown would stand
+ * there as punctuation. No parser. What it does not know stays as written.
+ */
+export function plainLine(content: RawMessageContent, maxLength: number = 140): string {
+  const line = normalizeMessageContent(content)
+    .replace(/```[\s\S]*?(```|$)/g, " ")
+    .replace(/`([^`\n]*)`/g, "$1")
+    .replace(/^\s{0,3}(#{1,6}|[-*+]|>)\s+/gm, "")
+    .replace(/\[([^\]\n]+)\]\((?:[^()\n]|\([^()\n]*\))*\)/g, "$1")
+    .replace(/(?<![0-9A-Za-z)])\*\*|\*\*(?![0-9A-Za-z(])/g, "")
+    .replace(/(^|[^\w*])\*(?=\S)([^*\n]*\S)\*(?![\w*])/gm, "$1$2")
+    .replace(/\s+/g, " ")
+    .trim();
+  return truncateText(line, maxLength);
+}
