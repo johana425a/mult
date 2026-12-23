@@ -7,7 +7,7 @@ Generate a self-contained HTML 3D visualization with embedded widget configurati
 Your output must be a complete HTML document with:
 
 1. **Standard HTML5 structure**
-2. **Three.js loaded from CDN** (use unpkg or cdnjs)
+2. **Three.js 0.160.0**, with exactly the import map of the setup template below. The app ships this version, so the page works without a network. Make shapes, labels and textures in code: images, fonts and model files from the web may not load.
 3. **Embedded widget configuration** in a `<script type="application/json" id="widget-config">` tag
 4. **3D scene with interactive controls** (OrbitControls, sliders, buttons, **ZOOM BUTTONS**)
 5. **Mobile-responsive design**

@@ -152,10 +152,17 @@ rules_html: |
   - Renders inside a sandboxed iframe (null origin). You MAY load libraries from
     these CDNs only — cdn.jsdelivr.net, cdnjs.cloudflare.com, unpkg.com — anything
     else is blocked. KaTeX is auto-injected (`$...$` / `$$...$$`). Prefer
-    Chart.js 4 (`cdn.jsdelivr.net/npm/chart.js@4`) for charts and d3 7
-    (`cdn.jsdelivr.net/npm/d3@7`) for data viz: the host serves both itself, so
-    they work without a network. Every other library, map data included, needs
-    one: use it only when the figure cannot do without.
+    Chart.js 4 (`cdn.jsdelivr.net/npm/chart.js@4`) for charts, d3 7
+    (`cdn.jsdelivr.net/npm/d3@7`) for data viz and three.js 0.160.0 for a model
+    that can be turned: the host serves all three itself, so they work without a
+    network. Every other library, map data included, needs one: use it only when
+    the figure cannot do without.
+  - three.js: only this version, in a `type="module"` script that follows this
+    import map:
+    `<script type="importmap">{"imports": {"three": "https://unpkg.com/three@0.160.0/build/three.module.js", "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"}}</script>`.
+    Turn the view with `three/addons/controls/OrbitControls.js`, write labels with
+    `three/addons/renderers/CSS2DRenderer.js`. Make shapes and textures in code;
+    do not load images, fonts or model files.
   - Geographic maps: fetch real topology, never hand-invent coordinates. US
     states: `cdn.jsdelivr.net/npm/us-atlas@3/states-10m.json` (d3.geoAlbersUsa).
     World: `cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json`

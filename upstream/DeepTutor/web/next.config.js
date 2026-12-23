@@ -145,7 +145,7 @@ const nextConfig = {
   // new build deleted — the first navigation then 500s until the app restarts.
   // Hashed /_next/static assets keep their normal immutable caching.
   async headers() {
-    return [
+    const pages = [
       "/",
       "/chat/:path*",
       "/learning/:path*",
@@ -164,6 +164,15 @@ const nextConfig = {
         },
       ],
     }));
+    return [
+      ...pages,
+      // Public libraries. A figure runs in a frame without an origin, and a
+      // browser asks for this permission before such a page may import a module.
+      {
+        source: "/figure-kit/:path*",
+        headers: [{ key: "Access-Control-Allow-Origin", value: "*" }],
+      },
+    ];
   },
 
   // Compatibility lives here; every rendered link uses learning-routes.ts.

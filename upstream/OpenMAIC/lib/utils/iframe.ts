@@ -1,3 +1,4 @@
+import { withAppCopies } from './app-libraries';
 import { injectIntoDocumentHead } from './html-document';
 import {
   withObservationResponder,
@@ -108,22 +109,6 @@ const ERROR_CAPTURE_SHIM = `<script data-iframe-error-shim>
   } catch (e) {}
 })();
 </script>`;
-
-/**
- * The generator gives every interactive page KaTeX from a public CDN. In the
- * desktop app the same files ship with the interface (`figure-kit`), so the page
- * takes them from there: it needs no network, and a slow or blocked CDN neither
- * holds the page back nor leaves its formulas as raw LaTeX. A page that is open
- * in a browser keeps the CDN.
- */
-const FORMULA_FILE =
-  /https:\/\/cdn\.jsdelivr\.net\/npm\/katex@0\.[\d.]+\/dist\/(?:contrib\/)?((?:katex|mhchem|auto-render)\.min\.(?:js|css))/g;
-
-function withFormulasFromTheApp(html: string): string {
-  return globalThis.location?.protocol === 'deepsteam:'
-    ? html.replace(FORMULA_FILE, 'deepsteam://app/figure-kit/$1')
-    : html;
-}
 
 /**
  * Pages call `renderMathInElement` as soon as they are ready. Without the file
@@ -436,7 +421,7 @@ export function patchHtmlForIframe(html: string, observation?: ObservationIdenti
     '\n' +
     iframeCss;
 
-  const patched = injectIntoDocumentHead(withFormulasFromTheApp(html), injection);
+  const patched = injectIntoDocumentHead(withAppCopies(html), injection);
   // Body end, not head: the reader captures the scope element as it installs.
   return observation ? withObservationResponder(patched, observation) : patched;
 }
