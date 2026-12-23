@@ -198,6 +198,7 @@ def _sanitize_chat_client(client: Any, provider_name: str | None = None) -> Any:
     create = client.chat.completions.create
 
     async def create_chat_completion(**kwargs: Any) -> Any:
+        from deeptutor.services.llm.provider_core.base import without_nul
         from deeptutor.services.llm.provider_core.openai_compat_provider import (
             OpenAICompatProvider,
         )
@@ -205,7 +206,7 @@ def _sanitize_chat_client(client: Any, provider_name: str | None = None) -> Any:
         request = dict(kwargs)
         if "messages" in request:
             request["messages"] = OpenAICompatProvider.project_messages(
-                request["messages"], provider_name=provider_name
+                without_nul(request["messages"]), provider_name=provider_name
             )
         response = await create_within_limits(create, request, route=str(client.base_url))
         if not request.get("stream"):

@@ -109,11 +109,13 @@ function responsesRequest(shape, messages, body, settings) {
       if (message.thoughts?.length) { input.push(...message.thoughts); return; }
       const text = typeof message.content === 'string' ? message.content : '';
       if (text) input.push({ type: 'message', role: 'assistant', content: [{ type: 'output_text', text }], status: 'completed', id: `msg_${index}` });
-      for (const call of message.tool_calls ?? []) {
+      (message.tool_calls ?? []).forEach((call, place) => {
         const [callId, itemId] = splitCallId(call.id);
-        input.push({ type: 'function_call', id: itemId || `fc_${index}`, call_id: callId || `call_${index}`,
+        // OpenAI refuses two items with one id, and another model's calls bring none.
+        const own = place ? `${index}_${place}` : index;
+        input.push({ type: 'function_call', id: itemId || `fc_${own}`, call_id: callId || `call_${own}`,
           name: call.function?.name, arguments: call.function?.arguments || '{}' });
-      }
+      });
     } else if (message.role === 'tool') {
       input.push({ type: 'function_call_output', call_id: splitCallId(message.tool_call_id)[0],
         output: typeof message.content === 'string' ? message.content : JSON.stringify(message.content) });

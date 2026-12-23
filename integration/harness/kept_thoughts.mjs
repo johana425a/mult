@@ -55,6 +55,23 @@ export class KeptThoughts {
   }
 }
 
+const nextId = id => { const [, stem, number] = /^(.*?)(\d{0,9})$/s.exec(id); return number ? stem + (Number(number) + 1) : `${id}_2`; };
+/**
+ * Some services count their calls from zero again in every answer. The Host
+ * knows a call, and what became of it, by its id: after an edit that failed it
+ * refused every other one as the same call with other arguments. So the counting
+ * goes on where the conversation is.
+ */
+export function countOn(calls, messages) {
+  const taken = new Set(messages.flatMap(message => (message.tool_calls ?? []).map(call => call.id)));
+  return calls.map(call => {
+    let { id } = call;
+    while (taken.has(id)) id = nextId(id);
+    taken.add(id);
+    return id === call.id ? call : { ...call, id };
+  });
+}
+
 /** OpenAI refuses some fields that come back as null. */
 function withoutNull(value) {
   if (Array.isArray(value)) return value.map(withoutNull);

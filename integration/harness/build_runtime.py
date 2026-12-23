@@ -39,7 +39,7 @@ RUNTIME_SOURCE_FILES += ("model_relay.mjs", "model_seats.mjs")
 # background work, which sidecar.mjs does not import yet.
 RUNTIME_SOURCE_FILES += ("background_work.mjs", "background_seats.mjs", "background_runner.mjs", "background_work_http.mjs")
 # ADR-0101: what a safety check declined stays out of later requests, imported by workspaces.mjs.
-RUNTIME_SOURCE_FILES += ("declined_history.mjs",)
+RUNTIME_SOURCE_FILES += ("declined_history.mjs", "earlier_answers.mjs")
 # ADR-0110: what a later message has replaced is not sent again, imported by workspaces.mjs and compaction.mjs.
 RUNTIME_SOURCE_FILES += ("superseded_context.mjs",)
 for name in RUNTIME_SOURCE_FILES:

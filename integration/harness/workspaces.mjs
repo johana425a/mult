@@ -30,7 +30,7 @@ import { realpath, lstat, stat, mkdir, readFile, readdir } from 'node:fs/promise
 import { homedir } from 'node:os';
 import { resolve, dirname, basename, relative, isAbsolute, sep, join } from 'node:path';
 import { createWorkspaceManagement, managementError, validNativeSnapshot, sameNativeSnapshot } from './workspace_management.mjs';
-import { readDocument, workspaceFileCatalog, packagedDependencies, documentModelView, documentEngineStatus, documentPending, withoutPageBudget } from './documents.mjs';
+import { installReadingHints, readDocument, workspaceFileCatalog, packagedDependencies, documentModelView, documentEngineStatus, documentPending, withoutPageBudget } from './documents.mjs';
 import { Service } from '@deepseek-ai/cordis';
 import { createCapabilities, CAPABILITY_GROUPS } from './capabilities.mjs';
 import { createTaskLedger } from './task_ledger.mjs';
@@ -47,6 +47,7 @@ import { routeRetryPolicy } from './step_retry.mjs';
 import { keepFinishedAnswer, sessionCompaction, writtenSummary } from './compaction.mjs';
 import { installDeclinedHistory } from './declined_history.mjs';
 import { BEFORE_QUESTION, installSupersededContext, withoutLessonState } from './superseded_context.mjs';
+import { installEarlierAnswers } from './earlier_answers.mjs';
 import { ModelCalls } from './model_calls.mjs';
 import { readStateFile, writeStateFile } from './state_files.mjs';
 
@@ -435,11 +436,11 @@ export async function createWorkspaceAdapter(ctx, options) {
   await installExtensionTools(ctx,{profile:options.profile,fullAccess,checkedPath:(agent,path,signal)=>surfaces.checkedPath(agent,path,signal)});
   await installRepairTools(ctx,{python:options.python,checkedPath:(agent,path,signal)=>surfaces.checkedPath(agent,path,signal)});
   installSupersededContext(ctx);
+  installReadingHints(ctx);
+  const modelOf = ({ sessionId, provider, model }) => runRoutes.get(sessionId)?.resolved_model ?? { provider, model };
+  installEarlierAnswers(ctx, { modelOf });
   installDeclinedHistory(ctx, {
-    modelOf({ sessionId, provider, model }) {
-      const chosen = runRoutes.get(sessionId)?.resolved_model ?? { provider, model };
-      return `${chosen.provider}/${chosen.model}`;
-    },
+    modelOf(payload) { const { provider, model } = modelOf(payload); return `${provider}/${model}`; },
     saved: id => modelStates[id]?.declined,
     async save(id, declined) { if (modelStates[id]) { modelStates[id].declined = declined; await saveModelStates(); } },
   });

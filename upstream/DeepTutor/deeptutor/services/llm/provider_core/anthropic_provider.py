@@ -24,7 +24,7 @@ from deeptutor.services.llm.provider_core.base import (
     until_silent,
 )
 from deeptutor.services.llm.provider_core.tool_arguments import load_tool_arguments
-from deeptutor.services.llm.request_limits import create_within_limits
+from deeptutor.services.llm.request_limits import create_within_limits, with_thinking_blocks
 from deeptutor.services.session.provider_response_state import (
     normalize_provider_response_state,
 )
@@ -55,6 +55,11 @@ def _writes(event: Any) -> bool:
     return getattr(event, "type", "") == "content_block_delta" and not (
         getattr(delta, "type", "") == "thinking_delta" and getattr(delta, "thinking", "")
     )
+
+
+def _tool_id(name: Any) -> str:
+    """The name of a call in the letters that this format takes; Kimi writes ``functions.read:0``."""
+    return re.sub(r"[^a-zA-Z0-9_-]", "_", str(name or ""))
 
 
 def _gen_tool_id() -> str:
@@ -118,11 +123,13 @@ class AnthropicProvider(LLMProvider):
     def _convert_messages(
         self,
         messages: list[dict[str, Any]],
+        unsigned: bool = False,
     ) -> tuple[str | list[dict[str, Any]], list[dict[str, Any]]]:
         """Return ``(system, anthropic_messages)``.
 
         Claude takes one system prompt, in front. What the app says to the
         model later on goes into the learner's turn, marked as such.
+        ``unsigned``: the model takes its thoughts back without a signature.
         """
         system: list[dict[str, Any]] = []
         raw: list[dict[str, Any]] = []
@@ -157,7 +164,7 @@ class AnthropicProvider(LLMProvider):
                 continue
 
             if role == "assistant":
-                raw.append({"role": "assistant", "content": self._assistant_blocks(msg)})
+                raw.append({"role": "assistant", "content": self._assistant_blocks(msg, unsigned)})
                 continue
 
             if role == "user":
@@ -195,7 +202,7 @@ class AnthropicProvider(LLMProvider):
         content = msg.get("content")
         block: dict[str, Any] = {
             "type": "tool_result",
-            "tool_use_id": msg.get("tool_call_id", ""),
+            "tool_use_id": _tool_id(msg.get("tool_call_id")),
         }
         if isinstance(content, list):
             block["content"] = self._convert_user_content(content)
@@ -223,7 +230,7 @@ class AnthropicProvider(LLMProvider):
         return blocks if isinstance(blocks, list) else []
 
     @staticmethod
-    def _assistant_blocks(msg: dict[str, Any]) -> list[dict[str, Any]]:
+    def _assistant_blocks(msg: dict[str, Any], unsigned: bool = False) -> list[dict[str, Any]]:
         blocks: list[dict[str, Any]] = []
         content = msg.get("content")
 
@@ -236,6 +243,9 @@ class AnthropicProvider(LLMProvider):
                         "signature": tb.get("signature", ""),
                     }
                 )
+        thought = msg.get("reasoning_content")
+        if unsigned and not blocks and isinstance(thought, str) and thought.strip():
+            blocks.append({"type": "thinking", "thinking": thought})
 
         # A text of blanks only, as some models send before a tool call, is refused.
         blocks.extend(
@@ -254,7 +264,7 @@ class AnthropicProvider(LLMProvider):
             blocks.append(
                 {
                     "type": "tool_use",
-                    "id": tc.get("id") or _gen_tool_id(),
+                    "id": _tool_id(tc.get("id")) or _gen_tool_id(),
                     "name": func.get("name", ""),
                     "input": args,
                 }
@@ -428,7 +438,12 @@ class AnthropicProvider(LLMProvider):
         tool_choice: str | dict[str, Any] | None,
     ) -> dict[str, Any]:
         model_name = self._strip_prefix(model or self.default_model)
-        system, anthropic_msgs = self._convert_messages(self._sanitize_empty_content(messages))
+        rules = claude_rules(model_name)
+        # Claude refuses a thought without its signature. DeepSeek, Kimi and
+        # others behind such an address refuse an answer without its thought.
+        system, anthropic_msgs = self._convert_messages(
+            self._sanitize_empty_content(messages), unsigned=rules is None
+        )
         anthropic_tools = self._convert_tools(tools)
 
         if self._supports_prompt_caching:
@@ -438,12 +453,11 @@ class AnthropicProvider(LLMProvider):
                 anthropic_tools,
             )
 
-        rules = claude_rules(model_name)
         output = claude_output(model_name, reasoning_effort, max_tokens)
         thinking = (output.get("thinking") or {}).get("type")
-        if thinking == "enabled" and self._answers_a_tool_without_thinking(anthropic_msgs):
-            # With a token budget, a tool's result must follow the thinking
-            # that asked for it, and the Harness hands none back.
+        if rules and thinking == "enabled" and self._answers_a_tool_without_thinking(anthropic_msgs):
+            # With a token budget, Claude wants a tool's result to follow the
+            # thinking that asked for it, and the Harness hands none back.
             output = claude_output(model_name, "none", max_tokens)
             thinking = None
         thinks = thinking in {"enabled", "adaptive"}
@@ -645,10 +659,10 @@ class AnthropicProvider(LLMProvider):
         async def send(**request: Any) -> Any:
             return await self._stream(request, on_content_delta, on_reasoning_delta)
 
-        route = self.api_base or ""
+        limits = {"route": self.api_base or "", "with_thoughts": with_thinking_blocks}
         try:
             try:
-                response = await create_within_limits(send, kwargs, route=route)
+                response = await create_within_limits(send, kwargs, **limits)
             except Exception as exc:
                 plain = self._without_settings(kwargs)
                 if (
@@ -661,7 +675,7 @@ class AnthropicProvider(LLMProvider):
                 # Anthropic's own may lack a setting, and thinking that is
                 # handed back is refused once the conversation before it changed.
                 logger.warning("Claude refused a setting; sending the request without: %s", exc)
-                response = await create_within_limits(send, plain, route=route)
+                response = await create_within_limits(send, plain, **limits)
             return self._parse_response(response)
         except asyncio.TimeoutError:
             return LLMResponse(

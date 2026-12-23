@@ -1,4 +1,4 @@
-"""An answer whose stream just closes is not taken for a whole one (ADR 0100)."""
+"""An answer whose stream just closes is not taken for a whole one, and nothing unseen gets a question refused (ADR 0100)."""
 import asyncio
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -38,7 +38,7 @@ def answers():
 
     class Service(BaseHTTPRequestHandler):
         def do_POST(self):
-            self.rfile.read(int(self.headers['content-length']))
+            left.asked = json.loads(self.rfile.read(int(self.headers['content-length'])))
             self.send_response(200)
             self.send_header('content-type', 'text/event-stream')
             self.end_headers()
@@ -90,6 +90,25 @@ def test_half_an_answer_is_a_failure_or_is_asked_for_again(kind, events, answers
         answers.extend([events('half', False), events('whole', True)])
         again = await ask(provider)
         assert (again.content, again.finish_reason, len(answers)) == ('whole', 'stop', 0)
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('kind,events', [('openai', openai_events), ('claude', claude_events), ('quiz and report', openai_events)])
+def test_a_character_that_nobody_sees_is_not_sent(kind, events, answers):
+    async def run():
+        answers.append(events('whole', True))
+        parts = [{'type': 'text', 'text': 'mito\0chondria \\u0000'}]
+        messages = [{'role': 'user', 'content': 'cell\0s'}, {'role': 'assistant', 'content': 'ok'}, {'role': 'user', 'content': parts}]
+        if kind == 'quiz and report':
+            from deeptutor.runtime.agentic.client import LLMClientConfig, _build_openai_client
+            client = _build_openai_client(LLMClientConfig(binding='custom', model='m', api_key='sk-1', base_url=answers.url + '/v1',
+                                                          api_version=None), disable_ssl_verify=False)
+            assert [piece async for piece in await client.chat.completions.create(model='m', messages=messages, stream=True)]
+        else:
+            await provider_of(kind, answers.url).chat_stream_with_retry(messages=messages, retry_delays=(0.01,))
+        sent = json.dumps(answers.asked['messages'])
+        assert 'cells' in sent and json.dumps('mitochondria \\u0000') in sent
+        assert parts[0]['text'] == 'mito\0chondria \\u0000'
     asyncio.run(run())
 
 

@@ -282,6 +282,18 @@ def test_a_refused_vendor_field_is_left_out_and_a_word_like_it_is_not():
     assert len(sent) == 1
 
 
+def test_a_service_asks_for_the_thought_of_every_answer_or_knows_no_such_field():
+    history = [{'role': 'user', 'content': '1'}, {'role': 'assistant', 'content': '2', 'reasoning_content': 'a thought'}, {'role': 'assistant', 'content': '3'}]
+    for words, thoughts in (('The `reasoning_content` in the thinking mode must be passed back to the API.', ['a thought', ' ']),
+                            ("property 'reasoning_content' is unsupported", [None, None])):
+        request_limits._REFUSED.clear()
+        create, sent = relay(refusal(words))
+        assert send(create, messages=history) == 'ok' and send(create, messages=history) == 'ok'
+        assert len(sent) == 3 and all([item.get('reasoning_content') for item in request['messages'][1:]] == thoughts for request in sent[1:])
+    # The conversation itself is left as it is.
+    assert 'reasoning_content' not in history[2]
+
+
 def test_anthropics_api_keeps_its_thinking_inside_the_answer():
     served = AnthropicProvider(api_key='k', api_base='https://relay.example/anthropic', default_model='glm-5')
     sent, closed = [], []

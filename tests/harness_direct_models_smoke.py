@@ -2,8 +2,9 @@
 
 The real DeepTutor WebSocket, the portal and the Harness Host, with a provider
 on this computer that speaks like OpenAI. It asks the same things over the way
-as before and over the Host (ADR 0100): a chat with a file, a feature that asks
-the model itself, and Stop. The provider must see the same requests.
+as before and over the Host (ADR 0100): a chat with a file, a second question,
+a feature that asks the model itself, and Stop. The provider must see the same
+requests, and get its thoughts back as thoughts (ADR 0093).
 """
 import asyncio
 from contextlib import asynccontextmanager, suppress
@@ -63,6 +64,7 @@ class Provider:
                 pass
             self.stopped.set()
             return
+        await piece(chunk({'role': 'assistant', 'reasoning_content': 'THOUGHT_731'}))
         tools = {tool['function']['name'] for tool in body.get('tools') or []}
         if 'read' in tools and 'FIXTURE_FILE_731' not in text:
             await piece(chunk({'role': 'assistant', 'tool_calls': [{'index': 0, 'id': 'call_1', 'type': 'function',
@@ -228,9 +230,11 @@ async def chain(folder, direct, provider):
 async def exercise(folder, direct):
     provider, result = Provider(), {}
     async with chain(folder, direct, provider) as app:
-        async def turn(text, stop=False):
+        conversation = []
+
+        async def turn(text, stop=False, session=None):
             before = len(provider.asked)
-            await app.ask(text)
+            await app.ask(text, session_id=session)
             answer, stopping = '', False
             async with asyncio.timeout(60):
                 while True:
@@ -243,10 +247,18 @@ async def exercise(folder, direct):
                             await app.stop(event['turn_id'])
                             stopping = True
                     if event['type'] == 'done':
+                        conversation.append(event['session_id'])
                         return answer, event['metadata'], [shape(item) for item in provider.asked[before:]]
         answer, meta, asked = await turn('Please read the file fixture.txt')
         assert meta['status'] == 'completed' and answer.count('The file says 细胞膜.') == 1, (answer, meta)
         result['chat'], result['usage'] = asked, (meta.get('usage_summary') or {}).get('total_tokens')
+        # Every turn has a connection of its own, and yet the model is the same.
+        answer, meta, asked = await turn('What else does it say?', session=conversation[0])
+        assert meta['status'] == 'completed' and answer == 'The file says 细胞膜.', (answer, meta)
+        result['second question'] = asked
+        earlier = [item for item in provider.asked[-1]['body']['messages'] if item['role'] == 'assistant']
+        assert len(earlier) == 2 and all(item['reasoning_content'] == 'THOUGHT_731' for item in earlier), earlier
+        assert 'THOUGHT_731' not in json.dumps([item.get('content') for item in earlier]), earlier
         _, meta, _ = await turn('This answer never ends', stop=True)
         assert meta['status'] == 'cancelled', meta
         await asyncio.wait_for(provider.stopped.wait(), 10)
@@ -257,8 +269,8 @@ async def exercise(folder, direct):
         assert app.without_host == [], app.without_host
         if direct:
             assert await listed_work() == {'said': '细胞膜'}
-        # Two requests of the first chat and the stopped one, then the feature's and the listed work's.
-        assert app.way == ({'backend': 0, 'relayed': 2} if direct else {'backend': 3, 'relayed': 0}), app.way
+        # Two requests of the first question, one of the second and the stopped one, then the feature's and the listed work's.
+        assert app.way == ({'backend': 0, 'relayed': 2} if direct else {'backend': 4, 'relayed': 0}), app.way
     return result
 
 

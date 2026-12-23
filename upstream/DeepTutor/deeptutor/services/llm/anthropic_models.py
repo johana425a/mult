@@ -136,6 +136,10 @@ def claude_output(model: str | None, effort: str | None, max_tokens: int) -> dic
     # An older Claude, or another maker's model behind an Anthropic address.
     limit = rules.output_limit if rules else max(1, max_tokens) + 100_000
     size = min(max(1, max_tokens), limit)
+    if rules is None and wanted in _OFF:
+        # DeepSeek and others think unless told not to, and a title of a few
+        # words then ends before it begins.
+        return {"max_tokens": size, "thinking": {"type": "disabled"}}
     if not wanted or wanted in _OFF or rules is not None and not claude_efforts(model):
         return {"max_tokens": size}
     level = nearest_effort(("low", "medium", "high"), wanted)

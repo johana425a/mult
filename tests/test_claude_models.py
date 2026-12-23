@@ -70,6 +70,8 @@ def test_each_model_is_offered_what_it_accepts(model):
     ('claude-haiku-4-5', 'none', None, None),
     ('claude-3-5-sonnet-20241022', 'high', None, None),
     ('kimi-k2.5', 'low', {'type': 'enabled', 'budget_tokens': 1024}, None),
+    ('kimi-k2.5', 'none', {'type': 'disabled'}, None),  # it thinks unless told not to
+    ('kimi-k2.5', None, None, None),
 ])
 def test_the_strength_becomes_the_field_of_that_model(model, effort, thinking, level):
     fields = claude_output(model, effort, 32_000)
@@ -200,7 +202,7 @@ def test_an_older_model_keeps_its_temperature_and_a_forced_tool():
 def test_the_conversation_is_written_the_way_claude_takes_it():
     picture = {'type': 'image_url', 'image_url': {'url': 'data:image/jpg;base64,AAAA'}}
     drawing = {'type': 'image_url', 'image_url': {'url': 'data:image/svg+xml;base64,AAAA'}}
-    asked = [{'id': 'c1', 'type': 'function', 'function': {'name': 'look_up', 'arguments': '{}'}}]
+    asked = [{'id': 'functions.look_up:0', 'type': 'function', 'function': {'name': 'look_up', 'arguments': '{}'}}]
     with Claude(events(text('Ok'))) as claude:
         claude.ask(messages=[
             {'role': 'system', 'content': 'Rules.'},
@@ -208,7 +210,7 @@ def test_the_conversation_is_written_the_way_claude_takes_it():
             {'role': 'assistant', 'content': 'Earlier.'},
             {'role': 'user', 'content': 'Look.'},
             {'role': 'assistant', 'content': '\n\n', 'tool_calls': asked},
-            {'role': 'tool', 'tool_call_id': 'c1', 'content': [{'type': 'text', 'text': 'Page'}, picture, drawing]},
+            {'role': 'tool', 'tool_call_id': 'functions.look_up:0', 'content': [{'type': 'text', 'text': 'Page'}, picture, drawing]},
             {'role': 'system', 'content': 'Time is short.'},
             {'role': 'assistant', 'content': 'I was sayi'},
         ])
@@ -218,6 +220,8 @@ def test_the_conversation_is_written_the_way_claude_takes_it():
     # A text of blanks before a tool call is refused.
     assert [block['type'] for block in sent['messages'][3]['content']] == ['tool_use']
     result, note = sent['messages'][4]['content']
+    # A dot or a colon in the name of a call is refused as well.
+    assert sent['messages'][3]['content'][0]['id'] == result['tool_use_id'] == 'functions_look_up_0'
     assert result['content'][1] == {'type': 'image', 'source': {'type': 'base64', 'media_type': 'image/jpeg', 'data': 'AAAA'}}
     assert result['content'][2]['type'] == 'text' and 'svg' in result['content'][2]['text']
     assert note['text'] == '<system_note>\nTime is short.\n</system_note>'
@@ -248,6 +252,37 @@ def test_thinking_from_a_changed_conversation_does_not_end_the_turn():
     first, second = (sent['messages'][1]['content'] for sent in claude.requests)
     assert answer.content == 'Fine'
     assert [block['type'] for block in first] == ['thinking', 'text'] and [block['type'] for block in second] == ['text']
+
+
+MISSING = 'The `content[].thinking` in the thinking mode must be passed back to the API.'
+UNSIGNED = 'messages.1.content.0.thinking.signature: Field required'
+
+
+@pytest.mark.parametrize('model, refusal, first, then', [
+    # DeepSeek, Kimi and others behind such an address want every thought back, and sign none.
+    ('deepseek-v4-pro', MISSING, ['I look.', None], ['I look.', ' ']),
+    # A relay can have Claude behind a name of its own.
+    ('house-model', UNSIGNED, ['I look.', None], [None, None]),
+])
+def test_another_model_behind_such_an_address_gets_its_thoughts_back(model, refusal, first, then):
+    def look(name):
+        return [{'id': name, 'type': 'function', 'function': {'name': 'look_up', 'arguments': '{}'}}]
+
+    history = [{'role': 'user', 'content': 'Look.'},
+               {'role': 'assistant', 'content': None, 'reasoning_content': 'I look.', 'tool_calls': look('c1')},
+               {'role': 'tool', 'tool_call_id': 'c1', 'content': 'Page'},
+               {'role': 'assistant', 'content': None, 'tool_calls': look('c2')},
+               {'role': 'tool', 'tool_call_id': 'c2', 'content': 'Page'}]
+    refused = (400, {'type': 'invalid_request_error', 'message': refusal})
+    with Claude(refused, list(events(text('Fine')))) as claude:
+        answer, _ = claude.ask(model, history, tools=[TOOL])
+        again, _ = claude.ask(model, history, tools=[TOOL])
+        claude.ask('claude-opus-5-6', history, tools=[TOOL])
+    sent = [[next((block['thinking'] for block in message['content'] if block['type'] == 'thinking'), None)
+             for message in request['messages'] if message['role'] == 'assistant'] for request in claude.requests]
+    assert (answer.content, again.content) == ('Fine', 'Fine')
+    # What the service wants is learned once. Claude itself never gets a thought without its signature.
+    assert sent == [first, then, then, [None, None]]
 
 
 def test_a_question_that_is_refused_is_sent_once():

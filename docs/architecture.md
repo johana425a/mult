@@ -36,6 +36,7 @@ flowchart TD
 | 公式の価格表と一か月の上限 | [`model_prices.py`](../upstream/DeepTutor/deeptutor/services/llm/model_prices.py)、[`spending_limit.py`](../upstream/DeepTutor/deeptutor/services/llm/spending_limit.py) |
 | 学習者の質問を最後に置く順番 | [`question_last.mjs`](../integration/harness/question_last.mjs) |
 | モデルの安全確認が止めた部分を、後の要求から除く | [`declined_history.mjs`](../integration/harness/declined_history.mjs) |
+| 前の回答を、いま質問するモデルが受け取れる形にする（思考、呼び出しの名前） | [`earlier_answers.mjs`](../integration/harness/earlier_answers.mjs) |
 | 道具の結果と一緒に返す、モデル自身の思考 | [`kept_thoughts.py`](../integration/kept_thoughts.py) |
 | OpenMAIC のイベント変換 | [`harness-agent.ts`](../upstream/OpenMAIC/lib/agent/runtime/harness-agent.ts) |
 | 作業画面と授業の進行管理 | [`runner.ts`](../upstream/OpenMAIC/lib/server/agent-runtime/runner.ts)、[`director-loop.ts`](../upstream/OpenMAIC/lib/chat/pi/director-loop.ts) |
