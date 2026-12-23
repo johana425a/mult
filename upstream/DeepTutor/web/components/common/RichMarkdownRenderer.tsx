@@ -3,8 +3,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import ReactMarkdown from "react-markdown";
-import remarkCjkFriendly from "remark-cjk-friendly";
-import remarkGfm from "remark-gfm";
 import { useTranslation } from "react-i18next";
 import "katex/dist/katex.min.css";
 import {
@@ -38,6 +36,7 @@ import {
   FORM_CONTROLS,
   hasRenderableDetailsBody,
   hasRenderableMarkdownChildren as hasRenderableChildren,
+  MARKDOWN_READING,
   markdownHeadingId as headingId,
   stripLeadingMarkdownHashes as stripLeadingHashes,
 } from "./markdown-renderer-core";
@@ -732,10 +731,7 @@ export default function RichMarkdownRenderer({
     [fileCtx?.files],
   );
   const remarkPlugins = useMemo(() => {
-    // Without the second one, `**重点：**内容` shows its asterisks: the marker
-    // stands between a full-width mark and a letter, which plain Markdown does
-    // not accept as an end of emphasis.
-    const p: Array<any> = [remarkGfm, remarkCjkFriendly];
+    const p: Array<any> = [...MARKDOWN_READING];
     if (plugins.remarkMath) p.push(plugins.remarkMath as never);
     if (fileLinkPlugin) p.push(fileLinkPlugin as never);
     return p;

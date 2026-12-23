@@ -1,7 +1,9 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import { expect, it } from "vitest";
 
+import RichInlineMarkdown from "@/components/common/RichInlineMarkdown";
 import RichMarkdownRenderer from "@/components/common/RichMarkdownRenderer";
+import SimpleMarkdownRenderer from "@/components/common/SimpleMarkdownRenderer";
 import { initI18n } from "@/i18n/init";
 import { processMarkdownContent } from "@/lib/latex";
 import { normalizeMarkdownForDisplay, repairChineseEmphasis } from "@/lib/markdown-display";
@@ -68,6 +70,16 @@ it.each([
   const words = (text: string) => text.replace(/<\/?(?:table|tr|td|div)>|^- |^> |[\s$]/gm, "");
   const { container } = render(<RichMarkdownRenderer allowHtml enableMath content={content} />);
   await waitFor(() => expect(words(container.textContent ?? "")).toBe(words(content)));
+});
+
+it.each([
+  ["block", SimpleMarkdownRenderer],
+  ["rich block", RichMarkdownRenderer],
+  ["inline", RichInlineMarkdown],
+] as const)("shows two ranges as ranges and crosses out only between two tildes: %s", (_name, Renderer) => {
+  const { container } = render(<Renderer content="最适温度 37~42 ℃，pH 5~9，~~不是 3~5~~。" />);
+  expect(container.textContent?.trim()).toBe("最适温度 37~42 ℃，pH 5~9，不是 3~5。");
+  expect([...container.querySelectorAll("del")].map((part) => part.textContent)).toEqual(["不是 3~5"]);
 });
 
 it("takes a list of numbers in code for a citation only where references are listed", () => {
