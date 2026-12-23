@@ -43,6 +43,7 @@ from deeptutor.learning.models import (
     TopicSource,
 )
 from deeptutor.services.file_io import atomic_write_text as _atomic_write_text
+from deeptutor.services.file_io import open_database
 from deeptutor.services.path_service import get_path_service
 
 logger = logging.getLogger(__name__)
@@ -699,7 +700,7 @@ class LearningStore:
     def _connect(self, *, initialize: bool = True) -> Iterator[sqlite3.Connection]:
         if initialize:
             self._ensure_initialized()
-        conn = sqlite3.connect(self.db_path, timeout=30.0, isolation_level=None)
+        conn = open_database(self.db_path, timeout=30.0, isolation_level=None)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
         conn.execute("PRAGMA busy_timeout = 30000")

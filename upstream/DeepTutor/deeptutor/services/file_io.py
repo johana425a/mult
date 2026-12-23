@@ -6,6 +6,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import sqlite3
 import tempfile
 import threading
 import time
@@ -94,6 +95,66 @@ def file_identity(path: Path) -> tuple[int, int] | None:
     return found.st_dev, found.st_ino
 
 
+_DATABASE_HELD = (sqlite3.SQLITE_CANTOPEN, sqlite3.SQLITE_READONLY)
+_DATABASE_WAIT_SECONDS = 4.0
+# SQLite repeats on its own for about 1.4 s, on Windows only.
+_SLOW_OPEN_SECONDS = 1.0
+
+
+def _database_held(exc: sqlite3.Error) -> bool:
+    return getattr(exc, "sqlite_errorcode", 0) & 0xFF in _DATABASE_HELD
+
+
+def _takes_writes(connection: sqlite3.Connection) -> bool:
+    """Try a write and take it back. ``BEGIN IMMEDIATE`` alone passes on a read-only file."""
+    version = connection.execute("PRAGMA user_version").fetchone()[0]
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        connection.execute(f"PRAGMA user_version = {version}")
+    except sqlite3.OperationalError as exc:
+        return not _database_held(exc)
+    finally:
+        connection.rollback()
+    return True
+
+
+def open_database(path: Path | str, **options: Any) -> sqlite3.Connection:
+    """``sqlite3.connect`` that waits while another program holds the file.
+
+    After its own repeats SQLite gives up, or it opens the file for reading
+    only when the other program lets others read, and then the first write
+    fails. A slow opening is therefore checked for writing too. A file that
+    stays read-only is still handed out, for reading.
+    """
+    started = time.monotonic()
+    delay = 0.2
+    while True:
+        attempt = time.monotonic()
+        connection = None
+        try:
+            connection = sqlite3.connect(path, **options)
+            connection.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
+            ready = time.monotonic() - attempt < _SLOW_OPEN_SECONDS or _takes_writes(connection)
+            failure = None
+        except sqlite3.Error as exc:
+            if connection is not None:
+                connection.close()
+            if not _database_held(exc):
+                raise
+            ready, failure = False, exc
+        if ready:
+            return connection
+        # A file that is not there is no held file: its folder is gone.
+        if time.monotonic() - started > _DATABASE_WAIT_SECONDS or not Path(path).is_file():
+            if failure is not None:
+                raise failure
+            return connection
+        if failure is None:
+            connection.close()
+        time.sleep(delay)
+        delay = min(delay * 2, 1.6)
+
+
 def atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
     """Write *payload* as UTF-8 JSON without exposing a partial target file."""
     path = Path(path)
@@ -139,4 +200,4 @@ def atomic_write_text(path: Path, text: str) -> None:
             temporary_path.unlink(missing_ok=True)
 
 
-__all__ = ["atomic_write_json", "atomic_write_text", "read_text"]
+__all__ = ["atomic_write_json", "atomic_write_text", "file_identity", "open_database", "read_text"]
