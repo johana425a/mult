@@ -203,7 +203,8 @@ export function sessionCompaction({ routeFor, outputTokens, userText }) {
       const key = JSON.stringify([provider, model, declared]);
       const output = outputTokens(route) ?? info.defaultMaxTokens;
       const stated = statedWindow(reason);
-      const window = Math.min(declared, windows.get(key) ?? Infinity, stated, size);
+      // An estimate has a fraction: only a part of some messages is sent. A budget is in whole tokens.
+      const window = Math.floor(Math.min(declared, windows.get(key) ?? Infinity, stated, size));
       if (Number.isFinite(size)) windows.set(key, window);
       const budget = contextBudget(window, output);
       // Without a stated size, the window may be much smaller than what was refused.
