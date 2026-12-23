@@ -23,7 +23,7 @@ Rules this module keeps:
   of its folder behind. It is left out or copied as it is, and reported.
 * A file that another program holds, or a full disk, postpones the move: the
   desktop says so and does not start the services. A file that stays locked is
-  treated as unreadable from the third launch on, so that the app always opens.
+  treated as unreadable after a few tries, so that the app always opens.
 * Only one move runs at a time, also after the desktop itself was killed.
 * Plain-text credentials (API keys and tokens in settings files) are not
   copied; the learner enters them again. Values protected by Windows DPAPI for
@@ -71,9 +71,12 @@ WORK_FOLDER = Path("data") / ".previous-install"
 # Written by desktop/previous-install.cjs when the services start before the
 # move has finished.
 STARTED_NOTE = "services-started"
-# How often a locked file may postpone the move, and how long each launch waits
-# for it (a virus scanner lets go within seconds, an open app does not).
+# How often a locked file may postpone the move, and how long each try waits for
+# it (a virus scanner lets go within seconds, an open app does not). Leaving one
+# file behind is a small loss; for the learning records and chats themselves the
+# learner gets more tries to close whatever holds them.
 POSTPONED_AT_MOST = 2
+RECORDS_POSTPONED_AT_MOST = 6
 LOCKED_WAIT_SECONDS = 5.0
 SERVICE_PORTS = (3791, 3792, 3793, 3794, 3795, 3796, 8011)
 MARKER = ".deepsteam-installed"
@@ -645,16 +648,17 @@ def copy_file(source: Path, target: Path, progress: Callable[[int], None], postp
 
 
 def copy_item(item: str, source: Path, target: Path, progress: Callable[[int], None], left_out: list,
-              postpone: bool = True) -> int:
+              postponed: int = 0) -> int:
     """Byte copy into ``target`` (which must not exist). Returns files copied.
 
     Files and folders that cannot be read go to ``left_out``. An item is not
-    moved without the database that it is about. With ``postpone`` a
-    locked file raises ``Interrupted`` instead of counting as unreadable.
+    moved without the database that it is about. A locked file raises
+    ``Interrupted`` until the item was ``postponed`` often enough.
     """
     if is_link(source):
         return 0
     if longpath(source).is_file():
+        postpone = postponed < (RECORDS_POSTPONED_AT_MOST if item in MARKER_ITEMS else POSTPONED_AT_MOST)
         target.mkdir(parents=True)
         copy_file(source, target / source.name, progress, postpone)
         for suffix in ("-wal", "-shm"):
@@ -664,9 +668,12 @@ def copy_item(item: str, source: Path, target: Path, progress: Callable[[int], N
         return 1
     needed = MARKER_ITEMS.get(item, "").removeprefix(next(row[1] for row in ITEMS if row[0] == item) + "/")
 
-    def leave_out(relative: str, error: Exception) -> None:
+    def required(relative: str) -> bool:
         name = relative.replace("\\", "/").removesuffix("-wal")
-        if name == "." or (needed + "/").startswith(name + "/"):
+        return name == "." or (needed + "/").startswith(name + "/")
+
+    def leave_out(relative: str, error: Exception) -> None:
+        if required(relative):
             raise error
         left_out.append(relative)
 
@@ -683,7 +690,8 @@ def copy_item(item: str, source: Path, target: Path, progress: Callable[[int], N
             if skipped(item, relative) or is_link(Path(folder) / name):
                 continue
             try:
-                copy_file(Path(folder) / name, target / relative, progress, postpone)
+                copy_file(Path(folder) / name, target / relative, progress,
+                          postponed < (RECORDS_POSTPONED_AT_MOST if required(relative) else POSTPONED_AT_MOST))
             except Unreadable as error:
                 leave_out(relative, error)
                 if longpath(target / relative).exists():
@@ -1025,7 +1033,9 @@ class Migration:
                 entry = journal["items"].setdefault(key, {"state": "waiting"})
                 if entry["state"] in {"done", "absent", "failed"}:
                     continue
-                if longpath(self.roots(source, base)[0] / relative).exists():
+                source_root, destination_root = self.roots(source, base)
+                self.give_up(key, destination_root / relative)
+                if longpath(source_root / relative).exists():
                     entry.update(state="failed", error="destination_in_use")
                 else:
                     entry.update(state="absent")
@@ -1140,7 +1150,7 @@ class Migration:
             before = measure(source, key)[0]
             left_out: list = []
             files = copy_item(key, source, staged, progress, left_out,
-                              postpone=entry.get("postponed", 0) < POSTPONED_AT_MOST)
+                              postponed=entry.get("postponed", 0))
             stats = adjust_item(key, staged, mapping, self.credentials)
             entry.update(state="staged", single=single, files=files, bytes=before,
                          paths_moved=stats["paths"], secrets_removed=len(stats["secrets_removed"]),
