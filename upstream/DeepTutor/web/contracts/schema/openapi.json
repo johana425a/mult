@@ -2885,6 +2885,11 @@
       },
       "DailyUsage": {
         "properties": {
+          "cost_usd": {
+            "default": 0,
+            "title": "Cost Usd",
+            "type": "number"
+          },
           "date": {
             "title": "Date",
             "type": "string"
@@ -6402,6 +6407,11 @@
             "title": "Completion Tokens",
             "type": "integer"
           },
+          "cost_usd": {
+            "default": 0,
+            "title": "Cost Usd",
+            "type": "number"
+          },
           "duration_seconds": {
             "default": 0,
             "title": "Duration Seconds",
@@ -6416,6 +6426,11 @@
             "default": "",
             "title": "Model",
             "type": "string"
+          },
+          "priced_calls": {
+            "default": 0,
+            "title": "Priced Calls",
+            "type": "integer"
           },
           "prompt_tokens": {
             "default": 0,
@@ -12545,6 +12560,22 @@
             "title": "Models",
             "type": "array"
           },
+          "month_cost_usd": {
+            "default": 0,
+            "title": "Month Cost Usd",
+            "type": "number"
+          },
+          "monthly_limit_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Monthly Limit Usd"
+          },
           "sessions": {
             "title": "Sessions",
             "type": "integer"
@@ -12626,6 +12657,11 @@
             "title": "Completion Tokens",
             "type": "integer"
           },
+          "cost_usd": {
+            "default": 0,
+            "title": "Cost Usd",
+            "type": "number"
+          },
           "duration_seconds": {
             "default": 0,
             "title": "Duration Seconds",
@@ -12634,6 +12670,11 @@
           "estimated_calls": {
             "default": 0,
             "title": "Estimated Calls",
+            "type": "integer"
+          },
+          "priced_calls": {
+            "default": 0,
+            "title": "Priced Calls",
             "type": "integer"
           },
           "prompt_tokens": {

@@ -65,6 +65,9 @@ const host = await createHost({ profile, sessions: join(profile, 'sessions'), po
   async resolveWorkspaceSearchStatus(llm_selection = null) {
     return rpc('/api/harness/internal/workspace-search-status', { llm_selection });
   },
+  async recordModelCalls(calls) {
+    await rpc('/api/harness/internal/model-calls', { calls });
+  },
   async searchWeb(query, signal) {
     return rpc('/api/harness/internal/web-search', { query }, signal);
   },

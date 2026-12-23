@@ -6167,5 +6167,15 @@
   "Sections {{n}}": "Sections {{n}}",
   "Pages, {{count}} in all": "Pages, {{count}} in all",
   "For example 12–30, 45": "For example 12–30, 45",
-  "A message takes up to {{count}} pages or sections. The rest was not chosen.": "A message takes up to {{count}} pages or sections. The rest was not chosen."
+  "A message takes up to {{count}} pages or sections. The rest was not chosen.": "A message takes up to {{count}} pages or sections. The rest was not chosen.",
+  "Cost": "Cost",
+  "Cost follows the providers' list prices. {{calls}} calls have no known price and are not included.": "Cost follows the providers' list prices. {{calls}} calls have no known price and are not included.",
+  "Cost follows the providers' list prices; the provider's bill decides.": "Cost follows the providers' list prices; the provider's bill decides.",
+  "Limit in US dollars": "Limit in US dollars",
+  "Monthly cost limit": "Monthly cost limit",
+  "No limit": "No limit",
+  "The limit could not be saved. Try again.": "The limit could not be saved. Try again.",
+  "{{spent}} of {{limit}} this month.": "{{spent}} of {{limit}} this month.",
+  "{{spent}} of {{limit}} this month. New work waits until you raise the limit.": "{{spent}} of {{limit}} this month. New work waits until you raise the limit.",
+  "{{spent}} this month. No limit is set.": "{{spent}} this month. No limit is set."
 }

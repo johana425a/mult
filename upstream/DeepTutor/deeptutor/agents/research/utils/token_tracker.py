@@ -20,20 +20,6 @@ except ImportError:
 
 LITELLM_AVAILABLE = False
 
-# Model pricing table (USD per 1K tokens)
-MODEL_PRICING = {
-    "gpt-4o": {"input": 0.0025, "output": 0.010},
-    "gpt-4o-mini": {"input": 0.00015, "output": 0.0006},
-    "gpt-4-turbo": {"input": 0.01, "output": 0.03},
-    "gpt-4": {"input": 0.03, "output": 0.06},
-    "gpt-3.5-turbo": {"input": 0.0005, "output": 0.0015},
-    "deepseek-chat": {"input": 0.00014, "output": 0.00028},
-    "deepseek-coder": {"input": 0.00014, "output": 0.00028},
-    "deepseek-v4-flash": {"input": 0.00014, "output": 0.00028},
-    "deepseek-v4-pro": {"input": 0.000435, "output": 0.00087},
-}
-
-
 def get_tiktoken_encoding(model_name: str):
     if not TIKTOKEN_AVAILABLE:
         return None
@@ -73,22 +59,11 @@ def count_tokens_with_litellm(messages: list[dict], model_name: str) -> dict[str
         return {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
 
 
-def get_model_pricing(model_name: str) -> dict[str, float]:
-    if model_name in MODEL_PRICING:
-        return MODEL_PRICING[model_name]
-    # Fuzzy matching
-    lower = model_name.lower()
-    for key, val in MODEL_PRICING.items():
-        if key in lower or lower in key:
-            return val
-    return MODEL_PRICING["gpt-4o-mini"]
-
-
 def calculate_cost(model_name: str, prompt_tokens: int, completion_tokens: int) -> float:
-    pricing = get_model_pricing(model_name)
-    return (prompt_tokens / 1000.0) * pricing["input"] + (completion_tokens / 1000.0) * pricing[
-        "output"
-    ]
+    # DeepSteam: one price table for the whole app (ADR 0101).
+    from deeptutor.services.llm.model_prices import listed_cost
+
+    return listed_cost(model_name, prompt_tokens, completion_tokens)
 
 
 @dataclass

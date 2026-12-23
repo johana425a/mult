@@ -107,6 +107,17 @@ export function failureDetails(error) {
     'The model request did not complete. Retry once; if it persists, use the diagnostic reference.');
 }
 
+/** What the failures of the Host's own library answer to, when the provider gave no status. */
+const LIBRARY = { AUTH: 401, INVALID_CREDENTIAL: 401, MISSING_CREDENTIAL: 401, ACCOUNT_SIGN_IN_REQUIRED: 401, ACCOUNT_TOKEN_INVALID: 401,
+  QUOTA: 402, ACCOUNT_QUOTA: 402, RATE_LIMIT: 429, SERVER: 503, TIMEOUT: 504, TRANSPORT: 504, EMPTY_RESPONSE: 504,
+  CONTEXT_WINDOW_EXCEEDED: 413, INVALID_REQUEST: 400 };
+
+/** The same names for a failure `{ code, status, message }` of the Host's own library (DeepSeek). */
+export function libraryFailure(failure) {
+  const status = failure?.status ?? LIBRARY[failure?.code];
+  return failureDetails(new ProviderError(failure?.message ?? '', { ...(Number.isInteger(status) ? { status } : {}) }));
+}
+
 /** The longest wait that a provider may ask for before a retry here. */
 const LONGEST_WAIT_S = 20;
 /** After a failure that took longer the learner has already waited: the turn decides. */

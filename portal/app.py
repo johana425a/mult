@@ -689,6 +689,13 @@ async def harness_model_read_calls(request: Request):
     return await harness_bridge().transport.native_service('POST', 'model-read-calls', body)
 
 
+@app.post('/api/harness/internal/model-calls')
+async def harness_model_calls(request: Request):
+    authenticate_service(request)
+    body = await workspace_input(request, {'calls'}, limit=TASK_BODY_LIMIT)
+    return await harness_bridge().transport.native_service('POST', 'model-calls', body)
+
+
 @app.post('/api/harness/internal/web-search')
 async def harness_web_search(request: Request):
     authenticate_service(request)

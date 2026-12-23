@@ -97,7 +97,8 @@ async function filesBelow(folder) {
 }
 
 test('a whole turn: the program itself asks the provider, runs the tool and keeps no key', { skip: !python }, async t => {
-  const asked = [], read = [];
+  const asked = [], read = [], usage = [];
+  let recordDown = true;
   const provider = await serve(t, (body, res, req) => {
     asked.push({ key: req.headers.authorization, path: req.url, body });
     if (asked.length === 1) stream(res, piece({ reasoning_content: 'I look first.' }), piece({ tool_calls: [{ index: 0, id: 'call_1', type: 'function',
@@ -112,6 +113,10 @@ test('a whole turn: the program itself asks the provider, runs the tool and keep
       resolved_model: { provider: 'custom', model: 'some-model', selection_source: 'default' } }),
     'workspace-metadata': () => ({ workspace: null }),
     'model-read-calls': () => { read.push(body); return { text: '', calls: body.calls }; } };
+    if (req.url.endsWith('/model-calls')) {
+      if (recordDown) { recordDown = false; res.writeHead(503); res.end('{}'); return; }
+      usage.push(...body.calls);
+    }
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(answers[req.url.split('/').at(-1)]?.() ?? {}));
   });
@@ -147,6 +152,15 @@ test('a whole turn: the program itself asks the provider, runs the tool and keep
   assert.equal(asked[0].body.model, 'some-model');
   assert.ok(asked[1].body.messages.some(message => message.role === 'tool' && JSON.stringify(message.content).includes('membrane')));
   assert.equal(read[0].calls[0].name, 'read');
+  // One record for each call, under the id that the turn uses, also after the record was out of reach (ADR 0101).
+  for (const end = Date.now() + 20_000; usage.length < 2; await new Promise(resolve => setTimeout(resolve, 50))) assert.ok(Date.now() < end, log);
+  const answers = events.filter(event => event.type === 'assistant/message');
+  assert.deepEqual(usage.map(call => call.call_id), answers.map(event => event.stream_id));
+  assert.ok(answers.at(-1).usage_recorded);
+  assert.deepEqual(usage.map(call => [call.model, call.provider, call.execution_id, call.owner, call.session_id, call.source, call.status]),
+    Array(2).fill(['some-model', 'custom', 'dsexec_turn', 'fixture', 'fixture', 'deepsteam-chat', 'completed']));
+  assert.deepEqual([usage[0].estimated, usage[0].prompt_tokens > 0, usage[1].estimated, usage[1].prompt_tokens, usage[1].completion_tokens], [true, true, false, 100, 7]);
+  assert.ok(!JSON.stringify(usage).includes('membrane'), 'no text in the record');
   const refused = await fetch(`http://127.0.0.1:${port}/model/v1/chat/completions`, { method: 'POST',
     headers: { Authorization: 'Bearer wrong' }, body: JSON.stringify({ model: 'dsexec_turn', ...QUESTION }) });
   assert.equal(refused.status, 409);

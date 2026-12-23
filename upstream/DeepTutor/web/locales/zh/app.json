@@ -6167,5 +6167,15 @@
   "Sections {{n}}": "第 {{n}} 节",
   "Pages, {{count}} in all": "页码（共 {{count}} 页）",
   "For example 12–30, 45": "例如 12–30、45",
-  "A message takes up to {{count}} pages or sections. The rest was not chosen.": "一条消息最多带 {{count}} 页（节），多出来的没有选上。"
+  "A message takes up to {{count}} pages or sections. The rest was not chosen.": "一条消息最多带 {{count}} 页（节），多出来的没有选上。",
+  "Cost": "花费",
+  "Cost follows the providers' list prices. {{calls}} calls have no known price and are not included.": "花费按服务商官网的标价计算。有 {{calls}} 次调用查不到标价，没有算进去。",
+  "Cost follows the providers' list prices; the provider's bill decides.": "花费按服务商官网的标价计算，实际以服务商的账单为准。",
+  "Limit in US dollars": "上限（美元）",
+  "Monthly cost limit": "每月花费上限",
+  "No limit": "不限",
+  "The limit could not be saved. Try again.": "上限没有保存成功，请再试一次。",
+  "{{spent}} of {{limit}} this month.": "这个月已花 {{spent}}，上限 {{limit}}。",
+  "{{spent}} of {{limit}} this month. New work waits until you raise the limit.": "这个月已花 {{spent}}，到了上限 {{limit}}。调高上限之后才会开始新的任务。",
+  "{{spent}} this month. No limit is set.": "这个月已花 {{spent}}，没有设上限。"
 }

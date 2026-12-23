@@ -63,7 +63,18 @@ def failure_details(exc):
     elif status==409:
         phase='configuration';message='The saved model selection changed or expired. Select the intended model again.'
     status=status or 502
-    return {'code':code,'status':status,'phase':phase,'retryable':retryable,'message':message}
+    hint=retry_after_hint(exc)
+    # What other work may conclude from it (ADR 0104): when the same request can
+    # succeed, and what else on this connection or model will fail the same way.
+    return {'code':code,'status':status,'phase':phase,'retryable':retryable,'message':message,
+            'again':AGAIN.get(code,'later' if retryable else 'never'),'scope':SCOPE.get(code,'request'),
+            **({'retry_after_ms':hint*1000} if hint is not None else {})}
+
+
+#: The same tables as in integration/harness/model_failures.mjs.
+AGAIN={'model_connection_interrupted':'soon'}
+SCOPE={'model_authentication_required':'connection','model_tls_failed':'connection','model_rate_or_quota_limit':'connection',
+       'model_connection_interrupted':'connection','model_not_found':'model','model_overloaded':'model'}
 
 
 class ModelExecutionFailure(RuntimeError):

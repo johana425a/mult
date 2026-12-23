@@ -45,6 +45,7 @@ import { hostRequirement, hostCard, approvedOnce, reviewLines } from './permissi
 import { listsFiles, LIST_WITHOUT_COMMAND } from './listing_commands.mjs';
 import { routeRetryPolicy } from './step_retry.mjs';
 import { keepFinishedAnswer, sessionCompaction, writtenSummary } from './compaction.mjs';
+import { ModelCalls } from './model_calls.mjs';
 import { readStateFile, writeStateFile } from './state_files.mjs';
 
 export const WORKSPACE_TOOLS = ['read', 'read_image', 'read_document', 'read_document_image', 'document_engine_status', 'prepare_documents', 'document_queue', 'load_workspace_dependencies', 'load_harness_tools', 'catalog_workspace', 'read_task_progress', 'save_task_progress', 'write', 'edit', 'glob', 'grep', 'pwsh', 'todo_write', 'job_output', 'job_list', 'job_kill', 'web_search', 'web_fetch', 'ask_user_question', 'exit_plan_mode', 'present'];
@@ -424,6 +425,7 @@ export async function createWorkspaceAdapter(ctx, options) {
       return check(await checkedRoot(workspace), requested || join(cwd, 'outputs'), protectedPaths);
     } });
   const busy = new Set(); const customRoutes = new Map(); const liveResponses = new Map();
+  const modelCalls = options.recordModelCalls ? new ModelCalls(options.recordModelCalls) : null;
   const deliveries = await createImmutableDeliveries(options.profile,(paths,signal)=>surfaces.validateFiles(paths,signal));
   const receipts = await createOperationReceipts(options.profile);
   // Access is read at call time: a task may switch levels between turns.
@@ -466,16 +468,22 @@ export async function createWorkspaceAdapter(ctx, options) {
       ? { id: randomUUID(), run_id: execution?.runs?.at(-1)?.run_id, purpose: payload.purpose ?? 'assistant', text: '', finished: false,
           start_seq: ctx.agents.get(payload.sessionId)?.session.seq ?? 0, started_at: new Date().toISOString() } : null;
     let delivered = false;
+    // One record per call, whoever carries it to the provider (ADR 0101).
+    const task = execution?.task_context, { provider, model } = route?.resolved_model ?? {};
+    const call = route && modelCalls?.begin({ call_id: live?.id ?? randomUUID(), owner: task?.owner ?? null,
+      execution_id: String(route.model).startsWith('dsexec_') ? route.model : null, provider, model,
+      session_id: task?.conversation_id ?? '', source: 'deepsteam-' + (payload.purpose ?? task?.source ?? 'workspace') }, payload.messages);
     if (live) liveResponses.set(payload.sessionId, [...(liveResponses.get(payload.sessionId) ?? []).slice(-49), live]);
     try {
       while (true) {
         const item = await run(() => iterator.next());
         if (item.done) break;
+        call?.chunk(item.value);
         if (item.value.type === 'text-delta') delivered = true;
         if (live && item.value.type === 'text-delta') live.text += item.value.text;
         yield keepFinishedAnswer(item.value, delivered);
       }
-    } finally { if (live) live.finished = true; if (iterator.return) await run(() => iterator.return()); }
+    } finally { call?.end(); if (live) live.finished = true; if (iterator.return) await run(() => iterator.return()); }
   })());
   // The route of the turn that is running, or of the saved selection when the
   // scheduler wakes an agent without a turn.
@@ -1325,7 +1333,7 @@ export async function createWorkspaceAdapter(ctx, options) {
       const raw = textContent(data.message.content);
       const text = visibleAssistantText(raw, summary);
       return { ...base, text, ...(text !== raw ? { compaction_echo: true } : {}),
-        ...(data.usage ? { usage: data.usage } : {}),
+        ...(data.usage ? { usage: data.usage, ...(modelCalls ? { usage_recorded: true } : {}) } : {}),
         stream_id: liveResponses.get(sessionId)?.findLast(item => item.start_seq <= event.seq)?.id };
     }
     // A model attempt that failed and was retried (step retry). Its streamed

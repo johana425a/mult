@@ -6,12 +6,14 @@ responses, credentials and endpoint URLs never enter this database.
 
 from __future__ import annotations
 
+from collections import Counter
 from contextlib import closing
 import json
 from pathlib import Path
 import sqlite3
 from typing import Any
 
+from .model_prices import call_cost
 from .usage_identity import safe_usage_identifier
 
 _CALL_FIELDS = frozenset(
@@ -38,6 +40,7 @@ _CALL_FIELDS = frozenset(
         "generation_seconds",
         "tokens_per_second",
         "cache_hit_rate",
+        "cost_usd",
     }
 )
 
@@ -69,6 +72,8 @@ def record_call(
         stored.pop("model_identity_source", None)
     if stored.get("usage_source") not in {"reported", "estimated"}:
         stored.pop("usage_source", None)
+    # The price of the day of the call. A later price list does not change it.
+    stored["cost_usd"] = call_cost(stored, started_at)
     with closing(sqlite3.connect(path, timeout=5)) as conn, conn:
         ensure_private_file(path)
         conn.execute("PRAGMA journal_mode=WAL")
@@ -124,13 +129,47 @@ def usage_records(
         return records
 
 
+def _without_old_doubles(
+    history: list[dict[str, Any]], ledger: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Leave out what versions before ADR 0101 recorded twice.
+
+    An answer of the Host over a connection of the backend is in the history and,
+    under another id, here. Those rows have no cost field.
+    """
+
+    def key(call: dict[str, Any]) -> tuple[Any, ...]:
+        return tuple(call.get(name) for name in ("model", "prompt_tokens", "completion_tokens"))
+
+    known = Counter(
+        key(call)
+        for record in history
+        for summary in record.get("summaries") or []
+        for call in summary.get("call_details") or []
+        if call.get("recorded_by") != "host"
+    )
+    kept = []
+    for record in ledger:
+        call = record["summaries"][0]["call_details"][0]
+        if record.get("source") == "deepsteam-workspace" and "cost_usd" not in call and known[key(call)]:
+            known[key(call)] -= 1
+        else:
+            kept.append(record)
+    return kept
+
+
 def merge_records(
     history: list[dict[str, Any]],
     ledger: list[dict[str, Any]],
     *,
     persisted_ids: set[str] | None = None,
 ) -> list[dict[str, Any]]:
-    """Call IDs prevent ledger/snapshot overlap; keep history-only calls on partial writes."""
+    """Call IDs prevent ledger/snapshot overlap; keep history-only calls on partial writes.
+
+    A call that the Host recorded does not know its turn. The history does, so
+    both count as one activity. After a restart the history may name such a call
+    by its place in the conversation, so ``recorded_by`` counts, not the id alone.
+    """
     ids = (persisted_ids or set()) | {
         call["call_id"]
         for record in ledger
@@ -139,20 +178,31 @@ def merge_records(
     }
     from .metrics import TurnUsage
 
+    def recorded(call: dict[str, Any]) -> bool:
+        return call.get("call_id") in ids or call.get("recorded_by") == "host"
+
     merged = []
+    turns: dict[str, dict[str, Any]] = {}
     for record in history:
         summaries = []
         for summary in record.get("summaries") or []:
             details = summary.get("call_details") or []
-            if details and any(c.get("call_id") in ids for c in details):
+            turns.update({c["call_id"]: record for c in details if c.get("call_id") in ids})
+            if details and any(recorded(c) for c in details):
                 collector = TurnUsage()
-                collector.calls = [c for c in details if c.get("call_id") not in ids]
+                collector.calls = [c for c in details if not recorded(c)]
                 if rest := collector.summary():
                     summaries.append(rest)
             else:
                 summaries.append(summary)
         merged.append({**record, "summaries": summaries})
-    return merged + ledger
+    for record in _without_old_doubles(history, ledger):
+        call = record["summaries"][0]["call_details"][0]["call_id"]
+        if not record.get("turn_id") and (turn := turns.get(call)) and turn.get("turn_id"):
+            record = {**record, "turn_id": turn["turn_id"], "activity_id": turn["turn_id"],
+                      "session_id": record.get("session_id") or turn.get("session_id") or ""}
+        merged.append(record)
+    return merged
 
 
 def combined_usage_records(

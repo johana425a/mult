@@ -35,6 +35,22 @@ export async function fetchUsageStatistics(
   return response.json()
 }
 
+/** The learner's limit for the model cost of a month; `null` takes it away. */
+export async function saveSpendingLimit(monthlyUsd: number | null): Promise<void> {
+  const response = await apiFetch(apiUrl('/api/settings/usage/limit'), {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ monthly_usd: monthlyUsd }),
+  })
+  if (!response.ok) throw new UsageStatisticsError('unavailable')
+}
+
+export const usd = (value: number) => (value > 0 && value < 0.01 ? '<$0.01' : `$${value.toFixed(2)}`)
+
+/** US dollars, or a dash when no call has a known price. */
+export const usageCost = (value: { cost_usd: number; priced_calls: number } | undefined) =>
+  value?.priced_calls ? usd(value.cost_usd) : '—'
+
 export function usageYear(value: string | null, current: number): number {
   const year = Number(value)
   return Number.isInteger(year) && year >= 1970 && year <= current ? year : current
@@ -53,7 +69,7 @@ export function activityCalendar(days: readonly DailyUsage[], year: number) {
   ) {
     const date = day.toISOString().slice(0, 10)
     dates.push(
-      byDate.get(date) ?? { date, total_tokens: 0, total_calls: 0, turns: 0, tracked_turns: 0 }
+      byDate.get(date) ?? { date, total_tokens: 0, total_calls: 0, cost_usd: 0, turns: 0, tracked_turns: 0 }
     )
   }
   const weeks: (DailyUsage | null)[][] = []

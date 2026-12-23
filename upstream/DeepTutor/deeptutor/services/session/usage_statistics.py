@@ -9,6 +9,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
+from deeptutor.services.llm.model_prices import call_cost
 from deeptutor.services.llm.usage_identity import safe_usage_identifier
 from .usage_timezone import resolve_usage_timezone
 
@@ -27,6 +28,10 @@ class UsageTotals(BaseModel):
     tokens_per_second: float | None = None
     duration_seconds: float = 0
     estimated_calls: int = 0
+    # List prices of the providers (ADR 0101). Calls without a known price are
+    # not in the sum; ``priced_calls`` says how many are.
+    cost_usd: float = 0
+    priced_calls: int = 0
 
 
 class ModelUsage(UsageTotals):
@@ -38,6 +43,7 @@ class DailyUsage(BaseModel):
     date: str
     total_tokens: int = 0
     total_calls: int = 0
+    cost_usd: float = 0
     turns: int = 0
     tracked_turns: int = 0
 
@@ -53,6 +59,9 @@ class UsageStatistics(BaseModel):
     turns: int
     tracked_turns: int
     updated_at: float
+    # The running month on this computer's calendar, and the learner's limit for it.
+    month_cost_usd: float = 0
+    monthly_limit_usd: float | None = None
 
 
 def summaries_from_events(
@@ -117,6 +126,8 @@ class _Totals:
             "ttft_calls",
             "generation_seconds",
             "timed_completion_tokens",
+            "cost_usd",
+            "priced_calls",
         ):
             self.values[key] += _number(summary.get(key))
         self.values["ttft_total"] += _number(summary.get("ttft_seconds")) * _number(
@@ -129,10 +140,11 @@ class _Totals:
             key: int(v[key])
             for key in UsageTotals.model_fields
             if key
-            not in ("cache_hit_rate", "ttft_seconds", "tokens_per_second", "duration_seconds")
+            not in ("cache_hit_rate", "ttft_seconds", "tokens_per_second", "duration_seconds", "cost_usd")
         }
         result.update(
             duration_seconds=v["duration_seconds"],
+            cost_usd=v["cost_usd"],
             cache_hit_rate=v["cache_read_input_tokens"] / v["cache_input_tokens"]
             if v["cache_input_tokens"]
             else None,
@@ -144,7 +156,7 @@ class _Totals:
         return result
 
 
-def _call_summary(call: dict[str, Any]) -> dict[str, Any]:
+def _call_summary(call: dict[str, Any], at: float) -> dict[str, Any]:
     cached = call.get("cache_read_input_tokens") is not None
     generation = _number(call.get("generation_seconds")) if not call.get("estimated") else 0
     return {
@@ -156,7 +168,14 @@ def _call_summary(call: dict[str, Any]) -> dict[str, Any]:
         "generation_seconds": generation,
         "timed_completion_tokens": call.get("completion_tokens", 0) if generation else 0,
         "estimated_calls": int(bool(call.get("estimated"))),
+        **_priced(call, at),
     }
+
+
+def _priced(call: dict[str, Any], at: float) -> dict[str, Any]:
+    """The recorded cost, or today's list price for a call from before there was one."""
+    cost = call["cost_usd"] if "cost_usd" in call else call_cost(call, at)
+    return {"cost_usd": cost or 0, "priced_calls": int(cost is not None)}
 
 
 def _model_key(value: dict[str, Any]) -> tuple[str, str]:
@@ -204,7 +223,11 @@ def aggregate_usage(records: list[dict[str, Any]], *, year: int, timezone: str) 
                 daily.tracked_turns += 1
                 daily_tracked.add((key, activity))
         for summary in summaries:
+            details = summary.get("call_details")
+            costs = [_priced(call, stamp) for call in details if isinstance(call, dict)] if isinstance(details, list) else []
+            summary = {**summary, **{key: sum(cost[key] for cost in costs) for key in ("cost_usd", "priced_calls")}}
             totals.add(summary)
+            daily.cost_usd += summary["cost_usd"]
             daily.total_tokens += int(_number(summary.get("total_tokens")))
             daily.total_calls += int(_number(summary.get("total_calls")))
             calls = summary.get("call_details")
@@ -212,7 +235,7 @@ def aggregate_usage(records: list[dict[str, Any]], *, year: int, timezone: str) 
                 for call in calls:
                     if isinstance(call, dict):
                         models[_model_key(call)].add(
-                            _call_summary(call)
+                            _call_summary(call, stamp)
                         )
             elif isinstance(summary.get("by_model"), dict) and summary["by_model"]:
                 for model, values in summary["by_model"].items():

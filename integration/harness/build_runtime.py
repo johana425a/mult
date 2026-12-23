@@ -29,6 +29,8 @@ RUNTIME_SOURCE_FILES += ("question_last.mjs",)
 # ADR-0100: calls to model providers made by the Host, imported by sidecar.mjs.
 RUNTIME_SOURCE_FILES += ("model_connections.mjs", "model_requests.mjs", "model_answers.mjs", "model_network.mjs")
 RUNTIME_SOURCE_FILES += ("model_failures.mjs", "model_limits.mjs", "kept_thoughts.mjs")
+# The Host reports each model call to the one usage record (ADR 0101).
+RUNTIME_SOURCE_FILES += ("model_calls.mjs",)
 for name in RUNTIME_SOURCE_FILES:
     shutil.copy2(SOURCE / name, DESTINATION / name)
 shutil.copytree(SOURCE / "node_modules", DESTINATION / "node_modules", dirs_exist_ok=True)

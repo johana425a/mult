@@ -58,6 +58,10 @@ export type LearnerFailureKind =
   | "too_long"
   /** The selected model reads text only and the message has a picture. */
   | "image_unsupported"
+  /** The certificate of the model service was refused (clock, proxy, security software). */
+  | "unverified"
+  /** The month's cost reached the limit that the learner set. */
+  | "limit_reached"
   /** The message never reached the server; its text is kept as an unsent row. */
   | "unsent";
 
@@ -175,7 +179,8 @@ const CODE_KINDS: Record<string, LearnerFailureKind> = {
   native_provider_transport_budget: "connection",
   // integration/model_failures.py (Harness model calls)
   model_execution_failed: "incomplete",
-  model_tls_failed: "connection",
+  model_tls_failed: "unverified",
+  spending_limit_reached: "limit_reached",
   epipe: "connection",
   und_err_socket: "connection",
   und_err_connect_timeout: "connection",
@@ -213,6 +218,11 @@ const CODE_KINDS: Record<string, LearnerFailureKind> = {
   auth: "setup_needed",
   invalid_credential: "setup_needed",
   quota: "usage_limit",
+  account_quota: "usage_limit",
+  rate_limit: "busy",
+  server: "busy",
+  timeout: "connection",
+  empty_response: "incomplete",
   insufficient_quota: "usage_limit",
   insufficient_balance: "usage_limit",
   billing_hard_limit_reached: "usage_limit",
@@ -262,6 +272,8 @@ const SELF_EXPLAINED_KINDS = new Set<LearnerFailureKind>([
   "model_needed",
   "too_long",
   "image_unsupported",
+  "unverified",
+  "limit_reached",
   "usage_limit",
   "input_required",
 ]);
@@ -279,6 +291,8 @@ const SPECIFIC_SUBMISSION_KINDS = new Set<LearnerFailureKind>([
   "model_needed",
   "too_long",
   "image_unsupported",
+  "unverified",
+  "limit_reached",
   "rejected",
   "topic_changed",
   "tool_unavailable",
@@ -330,6 +344,7 @@ function kindFromProse(text: string): [string, LearnerFailureKind] | null {
   if (lower.includes("model account needs authorization")) return ["model_authentication_required", "setup_needed"];
   if (lower.includes("reports a usage limit for this account")) return ["quota", "usage_limit"];
   if (lower.includes("model service is busy") || lower.includes("model service is overloaded")) return ["model_overloaded", "busy"];
+  if (lower.includes("certificate could not be verified")) return ["model_tls_failed", "unverified"];
   if (lower.includes("exceeds the context window")) return ["model_context_exceeded", "too_long"];
   if (lower.includes("could not accept this request as sent")) return ["model_request_rejected", "rejected"];
   if (lower.includes("model selection changed or expired")) return ["model_configuration_changed", "setup_changed"];
@@ -515,6 +530,14 @@ const LEAD: Record<LearnerFailureKind, Pair> = {
   image_unsupported: {
     zh: "当前模型只能读文字，看不了图片。换一个支持图片的模型，或者去掉图片再问就好，你的问题已经保留。",
     en: "The current model reads text only and can't see images. Pick a model that supports images, or ask without the image; your question is kept.",
+  },
+  unverified: {
+    zh: "和模型服务的安全连接没有通过验证。检查一下电脑的日期和时间，以及代理或安全软件，再继续就好，你的问题已经保留。",
+    en: "The secure connection to the model couldn't be verified. Check this computer's date and time and its proxy or security software, then continue; your question is kept.",
+  },
+  limit_reached: {
+    zh: "这个月的模型花费已经到了你设定的上限。在「设置」的用量统计里调高上限，或者换一个没有标价的模型，再继续就好，你的问题已经保留。",
+    en: "This month's model cost has reached the limit you set. Raise it under Usage statistics in Settings, or pick a model without a list price, then continue; your question is kept.",
   },
   unsent: {
     zh: "消息还没发出去，内容已经保留。",
