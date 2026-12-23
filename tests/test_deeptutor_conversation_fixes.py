@@ -220,6 +220,22 @@ class SavedDataTests(unittest.TestCase):
             )
         self.assertIn("1\t\t3", _extract_xlsx_ooxml(data.getvalue(), "scores.xlsx"))
 
+    def test_questions_beyond_one_call_are_named_when_they_are_filed(self):
+        from deeptutor.tools.question_bank import run_question_bank
+
+        store = mock.Mock(
+            find_category_by_name=mock.AsyncMock(return_value={"id": 1, "name": "酶"}),
+            link_entries_to_category=mock.AsyncMock(side_effect=lambda ids, *_, **__: len(ids)),
+            update_notebook_entry=mock.AsyncMock(return_value=True),
+        )
+        for request in ({"action": "organize", "category": "酶"}, {"action": "bookmark"}):
+            done = asyncio.run(
+                run_question_bank(entry_ids=[*range(1, 251), "x"], store=store, **request)
+            )
+            self.assertIn("200 of 200", done.text)
+            self.assertIn("The 50 after 200 were not used", done.text)
+            self.assertIn("non-numeric ids: x.", done.text)
+
     def test_an_unreadable_settings_file_is_kept(self):
         from deeptutor.services.config.runtime_settings import RuntimeSettingsService
 
