@@ -81,6 +81,9 @@ STARTED_NOTE = "services-started"
 # learner gets more tries to close whatever holds them.
 POSTPONED_AT_MOST = 2
 RECORDS_POSTPONED_AT_MOST = 6
+# The window's own files have two tries: before the window shows, and when the
+# app has started itself once more for them. The second one is the last.
+PROFILE_POSTPONED_AT_MOST = 1
 LOCKED_WAIT_SECONDS = 5.0
 SERVICE_PORTS = (3791, 3792, 3793, 3794, 3795, 3796, 8011)
 MARKER = ".deepsteam-installed"
@@ -103,6 +106,8 @@ ITEMS = (
     ("classroom-server", "runtime/openmaic-standalone/data", "data", "state"),
     ("extensions", "extensions", "data", "program"),
 )
+
+PROFILE_ITEMS = {key for key, _relative, phase, _base in ITEMS if phase == "profile"}
 
 # Signs that the destination has already been used, and the item each belongs
 # to. Before the first service start none of these exist: the installer only
@@ -580,6 +585,8 @@ class Unreadable(Exception):
 
 
 def postponed_at_most(item: str) -> int:
+    if item in PROFILE_ITEMS:
+        return PROFILE_POSTPONED_AT_MOST
     return RECORDS_POSTPONED_AT_MOST if item in MARKER_ITEMS else POSTPONED_AT_MOST
 
 
@@ -722,9 +729,9 @@ def copy_item(item: str, source: Path, target: Path, progress: Callable[[int], N
             relative = os.path.normpath(os.path.join(relative_folder, name))
             if skipped(item, relative) or is_link(Path(folder) / name):
                 continue
+            at_most = POSTPONED_AT_MOST if item in MARKER_ITEMS and not required(relative) else postponed_at_most(item)
             try:
-                copy_file(Path(folder) / name, target / relative, progress,
-                          postponed < (RECORDS_POSTPONED_AT_MOST if required(relative) else POSTPONED_AT_MOST))
+                copy_file(Path(folder) / name, target / relative, progress, postponed < at_most)
             except Unreadable as error:
                 leave_out(relative, error)
                 if longpath(target / relative).exists():
