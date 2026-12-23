@@ -30,6 +30,7 @@ import {
 import type { PPTElement } from '@openmaic/dsl';
 import { buildClassroomSourceImages, picturesForPages } from '@/lib/server/classroom-image-sources';
 import { reviewLesson, REVIEW_ROUNDS } from '@/lib/server/lesson-review';
+import { withClassroomWrite } from '@/lib/server/classroom-lifecycle';
 import { ensureLessonCheck } from '@/lib/deepsteam/lesson-check';
 import { nanoid } from 'nanoid';
 import { generatePBLV2Project } from '@/lib/pbl/v2/agents/planner';
@@ -685,8 +686,8 @@ export async function generateClassroom(
 
     // Outside the publicly served classroom/media namespace: raw model output never reaches the learner.
     const retainFailedOutput = (label: string, reasons: string[], output?: SceneModelOutput) =>
-      writeJsonFileAtomic(path.join(path.dirname(CLASSROOMS_DIR), 'generation-failures', stageId, `${label}.json`),
-        { version: 1, reasons, output, sourceSha256: sourceContract?.sha256, private: true }).catch(error => log.warn('Could not retain a failed page', error));
+      withClassroomWrite(stageId, () => writeJsonFileAtomic(path.join(path.dirname(CLASSROOMS_DIR), 'generation-failures', stageId, `${label}.json`),
+        { version: 1, reasons, output, sourceSha256: sourceContract?.sha256, private: true })).catch(error => log.warn('Could not retain a failed page', error));
 
     /** The content of one outline. A page that the model does not get right is made simpler, never left out. */
     const writeContent = async (planned: SceneOutline, page: { label: string; feedback?: string; baseline?: GeneratedSlideContent;
@@ -851,7 +852,7 @@ export async function generateClassroom(
     if (input.enableImageGeneration || input.enableVideoGeneration) {
       await options.onProgress?.({ step: 'generating_media', progress: 90,
         message: 'Generating media files', scenesGenerated: scenes.length, totalScenes: scenes.length });
-      const mediaMap = await generateMediaForClassroom(outlines, stageId, options.baseUrl);
+      const mediaMap = await generateMediaForClassroom(outlines, stageId, options.baseUrl, options.signal);
       replaceMediaPlaceholders(scenes, mediaMap);
     }
 
@@ -880,8 +881,8 @@ export async function generateClassroom(
         onRound: (round, current) => options.onProgress?.({ step: 'generating_scenes', progress: 90 + round,
           message: `Checking the lesson against your material and goal (${round}/${REVIEW_ROUNDS})`,
           scenesGenerated: current.length, totalScenes: current.length }),
-        keep: (round, current, findings) => writeJsonFileAtomic(path.join(CLASSROOMS_DIR, stageId, `lesson-review-${round}.json`),
-          { version: 2, sourceSha256: sourceContract.sha256, round, findings, scenes: current }),
+        keep: (round, current, findings) => withClassroomWrite(stageId, () => writeJsonFileAtomic(path.join(CLASSROOMS_DIR, stageId, `lesson-review-${round}.json`),
+          { version: 2, sourceSha256: sourceContract.sha256, round, findings, scenes: current })),
         remake: (scene, faults, current) => pageOrNothing(`page ${scene.order} again`, async () => {
           const plan = plans.get(scene.id) ?? { id: scene.outlineId ?? scene.id, type: scene.type, title: scene.title, description: '', keyPoints: [], order: scene.order };
           const at = current.findIndex(item => item.id === scene.id);
@@ -979,7 +980,7 @@ export async function generateClassroom(
     };
   } finally {
     try {
-      await writeJsonFileAtomic(path.join(CLASSROOMS_DIR, stageId, 'generation-timings.json'), timings.snapshot());
+      await withClassroomWrite(stageId, () => writeJsonFileAtomic(path.join(CLASSROOMS_DIR, stageId, 'generation-timings.json'), timings.snapshot()));
     } catch { log.warn('Could not retain classroom phase timings'); }
     if (!persisted) {
       await releaseClassroomReservation(stageId);

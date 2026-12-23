@@ -8,6 +8,7 @@
 import { promises as fs } from 'fs';
 import path from 'path';
 import { createLogger } from '@/lib/logger';
+import { withClassroomWrite } from '@/lib/server/classroom-lifecycle';
 import { CLASSROOMS_DIR } from '@/lib/server/classroom-storage';
 import { generateImage } from '@/lib/media/image-providers';
 import { generateVideo, normalizeVideoOptions } from '@/lib/media/video-providers';
@@ -142,9 +143,11 @@ export async function generateMediaForClassroom(
   outlines: SceneOutline[],
   classroomId: string,
   baseUrl: string,
+  /** The lesson's own stop signal: a provider's time limit skips one picture, this ends them all. */
+  signal?: AbortSignal,
 ): Promise<Record<string, string>> {
   const mediaDir = path.join(CLASSROOMS_DIR, classroomId, 'media');
-  await ensureDir(mediaDir);
+  await withClassroomWrite(classroomId, () => ensureDir(mediaDir));
 
   // Collect all media generation requests from outlines
   const requests = outlines.flatMap((o) => o.mediaGenerations ?? []);
@@ -168,6 +171,7 @@ export async function generateMediaForClassroom(
 
   const generateImages = async () => {
     for (const req of imageRequests) {
+      signal?.throwIfAborted();
       try {
         const providerId = imageProviderIds[0] as ImageProviderId;
         const apiKey = resolveImageApiKey(providerId);
@@ -194,7 +198,7 @@ export async function generateMediaForClassroom(
             fetchImpl: managedMediaProviderFetch,
           },
           resolveImageSize(
-            { prompt: req.prompt, aspectRatio: req.aspectRatio || '16:9' },
+            { prompt: req.prompt, aspectRatio: req.aspectRatio || '16:9', signal },
             { providerId, modelId: model },
           ),
         );
@@ -227,10 +231,11 @@ export async function generateMediaForClassroom(
         }
 
         const filename = `${req.elementId}.${ext}`;
-        await fs.writeFile(path.join(mediaDir, filename), buf);
+        await withClassroomWrite(classroomId, () => fs.writeFile(path.join(mediaDir, filename), buf));
         mediaMap[req.elementId] = mediaServingUrl(baseUrl, classroomId, `media/${filename}`);
         log.info(`Generated image: ${filename}`);
       } catch (err) {
+        if (signal?.aborted) throw err;
         log.warn(`Image generation failed for ${req.elementId}:`, err);
       }
     }
@@ -238,6 +243,7 @@ export async function generateMediaForClassroom(
 
   const generateVideos = async () => {
     for (const req of videoRequests) {
+      signal?.throwIfAborted();
       try {
         const providerId = videoProviderIds[0] as VideoProviderId;
         const apiKey = resolveVideoApiKey(providerId);
@@ -257,6 +263,7 @@ export async function generateMediaForClassroom(
         const normalized = normalizeVideoOptions(providerId, {
           prompt: req.prompt,
           aspectRatio: (req.aspectRatio as '16:9' | '4:3' | '1:1' | '9:16') || '16:9',
+          signal,
         });
 
         const result = await generateVideo(
@@ -273,10 +280,11 @@ export async function generateMediaForClassroom(
 
         const buf = await downloadToBuffer(result.url);
         const filename = `${req.elementId}.mp4`;
-        await fs.writeFile(path.join(mediaDir, filename), buf);
+        await withClassroomWrite(classroomId, () => fs.writeFile(path.join(mediaDir, filename), buf));
         mediaMap[req.elementId] = mediaServingUrl(baseUrl, classroomId, `media/${filename}`);
         log.info(`Generated video: ${filename}`);
       } catch (err) {
+        if (signal?.aborted) throw err;
         log.warn(`Video generation failed for ${req.elementId}:`, err);
       }
     }
@@ -474,7 +482,7 @@ export async function generateTTSForClassroom(
   requestConfig?: ContestProviderOptions['ttsConfig'],
 ): Promise<ClassroomTtsCoverage> {
   const audioDir = path.join(CLASSROOMS_DIR, classroomId, 'audio');
-  await ensureDir(audioDir);
+  await withClassroomWrite(classroomId, () => ensureDir(audioDir));
 
   // Resolve TTS provider (exclude browser-native-tts and operator force-disabled
   // providers — server precedence, #665).
@@ -573,7 +581,7 @@ export async function generateTTSForClassroom(
           );
 
           const filename = `${audioId}.${result.format || format}`;
-          await fs.writeFile(path.join(audioDir, filename), result.audio);
+          await withClassroomWrite(classroomId, () => fs.writeFile(path.join(audioDir, filename), result.audio));
 
           speechAction.audioId = audioId;
           speechAction.audioUrl = mediaServingUrl(baseUrl, classroomId, `audio/${filename}`);

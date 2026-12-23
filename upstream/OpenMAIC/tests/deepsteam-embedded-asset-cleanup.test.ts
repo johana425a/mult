@@ -63,4 +63,5 @@ it('removes files no lesson uses from the embedded database and keeps the others
     { files: 1 },
   ]);
   await pool.end();
-});
+  // Starting the embedded database alone takes seconds on a busy computer.
+}, 30_000);
