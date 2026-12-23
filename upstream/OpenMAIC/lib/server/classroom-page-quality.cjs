@@ -18,6 +18,22 @@ exports.tooFullGuidance = pages => `
 
 Your last version of this page holds more than one page can show: even in the smallest readable letters it takes ${pages} pages, and the explanation is torn apart. Write the complete page again so that it fits on one. Keep every formula, number with its unit, condition, step and result. Turn sentences into short phrases, name each symbol once, leave out what the narration can say and what stands there twice, and use the whole width.`;
 
+/** For the outline: a wish for "two or three pages" is a number of pages, not of topics that may each take several. */
+exports.PAGE_COUNT_GUIDANCE = `
+
+NUMBER OF PAGES
+If the learner's request says how many slides or pages this lesson shall have (not which pages of the material it covers), plan that many slides, for a range no more than its upper end, and add "onePage": true to each of these slides. Such a slide gets one page and no second one, so give it only as much as one page can show. Without such a wish leave "onePage" out.`;
+
+/** Such a page that is still too full when it was written again: something has to go, and the writer decides what. */
+exports.ONE_PAGE_GUIDANCE = `
+The learner asked for a fixed number of pages, so this topic has one page and no second one, and shortening the words was not enough. Choose what the learner has to see: the relation, the one figure or plot that shows it best and not two that show the same, the steps and results with their numbers. Put a calculation of several steps into one formula with aligned lines. The narration says everything else.`;
+
+/** For a page that is made again while its topic goes on over other pages. */
+exports.partOfTopicGuidance = (number, others) => `
+
+This page is number ${number} of the ${others.length + 1} pages of its topic. The key points above are for all of them together. The other pages show the following; it stays there, so do not put it on this page:
+${others.map(other => `PAGE ${other.number} OF THE TOPIC\n${other.text}`).join('\n')}`;
+
 // A page that holds only decoration is written again, never narrated.
 exports.findOrnamentOnlyPages = function findOrnamentOnlyPages(content) {
   const pages = [content, ...(content?.continuationSlides || [])];

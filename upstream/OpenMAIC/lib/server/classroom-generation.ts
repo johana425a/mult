@@ -1,9 +1,9 @@
 import { callLLM } from '@/lib/ai/llm';
 import { focusedNarrationCall } from '@/lib/server/classroom-narration-focus.cjs';
-import { compactAdjacentSlides, continuedTitle, numberContinuedPages } from '@/lib/server/classroom-compact-scenes.cjs';
+import { baseOutline, baseTitle, compactAdjacentSlides, continuedTitle, numberContinuedPages } from '@/lib/server/classroom-compact-scenes.cjs';
 import { resolveQuizSourceImages } from '@/lib/server/classroom-quiz-images.cjs';
 import { bindSourceImages } from '@/lib/server/classroom-source-references.cjs';
-import { SLIDE_LAYOUT_GUIDANCE, SIMPLE_SLIDE_GUIDANCE, findOrnamentOnlyPages, tooFullGuidance } from '@/lib/server/classroom-page-quality.cjs';
+import { ONE_PAGE_GUIDANCE, PAGE_COUNT_GUIDANCE, SLIDE_LAYOUT_GUIDANCE, SIMPLE_SLIDE_GUIDANCE, findOrnamentOnlyPages, partOfTopicGuidance, tooFullGuidance } from '@/lib/server/classroom-page-quality.cjs';
 import { classroomPrefetchWindow, orderedPrefetch, createClassroomTimings } from '@/lib/server/classroom-performance';
 import {
   applyOutlineFallbacks,
@@ -29,7 +29,7 @@ import {
 } from '@openmaic/generation';
 import type { PPTElement } from '@openmaic/dsl';
 import { buildClassroomSourceImages, picturesForPages } from '@/lib/server/classroom-image-sources';
-import { reviewLesson, REVIEW_ROUNDS } from '@/lib/server/lesson-review';
+import { readLesson, reviewLesson, REVIEW_ROUNDS } from '@/lib/server/lesson-review';
 import { withClassroomWrite } from '@/lib/server/classroom-lifecycle';
 import { ensureLessonCheck } from '@/lib/deepsteam/lesson-check';
 import { nanoid } from 'nanoid';
@@ -592,7 +592,7 @@ export async function generateClassroom(
     requirements,
     pdfText,
     placeableImages,
-    wrapGroundedAiCall(aiCall, sourceContract, 'outline'),
+    wrapGroundedAiCall((system, user, images) => aiCall(system, `${user}${PAGE_COUNT_GUIDANCE}`, images), sourceContract, 'outline'),
     {
       imageGenerationEnabled: input.enableImageGeneration,
       videoGenerationEnabled: input.enableVideoGeneration,
@@ -698,8 +698,8 @@ export async function generateClassroom(
       let feedback = asked;
       const wanted = outline.suggestedImageIds?.length
         ? placeableImages.filter((image) => outline.suggestedImageIds!.includes(image.id)) : placeableImages;
-      // A version that can be used but takes more than one page.
-      let spread: GeneratedSceneContent | undefined;
+      // The shortest version so far that can be used but takes more than one page, and how often that happened.
+      let spread: GeneratedSceneContent | undefined, tooFull = 0;
       const pagesOf = (content: GeneratedSceneContent) => expandGeneratedSlidePages(content).length;
       for (let attempt = 1, tries = 1; ; attempt++, tries++) {
         const { type } = outline;
@@ -707,7 +707,7 @@ export async function generateClassroom(
         let lastOutput: SceneModelOutput | undefined, failureCode: string | undefined;
         const call = await resolveSceneContentCall(type, async output => { lastOutput = output; }, page.signal);
         const grounded = wrapGroundedAiCall(call.aiCall, sourceContract, 'content');
-        const guidance = type !== 'slide' ? '' : attempt >= 3 ? SLIDE_LAYOUT_GUIDANCE + SIMPLE_SLIDE_GUIDANCE : SLIDE_LAYOUT_GUIDANCE;
+        const guidance = type !== 'slide' ? '' : attempt >= 3 && !spread ? SLIDE_LAYOUT_GUIDANCE + SIMPLE_SLIDE_GUIDANCE : SLIDE_LAYOUT_GUIDANCE;
         let content: GeneratedSceneContent | null = null;
         try {
           content = await withGenerationRetry(
@@ -747,13 +747,13 @@ export async function generateClassroom(
             && !/^Quiz |^Invalid quiz|^Unresolved quiz/.test((error as Error)?.message ?? '')) throw error;
           reasons.push((error as Error).message);
         }
-        if (content && type === 'slide' && !page.baseline && !spread && pagesOf(content) > 1) {
-          spread = content;
-          feedback = `${asked}${tooFullGuidance(pagesOf(content))}`;
+        if (content && (type !== 'slide' || pagesOf(content) === 1)) return { outline, content };
+        if (content || spread) {
+          spread = content && (!spread || pagesOf(content) < pagesOf(spread)) ? content : spread!;
+          if (++tooFull === (planned.onePage === true ? 3 : 2)) return { outline, content: spread };
+          feedback = `${asked}${tooFullGuidance(pagesOf(spread))}${tooFull > 1 ? ONE_PAGE_GUIDANCE : ''}`;
           continue;
         }
-        if (spread) return { outline, content: content && pagesOf(content) < pagesOf(spread) ? content : spread };
-        if (content) return { outline, content };
         const detail = reasons.join(' | ') || failureCode || 'The answer held no usable page.';
         await retainFailedOutput(`${page.label.replace(/[^\w-]+/g, '-')}-${tries}`, reasons.length ? reasons : [detail], lastOutput);
         if (failureCode === 'prompt-unavailable') throw new SceneContentGenerationError('SCENE_CONTENT_INVALID', detail);
@@ -877,6 +877,7 @@ export async function generateClassroom(
         contract: sourceContract,
         scenes,
         ask: aiCall,
+        fixedPages: outlines.some(outline => outline.onePage === true),
         signal: options.signal,
         onRound: (round, current) => options.onProgress?.({ step: 'generating_scenes', progress: 90 + round,
           message: `Checking the lesson against your material and goal (${round}/${REVIEW_ROUNDS})`,
@@ -884,11 +885,17 @@ export async function generateClassroom(
         keep: (round, current, findings) => withClassroomWrite(stageId, () => writeJsonFileAtomic(path.join(CLASSROOMS_DIR, stageId, `lesson-review-${round}.json`),
           { version: 2, sourceSha256: sourceContract.sha256, round, findings, scenes: current })),
         remake: (scene, faults, current) => pageOrNothing(`page ${scene.order} again`, async () => {
-          const plan = plans.get(scene.id) ?? { id: scene.outlineId ?? scene.id, type: scene.type, title: scene.title, description: '', keyPoints: [], order: scene.order };
+          const planned = plans.get(scene.id) ?? { id: scene.outlineId ?? scene.id, type: scene.type, title: scene.title, description: '', keyPoints: [], order: scene.order };
+          const plan = { ...planned, title: baseTitle(planned.title) };
           const at = current.findIndex(item => item.id === scene.id);
+          // The plan holds the points of the whole topic. What its other pages show must not be written once more.
+          const topic = current.filter(item => item.type === 'slide' && item.outlineId && baseOutline(item.outlineId) === baseOutline(plan.id));
+          const others = readLesson(topic, sourceContract.images).filter(page => page.scene.id !== scene.id)
+            .map(({ page, lines }) => ({ number: page, text: lines.filter(line => !['spoken', 'discussion'].includes(line.label)).map(line => line.text).join('\n') }));
+          const part = scene.type === 'slide' && others.length ? partOfTopicGuidance(topic.findIndex(item => item.id === scene.id) + 1, others) : '';
           const old = scene.content.type === 'interactive' ? scene.content.html : scene.content.type === 'quiz' ? JSON.stringify(scene.content.questions) : '';
           const { outline, content } = await writeContent(plan as SceneOutline, { label: `page ${at + 1} again`, signal: options.signal,
-            baseline: baselineOf(scene), feedback: `${old ? `\n\nTHE PAGE AS IT IS NOW\n${old}\n` : ''}\nCorrect these faults of the page and keep everything else as it is:\n${faults.map(fault => `- ${fault}`).join('\n')}` });
+            baseline: baselineOf(scene), feedback: `${old ? `\n\nTHE PAGE AS IT IS NOW\n${old}\n` : ''}\nCorrect these faults of the page and keep everything else as it is:\n${faults.map(fault => `- ${fault}`).join('\n')}${part}` });
           return bindSourceImages(await finishPages(outline, content, current.slice(0, at), current.slice(at + 1).map(item => item.title), `page ${at + 1} again`), sourceImages);
         }),
         addPage: (gap, before, after) => pageOrNothing(`added page ${before.length + 1}`, async () => {

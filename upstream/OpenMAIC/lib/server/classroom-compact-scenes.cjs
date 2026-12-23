@@ -1,7 +1,7 @@
 'use strict';
 // Merge only adjacent pages of the same outline when all original body elements
 // fit together. Narration/audio stays byte-for-byte intact and in its old order.
-const baseTitle=title=>String(title).replace(/\s*(?:\(continued\s+\d+\)|（续 \d+）)$/i,'');
+const baseTitle=title=>String(title).replace(/(?:\s*(?:\(continued\s+\d+\)|（续 \d+）))+$/i,'');
 // A page that continues an outline says so in the language of its title.
 const continuedTitle=(title,number)=>number<2?title:/[\u4e00-\u9fff]/.test(title)&&!/[\u3040-\u30ff]/.test(title)?`${title}（续 ${number}）`:`${title} (continued ${number})`;
 const baseOutline=id=>String(id).replace(/(?:_page_\d+)+$/,'');
@@ -53,4 +53,4 @@ function numberContinuedPages(scenes){
     return {...scene,title,order:index+1};
   });
 }
-module.exports={compactAdjacentSlides,continuedTitle,numberContinuedPages};
+module.exports={baseOutline,baseTitle,compactAdjacentSlides,continuedTitle,numberContinuedPages};
