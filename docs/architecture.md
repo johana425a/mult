@@ -46,6 +46,7 @@ flowchart TD
 | この環境で使える機能の判断 | [`capability_availability.py`](../upstream/DeepTutor/deeptutor/runtime/capability_availability.py) |
 | 再生成が終わるまでの元の回答の保管 | [`replaced_answer.py`](../upstream/DeepTutor/deeptutor/services/session/replaced_answer.py) |
 | サービスが返す文の翻訳 | [`service-message.ts`](../upstream/DeepTutor/web/lib/service-message.ts) |
+| テーマの色と風景 | [`globals.css`](../upstream/DeepTutor/web/app/globals.css)、[`scenic-themes.css`](../upstream/DeepTutor/web/app/scenic-themes.css) |
 | 操作に伴う動き | [`interaction-motion.ts`](../upstream/DeepTutor/web/shared/ui/interaction-motion.ts) |
 | 拡張機能と修復処理の管理 | [`extensions.mjs`](../integration/harness/extensions.mjs)、[`repairs.mjs`](../integration/harness/repairs.mjs)、[`repair_bundle.py`](../scripts/repair_bundle.py) |
 
@@ -200,3 +201,4 @@ Partner が回答を保存する際には、公開形式の結果辞書と正式
 | 0085 | [名前とタイトルの数式は普通の文字で書く](adr-0085-plain-names.md) |
 | 0086 | [DeepSeek の思考の強さは「なし、低、高、最高」で、画面には効く値だけを並べる](adr-0086-what-deepseek-models-accept.md) |
 | 0087 | [学習者の資料を、調査レポートの出典として扱う](adr-0087-lectures-are-sources.md) |
+| 0090 | [風景のある二つの明るいテーマ](adr-0090-scenic-themes.md) |

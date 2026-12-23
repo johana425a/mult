@@ -6,6 +6,7 @@ import { Geist, Lora } from "next/font/google";
 import "./globals.css";
 // Keep the installed DeepSteam theme in source so rebuilding cannot drop it.
 import "./deepsteam-theme.css";
+import "./scenic-themes.css";
 import "./interaction-motion.css";
 import ThemeScript from "@/components/ThemeScript";
 import ToastViewport from "@/components/common/ToastViewport";
