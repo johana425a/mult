@@ -78,7 +78,7 @@ import type { SelectedBookReference } from "@/lib/book-references";
 import { buildVisiblePath, type SiblingInfo } from "@/lib/message-branches";
 import { hasOpenQuestion, isWaitingForAnswer } from "@/lib/ask-user-state";
 import { turnAnchorKey } from "@/lib/chat-outline";
-import { readingPassageHref } from "@/lib/reading-citations";
+import { readingPassageHref, verifiedReadingLocators } from "@/lib/reading-citations";
 import { shouldSubmitOnEnter } from "@/lib/composer-keyboard";
 import { useImeComposing } from "@/lib/use-ime-composing";
 import type { SpaceMemoryFile } from "@/lib/space-items";
@@ -280,9 +280,9 @@ function sameProcess(a: MessageSegment[], b: MessageSegment[]): boolean {
  * number and the segments' keys are not enough: another version of the answer,
  * or the whole record after its preview, can have the same ones.
  *
- * ``events`` is deliberately left out of the comparison. It is read only to
- * verify reading-material locators, and anything that could verify one is a
- * tool call — which lands in a run of steps and moves the key on its own.
+ * ``events`` itself is left out of the comparison: every delta makes a new list.
+ * The prose reads it for one thing, which pages it may link to, and the proof
+ * of a page can arrive in another run of steps. ``provenPages`` stands for it.
  */
 const ProcessBody = memo(
   function ProcessBody({
@@ -295,6 +295,8 @@ const ProcessBody = memo(
   }: {
     segments: MessageSegment[];
     events: StreamEvent[];
+    /** The pages of the open material that the whole message proves. */
+    provenPages: string;
     /** The turn has moved on to its answer, so this run is finished. */
     settled: boolean;
     language?: string;
@@ -344,6 +346,7 @@ const ProcessBody = memo(
     a.language === b.language &&
     a.isStreaming === b.isStreaming &&
     a.settled === b.settled &&
+    a.provenPages === b.provenPages &&
     a.readingMaterialId === b.readingMaterialId &&
     a.readingMaterialRevision === b.readingMaterialRevision &&
     sameProcess(a.segments, b.segments),
@@ -1113,11 +1116,16 @@ export const AssistantMessage = memo(function AssistantMessage({
       : null;
   const bodyBlocks = headerProcess ? messageBlocks.slice(1) : messageBlocks;
 
+  const provenPages = useMemo(
+    () => [...verifiedReadingLocators(events, readingMaterialId, readingMaterialRevision)].join(),
+    [events, readingMaterialId, readingMaterialRevision],
+  );
   const renderSegments = useCallback(
     (segments: MessageSegment[]) => (
       <ProcessBody
         segments={segments}
         events={events}
+        provenPages={provenPages}
         settled={processSettled}
         language={language}
         isStreaming={isStreaming}
@@ -1131,6 +1139,7 @@ export const AssistantMessage = memo(function AssistantMessage({
       readingMaterialId,
       readingMaterialRevision,
       events,
+      provenPages,
       processSettled,
     ],
   );

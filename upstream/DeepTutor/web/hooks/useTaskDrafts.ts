@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useReducer, useRef } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef } from 'react'
 import { workspaceDraftKey } from '@/lib/workspace-agent-tasks'
 import { conversationDraftPath, readWorkspaceDraft, saveWorkspaceDraft } from '@/lib/workspace-drafts'
 
@@ -52,8 +52,9 @@ export function useTaskDrafts(workspaceId: string, sessionId?: string) {
     }, () => {})
     return () => { current = false }
   }, [owner, write])
-  // What was typed before there was a session goes along to the first one.
-  useEffect(() => {
+  // What was typed before there was a session goes along to the first one,
+  // before the screen is drawn: the box is never seen empty.
+  useLayoutEffect(() => {
     const early = beforeSession && heldTasks.get(beforeSession)
     if (!early || owner === beforeSession) return
     write(owner, joined(heldTasks.get(owner!), early))

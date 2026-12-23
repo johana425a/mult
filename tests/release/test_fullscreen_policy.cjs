@@ -16,7 +16,7 @@ const contents = { getURL: () => 'deepsteam://app/education', session: {
 vm.runInNewContext(source.slice(begin,end), {
   window:{webContents:contents}, isLocalPage,
   dialog:{showMessageBox:async (_window, box) => { prompts++; shown=box; return {response:0}; }},
-  startupCopy: require('../../desktop/startup-copy.cjs'), language:'zh',
+  currentWords: () => require('../../desktop/startup-copy.cjs').shellCopy('zh'),
 });
 function requestResult(wc, permission, requestingUrl, extra={}) {
   let result;
