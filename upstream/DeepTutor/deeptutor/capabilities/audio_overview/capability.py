@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 from typing import Any, cast
-import uuid
 
 from deeptutor.agents._shared.capability_result import emit_plain_reply
 from deeptutor.agents._shared.turn_knowledge import FAILED, TurnKnowledge, turn_knowledge
@@ -92,7 +91,6 @@ class AudioOverviewCapability(TurnCapability):
             workspace_id=workspace.workspace_id,
         )
 
-        turn_id = str(context.metadata.get("turn_id", "") or context.session_id or uuid.uuid4().hex)
         async with stream.stage("retrieving", source=self.name):
             retrieved = await pipeline.retrieve(
                 topic=topic,
@@ -118,7 +116,6 @@ class AudioOverviewCapability(TurnCapability):
         artifacts: Any
         async with stream.stage("voice_generation", source=self.name):
             artifacts = await pipeline.publish(
-                turn_id=turn_id,
                 script=script,
                 context=retrieved,
                 request_config=request_config,
