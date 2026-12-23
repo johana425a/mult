@@ -132,6 +132,8 @@ try {
     Step 'learner data in the older version' {
         $code = Invoke-Logged $oldPython @('-I', '-B', (Join-Path $here 'upgrade_seed.py'), $OldRoot, (Join-Path $Work 'expected.json')) 'seed' 300
         if ($code -ne 0) { throw "seed exit $code" }
+        $code = Invoke-Logged $oldPython @('-I', '-B', (Join-Path $PSScriptRoot 'more_records.py'), 'seed', $OldRoot, (Join-Path $Work 'more.json')) 'seed-more' 300
+        if ($code -ne 0) { throw "seed exit $code" }
         if ($Interrupt) {
             $code = Invoke-Logged $oldPython @('-I', '-B', (Join-Path $here 'upgrade_interrupt.py'), 'prepare', (Join-Path $Work 'expected.json')) 'prepare' 300
             if ($code -ne 0) { throw "prepare exit $code" }
@@ -191,7 +193,8 @@ try {
         Step 'data checks' {
             $code = Invoke-Logged $newPython @('-I', '-B', $helper, 'check', $NewRoot,
                 $expectedFile, (Join-Path $Work 'before.json'), (Join-Path $Work 'upgrade-report.json')) 'verify' 300
-            if ($code -ne 0) { throw "verify exit $code" }
+            $more = Invoke-Logged $newPython @('-I', '-B', (Join-Path $PSScriptRoot 'more_records.py'), 'check', $OldRoot, $NewRoot, (Join-Path $Work 'more.json')) 'check-more' 300
+            if ($code -ne 0 -or $more -ne 0) { throw "verify exit $code, more records $more" }
         } -Continue
     } elseif ($Keep) {
         $events = Join-Path $NewRoot 'logs\desktop\startup-events.jsonl'
@@ -223,7 +226,8 @@ try {
             $null = Wait-NewVersion
             $code = Invoke-Logged $newPython @('-I', '-B', (Join-Path $here 'upgrade_verify.py'), 'check', $NewRoot,
                 (Join-Path $Work 'expected.json'), (Join-Path $Work 'before.json'), (Join-Path $Work 'upgrade-report.json')) 'verify' 300
-            if ($code -ne 0) { throw "verify exit $code" }
+            $more = Invoke-Logged $newPython @('-I', '-B', (Join-Path $PSScriptRoot 'more_records.py'), 'check', $OldRoot, $NewRoot, (Join-Path $Work 'more.json')) 'check-more' 300
+            if ($code -ne 0 -or $more -ne 0) { throw "verify exit $code, more records $more" }
         } -Continue
     } else {
         Held
@@ -236,7 +240,8 @@ try {
         Step 'data checks' {
             $code = Invoke-Logged $newPython @('-I', '-B', (Join-Path $here 'upgrade_verify.py'), 'check', $NewRoot,
                 (Join-Path $Work 'expected.json'), (Join-Path $Work 'before.json'), (Join-Path $Work 'upgrade-report.json')) 'verify' 300
-            if ($code -ne 0) { throw "verify exit $code" }
+            $more = Invoke-Logged $newPython @('-I', '-B', (Join-Path $PSScriptRoot 'more_records.py'), 'check', $OldRoot, $NewRoot, (Join-Path $Work 'more.json')) 'check-more' 300
+            if ($code -ne 0 -or $more -ne 0) { throw "verify exit $code, more records $more" }
         } -Continue
         # ADR 0025: the open window starts a service again when its process ends.
         Step 'a service that ends comes back' {
