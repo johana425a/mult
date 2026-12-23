@@ -21,6 +21,12 @@ per-server timeout) and cheap afterwards. ``reload()`` diffs the persisted
 config against live connections and only restarts servers whose
 configuration actually changed.
 
+DeepSteam (ADR 0024): whoever waits for a server does not own its connecting.
+A question that is stopped, or a page that gives up after five seconds, used to
+break the connecting off half way: the tools were on offer from then on, and
+every call answered "not connected" until the app was started again. Connecting
+now goes on by itself, and each caller waits only as long as it wants.
+
 Tool adapters are flagged ``deferred`` — their schemas reach the model via
 the ``load_tools`` progressive-disclosure flow, not the initial tool list —
 and are synced into the global :class:`ToolRegistry` so the regular dispatch
@@ -51,6 +57,12 @@ from deeptutor.services.mcp.config import (
 logger = logging.getLogger(__name__)
 
 _CONNECT_TIMEOUT_S = 15
+# How long a server may take to come up (the first ``npx`` loads a package), and
+# how long a question waits for it. A server that failed before gets less: the
+# questions of a learner without a VPN waited 15 s for each of them in turn.
+_OPENING_TIMEOUT_S = 60.0
+_FIRST_WAIT_S = float(_CONNECT_TIMEOUT_S)
+_RETRY_WAIT_S = 3.0
 _NAME_SANITIZE_RE = re.compile(r"[^a-zA-Z0-9_-]")
 
 #: Owner key for the deployment's servers from the admin ``mcp.json``.
@@ -257,6 +269,9 @@ class _ServerConnection:
     adapters: list[MCPToolAdapter] = field(default_factory=list)
     session: Any = None
     task: asyncio.Task | None = None
+    # Connecting, from the first step to the outcome; nobody who waits owns it.
+    opening: asyncio.Task | None = None
+    wait_until: float = 0.0
     shutdown: asyncio.Event = field(default_factory=asyncio.Event)
     # Backoff state for a failed connection (monotonic loop time).
     retry_at: float = 0.0
@@ -414,9 +429,8 @@ class MCPConnectionManager:
             if conn_owner == owner and conn.status == "error" and conn.retry_at <= now
         ]
         for conn in due:
-            delay, key = conn.retry_delay, (conn.owner, conn.name)
-            self._connections.pop(key, None)
-            await self._connect(conn.name, conn.config, owner=owner, retry_delay=delay)
+            self._open(conn.name, conn.config, owner, _RETRY_WAIT_S, conn.retry_delay)
+        await self._settled(owner)
 
     # ── public queries ─────────────────────────────────────────────────
 
@@ -646,41 +660,63 @@ class MCPConnectionManager:
             if cfg is None or self._signature(cfg, owner) != self._connections[key].signature:
                 await self._disconnect(self._connections.pop(key))
         # Connect new/changed servers concurrently.
-        pending = [
-            self._connect(name, cfg, owner=owner)
-            for name, cfg in desired.items()
-            if (owner, name) not in self._connections
-        ]
-        if pending:
-            await asyncio.gather(*pending)
+        for name, cfg in desired.items():
+            if (owner, name) not in self._connections:
+                self._open(name, cfg, owner, _FIRST_WAIT_S)
+        await self._settled(owner)
 
-    async def _connect(
+    def _open(
         self,
         name: str,
         cfg: MCPServerConfig,
-        *,
-        owner: str = SHARED_OWNER,
+        owner: str,
+        patience: float,
         retry_delay: float = _RETRY_BACKOFF_START_S,
     ) -> None:
+        """Begin to connect; callers wait up to *patience* from now, all together."""
         conn = _ServerConnection(
             name=name,
             config=cfg,
             signature=self._signature(cfg, owner),
             owner=owner,
             retry_delay=retry_delay,
+            wait_until=asyncio.get_running_loop().time() + patience,
         )
         self._connections[(owner, name)] = conn
+        conn.opening = asyncio.create_task(self._connect(conn), name=f"mcp-opening-{name}")
+
+    async def _settled(self, owner: str) -> None:
+        """Wait for *owner*'s servers that are being connected. Safe to cancel."""
+        now = asyncio.get_running_loop().time()
+        waits = [
+            asyncio.wait({conn.opening}, timeout=conn.wait_until - now)
+            for (conn_owner, _name), conn in self._connections.items()
+            if conn_owner == owner
+            and conn.opening is not None
+            and not conn.opening.done()
+            and conn.wait_until > now
+        ]
+        if waits:
+            await asyncio.gather(*waits)
+
+    async def _connect(self, conn: _ServerConnection) -> None:
+        name = conn.name
         ready: asyncio.Future = asyncio.get_running_loop().create_future()
         conn.task = asyncio.create_task(self._run_server(conn, ready), name=f"mcp-server-{name}")
         try:
-            await asyncio.wait_for(ready, timeout=_CONNECT_TIMEOUT_S)
+            await asyncio.wait_for(ready, timeout=_OPENING_TIMEOUT_S)
             conn.status = "connected"
             conn.error = ""
             conn.retry_delay = _RETRY_BACKOFF_START_S
             self._register_adapters(conn)
             logger.info("MCP server %r connected (%d tools)", name, len(conn.adapters))
+        except asyncio.CancelledError:
+            conn.task.cancel()
+            raise
         except asyncio.TimeoutError:
-            self._mark_failed(conn, f"connect timed out after {_CONNECT_TIMEOUT_S}s")
+            # Its program or request would otherwise stay, one more for every retry.
+            conn.task.cancel()
+            self._mark_failed(conn, f"connect timed out after {_OPENING_TIMEOUT_S:.0f}s")
             logger.error("MCP server %r: %s", name, conn.error)
         except Exception as exc:
             # Unwrapped, same as the probe: this string is what the store shows
@@ -926,11 +962,13 @@ class MCPConnectionManager:
     async def _disconnect(self, conn: _ServerConnection) -> None:
         self._unregister_adapters(conn)
         conn.shutdown.set()
+        if conn.opening is not None and not conn.opening.done():
+            conn.opening.cancel()
+            await asyncio.wait({conn.opening})
         if conn.task is not None:
-            try:
-                await asyncio.wait_for(conn.task, timeout=10)
-            except (asyncio.TimeoutError, Exception):
-                conn.task.cancel()
+            _done, late = await asyncio.wait({conn.task}, timeout=10)
+            for task in late:
+                task.cancel()
         conn.status = "disabled"
         conn.adapters = []
 
