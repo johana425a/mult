@@ -1128,6 +1128,9 @@ class ResearchPipeline:
             notes.append(self._t("sources.block_look", listing=self._sources.listing()))
         if "workspace_list" in prompt_tool_names:
             notes.append(workspace_lookup_note(images=False))
+        # "Don't go online" was gone from the topic, and the step searched the web.
+        if self._wishes:
+            notes.append(self._wished())
         system_prompt = append_language_directive("\n\n".join(notes), self.language)
 
         sibling_topics = self._render_sibling_topics(queue, block)

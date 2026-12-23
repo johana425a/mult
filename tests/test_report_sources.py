@@ -370,9 +370,18 @@ class TheWholeReport(Reports):
             self.assertIn('刚才聊的是别构酶。', text)
             self.assertIn('不要用表格。', text)
         self.report(sources(), outline=['竞争性抑制剂'], background='刚才聊的是别构酶。', wishes='不要用表格。')
-        for step in ('intro', 'section', 'conclusion'):
+        for step in ('block', 'intro', 'section', 'conclusion'):
             row = self.model.steps[step][0]
             self.assertIn('不要用表格。', row['system'] + row['text'], step)
+
+    def test_a_step_looks_only_where_the_learner_allows_it(self):
+        """The rule "call a tool first" had the last word, and "don't go online" was not in the request."""
+        self.report(sources(), outline=['竞争性抑制剂'], wishes='不要联网，用你自己的知识。')
+        self.report(sources(), outline=['竞争性抑制剂'], wishes='Do not go online.', language='en')
+        for step, wish, rule in zip(self.model.steps['block'], ('不要联网，用你自己的知识。', 'Do not go online.'),
+                                    ('用户说过从哪里找依据时，照他的话做', 'Where the user has said what to rely on')):
+            self.assertIn(wish, step['system'])
+            self.assertGreater(step['system'].index(wish), step['system'].index(rule))
 
     def test_what_could_not_be_read_is_said_below_the_outline(self):
         photo = TurnSource('at-2', '照片.pdf', note='PDF has no text layer')
