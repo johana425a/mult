@@ -426,8 +426,10 @@ app.add_middleware(WorkspaceActivityMiddleware)
 app.add_middleware(LiveStreamMiddleware)
 from deeptutor.services.competition_profile import CompetitionProfileMiddleware
 app.add_middleware(CompetitionProfileMiddleware)
+from integration.refused_requests import tell_refused_requests
 from integration.whole_text import WholeTextMiddleware
 app.add_middleware(WholeTextMiddleware)
+tell_refused_requests(app)
 
 
 @app.post("/api/app/glossary/confirm")

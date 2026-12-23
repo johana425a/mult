@@ -70,3 +70,13 @@
 提供元の設定を試すときの理由（`service_preview.py`）は、アドレスがない、キーがない、という文の言い回しが二通りあっても、同じ理由として扱います。
 
 `tests/test_a_goal_after_a_closed_lesson.py`、`tests/test_service_preview_reason.py`。
+
+## 決まりに合わない数字と文（2026-12-23 追記）
+
+設定に範囲の外の数字を入れて「変更を適用」を押すと、「保存できませんでした。もう一度お試しください」とだけ出ました。何度押しても同じです。FastAPI は、欄の決まり（`Field(ge=…, max_length=…)`、約 410 か所）に合わない要求を、処理に渡す前に断り、開発者向けの一覧を返します。画面が見せられるのは文なので、理由は届きませんでした。
+
+- ポータルと DeepTutor のサービスは、最初の一件を文にして `detail` に入れます（`integration/refused_requests.py`）。入れた値と、入れられる限界を書きます。どの欄かは `fields` にあります。
+- 検証の関数が書いた理由（`raise ValueError`）は、そのまま使います。
+- 欄が足りない、種類が違うという食い違いは、利用者が打ったものではありません。更新の前に開いた画面で起きるので、画面を読み直すように書きます。
+
+`tests/test_refused_requests.py` と `web/tests/refusals-say-why.spec.tsx` が、同じ文の一覧（`web/tests/fixtures/refused-requests.json`）を使って、サービスの文と画面の訳がそろっていることを確認します。
