@@ -3,7 +3,9 @@
 One JSON request on stdin, one JSON response on stdout. The caller authorizes
 ``root`` before spawning this helper; this module independently confines the
 relative ``path`` to that root. No shell commands, network, original-file writes,
-user-content logging, or disk cache. Run in the packaged Python with ``-I``.
+or user-content logging. Run in the packaged Python with ``-I``. The only thing it
+keeps on disk is what was recognized on scanned pages, in the folder that the
+dispatcher names (``RecognizedPages``).
 
 read: {action, root, path, cursor?, max_chars?, max_units?, ocr?: off (default)|auto}
 asset: {action, root, path, asset_id, document_sha256, max_dimension?}
@@ -19,6 +21,7 @@ from collections import Counter
 import contextlib
 import datetime
 import hashlib
+import importlib.metadata
 import io
 import json
 import logging
@@ -65,6 +68,8 @@ def _bounded_env_int(name: str, default: int, low: int, high: int) -> int:
 # CPU-bound and the bundled detector/recognizer models are small.
 MAX_OCR_PAGES = _bounded_env_int("EDUAGENT_DOCUMENT_OCR_PAGES", 40, 1, 500)
 MAX_OCR_SECONDS = _bounded_env_int("EDUAGENT_DOCUMENT_OCR_SECONDS", 90, 5, 600)
+OCR_MODELS = {"Det.model_path": "PP-OCRv6_det_small.onnx", "Rec.model_path": "PP-OCRv6_rec_small.onnx",
+              "Cls.model_path": "ch_ppocr_mobile_v2.0_cls_mobile.onnx"}
 OCR_RENDER_PIXELS = _bounded_env_int("EDUAGENT_DOCUMENT_OCR_PIXELS", 2000, 512, 4096)
 OCR_THREADS = _bounded_env_int("EDUAGENT_DOCUMENT_OCR_THREADS", min(8, max(2, (os.cpu_count() or 4) // 2)), 1, 16)
 # A scanned page carries almost no text layer underneath an image that fills the
@@ -94,6 +99,8 @@ _OCR_NUMERIC_CELL = re.compile(r"^[<>≤≥≈~±+\-−]?\s*\d[\d.,:%×^±\-−\
 _OCR_SIGN_CELL = re.compile(r"^[+\-−±]{1,4}$")
 _OCR_LINK = re.compile(r"\S*(?:https?://|www\.|\.(?:com|cn|net|org|edu|gov|io)(?:[/?#]|\b))\S*", re.IGNORECASE)
 OCR_SURE = 0.9
+# Upright print reaches 0.97 and more, the same print upside down 0.7 and less.
+OCR_READS_WELL = 0.8
 TEXT_FORMATS = {".md", ".markdown", ".txt", ".csv", ".tsv", ".json", ".rst", ".log"}
 OFFICE_FORMATS = {".docx": "word/document.xml", ".pptx": "ppt/presentation.xml", ".xlsx": "xl/workbook.xml"}
 IMAGE_FORMATS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tif", ".tiff"}
@@ -1242,6 +1249,66 @@ class PageLook:
         return False
 
 
+def sureness(lines: list[ScanLine]) -> float:
+    """How sure the recognizer was of what it read, a long line counting more than a short one."""
+    letters = sum(len(line.text) for line in lines)
+    return sum(line.score * len(line.text) for line in lines) / letters if letters else 0.0
+
+
+def upside_down(pixels: bytes) -> bytes:
+    from PIL import Image
+    turned = io.BytesIO()
+    with Image.open(io.BytesIO(pixels)) as picture:
+        picture.transpose(Image.Transpose.ROTATE_180).save(turned, "PNG")
+    return turned.getvalue()
+
+
+class RecognizedPages:
+    """What the recognizer found on the pages of scans, by the content of the file.
+
+    A scanned textbook takes a quarter of an hour. It lies in a folder, in a
+    knowledge base and in the messages it was attached to, and each of them asks
+    in portions of its own. Every page is recognized once for all of them. What is
+    kept is what the recognizer said, before lines are sorted out and put in
+    order, so that a better order needs no second recognition.
+
+    The dispatcher names the folder. Without one, nothing is kept.
+    """
+
+    def __init__(self, folder: Any, digest: str) -> None:
+        self.folder = Path(folder) if folder else None
+        self.digest = digest
+        try:
+            engine = "rapidocr " + importlib.metadata.version("rapidocr")
+        except importlib.metadata.PackageNotFoundError:
+            engine = "other"
+        self.way = hashlib.sha256(json.dumps([engine, OCR_MODELS, OCR_RENDER_PIXELS, "page by page"]).encode()).hexdigest()[:12]
+
+    def place(self, page: int | None, image: bytes | None) -> Path | None:
+        if self.folder is None:
+            return None
+        content = self.digest if image is None else hashlib.sha256(image).hexdigest()
+        return self.folder / content[:32] / f"{page or 0}-{self.way}.json"
+
+    def read(self, place: Path | None) -> tuple[list[ScanLine], float] | None:
+        try:
+            if place is None:
+                return None
+            kept = json.loads(place.read_text(encoding="utf-8"))
+            return [ScanLine(*line) for line in kept["lines"]], float(kept["shape"])
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
+    def keep(self, place: Path | None, lines: list[ScanLine], shape: float) -> None:
+        if place is None:
+            return
+        temporary = place.with_name(f"{place.name}.{os.getpid()}.tmp")
+        with contextlib.suppress(OSError):
+            place.parent.mkdir(exist_ok=True)
+            temporary.write_text(json.dumps({"shape": shape, "lines": lines}, ensure_ascii=False), encoding="utf-8")
+            os.replace(temporary, place)
+
+
 class Document:
     def __init__(self, content: bytes, suffix: str, ocr: str, root: str = "", relative: str = "", vision: str = "optional"):
         self.content, self.suffix, self.ocr = content, suffix, ocr
@@ -1258,6 +1325,8 @@ class Document:
         self.pdf: Any = None
         self.ocr_engine: Any = None
         self.ocr_pages = 0
+        self.ocr_known = 0
+        self.recognized = RecognizedPages(None, "")
         self.ocr_filtered = 0
         self.ocr_scan: tuple[list[ScanLine], float] | None = None
         self.ocr_watermark_lines = 0
@@ -1564,22 +1633,39 @@ class Document:
     def local_ocr(self, page: Any = None, image_bytes: bytes | None = None) -> str:
         if self.ocr == "off":
             return ""
+        place = self.recognized.place(None if page is None else page.number + 1, image_bytes)
+        found = self.recognized.read(place)
+        if found:
+            self.ocr_known += 1
+        else:
+            found = self.recognize(page, image_bytes)
+            if found is None:
+                return ""
+            self.recognized.keep(place, *found)
+        lines, shape = found
+        kept = scan_content(lines, shape)
+        self.ocr_filtered += len(lines) - len(kept)
+        self.ocr_scan = (kept, shape)
+        return scan_text(*self.ocr_scan)
+
+    def recognize(self, page: Any, image_bytes: bytes | None) -> tuple[list[ScanLine], float] | None:
+        """The lines on a page or a picture and its shape, or ``None`` when it was not looked at."""
         if not self.ocr_open:
             self.ocr_deferred = True
-            return ""
+            return None
         if self.ocr_started is None:
             self.ocr_started = time.monotonic()
         if self.ocr_pages >= MAX_OCR_PAGES or time.monotonic() - self.ocr_started >= MAX_OCR_SECONDS:
             self.ocr_deferred = True
             self.warn(f"Local scan OCR stopped after {self.ocr_pages} page(s) in this request so one read stays bounded and responsive. Continue with the cursor for the next pages; every original page image stays viewable.")
-            return ""
+            return None
         self.ocr_pages += 1
         self.ocr_scan = None
         try:
             try:
                 import rapidocr as ocr_module
                 modern = True
-                filenames = {"Det.model_path": "PP-OCRv6_det_small.onnx", "Rec.model_path": "PP-OCRv6_rec_small.onnx", "Cls.model_path": "ch_ppocr_mobile_v2.0_cls_mobile.onnx"}
+                filenames = OCR_MODELS
             except ImportError:
                 import rapidocr_onnxruntime as ocr_module
                 modern = False
@@ -1588,36 +1674,44 @@ class Document:
             files = {key: package / "models" / value for key, value in filenames.items()}
             if not all(value.is_file() for value in files.values()):
                 self.warn("The local OCR model is unavailable. No model was downloaded; original scan images remain viewable.")
-                return ""
+                return None
             # Optional upstream fallback downloads are disabled even if future
             # dependencies add them. Only bundled, explicit model files run.
             with mock.patch("socket.socket.connect", side_effect=RuntimeError("offline OCR")), mock.patch("socket.socket.connect_ex", side_effect=RuntimeError("offline OCR")), mock.patch("socket.create_connection", side_effect=RuntimeError("offline OCR")):
                 if self.ocr_engine is None:
                     paths = {key: str(value) for key, value in files.items()}
                     if modern:
-                        self.ocr_engine = ocr_module.RapidOCR(params={**paths, "Global.log_level": "critical", "EngineConfig.onnxruntime.intra_op_num_threads": OCR_THREADS, "EngineConfig.onnxruntime.inter_op_num_threads": 1})
+                        self.ocr_engine = ocr_module.RapidOCR(params={**paths, "Global.use_cls": False, "Global.log_level": "critical", "EngineConfig.onnxruntime.intra_op_num_threads": OCR_THREADS, "EngineConfig.onnxruntime.inter_op_num_threads": 1})
                     else:
                         self.ocr_engine = ocr_module.RapidOCR(print_verbose=False, **paths)
                 pixels = self.pdf_pixels(page, OCR_RENDER_PIXELS) if image_bytes is None else image_bytes
-                results = self.ocr_engine(pixels)
-            if modern:
-                texts, boxes, scores = results.txts or (), results.boxes, results.scores or ()
-                found = [(texts[at], boxes[at], scores[at]) for at in range(len(texts))]
-            else:
-                found = [(item[1], item[0], item[2]) for item in results[0] or [] if len(item) >= 3]
-            from PIL import Image
-            with Image.open(io.BytesIO(pixels)) as picture:
-                width, height = picture.size
-            lines = [ScanLine(str(text), min(float(point[0]) for point in box) / width, min(float(point[1]) for point in box) / height,
-                              max(float(point[0]) for point in box) / width, max(float(point[1]) for point in box) / height, float(score))
-                     for text, box, score in found]
-            kept = scan_content(lines, width / height)
-            self.ocr_filtered += len(lines) - len(kept)
-            self.ocr_scan = (kept, width / height)
-            return scan_text(*self.ocr_scan)
+                lines, shape = self.lines_in(pixels)
+                if modern and sureness(lines) < OCR_READS_WELL:
+                    # The page may lie upside down. The recognizer can judge that line by
+                    # line, but took upright lines for turned ones: one in twenty of a
+                    # slide or a screenshot came out as letters without a meaning.
+                    turned, _ = self.lines_in(upside_down(pixels))
+                    if sureness(turned) > max(sureness(lines) + 0.1, OCR_READS_WELL):
+                        lines = turned
+            return lines, shape
         except Exception:
             self.warn("Local OCR is unavailable or recognition failed. No model was downloaded; original scan images remain viewable.")
-            return ""
+            return None
+
+    def lines_in(self, pixels: bytes) -> tuple[list[ScanLine], float]:
+        results = self.ocr_engine(pixels)
+        if hasattr(results, "txts"):
+            texts, boxes, scores = results.txts or (), results.boxes, results.scores or ()
+            found = [(texts[at], boxes[at], scores[at]) for at in range(len(texts))]
+        else:
+            found = [(item[1], item[0], item[2]) for item in results[0] or [] if len(item) >= 3]
+        from PIL import Image
+        with Image.open(io.BytesIO(pixels)) as picture:
+            width, height = picture.size
+        lines = [ScanLine(str(text), min(float(point[0]) for point in box) / width, min(float(point[1]) for point in box) / height,
+                          max(float(point[0]) for point in box) / width, max(float(point[1]) for point in box) / height, float(score))
+                 for text, box, score in found]
+        return lines, width / height
 
     @staticmethod
     def line_key(line: str) -> str:
@@ -1794,7 +1888,8 @@ class Document:
             text = page.get_text("text") or ""
             has_images = bool(page.get_images(full=False))
             has_visual = has_images or not text.strip() and bool(page.get_drawings())
-            found += self.is_picture(page, text, has_images, has_visual)
+            found += (self.is_picture(page, text, has_images, has_visual)
+                      and self.recognized.read(self.recognized.place(page.number + 1, None)) is None)
         return round(found * left / looked)
 
     def get(self, index: int) -> dict[str, Any]:
@@ -2173,6 +2268,7 @@ def handle_request(request: Any) -> dict[str, Any]:
         relative, suffix, content, digest = source_bytes(request)
         document = Document(content, suffix, ocr if action == "read" else "off", request["root"], relative,
                             vision=vision if action == "read" else "optional")
+        document.recognized = RecognizedPages(request.get("recognized_folder"), digest)
         common = {"schema_version": SCHEMA_VERSION, "ok": True, "path": relative, "format": suffix.lstrip("."), "document": {"sha256": digest, "bytes": len(content), "unit_count": document.count}, "document_sha256": digest}
         if action == "asset":
             asset_id = request.get("asset_id")
@@ -2268,8 +2364,8 @@ def handle_request(request: Any) -> dict[str, Any]:
                           for row in rows if row.get("visual_pending")]
         if needs_ocr or vision_pending:
             document.warn("Image content is pending. Use read_document_image with the selected model; local MinerU is an optional Settings choice, never an automatic fallback.")
-        elif document.ocr_pages:
-            document.warn(f"Local OCR supplied the text of {document.ocr_pages} scanned page(s) in this result. Recognition can contain errors and formulas, tables or figures were not checked by the model; every original page image stays available to read_document_image.")
+        elif document.ocr_pages + document.ocr_known:
+            document.warn(f"Local OCR supplied the text of {document.ocr_pages + document.ocr_known} scanned page(s) in this result. Recognition can contain errors and formulas, tables or figures were not checked by the model; every original page image stays available to read_document_image.")
         ocr_units = sum(row.get("extraction") in {"ocr", "text+ocr"} for row in rows)
         coverage = {
             "scope": "returned_units", "document_fully_read": begins_document and not truncated and not vision_pending,

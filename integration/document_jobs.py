@@ -118,7 +118,9 @@ class DocumentJobs:
         self.storage = select_storage(ROOT) if test_root is None else StoragePaths(ROOT, assert_plain_path(Path(test_root)))
         self.directory = self.storage.state_root / 'runtime/document-jobs'
         self.cache = self.storage.state_root / 'cache/document-jobs'
-        self.storage.prepare(self.directory, self.cache)
+        # What was recognized on scanned pages, for every place that has the same file.
+        self.recognized = self.cache / 'recognized'
+        self.storage.prepare(self.directory, self.cache, self.recognized)
         self.database = self.directory / 'jobs.sqlite'
         assert_plain_path(self.database)
         self.python = Path(python) if python else runtime_python()
@@ -612,6 +614,7 @@ class DocumentJobs:
             # MinerU text replaces this pass, which only supplies units,
             # locators and page images; built-in OCR would be wasted time.
             lightweight_request['ocr'] = 'off'
+        lightweight_request['recognized_folder'] = str(self.recognized)
         value = self._run_child(row['id'], self.python, ROOT / 'scripts/workspace_document_reader.py', lightweight_request, 180)
         if not value.get('ok'):
             return value

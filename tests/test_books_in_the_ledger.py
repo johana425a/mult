@@ -133,6 +133,21 @@ def test_a_chapter_that_the_reader_opens_is_not_written_twice(shelf):
     assert sorted(shelf.began) == ['p1', 'p2', 'p3', 'p4']
 
 
+def test_a_chapter_that_was_saved_just_before_the_app_ended_is_not_written_again(shelf):
+    """Issue 58: the chapter is on disk, and the ledger has not heard of it."""
+    async def story():
+        await shelf.engine.write_in_turn('b1', 'p1', '1')
+        before = shelf.storage.load_page('b1', 'p1')
+        assert before.status == PageStatus.READY
+        await shelf.engine.write_in_turn('b1', 'p1', '1')  # What the next start does.
+        after = shelf.storage.load_page('b1', 'p1')
+        assert [block.id for block in after.blocks] == [block.id for block in before.blocks]
+        assert await shelf.written() == ['ready'] * 4
+        return len(shelf.engine.list_pages('b1'))
+    assert run(story()) == 4
+    assert shelf.began == ['p1', 'p2', 'p3', 'p4']
+
+
 def test_a_chapter_that_is_opened_while_it_is_written_becomes_urgent(shelf):
     from integration.host_transport import work_here
     urgent = []
