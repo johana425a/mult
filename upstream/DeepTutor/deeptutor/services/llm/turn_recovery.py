@@ -753,9 +753,9 @@ _CAUSE_MESSAGES: dict[str, dict[str, str]] = {
         "ja": "選択したモデルが提供元に見つかりません。モデル設定でモデル名と接続先を確認するか、別のモデルを選んでから「再試行」を押してください。質問は保存されています。",
     },
     MODEL_ADDRESS_WRONG: {
-        "en": "There is no model service at the address of this connection; it may lead to the website of the provider. The address usually ends in /v1. Correct it in model settings, then press Retry; your question is saved.",
-        "zh": "这个连接的接口地址上没有模型服务，它打开的可能是服务商的网页。接口地址通常以 /v1 结尾。请在模型设置中改好地址，然后点「重试」；你的问题已经保存。",
-        "ja": "この接続の接続先にモデルのサービスがありません。提供元のウェブページのアドレスかもしれません。接続先は、ふつう /v1 で終わります。モデル設定で直してから「再試行」を押してください。質問は保存されています。",
+        "en": "There is no model service at the address of this connection; it may lead to the website of the provider. Enter the base URL from the provider's documentation in model settings, which usually ends in /v1, then press Retry; your question is saved.",
+        "zh": "这个连接的接口地址上没有模型服务，它打开的可能是服务商的网页。请在模型设置中填服务商文档写的 base URL（通常以 /v1 结尾），然后点「重试」；你的问题已经保存。",
+        "ja": "この接続の接続先にモデルのサービスがありません。提供元のウェブページのアドレスかもしれません。提供元の説明書にある base URL（ふつう /v1 で終わります）をモデル設定に入れてから「再試行」を押してください。質問は保存されています。",
     },
     MODEL_REQUIRED: {
         "en": "No model is ready for this conversation. Choose a model, or connect one in Settings, then send your message again; its text is kept.",
@@ -1180,7 +1180,7 @@ _NO_PICTURES = re.compile(
 
 #: A relay answers the address of its website with the start page and the status 200, others with the 404 or 405 of
 #: their web server.
-_NO_SERVICE = re.compile(r"invalid url \(|404 page not found|cannot post /|<!doctype html|<html")
+_NO_SERVICE = re.compile(r"invalid url \(|404 page not found|404 not_found|cannot post /|<!doctype html|<html")
 
 
 def no_service_there(status: int | None, text: str) -> bool:

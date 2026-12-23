@@ -264,10 +264,23 @@ async def refuse_a_web_page(response: Any) -> None:
         raise ConnectionError(WRONG_ADDRESS)
 
 
+async def give_a_refusal_its_status(response: Any) -> None:
+    """MiniMax and GLM refuse with the status 200. The SDK then found an answer without a word in it."""
+    if response.is_success and 'json' in response.headers.get('content-type', '').lower():
+        from integration.model_failures import refusal_status
+        await response.aread()
+        try:
+            status = refusal_status(response.json())
+        except ValueError:
+            return
+        if status:
+            response.status_code = status
+
+
 def sdk_http_client(sdk: ModuleType, *, verify: bool = True, **kwargs: Any) -> Any:
     """The HTTP client for the SDK of OpenAI or Anthropic."""
     client = sdk.DefaultAsyncHttpxClient
-    kwargs = {'event_hooks': {'response': [refuse_a_web_page]}, **kwargs}
+    kwargs = {'event_hooks': {'response': [refuse_a_web_page, give_a_refusal_its_status]}, **kwargs}
     library = next(name for cls in client.__mro__ if (name := cls.__module__.partition('.')[0]) in ('httpx', 'httpx2'))
     transport = model_transport(verify=verify, http=importlib.import_module(library))
     if transport:

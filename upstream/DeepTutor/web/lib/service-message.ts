@@ -141,7 +141,7 @@ const CODED_FAILURES: Record<string, string> = {
   MODEL_WINDOW_TOO_SMALL: 'The context length of this model is too small. Raise it to 32K or more in the program that runs the model, such as Ollama or LM Studio, or choose another model.',
   MODEL_TOOLS_UNSUPPORTED: 'The selected model cannot call tools. Choose one that can, or turn on tool calling in the program that runs it.',
   MODEL_VISION_UNSUPPORTED: 'The selected model does not read pictures. Choose one that does, or leave the pictures out.',
-  MODEL_ADDRESS_WRONG: 'There is no model service at the address of this connection. The address in model settings usually ends in /v1.',
+  MODEL_ADDRESS_WRONG: 'There is no model service at the address of this connection. In model settings, enter the base URL from the documentation of the provider; it usually ends in /v1.',
   MODEL_NOT_FOUND: 'The provider does not offer the selected model. Check its name and address in model settings.',
   MODEL_DECLINED: "The model's safety check declined this content. Word the question differently or choose another model.",
   MODEL_UNREACHABLE: 'The model service could not be reached. Check the network, and whether your proxy, VPN or the model on this computer is running.',

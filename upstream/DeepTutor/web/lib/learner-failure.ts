@@ -577,8 +577,8 @@ const LEAD: Record<LearnerFailureKind, Pair> = {
     en: "The provider doesn't offer the selected model. Check its name and address in Settings, or pick another model; your question is kept.",
   },
   address_wrong: {
-    zh: "这个连接的接口地址上没有模型服务，它打开的可能是服务商的网页。接口地址通常以 /v1 结尾，在「设置」里改好后再继续就好，你的问题已经保留。",
-    en: "There is no model service at the address of this connection; it may lead to the provider's website. The address usually ends in /v1. Correct it in Settings, then continue; your question is kept.",
+    zh: "这个连接的接口地址上没有模型服务，它打开的可能是服务商的网页。在「设置」里填服务商文档写的 base URL（通常以 /v1 结尾）后再继续就好，你的问题已经保留。",
+    en: "There is no model service at the address of this connection; it may lead to the provider's website. Enter the base URL from the provider's documentation in Settings, which usually ends in /v1, then continue; your question is kept.",
   },
   model_needed: {
     zh: "这个对话还没有可用的模型。先选择一个模型，或者在「设置」里连接一个，再重新发送就好，你的消息已经保留。",

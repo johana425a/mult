@@ -73,6 +73,26 @@ test('a service that never marks the end of an answer can still be used', async 
   for (let time = 0; time < 2; time += 1) assert.equal((await connections.ask(plan(provider.url), QUESTION)).finish, 'stop');
 });
 
+test('a stream is read as services really send it', async t => {
+  let answer;
+  const provider = await serve(t, (_, res) => { res.writeHead(200, { 'Content-Type': answer.type ?? 'text/event-stream' }); for (const part of [answer.text].flat()) res.write(part); res.end(); });
+  const connections = new ModelConnections({ retry: { delays: [] } });
+  const ask = async () => { let text = ''; await connections.ask(plan(provider.url), QUESTION, { onContent: part => { text += part; } }); return text; };
+  const tight = [piece({ content: 'one ' }), piece({ content: 'two' }), piece({}, 'stop'), 'data: [DONE]\n\n'].join('').replaceAll('\n\n', '\n');
+  const whole = JSON.stringify({ choices: [{ index: 0, message: { role: 'assistant', content: 'one two' }, finish_reason: 'stop' }] }, null, 1);
+  // Without an empty line between two events, also cut anywhere; one whole answer under the name of a stream.
+  for (answer of [{ text: tight }, { text: tight.trimEnd() }, { text: tight.match(/[^]{1,7}/g) }, { text: whole }, { text: whole, type: 'text/plain' }])
+    assert.equal(await ask(), 'one two', String(answer.text).slice(0, 40));
+  // A refusal under the status 200, as JSON, as an event, as plain words, and beside the last piece.
+  const broke = { base_resp: { status_code: 1008, status_msg: 'insufficient balance' }, choices: null };
+  const midway = { choices: [{ index: 0, delta: {}, finish_reason: 'error', error: { code: 502, message: 'Provider returned error' } }] };
+  for (const [sent, code] of [[{ text: JSON.stringify(broke), type: 'application/json' }, 'model_rate_or_quota_limit'], [{ text: `data: ${JSON.stringify(broke)}\n\n` }, 'model_rate_or_quota_limit'],
+    [{ text: 'invalid api key: authentication required', type: 'text/plain' }, 'model_authentication_required'], [{ text: `data: ${JSON.stringify(midway)}\n\n` }, 'model_connection_interrupted']]) {
+    answer = sent;
+    await assert.rejects(ask(), { code }, String(answer.text));
+  }
+});
+
 test('the agent gets the words it knows for the end of an answer', async t => {
   let word;
   const provider = await serve(t, (_, res) => { stream(res, piece({ content: 'text' }), piece({}, word)); res.end(); });

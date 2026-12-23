@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / 'upstream' / 'DeepTutor')]
 
 from deeptutor.services.llm import turn_recovery as recovery  # noqa: E402
-from integration.model_failures import failure_details  # noqa: E402
+from integration.model_failures import failure_details, refusal_status  # noqa: E402
 
 EXAMPLES = json.loads((ROOT / 'tests' / 'fixtures' / 'model_failures.json').read_text(encoding='utf-8'))
 
@@ -38,6 +38,13 @@ def test_the_backend_names_a_provider_failure(case):
         assert recovery.stated_context_limit(details['message']) == case['window']
     # Only the name and the sentence travel on to the turn.
     learner_side(case, code=details['code'], text=details['message'])
+
+
+@pytest.mark.parametrize('case', EXAMPLES['answers_with_status_200'], ids=lambda case: json.dumps(case['answer'])[:40])
+def test_a_refusal_with_the_status_200_is_known_as_one(case):
+    assert refusal_status(case['answer']) == case['status']
+    if case['code']:
+        assert failure_details(ProviderAnswer(json.dumps(case['answer'], ensure_ascii=False), case['status']))['code'] == case['code']
 
 
 @pytest.mark.parametrize('case', EXAMPLES['library'], ids=lambda case: case['code'])

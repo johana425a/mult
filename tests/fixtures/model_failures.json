@@ -162,5 +162,19 @@
     {"code": "TRANSPORT", "name": "model_connection_interrupted", "kind": "transient", "page": "connection"},
     {"code": "CONTEXT_WINDOW_EXCEEDED", "name": "model_context_exceeded", "cause": "content_too_long", "page": "too_long"},
     {"code": "INVALID_REQUEST", "name": "model_request_rejected", "kind": "rejected", "page": "rejected"}
+  ],
+  "answers_with_status_200": [
+    {"answer": {"base_resp": {"status_code": 1008, "status_msg": "insufficient balance"}, "choices": null}, "status": 402, "code": "model_rate_or_quota_limit"},
+    {"answer": {"base_resp": {"status_code": 1002, "status_msg": "rate limit"}}, "status": 429, "code": "model_rate_or_quota_limit"},
+    {"answer": {"base_resp": {"status_code": 2049, "status_msg": "invalid api key"}}, "status": 401, "code": "model_authentication_required"},
+    {"answer": {"base_resp": {"status_code": 2022, "status_msg": "model is not exist"}}, "status": 404, "code": "model_not_found"},
+    {"answer": {"base_resp": {"status_code": 1026, "status_msg": "input content flagged as sensitive"}}, "status": 400, "code": "model_declined"},
+    {"answer": {"base_resp": {"status_code": 2013, "status_msg": "invalid params"}}, "status": 400, "code": "model_request_rejected"},
+    {"answer": {"code": 500, "msg": "404 NOT_FOUND", "success": false}, "status": 404, "code": "model_address_wrong"},
+    {"answer": {"code": 401, "msg": "令牌已过期或验证不正确", "success": false}, "status": 401, "code": "model_authentication_required"},
+    {"answer": {"id": "a", "choices": [{"index": 0}], "base_resp": {"status_code": 0, "status_msg": ""}}, "status": null, "code": null},
+    {"answer": {"object": "list", "data": [{"index": 0}], "message": "ok", "code": 1}, "status": null, "code": null},
+    {"answer": {"code": 0, "msg": "success"}, "status": null, "code": null},
+    {"answer": {"id": "a", "choices": [], "usage": {"total_tokens": 3}}, "status": null, "code": null}
   ]
 }

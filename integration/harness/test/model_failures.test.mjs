@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { statedWindow } from '../compaction.mjs';
-import { failureDetails, isFull, libraryFailure, ModelFailure, ProviderError } from '../model_failures.mjs';
+import { failureDetails, isFull, libraryFailure, ModelFailure, ProviderError, refusalStatus } from '../model_failures.mjs';
 import { checkedDeepSeekStream, failureInfo } from '../protocol.mjs';
 
 const examples = JSON.parse(await readFile(new URL('../../../tests/fixtures/model_failures.json', import.meta.url), 'utf8'));
@@ -14,6 +14,14 @@ test('a provider failure has the same name, scope and next step as in the backen
     assert.deepEqual({ code: details.code, again: details.again, scope: details.scope }, { code, again, scope }, text);
     assert.equal(details.retry_after_ms, wait_ms, text);
     if (window) assert.equal(statedWindow(details.message), window, text);
+  }
+});
+
+test('a refusal with the status 200 is known as one, and an answer is not', () => {
+  for (const { answer, status, code } of examples.answers_with_status_200) {
+    const text = JSON.stringify(answer);
+    assert.equal(refusalStatus(answer), status, text);
+    if (code) assert.equal(failureDetails(new ProviderError(text, { status })).code, code, text);
   }
 });
 
