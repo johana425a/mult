@@ -8,7 +8,7 @@
 import { setDefaultResultOrder } from 'node:dns';
 import { readFileSync } from 'node:fs';
 import { setDefaultAutoSelectFamilyAttemptTimeout } from 'node:net';
-import { rootCertificates } from 'node:tls';
+import tls from 'node:tls';
 import { Agent, ProxyAgent, fetch } from 'undici';
 import { ProviderError } from './model_failures.mjs';
 
@@ -25,16 +25,26 @@ setDefaultResultOrder('ipv4first');
  * learner changes the Wi-Fi or a VPN in the middle of an answer, nobody says that the old connection is dead: with the
  * library's own minute the answer stood still for 70 seconds before it was asked for again. */
 const QUIET_MS = 15_000;
+/** Security software that inspects encrypted traffic, and some school and company networks, sign every answer with a
+ * certificate of their own. Windows and the browsers trust it, but Node knows only its bundled list, so every question
+ * failed. What the computer trusts is added to that list, for the libraries too. Every connection is still verified.
+ * One damaged entry in the computer's list fails the whole call (nodejs/node issue 61636): then the bundled list stays. */
+export function trustThisComputer() {
+  try { tls.setDefaultCACertificates([...new Set([...tls.getCACertificates('default'), ...tls.getCACertificates('system')])]); }
+  catch (error) { console.warn(`The certificates of this computer could not be read: ${error.code ?? error.name}`); }
+}
+trustThisComputer();
 const ways = new Map();
 
 export function wayOut({ proxy = null, verify = true, ca_file = null }) {
   const key = JSON.stringify([proxy, verify, ca_file]);
   if (!ways.has(key)) {
-    const tls = { rejectUnauthorized: verify, keepAliveInitialDelay: QUIET_MS, ...(ca_file ? { ca: [...rootCertificates, readFileSync(ca_file, 'utf8')] } : {}) };
+    const secure = { rejectUnauthorized: verify, keepAliveInitialDelay: QUIET_MS,
+      ...(ca_file ? { ca: [...tls.getCACertificates('default'), readFileSync(ca_file, 'utf8')] } : {}) };
     const limits = { headersTimeout: 0, bodyTimeout: 0 };
     ways.set(key, proxy
-      ? new ProxyAgent({ ...limits, uri: proxy.replace(/^socks5h:/, 'socks5:'), requestTls: { ...tls, timeout: CONNECT_MS }, proxyTls: tls, connectTimeout: CONNECT_MS })
-      : new Agent({ ...limits, connect: { ...tls, timeout: CONNECT_MS } }));
+      ? new ProxyAgent({ ...limits, uri: proxy.replace(/^socks5h:/, 'socks5:'), requestTls: { ...secure, timeout: CONNECT_MS }, proxyTls: secure, connectTimeout: CONNECT_MS })
+      : new Agent({ ...limits, connect: { ...secure, timeout: CONNECT_MS } }));
   }
   return ways.get(key);
 }

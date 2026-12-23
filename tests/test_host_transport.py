@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import contextmanager
 import gzip
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -77,14 +78,39 @@ def provider():
     server.server_close()
 
 
-@pytest.fixture
-def relay(monkeypatch):
-    process = subprocess.Popen([NODE, str(ROOT / 'tests/host_relay_runner.mjs'), TOKEN], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                               stderr=subprocess.STDOUT, text=True, encoding='utf-8')
-    monkeypatch.setenv('DEEPSTEAM_HARNESS_PORT', process.stdout.readline().strip())
+@contextmanager
+def running_relay(monkeypatch, *arguments):
+    process = subprocess.Popen([NODE, str(ROOT / 'tests/host_relay_runner.mjs'), TOKEN, *map(str, arguments)], stdin=subprocess.PIPE,
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8')
+    while not (line := process.stdout.readline().strip()).isdigit():
+        assert line, 'the relay did not start'
+    monkeypatch.setenv('DEEPSTEAM_HARNESS_PORT', line)
     yield process
     process.stdin.close()
     process.wait(20)
+
+
+@pytest.fixture
+def relay(monkeypatch):
+    with running_relay(monkeypatch) as process:
+        yield process
+
+
+@pytest.fixture
+def signed_by_itself(tmp_path):
+    """A provider behind a certificate that no public authority has signed."""
+    subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', tmp_path / 'key', '-out', tmp_path / 'cert', '-days', '2',
+                    '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost'], check=True, capture_output=True)
+    server = ThreadingHTTPServer(('127.0.0.1', 0), Provider)
+    server.asked, server.reply = [], lambda request: request.answer(200, b'{}')
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(tmp_path / 'cert', tmp_path / 'key')
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    server.url, server.certificate = f'https://localhost:{server.server_port}/v1', tmp_path / 'cert'
+    yield server
+    server.shutdown()
+    server.server_close()
 
 
 @pytest.fixture(autouse=True)
@@ -278,7 +304,7 @@ def test_refusals_come_from_the_provider_with_its_own_words(provider, relay):
     assert run(ask()).status_code == 401 and host_transport.HostWay.direct == []
 
 
-def test_a_provider_that_cannot_be_reached(relay, tmp_path, monkeypatch):
+def test_a_provider_that_cannot_be_reached(relay, signed_by_itself, monkeypatch):
     async def ask(url, timeout=20):
         async with host_transport.model_http_client(timeout=timeout) as client:
             await client.post(url, json={'secret': 'question'}, headers={'Authorization': 'Bearer sk-secret'})
@@ -286,27 +312,29 @@ def test_a_provider_that_cannot_be_reached(relay, tmp_path, monkeypatch):
         run(ask('http://127.0.0.1:9/v1'))
     assert failure_details(caught.value)['code'] == 'model_unreachable'
 
-    # A certificate that nobody has signed.
-    subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', tmp_path / 'key', '-out', tmp_path / 'cert', '-days', '2',
-                    '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost'], check=True, capture_output=True)
-    server = ThreadingHTTPServer(('127.0.0.1', 0), Provider)
-    server.asked, server.reply = [], lambda request: request.answer(200, b'{}')
-    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    context.load_cert_chain(tmp_path / 'cert', tmp_path / 'key')
-    server.socket = context.wrap_socket(server.socket, server_side=True)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    url = f'https://localhost:{server.server_port}/v1'
+    server = signed_by_itself
     with pytest.raises(httpx.ConnectError) as caught:
-        run(ask(url))
+        run(ask(server.url))
     assert failure_details(caught.value)['code'] == 'model_tls_failed' and not server.asked
-    monkeypatch.setenv('SSL_CERT_FILE', str(tmp_path / 'cert'))
-    run(ask(url))
+    monkeypatch.setenv('SSL_CERT_FILE', str(server.certificate))
+    run(ask(server.url))
     assert len(server.asked) == 1
-    server.shutdown()
-    server.server_close()
     relay.stdin.close()
     relay.wait(10)
     assert 'secret' not in relay.stdout.read()
+
+
+def test_a_certificate_that_only_this_computer_trusts(signed_by_itself, monkeypatch):
+    async def ask():
+        async with host_transport.model_http_client(timeout=20) as client:
+            await client.post(signed_by_itself.url, json={})
+    with running_relay(monkeypatch, signed_by_itself.certificate):
+        run(ask())
+    assert len(signed_by_itself.asked) == 1
+    # A damaged entry in the computer's list leaves everything as it was.
+    with running_relay(monkeypatch, 'damaged'), pytest.raises(httpx.ConnectError) as caught:
+        run(ask())
+    assert failure_details(caught.value)['code'] == 'model_tls_failed' and len(signed_by_itself.asked) == 1
 
 
 def test_the_caller_keeps_the_time(provider, relay):
