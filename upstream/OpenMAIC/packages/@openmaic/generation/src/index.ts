@@ -112,6 +112,7 @@ export {
   formatTeacherPersonaForPrompt,
 } from './prompt-formatters.js';
 export type {
+  ClosingQuizWish,
   ImageMapping,
   MediaGenerationRequest,
   PdfImage,
