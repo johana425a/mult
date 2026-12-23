@@ -988,9 +988,9 @@
     },
     {
       "path": "docs/adr-0082-what-claude-models-accept.md",
-      "bytes": 3865,
-      "sha256": "88b878779a6f27ead155c559a48ff634bdbbc03f517e52a2f3859caa6f1e6ae1",
-      "git_blob_sha": "cf6734976b4fd6a64b4db686d55602e4a38f24c3"
+      "bytes": 5447,
+      "sha256": "5a66bb2a1b66acd060d61ecd618fe8cbb3b00bdea82786f03c844073b1bdf1be",
+      "git_blob_sha": "37e81d0a64d6219b0efdcf26ef008d828ef76fcd"
     },
     {
       "path": "docs/adr-0083-scanned-pages-by-place.md",
@@ -8200,9 +8200,9 @@
     },
     {
       "path": "tests/test_claude_models.py",
-      "bytes": 16933,
-      "sha256": "fd1b219b2d16afb77d3760b732278cc7719548c7359a42262f456936343a8262",
-      "git_blob_sha": "e7d5415d2b3bf255493969fa60473c6e9290c27f"
+      "bytes": 18824,
+      "sha256": "460633229878085d305132022f19046c8085a1604f23e39d167d888e99df8029",
+      "git_blob_sha": "0f3aad836f76c2f6accb01f6f84bdc7067fd9889"
     },
     {
       "path": "tests/test_companion_wait.py",
@@ -50971,9 +50971,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/llm/provider_core/anthropic_provider.py",
-      "bytes": 29826,
-      "sha256": "6326bf07131458833651f13d1e10c7f22f527e90c174cc3e873bba029fbc50c2",
-      "git_blob_sha": "391052ad7ad4ced6d073b3bffc6538e703ded349"
+      "bytes": 30438,
+      "sha256": "23c5b0cb07ead3688554131cb4be311c8250a36db37be47b206fdbf980c68d22",
+      "git_blob_sha": "f4f70cb00330ebb3d3fc4e9180e4756a414f4de7"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/llm/provider_core/azure_openai_provider.py",
@@ -51085,9 +51085,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/llm/request_limits.py",
-      "bytes": 8680,
-      "sha256": "c5ed6ebec7511d3226d8cbe393dafa8f24321839aa0b579394c01b822168c7ba",
-      "git_blob_sha": "05060438039853f95236512aae66b0cacf560683"
+      "bytes": 10065,
+      "sha256": "64c3b3d6d060193986025ab5d0223032872fb20972459517aaf849b8376b0884",
+      "git_blob_sha": "e8a66abbfc37f26f979b2a983ce9089b6ee0745e"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/llm/spending_limit.py",
