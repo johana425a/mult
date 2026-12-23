@@ -114,6 +114,7 @@ from deeptutor.learning.question_card import (
 )
 
 if TYPE_CHECKING:
+    from deeptutor.learning.assessment import AssessmentRecord
     from deeptutor.learning.models import LearningProgress
     from deeptutor.learning.service import LearningService
 
@@ -1590,6 +1591,32 @@ async def _resolve_pending_choice(
     return options, resolve_answer(pending.expected_answer, options) or pending.expected_answer
 
 
+#: So long the tutor waits for the question bank. The answer is saved in any case.
+_QUESTION_BANK_SECONDS = 5.0
+_question_bank_saves: set[asyncio.Task[None]] = set()
+
+
+async def _save_to_question_bank(record: AssessmentRecord) -> None:
+    """Save an answered question without keeping the tutor waiting for long."""
+    from deeptutor.learning.assessment import record_assessment
+
+    async def save() -> None:
+        try:
+            await record_assessment(record)
+        except Exception:
+            logger.warning(
+                "Failed to sync mastery question %s to question bank for session %s",
+                record.question_id,
+                record.session_id,
+                exc_info=True,
+            )
+
+    saving = asyncio.create_task(save())
+    _question_bank_saves.add(saving)  # asyncio itself keeps no task alive.
+    saving.add_done_callback(_question_bank_saves.discard)
+    await asyncio.wait({saving}, timeout=_QUESTION_BANK_SECONDS)
+
+
 async def _sync_mastery_attempt_to_question_bank(
     *,
     path_id: str,
@@ -1611,12 +1638,7 @@ async def _sync_mastery_attempt_to_question_bank(
 ) -> None:
     if not session_id:
         return
-    from deeptutor.learning.assessment import (
-        AssessmentRecord,
-        RecordAssessmentError,
-        is_correct_to_result,
-        record_assessment,
-    )
+    from deeptutor.learning.assessment import AssessmentRecord, is_correct_to_result
 
     record = AssessmentRecord(
         session_id=session_id,
@@ -1646,15 +1668,7 @@ async def _sync_mastery_attempt_to_question_bank(
         quality=quality,
         visual_context=pending.visual_context,
     )
-    try:
-        await asyncio.wait_for(record_assessment(record), timeout=5.0)
-    except (RecordAssessmentError, Exception):
-        logger.warning(
-            "Failed to sync mastery question %s to question bank for session %s",
-            pending.question_id,
-            session_id,
-            exc_info=True,
-        )
+    await _save_to_question_bank(record)
 
 
 async def _sync_qualitative_to_question_bank(
@@ -1680,11 +1694,7 @@ async def _sync_qualitative_to_question_bank(
     """
     if not session_id:
         return
-    from deeptutor.learning.assessment import (
-        AssessmentRecord,
-        RecordAssessmentError,
-        record_assessment,
-    )
+    from deeptutor.learning.assessment import AssessmentRecord
     from deeptutor.services.practice.answers import explanation_question
 
     record = AssessmentRecord(
@@ -1709,15 +1719,7 @@ async def _sync_qualitative_to_question_bank(
         knowledge_point_id=knowledge_point_id,
         quality=1.0 if passed else 0.2 if quality is None else quality,
     )
-    try:
-        await asyncio.wait_for(record_assessment(record), timeout=5.0)
-    except (RecordAssessmentError, Exception):
-        logger.warning(
-            "Failed to sync qualitative assessment %s to question bank for session %s",
-            knowledge_point_id,
-            session_id,
-            exc_info=True,
-        )
+    await _save_to_question_bank(record)
 
 
 def _unreadable_choice_result(answer: str, options: dict[str, str]) -> ToolResult:

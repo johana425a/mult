@@ -17,6 +17,7 @@ from deeptutor.capabilities.mastery import tools as mastery
 from deeptutor.capabilities.mastery.loop import MasteryLoopCapability
 from deeptutor.core.context import Attachment, UnifiedContext
 from deeptutor.learning import today
+from deeptutor.learning.assessment import AssessmentRecord, record_assessment
 from deeptutor.learning.models import KnowledgePoint, KnowledgeType, LearningModule
 from deeptutor.learning.service import LearningService
 from deeptutor.learning.storage import LearningStore
@@ -181,8 +182,6 @@ class TestResolved:
         assert in_queue(bank) == [entry["id"]]
 
     def test_it_leaves_the_recent_mistakes_of_today(self, bank):
-        from deeptutor.learning.assessment import AssessmentRecord, record_assessment
-
         asyncio.run(record_assessment(AssessmentRecord(
             session_id="s1", turn_id="t1", question_id="q1", question="题目", user_answer="B",
             options=OPTIONS, correct_answer="A", is_correct=False, question_type="single_choice",
@@ -329,6 +328,11 @@ class TestAnExplanationInALesson:
         assert result.success, result.content
 
     def judge(self, attachments=(), **verdict):
+        result = asyncio.run(self.assess(attachments, **verdict))
+        assert result.success, result.content
+        return saved(self.store, "qual:k")
+
+    def assess(self, attachments=(), **verdict):
         """The turn of the learner's answer, with what the real turn hands the tool."""
         context = UnifiedContext(
             session_id="s1", user_message=self.SAID, attachments=list(attachments),
@@ -340,9 +344,7 @@ class TestAnExplanationInALesson:
             {"knowledge_point_id": "k", "_session_id": "s1", "_turn_id": "t2", **verdict},
             context,
         )
-        result = asyncio.run(mastery.MasteryAssessTool().execute(**filled))
-        assert result.success, result.content
-        return saved(self.store, "qual:k")
+        return mastery.MasteryAssessTool().execute(**filled)
 
     def test_it_is_saved_as_question_answer_reference_and_comment(self, bank, lesson):
         self.store = bank
@@ -356,6 +358,25 @@ class TestAnExplanationInALesson:
         assert entry["correct_answer"] == "胆固醇双向缓冲膜的流动性。"
         assert entry["explanation"].startswith("两种温度都说清了。")
         assert "别漏掉相变温度" in entry["explanation"]
+
+    def test_a_bank_that_is_busy_for_long_gets_it_too(self, bank, lesson, monkeypatch):
+        """Others are saving, or a virus scanner holds the file: the tutor goes on, and nothing is lost."""
+        monkeypatch.setattr(mastery, "_QUESTION_BANK_SECONDS", 0.01)
+
+        async def lesson_goes_on():
+            free = asyncio.Event()
+
+            async def when_free(record):
+                await free.wait()
+                return await record_assessment(record)
+
+            monkeypatch.setattr("deeptutor.learning.assessment.record_assessment", when_free)
+            assert (await self.assess(passed=True)).success
+            free.set()
+            await asyncio.gather(*mastery._question_bank_saves)
+
+        asyncio.run(lesson_goes_on())
+        assert saved(bank, "qual:k")["user_answer"] == self.SAID
 
     def test_without_a_card_the_question_says_what_to_explain(self, bank, lesson):
         self.store = bank
