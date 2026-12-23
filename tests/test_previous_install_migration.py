@@ -761,6 +761,7 @@ class PreviousInstallMigrationTests(unittest.TestCase):
     def test_version_order(self):
         self.assertLess(pim.version_key("2026.10.19-r11.6-settings"), pim.version_key("2026.12.21-r11.7"))
         self.assertLess(pim.version_key("2026.12.21-r11.7"), pim.version_key("2026.12.21-r11.7.1"))
+        self.assertLess(pim.version_key("2026.12.23-r11.8"), pim.version_key("2026.12.23-r11.8.1"))
 
     def test_any_spelling_of_the_old_folder_is_moved(self):
         short = str(self.old / "data").replace(os.sep, "/")

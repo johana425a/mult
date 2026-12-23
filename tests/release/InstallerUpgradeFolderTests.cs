@@ -19,6 +19,7 @@ namespace DeepSteamInstaller {
     Func<string, bool> occupied = Occupied;
     Check(Program.ShortVersion("2026.12.21-r11.7") == "r11.7", "short version");
     Check(Program.ShortVersion("2026.10.19-r11.6-settings") == "r11.6-settings", "short version with suffix");
+    Check(Program.ShortVersion("2026.12.23-r11.8.1") == "r11.8.1", "short version with three numbers");
 
     string empty = Path.Combine(top, "empty", "DeepSteam");
     Check(InstallLocation.AvoidOtherInstall(empty, v, marker, occupied) == empty, "missing folder kept");

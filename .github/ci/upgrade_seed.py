@@ -24,25 +24,13 @@ sys.path.insert(0, str(OLD))
 sys.path.insert(0, str(OLD / "scripts"))
 from storage_paths import select_storage  # noqa: E402  (the older version's own module)
 from portal.storage import Store  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from upgrade_rows import insert  # noqa: E402
 
 FAKE_KEY = "sk-ci-not-a-real-key-0123456789"
 state = select_storage(OLD).state_root
 version = (OLD / ".deepsteam-installed").read_text(encoding="utf-8-sig").splitlines()[0].removeprefix("DeepSteam ").strip()
 expected: dict = {"old_root": str(OLD), "version": version, "state_root": str(state), "fake_key": FAKE_KEY}
-
-
-def insert(db, table: str, values: dict) -> None:
-    """One row with the given values; other required columns get neutral values."""
-    columns = db.execute(f'PRAGMA table_info("{table}")').fetchall()
-    row = dict(values)
-    for _cid, name, kind, notnull, default, primary in columns:
-        if name in row or not notnull or default is not None or (primary and "INT" in (kind or "").upper()):
-            continue
-        upper = (kind or "").upper()
-        row[name] = 0 if "INT" in upper else time.time() if "REAL" in upper else ""
-    names = list(row)
-    db.execute(f'INSERT INTO "{table}" ({", ".join(chr(34) + n + chr(34) for n in names)}) '
-               f'VALUES ({", ".join("?" for _ in names)})', [row[n] for n in names])
 
 
 # 1. Portal learning records, through the older version's own Store.

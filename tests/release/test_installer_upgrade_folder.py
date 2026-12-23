@@ -24,7 +24,7 @@ class InstallerUpgradeFolderTests(unittest.TestCase):
             self.assertEqual(compiled.returncode, 0, compiled.stdout.decode('utf-8', 'replace'))
             result = subprocess.run([str(exe), str(root / 'fixture')], capture_output=True, timeout=60)
             self.assertEqual(result.returncode, 0, result.stderr.decode('utf-8', 'replace'))
-            self.assertIn(b'PASS 10 assertions', result.stdout)
+            self.assertIn(b'PASS 11 assertions', result.stdout)
 
 
 if __name__ == '__main__':
