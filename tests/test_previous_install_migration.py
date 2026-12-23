@@ -424,14 +424,7 @@ class PreviousInstallMigrationTests(unittest.TestCase):
         write(user / "workspace" / "scan.pdf", b"%PDF-1.4 nobody can read this")
         os.chmod(write(user / "workspace" / "marked.json", json.dumps({"path": str(self.old / "data" / "deeptutor")})), 0o444)
         self.old_hashes = tree_hashes(self.old)
-        real_open = open
-
-        def refuses(path, *arguments, **options):
-            if str(path).endswith("scan.pdf") and str(self.old) in str(path):
-                raise PermissionError(13, "denied")
-            return real_open(path, *arguments, **options)
-
-        with patch.object(pim, "open", refuses, create=True):
+        with self.refused("scan.pdf"):
             journal = self.run_both()
         entry = journal["items"]["learning-content"]
         self.assertEqual((entry["state"], entry["left_out"], entry["damaged"]), ("done", 1, 1))
@@ -446,14 +439,7 @@ class PreviousInstallMigrationTests(unittest.TestCase):
                          str(self.new / "data" / "deeptutor"))
 
     def test_conversations_that_cannot_be_read_are_not_called_moved(self):
-        real_open = open
-
-        def refuses(path, *arguments, **options):
-            if str(path).endswith("chat_history.db") and str(self.old) in str(path):
-                raise PermissionError(13, "denied")
-            return real_open(path, *arguments, **options)
-
-        with patch.object(pim, "open", refuses, create=True):
+        with self.refused("chat_history.db"):
             journal = self.run_both()
         self.assertIn("learning-content", pim.summary(journal)["failed"])
         self.assertTrue((self.new / "data" / "deeptutor").is_dir())
@@ -486,8 +472,10 @@ class PreviousInstallMigrationTests(unittest.TestCase):
         with redirect_stdout(io.StringIO()):
             return self.migration().run("data", self.old)
 
-    def locked(self, name):
-        """Another program holds one file of the older version, as on Windows."""
+    @contextmanager
+    def refused(self, name, held=False):
+        """One file of the older version cannot be opened: nobody may read it,
+        or another program holds it. ``open()`` says the same in both cases."""
         real_open = open
 
         def refuses(path, *arguments, **options):
@@ -495,16 +483,16 @@ class PreviousInstallMigrationTests(unittest.TestCase):
                 raise PermissionError(13, "Permission denied")  # no winerror from open()
             return real_open(path, *arguments, **options)
 
-        return (patch.object(pim, "open", refuses, create=True), patch.object(pim, "in_use", lambda _path: True),
-                patch.object(pim, "LOCKED_WAIT_SECONDS", 0))
+        with (patch.object(pim, "open", refuses, create=True), patch.object(pim, "in_use", lambda _path: held),
+              patch.object(pim, "LOCKED_WAIT_SECONDS", 0)):
+            yield
 
     def test_a_locked_file_postpones_the_move_but_not_for_ever(self):
         write(self.old / "data" / "deeptutor" / "open.pdf", b"%PDF-1.4 open in another program")
         self.old_hashes = tree_hashes(self.old)
         with redirect_stdout(io.StringIO()):
             self.migration().run("profile", self.old)
-        opened, held, short = self.locked("open.pdf")
-        with opened, held, short:
+        with self.refused("open.pdf", held=True):
             for _launch in range(pim.POSTPONED_AT_MOST):
                 journal = self.run_both_data()
                 self.assertEqual((journal["state"], journal["reason"]), ("profile_done", "previous_running"))
@@ -519,8 +507,7 @@ class PreviousInstallMigrationTests(unittest.TestCase):
             with self.subTest(name=name):
                 with redirect_stdout(io.StringIO()):
                     self.migration().run("profile", self.old)
-                opened, held, short = self.locked(name)
-                with opened, held, short:
+                with self.refused(name, held=True):
                     for _try in range(pim.RECORDS_POSTPONED_AT_MOST):
                         self.assertEqual(self.run_both_data()["reason"], "previous_running")
                     journal = self.run_both_data()  # the app must open in the end
@@ -564,13 +551,21 @@ class PreviousInstallMigrationTests(unittest.TestCase):
         finally:
             kernel32.CloseHandle(handle)
         self.assertEqual((journal["state"], journal["reason"]), ("profile_done", "previous_running"))
-        self.assertEqual(self.run_both_data()["state"], "done")
+        # A file that this account may not read is not held by anybody.
+        forbidden = self.old / "data" / "deeptutor" / "notes" / "week1.md"
+        account = f"{os.environ['USERDOMAIN']}\\{os.environ['USERNAME']}"
+        subprocess.run(["icacls", str(forbidden), "/deny", f"{account}:(RD)"], check=True, capture_output=True)
+        try:
+            self.assertFalse(pim.in_use(forbidden))
+            journal = self.run_both_data()
+        finally:
+            subprocess.run(["icacls", str(forbidden), "/remove:d", account], check=True, capture_output=True)
+        self.assertEqual((journal["state"], journal["items"]["learning-content"]["left_out"]), ("partial", 1))
 
     def test_a_file_that_is_let_go_moves_on_the_next_launch(self):
         with redirect_stdout(io.StringIO()):
             self.migration().run("profile", self.old)
-        opened, held, short = self.locked("learning.sqlite3")
-        with opened, held, short:
+        with self.refused("learning.sqlite3", held=True):
             self.assertEqual(self.run_both_data()["reason"], "previous_running")
         self.assertEqual(self.run_both_data()["state"], "done")
 
