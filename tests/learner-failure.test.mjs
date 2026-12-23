@@ -481,6 +481,8 @@ test('the names of a provider failure reach the page (tests/fixtures/model_failu
   for (const { code, page } of examples.library) assert.equal(classifyTurnFailure({ code }).kind, page, code);
   assert.equal(classifyTurnFailure({ cause: 'spending_limit_reached', retryable: true }).kind, 'limit_reached');
   assert.equal(classifyTurnFailure({ cause: 'spending_limit_reached', retryable: true }).autoRetry, false);
+  const circles = classifyTurnFailure({ code: 'model_repeats_itself', cause: 'model_repeats_itself', retryable: true });
+  assert.deepEqual([circles.kind, circles.autoRetry], ['repeating', false]);
   const full = classifyTurnFailure({ code: 'start_turn_rejected', cause: 'disk_full', retryable: true });
   assert.deepEqual([full.kind, full.autoRetry], ['disk_full', false]);
   assert.match(learnerFailureCopy({ kind: full.kind, language: 'zh' }).text, /硬盘满了/);

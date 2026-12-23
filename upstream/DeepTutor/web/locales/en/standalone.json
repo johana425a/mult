@@ -872,6 +872,7 @@
   "The model service is overloaded right now. Wait a moment and try again.": "The model service is overloaded right now. Wait a moment and try again.",
   "The model service is busy. Wait a moment and try again.": "The model service is busy. Wait a moment and try again.",
   "The selected provider reports a usage limit for this account. Check that account quota.": "The model service says that this account has no quota or balance left. Check the account, or choose another model.",
+  "The model kept repeating the same step without getting further, so it was stopped. Word the task differently or choose another model.": "The model kept repeating the same step without getting further, so it was stopped. Word the task differently or choose another model.",
   "The model's safety check declined this content. Word the question differently or choose another model.": "The model's safety check declined this content. Word the question differently or choose another model.",
   "The model service could not be reached. Check the network, and whether your proxy, VPN or the model on this computer is running.": "The model service could not be reached. Check the network, and whether your proxy, VPN or the model on this computer is running.",
   "The provider does not offer the selected model. Check its name and address in model settings.": "The provider does not offer the selected model. Check its name and address in model settings.",

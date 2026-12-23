@@ -30,6 +30,8 @@ export type LearnerFailureKind =
   | "unreachable"
   /** The disk of this computer has no room for anything new. */
   | "disk_full"
+  /** The model went in circles, and the Host ended the answer. */
+  | "repeating"
   /** The model provider was briefly unavailable. */
   | "busy"
   /** DeepSteam's own task service did not answer. The model is not at fault. */
@@ -198,6 +200,7 @@ const CODE_KINDS: Record<string, LearnerFailureKind> = {
   model_connection_interrupted: "connection",
   model_unreachable: "unreachable",
   disk_full: "disk_full",
+  model_repeats_itself: "repeating",
   execution_connection_interrupted: "connection",
   execution_interrupted: "connection",
   execution_turn_incomplete: "incomplete",
@@ -282,6 +285,7 @@ const SELF_EXPLAINED_KINDS = new Set<LearnerFailureKind>([
   "too_long",
   "image_unsupported",
   "disk_full",
+  "repeating",
   "unreachable",
   "unverified",
   "limit_reached",
@@ -491,6 +495,10 @@ const LEAD: Record<LearnerFailureKind, Pair> = {
   disk_full: {
     zh: "这台电脑的硬盘满了，新的内容存不下来；以前的对话都还在。请先腾出一些空间，再重新提问。",
     en: "The disk of this computer is full, so nothing new can be saved. Your earlier chats are safe. Make some room on it, then ask again.",
+  },
+  repeating: {
+    zh: "模型一直在重复同一个步骤，没有进展，所以停下了这次回答。换个说法再问，或者换一个模型；你的问题已经保留。",
+    en: "The model kept repeating the same step without getting further, so this answer was stopped. Word the question differently, or choose another model; your question is kept.",
   },
   busy: {
     zh: "模型服务这会儿有点忙，这次回复没完成。",
