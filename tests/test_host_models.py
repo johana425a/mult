@@ -279,12 +279,12 @@ def test_connections_that_only_the_backend_knows_stay_there(provider, monkeypatc
     assert model_connection.host_connection(config(provider, **settings)) is None
 
 
-def test_the_direct_way_is_a_choice(provider, monkeypatch):
-    monkeypatch.delenv(model_connection.SWITCH, raising=False)
+def test_the_way_from_before_is_a_choice(provider, monkeypatch):
+    monkeypatch.setenv(model_connection.SWITCH, '0')
     runtime = UnifiedModelRuntime(resolver=lambda _: (config(provider), {}, {'provider': 'x', 'model': 'gpt-6-luna', 'provider_label': 'x',
         'capabilities': {'tools': True}}), user_loader=lambda: None)
     assert 'host_connection' not in runtime.freeze(surface='workspace', prefer_harness=True)
-    monkeypatch.setenv(model_connection.SWITCH, '1')
+    monkeypatch.delenv(model_connection.SWITCH)
     assert runtime.freeze(surface='workspace', prefer_harness=True)['host_connection']['keys'] == ['sk-1']
     # The classroom and every public answer never see a key.
     assert 'host_connection' not in runtime.freeze(surface='workspace')

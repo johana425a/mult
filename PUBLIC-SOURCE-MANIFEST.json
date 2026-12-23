@@ -1090,9 +1090,9 @@
     },
     {
       "path": "docs/adr-0100-the-host-calls-the-model.md",
-      "bytes": 5903,
-      "sha256": "87e673ff39d8dc130f7fb18e74de1d5562148fa8b7da54e87879a54f10dee0c4",
-      "git_blob_sha": "fb4d7bfcafc8a8f234c84f805cec7cd9df620b32"
+      "bytes": 6720,
+      "sha256": "4a699afb622d34e0e290b066cc295cd5df395a67567df89510257a390ac1b375",
+      "git_blob_sha": "859f5e2fdb6308e15e111194d5ee09a5c747e3c0"
     },
     {
       "path": "docs/adr-0101-one-name-for-a-failure-and-one-record-of-use.md",
@@ -2458,9 +2458,9 @@
     },
     {
       "path": "integration/model_connection.py",
-      "bytes": 7063,
-      "sha256": "d838ba6f360745502c7b82be2d5458f0d688284370f3deed3aa62de9d448c069",
-      "git_blob_sha": "6ff899e849f7bbf8c6fb60fc9080d492073098b9"
+      "bytes": 7076,
+      "sha256": "126cdb89f653e472ba91dce49be2655797c0c7e955e568461cbb7061a6b2c0b5",
+      "git_blob_sha": "28be4d42408e771b89a2260549d527cc3515d622"
     },
     {
       "path": "integration/model_failures.py",
@@ -7198,9 +7198,9 @@
     },
     {
       "path": "tests/harness_direct_models_smoke.py",
-      "bytes": 12780,
-      "sha256": "256d7343c39484ebf7e72962613ebe68633be6ecd48acd965546bebdf1b7b323",
-      "git_blob_sha": "99e6b133e4bd389c7e5b06a81cd902596d261b6e"
+      "bytes": 12781,
+      "sha256": "17997159ee2a6a606053a8eb01444e1cb674eb88daae9526bccb5e8e5a2c9d30",
+      "git_blob_sha": "14e6358dd682c08b4590e6d76c6bdd42372f6a99"
     },
     {
       "path": "tests/host_models_runner.mjs",
@@ -8416,9 +8416,9 @@
     },
     {
       "path": "tests/test_host_models.py",
-      "bytes": 27526,
-      "sha256": "a62b393ee30f98dd7f7232704b7f9da2866639e71eae765b412277a4dd046487",
-      "git_blob_sha": "923d20584460acd77597480eab4b6b6f080cd6c9"
+      "bytes": 27516,
+      "sha256": "82fe9f491233cd0056f550756a532a4cd140b3a32043a25c37480b74bc8b6311",
+      "git_blob_sha": "4a4aa3b8a2cd6e554d08e926891ad6e2825e1289"
     },
     {
       "path": "tests/test_host_recovery.py",
@@ -8428,9 +8428,9 @@
     },
     {
       "path": "tests/test_host_transport.py",
-      "bytes": 14191,
-      "sha256": "5766215fd6eeb0c9cfe80f42aadd9d476c528c1bbf976bf3e0f47325ae3c7bf9",
-      "git_blob_sha": "296da25638c12d7c11b91410d5accdd386ccccb3"
+      "bytes": 14303,
+      "sha256": "1d0d70148315fec2548ba0df71b3421eb79537e9ad955c690f7095201e63f21b",
+      "git_blob_sha": "6bfbcedfe31749d89a0a898d2abddcfdb61cf19a"
     },
     {
       "path": "tests/test_install_document_ocr.py",
