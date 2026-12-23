@@ -6,7 +6,9 @@ that program runs, and only on a computer that GitHub throws away afterwards.
 """
 from __future__ import annotations
 
+import builtins
 import ctypes
+import io
 import importlib.util
 import json
 import os
@@ -18,13 +20,17 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+import wave
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "upstream" / "DeepTutor"), str(ROOT)]
 
 START = ROOT / "scripts" / "sitecustomize.py"
 SWITCH = r"SYSTEM\CurrentControlSet\Control\FileSystem", "LongPathsEnabled"
-# Where the files of one answer go below the folder of the program, on the person's computer.
+THROWN_AWAY = os.environ.get("GITHUB_ACTIONS") == "true"
+# The folder that the setup chooses by itself on a computer without a second drive.
+WITHOUT_D = r"C:\Users\Administrator\AppData\Local\Programs\DeepSteam"
+# Where the files of one quiz go below the folder of the program.
 TURN = Path(
     "data", "deeptutor", "outputs", ".deeptutor", "chat", "2e1f7a59cda65ffb9355b8afa9e999f9",
     "workspaces", "ws_270fa4f1ffff5cfd938eb090972a208c", "outputs", "deep_question",
@@ -32,9 +38,11 @@ TURN = Path(
 )
 
 CHILD = r"""
-import json, os, shutil, sys
+import json, os, shutil, subprocess, sys
 from pathlib import Path
 import sitecustomize
+from deeptutor.agents.research.checkpoint import ResearchCheckpoint
+from deeptutor.agents.research.utils.citation_manager import CitationManager
 from deeptutor.services.search import _save_results
 from deeptutor.services.workspace.execution import prepare_workspace_execution_env
 from deeptutor.tools.question.question_extractor import save_questions_json
@@ -49,9 +57,19 @@ def exam_paper():
     kept = save_questions_json([{"question_text": "酶"}], Path(folder) / "question_generation", "paper")
     assert "酶" in Path(kept).read_text("utf-8")
 
+def report():
+    findings = CitationManager("report", ResearchCheckpoint(Path(folder).parent, {}).folder)
+    findings._save_citations()
+    assert findings.citations_file.is_file()
+
 def programs_of_the_model():
-    for place in prepare_workspace_execution_env(folder).values():
-        assert not place.startswith(folder) or len(place) < 250 or os.path.isdir(os.path.dirname(place))
+    answer = folder.replace("deep_question", "chat")
+    os.makedirs(answer, exist_ok=True)
+    for place in prepare_workspace_execution_env(answer).values():
+        assert not place.startswith(answer) or os.path.isdir(os.path.dirname(place)), place
+    write = "import os; open(os.path.join(os.getcwd(), 'a file of the model.txt'), 'w').close()"
+    subprocess.run([sys.executable, "-I", "-c", write], cwd=answer, check=True, timeout=30)
+    assert os.path.isfile(os.path.join(answer, "a file of the model.txt"))
 
 def files():
     inner = os.path.join(folder, "a folder of the learner", "and one more")
@@ -66,7 +84,7 @@ def files():
 
 def outcome():
     said = {}
-    for work in (web_search, exam_paper, programs_of_the_model, files):
+    for work in (web_search, exam_paper, report, programs_of_the_model, files):
         try:
             work()
             said[work.__name__] = "works"
@@ -75,8 +93,8 @@ def outcome():
     return said
 
 sys.stdout, shown = sys.stderr, sys.stdout
-seen = {"file": sitecustomize.__file__, "folder": len(folder), "started": outcome()}
-shutil.rmtree("\\\\?\\" + folder, ignore_errors=True)
+seen = {"file": sitecustomize.__file__, "started": outcome()}
+shutil.rmtree("\\\\?\\" + str(Path(folder).parents[2]), ignore_errors=True)
 os.makedirs(folder)
 sitecustomize.allow_long_paths(False)
 seen["without"] = outcome()
@@ -100,7 +118,10 @@ def _windows(build: int) -> SimpleNamespace:
 class TheStartOfEveryPython(unittest.TestCase):
     def test_only_the_one_bit_is_changed(self):
         module, flags = _module(), ctypes.c_ubyte(0x04)
-        with patch.object(module, "sys", _windows(19045)), patch.object(module, "_flags", lambda: flags):
+        with (
+            patch.object(module, "sys", _windows(19045)),
+            patch.object(module, "_flags", lambda: flags),
+        ):
             self.assertTrue(module.allow_long_paths())
             self.assertEqual(flags.value, 0x84)
             self.assertTrue(module.allow_long_paths(False))
@@ -126,7 +147,8 @@ class TheStartOfEveryPython(unittest.TestCase):
                 return names[name]
             raise ImportError(name)
 
-        space = {"__builtins__": {**vars(__import__("builtins")), "__import__": importing}, "__name__": "start"}
+        basics = {**vars(builtins), "__import__": importing}
+        space = {"__builtins__": basics, "__name__": "start"}
         exec(compile(source, str(START), "exec"), space)  # noqa: S102 - the file under test
         with self.assertRaises(ImportError):
             space["allow_long_paths"]()
@@ -167,6 +189,44 @@ class ASearchWhoseCopyCannotBeKept(unittest.TestCase):
         self.assertIn("could not be kept", "".join(told.output))
 
 
+class TheSoundOfAnOverview(unittest.TestCase):
+    def test_ffmpeg_does_not_have_to_open_the_folder_of_the_answer(self):
+        from deeptutor.capabilities.audio_overview import pipeline
+
+        with tempfile.TemporaryDirectory() as folder:
+            kept = Path(folder) / "outputs"
+            kept.mkdir()
+
+            def ffmpeg(argv, **options):
+                self.assertFalse([part for part in argv if part.startswith(str(kept))], argv)
+                if argv[-1] != "pipe:1":
+                    Path(argv[-1]).write_bytes(b"mp3 of " + Path(argv[argv.index("-i") + 1]).read_bytes())
+                return SimpleNamespace(returncode=0, stdout=options.get("input", b""))
+
+            with patch.object(pipeline.subprocess, "run", ffmpeg):
+                sound = pipeline._render_audio(
+                    [(b"one ", "audio/mpeg"), (b"two", "audio/mpeg")], kept, "audio-overview"
+                )
+            self.assertEqual(sound, kept / "audio-overview.mp3")
+            self.assertEqual(sound.read_bytes(), b"mp3 of one two")
+
+    def test_parts_that_need_no_ffmpeg_are_joined_as_before(self):
+        from deeptutor.capabilities.audio_overview import pipeline
+
+        part = io.BytesIO()
+        with wave.open(part, "wb") as out:
+            out.setnchannels(1)
+            out.setsampwidth(2)
+            out.setframerate(24000)
+            out.writeframes(b"\0\1" * 10)
+        with tempfile.TemporaryDirectory() as folder:
+            sound = pipeline._render_audio(
+                [(part.getvalue(), "audio/wav")] * 2, Path(folder), "audio-overview"
+            )
+            with wave.open(str(sound), "rb") as joined:
+                self.assertEqual(joined.getnframes(), 20)
+
+
 @unittest.skipUnless(sys.platform == "win32", "Windows only")
 class AComputerWithTheSwitchOff(unittest.TestCase):
     def _switch(self) -> int:
@@ -188,29 +248,18 @@ class AComputerWithTheSwitchOff(unittest.TestCase):
         self.addCleanup(write, self._switch())
         write(0)
 
-    def test_long_paths_work_and_would_not_without_it(self):
+    def _answer(self, program: str) -> Path:
+        """The folder of one answer, as long as below this folder of the program."""
         base = Path(tempfile.mkdtemp(prefix="ds-"))
-        thrown_away = os.environ.get("GITHUB_ACTIONS") == "true"
-        if thrown_away:
+        if THROWN_AWAY:
             base.rmdir()
-            # As long as the folder of the program on the person's computer.
-            base = Path("D:\\", "DeepSteam-" + base.name[-5:])
+            base = Path("D:\\", ("ds-" + base.name[-5:]).ljust(len(program) - 3, "x"))
             base.mkdir()
+            self.assertEqual(len(str(base)), len(program))
         self.addCleanup(shutil.rmtree, "\\\\?\\" + str(base), True)
-        folder = Path(os.path.realpath(base)) / TURN
-        if thrown_away:
-            self._turn_off()
-            self.assertEqual(self._switch(), 0)
-            # Any other Python: the same manifest, without our file.
-            folder.mkdir(parents=True)
-            write = "import sys; open(sys.argv[1], 'w').close()"
-            for name, outcome in (("a" * 20, ""), ("a" * 60, "FileNotFoundError")):
-                run = subprocess.run(
-                    [shutil.which("python"), "-I", "-c", write, str(folder / name)],
-                    capture_output=True, text=True, timeout=60,
-                )
-                self.assertIn(outcome, run.stderr)
-                self.assertEqual(bool(run.returncode), bool(outcome), run.stderr)
+        return Path(os.path.realpath(base)) / TURN
+
+    def _outcomes(self, folder: Path) -> dict:
         environment = {key: value for key, value in os.environ.items() if not key.startswith("PYTHON")}
         run = subprocess.run(
             [sys.executable, "-I", "-B", "-X", "utf8", "-c", CHILD, str(folder)],
@@ -219,9 +268,38 @@ class AComputerWithTheSwitchOff(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         seen = json.loads(run.stdout)
         self.assertEqual(Path(seen["file"]).resolve(), START)
-        self.assertEqual(set(seen["started"].values()), {"works"})
-        self.assertEqual(set(seen["without"].values()), {"FileNotFoundError"})
-        self.assertEqual(set(seen["again"].values()), {"works"})
+        self.assertEqual(set(seen["started"].values()), {"works"}, seen)
+        self.assertEqual(set(seen["again"].values()), {"works"}, seen)
+        return seen["without"]
+
+    def test_any_other_python_cannot_keep_a_file_with_a_long_name(self):
+        if not THROWN_AWAY:
+            self.skipTest("changes the registry of the computer")
+        folder = self._answer(r"D:\DeepSteam")
+        self._turn_off()
+        self.assertEqual(self._switch(), 0)
+        folder.mkdir(parents=True)
+        write = "import sys; open(sys.argv[1], 'w').close()"
+        for name, outcome in (("a" * 20, ""), ("a" * 60, "FileNotFoundError")):
+            run = subprocess.run(
+                [shutil.which("python"), "-I", "-c", write, str(folder / name)],
+                capture_output=True, text=True, timeout=60,
+            )
+            self.assertIn(outcome, run.stderr)
+            self.assertEqual(bool(run.returncode), bool(outcome), run.stderr)
+
+    def test_what_is_found_and_read_can_be_kept(self):
+        if THROWN_AWAY:
+            self._turn_off()
+        without = self._outcomes(self._answer(r"D:\DeepSteam"))
+        for work in ("web_search", "exam_paper", "files"):
+            self.assertEqual(without[work], "FileNotFoundError", without)
+
+    def test_a_quiz_and_a_report_begin_where_there_is_no_second_drive(self):
+        if THROWN_AWAY:
+            self._turn_off()
+        without = self._outcomes(self._answer(WITHOUT_D))
+        self.assertEqual(set(without.values()), {"FileNotFoundError"}, without)
 
 
 if __name__ == "__main__":

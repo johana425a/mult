@@ -4,8 +4,9 @@ Windows refuses such a path unless the program says that it can deal with it (py
 does) and a switch in the registry of the computer is on. On an ordinary computer that
 switch is off, and only an administrator can turn it on. The folder for the files of one
 answer already takes about 220 characters, so a web search, an exam paper or an audio
-overview that kept a file there ended with "No such file or directory". On GitHub's
-computers the switch is on, so no check showed it.
+overview that kept a file there ended with "No such file or directory". In the folder that
+the setup chooses on a computer without a second drive, no quiz and no report could even
+begin. On GitHub's computers the switch is on, so no check showed it.
 
 Windows works the two conditions out once, when a program starts, and keeps the outcome as
 one bit in the memory of the process. From then on it looks at that bit alone. The runtime
