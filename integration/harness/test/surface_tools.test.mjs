@@ -23,3 +23,28 @@ test('A page of the conversation never ends inside a character', async () => {
     assert.equal(pages.join(''), history);
   }
 });
+
+const quiz = { name: 'mastery_quiz', description: 'Pose a question.', parameters: { type: 'object', required: ['question'] } };
+const status = { name: 'mastery_status', description: 'Read the state.', parameters: { type: 'object' } };
+const lookedUp = async (tools, disabled_tools = []) => {
+  const registered = new Map();
+  await installSurfaceTools({ on() {}, effect: fn => fn(), tools: { register: spec => registered.set(spec.name, spec) } },
+    { context: () => ({ interaction: { tools, disabled_tools, surface: 'learning' } }), operationId: () => 'call', invoke: async () => ({ content: 'done' }) });
+  return (name, args) => registered.get(name).execute(args, { agent: { id: 'a' }, name, arguments: args });
+};
+
+test('Several definitions take one call', async () => {
+  const call = await lookedUp([quiz, status]);
+  assert.deepEqual(await call('surface_tools', { name: 'mastery_status, mastery_quiz,mastery_build' }),
+    { tools: [status, quiz, { name: 'mastery_build', available: false }] });
+  assert.deepEqual(await call('surface_tools', { name: 'mastery_quiz' }), { tool: quiz });
+  assert.deepEqual((await call('surface_tools', {})).tools.map(tool => tool.name), ['mastery_quiz', 'mastery_status']);
+});
+
+test('An operation of another step is refused with the names of those there are', async () => {
+  const call = await lookedUp([quiz, status, { name: 'rag', parameters: {} }], ['rag']);
+  await assert.rejects(call('invoke_surface_tool', { name: 'mastery_assess', arguments: {} }), error =>
+    error.code === 'SURFACE_TOOL_UNAVAILABLE' && /Available now: mastery_quiz, mastery_status\./.test(error.message));
+  assert.deepEqual(await call('surface_tools', { name: 'mastery_assess' }), { tool: null, available_now: ['mastery_quiz', 'mastery_status'] });
+  assert.equal((await call('invoke_surface_tool', { name: 'mastery_status', arguments: {} })).content, 'done');
+});

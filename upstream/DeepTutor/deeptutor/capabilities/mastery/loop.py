@@ -37,6 +37,7 @@ from deeptutor.capabilities.mastery.turn_policy import set_turn_policy
 from deeptutor.capabilities.protocol import PromptBlock
 from deeptutor.core.context import UnifiedContext
 from deeptutor.learning.control_plane import next_step
+from deeptutor.learning.mastery_policy import mode_tools
 from deeptutor.learning.requests import (
     answers_micro_drill,
     asks_for_another_question,
@@ -473,6 +474,11 @@ class MasteryLoopCapability:
 
     def is_active(self, context: UnifiedContext) -> bool:
         return bool(context.metadata.get("mastery_mode"))
+
+    def mode_tools(self, context: UnifiedContext) -> tuple[str, ...]:
+        """What the steps of this sitting can offer between them."""
+        policy = context.metadata.get("mastery_policy")
+        return mode_tools(policy) if policy is not None else self.owned_tools
 
     def system_block(
         self,
