@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any
 import uuid
 
 from deeptutor.multi_user.context import get_current_user
+from deeptutor.services.file_io import open_database
 from deeptutor.services.workspace.identity import carried_workspace_id, folder_name
 from deeptutor.services.workspace.models import WorkspaceBinding, WorkspaceError
 from deeptutor.utils.secret_files import ensure_private_directory
@@ -151,7 +152,7 @@ class WorkspaceCatalogMixin:
     def _catalog_connection(self):
         path = self._catalog_file()
         ensure_private_directory(path.parent)
-        conn = sqlite3.connect(path, timeout=30)
+        conn = open_database(path, timeout=30)
         try:
             conn.execute(
                 "CREATE TABLE IF NOT EXISTS workspaces (id TEXT PRIMARY KEY, payload TEXT NOT NULL)"

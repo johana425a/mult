@@ -33,7 +33,7 @@ import time
 from typing import Any, Iterator
 import uuid
 
-from deeptutor.services.file_io import _atomic_replace
+from deeptutor.services.file_io import _atomic_replace, open_database
 from deeptutor.services.path_service import get_path_service
 
 logger = logging.getLogger(__name__)
@@ -113,7 +113,7 @@ class FileLibraryStore:
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
 
-        conn = sqlite3.connect(str(self._db_path), timeout=30.0)
+        conn = open_database(self._db_path, timeout=30.0)
         conn.row_factory = sqlite3.Row
         conn.create_function(
             "unicode_casefold",

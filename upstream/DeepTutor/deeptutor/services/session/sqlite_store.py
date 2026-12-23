@@ -36,7 +36,7 @@ from deeptutor.core.assessment import (
     ASSESSMENT_TYPES,
     QUESTION_ORIGIN_TYPES,
 )
-from deeptutor.services.file_io import file_identity
+from deeptutor.services.file_io import file_identity, open_database
 from deeptutor.services.path_service import get_path_service
 from deeptutor.services.practice.answers import (
     entry_options,
@@ -1307,7 +1307,7 @@ class SQLiteSessionStore:
             with step:
                 if ended:
                     return
-                conn = sqlite3.connect(self.db_path, timeout=30.0, check_same_thread=False)
+                conn = open_database(self.db_path, timeout=30.0, check_same_thread=False)
                 # Reading joins the log. All rows are fetched, so no snapshot stays open.
                 conn.execute("SELECT 1 FROM sessions LIMIT 1").fetchall()
 
@@ -1334,7 +1334,7 @@ class SQLiteSessionStore:
         # transaction semantics and deterministic close. The inner `with conn`
         # commits on clean exit and rolls back on exception, so call sites do
         # NOT need an explicit conn.commit() (any remaining ones are no-ops).
-        conn = sqlite3.connect(self.db_path, timeout=30.0)
+        conn = open_database(self.db_path, timeout=30.0)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
         conn.execute("PRAGMA busy_timeout = 30000")

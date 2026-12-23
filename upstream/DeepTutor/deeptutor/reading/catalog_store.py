@@ -26,6 +26,7 @@ from deeptutor.reading.catalog_models import (
     WorkspaceTab,
 )
 from deeptutor.reading.models import ReadingError
+from deeptutor.services.file_io import open_database
 from deeptutor.services.path_service import get_path_service
 
 _SAFE_ID = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
@@ -65,7 +66,7 @@ class ReadingCatalogStore:
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
-        conn = sqlite3.connect(self.db_path, timeout=30)
+        conn = open_database(self.db_path, timeout=30)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
         try:

@@ -156,7 +156,12 @@ def _reason_of(exc: BaseException, action: str) -> str:
         return "conversation_unavailable"
     if "workspace folder does not exist" in text or "workspace folder is not readable" in text:
         return "workspace_folder_missing"
-    if "outputs folder is not writable" in text:
+    # The last two are SQLite's, for a file that stayed held or write-protected.
+    if (
+        "outputs folder is not writable" in text
+        or "readonly database" in text
+        or "unable to open database file" in text
+    ):
         return "workspace_folder_read_only"
     return "not_regenerated" if action == "regenerate" else "not_sent"
 
