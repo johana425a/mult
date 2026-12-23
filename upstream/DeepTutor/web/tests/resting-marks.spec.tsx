@@ -50,12 +50,15 @@ async function drawnIn(ms: number) {
   return drawn - before;
 }
 
+const conversation = (running: boolean) => <SessionAvatar sessionId="s1" mark={running ? "running" : "idle"} />;
+
 describe.each([
-  ["a conversation", (running: boolean) => <SessionAvatar sessionId="s1" mark={running ? "running" : "idle"} />],
-  ["a row of a list", (running: boolean) => <ActivityMark state={running ? "running" : "done"} />],
+  // A long list of conversations has no canvas at all in the rows that rest.
+  ["a conversation", conversation, 0],
+  ["a row of a list", (running: boolean) => <ActivityMark state={running ? "running" : "done"} />, 1],
   // This one is seen after the answer too. It breathes for some seconds more.
-  ["an answer", (running: boolean) => <ActivityHeader orb="breathing" label="Done" settled={!running} />],
-])("the mark of %s", (_name, mark) => {
+  ["an answer", (running: boolean) => <ActivityHeader orb="breathing" label="Done" settled={!running} />, 1],
+])("the mark of %s", (_name, mark, canvases) => {
   // The clock belongs to the test: how fast this computer is must not decide.
   beforeEach(() => void vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] }));
 
@@ -70,11 +73,23 @@ describe.each([
   });
 
   it("is not drawn over and over when nothing has run", async () => {
-    render(mark(false));
+    const { container } = render(mark(false));
     await drawnIn(5000);
-    expect(drawn).toBeGreaterThan(0);
+    expect(container.querySelectorAll("canvas")).toHaveLength(canvases);
+    expect(drawn > 0).toBe(canvases > 0);
     expect(await drawnIn(1000)).toBe(0);
   });
+});
+
+// The mark shrinks into the ring when the work ends, so it has to be there still.
+it("keeps the moving mark of a conversation that has run, for the way back to the ring", () => {
+  const view = render(conversation(false));
+  expect(view.container.querySelector("canvas")).toBeNull();
+  view.rerender(conversation(true));
+  const orb = view.container.querySelector("canvas");
+  expect(orb).not.toBeNull();
+  view.rerender(conversation(false));
+  expect(view.container.querySelector("canvas")).toBe(orb);
 });
 
 // The steps of an older answer are fetched when the learner opens them. The dot

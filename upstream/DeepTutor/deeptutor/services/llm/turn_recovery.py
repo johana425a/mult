@@ -829,9 +829,9 @@ _CAUSE_MESSAGES: dict[str, dict[str, str]] = {
     },
     IMAGE_UNSUPPORTED_CODE: _MESSAGES["image_unsupported"],
     TOOLS_UNSUPPORTED: {
-        "en": "The selected model cannot use tools, and DeepSteam reads material, searches and sets questions with them. Choose a model that supports tool calling (on Ollama's website these are marked \"tools\"), or turn on tool calling in the program that runs it, then press Retry; your question is saved.",
-        "zh": "所选的模型不能使用工具，而 DeepSteam 读资料、搜索和出题都要靠工具。请换一个支持工具调用的模型（Ollama 网站上标有「tools」的），或在运行这个模型的程序里打开工具调用，然后点「重试」；你的问题已经保存。",
-        "ja": "選んだモデルはツールを使えません。DeepSteam は、資料を読む、検索する、問題を作るときにツールを使います。ツール呼び出しに対応したモデル（Ollama のサイトで「tools」と付いているもの）を選ぶか、モデルを動かしているプログラムでツール呼び出しを有効にしてから、「再試行」を押してください。質問は保存されています。",
+        "en": "This model cannot call tools, and a conversation needs them to open materials and keep your learning records. Choose a model that supports tool calling, then press Retry; your question is saved.",
+        "zh": "这个模型不能调用工具，而对话要靠工具来打开资料、记录学习。请换一个支持工具调用的模型，然后点「重试」；你的问题已经保存。",
+        "ja": "このモデルはツールを呼び出せません。会話では、資料を開いたり学習を記録したりするためにツールを使います。ツールの呼び出しに対応したモデルを選んでから「再試行」を押してください。質問は保存されています。",
     },
     MODEL_UNREACHABLE: {
         "en": "The model service could not be reached, also after several attempts. Check the network, and that your proxy or VPN, or a model on your own computer, is running. If you no longer use a proxy, switch it off in the system settings. Then press Retry; your question is saved.",
@@ -1202,11 +1202,11 @@ _MISSING_MODEL = re.compile(
 #: A model that calls no tools: Ollama, OpenRouter, Groq, Gemma, SiliconFlow, and vLLM and llama.cpp where it is
 #: switched off. These two are the same as in integration/harness/model_failures.mjs.
 _NO_TOOLS = re.compile(
-    r"model_tools_unsupported|"
-    r"(?:does not|doesn't) support (?:native )?(?:tools?\b|tool[ -]?(?:use|call)|function[ -]?call)"
-    r"|(?<!parallel )(?:tools|tool use|tool calls?|tool calling|function[ -]?call(?:s|ing)?)['\"`]? (?:is|are) not (?:supported|enabled)"
-    r"|no endpoints found that support tool use|--enable-auto-tool-choice|tools param requires --jinja"
+    r"model_tools_unsupported"
+    r"|(?:does not|doesn't|do not) support (?:native )?(?:tools?\b(?! choice)|tool[ -]?(?:use|call)|function[ -]?call)"
+    r"|(?<!parallel )\b(?:tools?|tool use|tool call(?:s|ing)?|function[ -]?call(?:s|ing)?)[`'\"]?(?: is| are)? not (?:supported|enabled)"
     r"|(?:unknown|unsupported|unrecognized) (?:request )?(?:parameter|argument|field)s?(?: supplied)?:? ?['\"`]?tools\b(?![.\[])"
+    r"|endpoints found that support (?:tool use|the provided .?tool_choice)|tool choice requires|tools param requires"
     r"|不支持 ?(?:工具|函数调用|function|tools?\b)"
 )
 #: A model that reads no pictures: Ollama, DeepSeek, OpenRouter, vLLM, xAI, OpenAI, SiliconFlow, GLM.

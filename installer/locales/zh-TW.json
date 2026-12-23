@@ -29,6 +29,7 @@
   "err.driveNotReady": "安裝磁碟尚未就緒。",
   "err.needNtfs": "請選擇 NTFS 磁碟。本程式會使用目錄連接點，且模型套件可能超過 4 GB。",
   "err.diskSpace": "安裝磁碟的空間不足，至少需要 {0} GB 的可用空間。",
+  "err.fileHeld": "另一個程式一直佔用剛寫好的檔案，安裝無法繼續：{0}。這通常是防毒軟體、備份或搜尋程式。請先暫停它，再繼續安裝。",
   "err.fileLinkInLocation": "安裝位置含有檔案連結，請選擇新的一般資料夾。",
   "err.pathOutsideFolder": "安裝程式中有檔案路徑超出所選的資料夾。",
   "err.extractLength": "解壓縮後的檔案大小與檔案清單不符，請重新下載安裝程式。",

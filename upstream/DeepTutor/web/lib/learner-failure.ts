@@ -71,7 +71,6 @@ export type LearnerFailureKind =
   /** The message itself is longer than the selected model can read. */
   | "too_long"
   | "window_small"
-  | "no_tools"
   | "address_wrong"
   /** The service takes nothing from this network, or its website protection stopped the request. */
   | "blocked"
@@ -83,6 +82,8 @@ export type LearnerFailureKind =
   | "limit_reached"
   /** The model's safety check stopped the answer; the same words are stopped again. */
   | "declined"
+  /** The model, or the program that runs it, cannot call tools. */
+  | "no_tools"
   /** The message never reached the server; its text is kept as an unsent row. */
   | "unsent";
 
@@ -304,7 +305,6 @@ const SELF_EXPLAINED_KINDS = new Set<LearnerFailureKind>([
   "model_needed",
   "too_long",
   "window_small",
-  "no_tools",
   "image_unsupported",
   "disk_full",
   "folder_missing",
@@ -316,6 +316,7 @@ const SELF_EXPLAINED_KINDS = new Set<LearnerFailureKind>([
   "unverified",
   "limit_reached",
   "declined",
+  "no_tools",
   "usage_limit",
   "input_required",
 ]);
@@ -335,7 +336,6 @@ const SPECIFIC_SUBMISSION_KINDS = new Set<LearnerFailureKind>([
   "model_needed",
   "too_long",
   "window_small",
-  "no_tools",
   "image_unsupported",
   "disk_full",
   "folder_missing",
@@ -344,6 +344,7 @@ const SPECIFIC_SUBMISSION_KINDS = new Set<LearnerFailureKind>([
   "unverified",
   "limit_reached",
   "declined",
+  "no_tools",
   "rejected",
   "topic_changed",
   "tool_unavailable",
@@ -400,7 +401,7 @@ function kindFromProse(text: string): [string, LearnerFailureKind] | null {
   if (lower.includes("safety check declined")) return ["model_declined", "declined"];
   if (lower.includes("model_access_blocked")) return ["model_access_blocked", "blocked"];
   if (lower.includes("model_address_wrong")) return ["model_address_wrong", "address_wrong"];
-  if (lower.includes("model_tools_unsupported")) return ["model_tools_unsupported", "no_tools"];
+  if (lower.includes("model_tools_unsupported") || lower.includes("model does not support tools")) return ["model_tools_unsupported", "no_tools"];
   if (lower.includes("model_window_too_small")) return ["model_window_too_small", "window_small"];
   if (lower.includes("exceeds the context window")) return ["model_context_exceeded", "too_long"];
   if (lower.includes("could not accept this request as sent")) return ["model_request_rejected", "rejected"];
@@ -617,8 +618,8 @@ const LEAD: Record<LearnerFailureKind, Pair> = {
     en: "The context length of the current model is too small for DeepSteam. If the model runs on this computer (Ollama, LM Studio), raise its context length to 32K or more in the settings of that program, then send again; otherwise pick a model with a larger context. Your question is kept.",
   },
   no_tools: {
-    zh: "当前模型不能使用工具，而 DeepSteam 读资料、搜索和出题都要靠工具。换一个支持工具调用的模型（Ollama 网站上标有“tools”的），或者在运行这个模型的程序里打开工具调用，再继续就好，你的问题已经保留。",
-    en: "The current model can't use tools, and DeepSteam needs them to read material, search and set questions. Pick a model that supports tool calling (marked \"tools\" on Ollama's website), or turn on tool calling in the program that runs it, then continue; your question is kept.",
+    zh: "当前模型不能调用工具，而对话要靠工具来打开资料、记录学习。换一个支持工具调用的模型再问就好，你的问题已经保留。",
+    en: "The current model can't call tools, which a conversation needs to open materials and keep your records. Pick a model that supports tool calling; your question is kept.",
   },
   image_unsupported: {
     zh: "当前模型只能读文字，看不了图片。换一个支持图片的模型，或者去掉图片再问就好，你的问题已经保留。",

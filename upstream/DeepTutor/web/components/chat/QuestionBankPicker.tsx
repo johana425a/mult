@@ -48,6 +48,13 @@ interface QuestionBankPickerProps {
   onApply: (entries: SelectedQuestionEntry[]) => void;
 }
 
+/**
+ * Rows drawn at first, and again whenever the end of the list comes near.
+ * Drawing three thousand questions with their formulas held the page for six
+ * seconds, and again for every question that was picked.
+ */
+const ROWS_AT_A_TIME = 100;
+
 type FilterMode = "all" | "bookmarked" | "wrong";
 
 const FILTER_MODES: { value: FilterMode; label: string }[] = [
@@ -73,6 +80,7 @@ export default function QuestionBankPicker({
     () => new Map(),
   );
   const [query, setQuery] = useState("");
+  const [drawn, setDrawn] = useState(ROWS_AT_A_TIME);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
@@ -150,6 +158,7 @@ export default function QuestionBankPicker({
       return question.includes(keyword) || provenance.includes(keyword);
     });
   }, [entries, query]);
+  useEffect(() => setDrawn(ROWS_AT_A_TIME), [filteredEntries]);
 
   const asSelected = (entry: NotebookEntry): SelectedQuestionEntry => ({
     id: entry.id,
@@ -289,14 +298,20 @@ export default function QuestionBankPicker({
             </button>
           </div>
 
-          <div className="max-h-[56vh] overflow-y-auto rounded-2xl border border-[var(--border)] bg-[var(--card)]">
+          <div
+            onScroll={({ currentTarget: list }) => {
+              if (list.scrollHeight - list.scrollTop - list.clientHeight < 1000)
+                setDrawn((rows) => (rows < filteredEntries.length ? rows + ROWS_AT_A_TIME : rows));
+            }}
+            className="max-h-[56vh] overflow-y-auto rounded-2xl border border-[var(--border)] bg-[var(--card)]"
+          >
             {loading ? (
               <div className="flex min-h-[280px] items-center justify-center">
                 <Loader2 className="h-5 w-5 animate-spin text-[var(--muted-foreground)]" />
               </div>
             ) : filteredEntries.length ? (
               <div className="divide-y divide-[var(--border)]">
-                {filteredEntries.map((entry) => {
+                {filteredEntries.slice(0, drawn).map((entry) => {
                   const selected = selectedById.has(entry.id);
                   return (
                     <button

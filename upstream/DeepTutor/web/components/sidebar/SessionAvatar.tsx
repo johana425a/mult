@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { useTaskBoard } from "@/lib/task-board-store";
 import { sessionTaskColor } from "@/lib/task-board-api";
 import { activeWorkspaceId } from "@/lib/workspace-scope";
@@ -175,8 +176,11 @@ interface SessionAvatarProps {
  * The two forms share one contracting motion — the orb shrinks as it fades
  * while the ring settles in from slightly larger — so a session finishing
  * reads as its orb condensing into the ring rather than as one mark being
- * swapped for another. Both are always mounted and cross-faded, because a
- * conditional cannot be animated and the transition is the point.
+ * swapped for another. The orb joins when the session first runs and then
+ * stays, because a conditional cannot be animated and the transition is the
+ * point. A session that never ran here has none: every orb is a canvas, and
+ * where the computer draws without a graphics card, 1,300 hidden ones kept the
+ * chat history from answering for minutes.
  *
  * Note this drops the per-session icon-and-colour identity the previous
  * version carried (a hash of the session id picked one of seventeen lucide
@@ -197,6 +201,8 @@ export function SessionAvatar({
     : undefined;
   const ring = Math.round(size * RING_RATIO);
   const running = mark === "running";
+  const [hasRun, setHasRun] = useState(running);
+  if (running && !hasRun) setHasRun(true);
 
   return (
     <span
@@ -209,13 +215,15 @@ export function SessionAvatar({
           running ? "scale-100 opacity-100" : "scale-[0.45] opacity-0"
         }`}
       >
-        <ActivityOrb
-          state="composing"
-          speed={LIVE_SPEED}
-          box={size}
-          tone="live"
-          paused={!running}
-        />
+        {hasRun && (
+          <ActivityOrb
+            state="composing"
+            speed={LIVE_SPEED}
+            box={size}
+            tone="live"
+            paused={!running}
+          />
+        )}
       </span>
       <span
         className={`absolute inset-0 flex items-center justify-center transition-[opacity,transform] duration-300 ease-out ${

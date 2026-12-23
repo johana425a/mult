@@ -3,11 +3,14 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
+using System.Threading;
 namespace DeepSteamInstaller {
  // Unpacks a small package the way the installer does.
  //   all     <package> <folder> <source>: every file is in place, checked and listed in the receipt
  //   damaged <package> <folder> -: contents that differ from the manifest are refused
  //   blocked <package> <folder> -: a file that cannot be moved into place stops the installation
+ //   held    <package> <folder> -: a file that a virus scanner has open for a moment does not
+ //   line    <package> <folder> -: files that are held do not stop the others, nor cancelling
  //   cancel  <package> <folder> -: cancelling halfway leaves no unfinished file
  //   cut     <package> <folder> <text key>: a download that broke off is named as such
  //   copy    <package> <folder> <source>: the same as "all", through the small copy in the package
@@ -25,6 +28,16 @@ namespace DeepSteamInstaller {
    try { action(); } catch (T error) { return error; }
    throw new Exception("expected " + typeof(T).Name);
   }
+  // A closed temporary file of the installer; a scanner has it open when `held`: others may read
+  // and write it, but not move or delete it.
+  static UnpackedFile Unpacked(string folder, string name, List<FileStream> held, List<string> placed) {
+   string temporary = Path.Combine(folder, name + ".tmp");
+   FileStream output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.ReadWrite);
+   output.WriteByte(1);
+   if (held != null) held.Add(new FileStream(temporary, FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
+   return new UnpackedFile(name, output, temporary, Path.Combine(folder, name), () => { lock (placed) placed.Add(name); });
+  }
+  static void LetGo(List<FileStream> held) { foreach (FileStream file in held) file.Dispose(); held.Clear(); }
   static string[] Copies() {
    return Directory.GetDirectories(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Temp"), "DeepSteam-Setup-*");
   }
@@ -76,6 +89,65 @@ namespace DeepSteamInstaller {
      Directory.CreateDirectory(Path.Combine(root, "many", "200.txt"));
      Fails<IOException>(() => Package.Extract(root, line => { }, progress, () => false));
      Check(!File.Exists(Path.Combine(root, Package.ExtractReceipt)), "no receipt after a failure");
+    } else if (mode == "held") {
+     string written = Path.Combine(root, "new.part"), placed = Path.Combine(root, "placed.txt");
+     File.WriteAllText(written, "new");
+     // As a scanner opens it: others may read and write, but not move or delete.
+     Action<string, Action> whileScanned = (file, action) => {
+      using (var opened = new ManualResetEvent(false)) {
+       var scanner = new Thread(() => {
+        using (new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)) { opened.Set(); Thread.Sleep(400); }
+       });
+       scanner.Start(); opened.WaitOne();
+       Fails<IOException>(action);
+       Package.WhenFree(action);
+       scanner.Join();
+      }
+     };
+     whileScanned(written, () => File.Move(written, placed));
+     Check(File.ReadAllText(placed) == "new" && !File.Exists(written), "the file is moved when it is free");
+     whileScanned(placed, () => File.Delete(placed));
+     Check(!File.Exists(placed), "the file is deleted when it is free");
+     File.WriteAllText(written, "new"); File.WriteAllText(placed, "old");
+     var clock = System.Diagnostics.Stopwatch.StartNew();
+     Fails<IOException>(() => Package.WhenFree(() => File.Move(written, placed)));
+     Check(clock.ElapsedMilliseconds < 5000 && File.ReadAllText(placed) == "old", "what waiting cannot change is reported at once");
+    } else if (mode == "line") {
+     var held = new List<FileStream>(); var placed = new List<string>();
+     // More files than there are threads: one that waits must not keep a thread from the others.
+     using (var finisher = new FileFinisher()) {
+      for (int i = 0; i < 20; i++) finisher.Add(Unpacked(root, "held-" + i, held, placed));
+      for (int i = 0; i < 200; i++) finisher.Add(Unpacked(root, "free-" + i, null, placed));
+      int asked = 0;
+      finisher.Complete(() => {
+       lock (placed) if (placed.Count < 200) return;
+       if (asked++ == 0) Check(placed.All(name => name.StartsWith("free-")), "the held files are not in place yet");
+       LetGo(held);
+      });
+      Check(asked > 0 && placed.Distinct().Count() == 220 && Files(root).Length == 220, "every file is in place: " + placed.Count);
+     }
+     // Cancelled while files are held: they are removed as soon as the scanner lets go.
+     string cancelled = Directory.CreateDirectory(Path.Combine(root, "cancelled")).FullName;
+     placed.Clear();
+     Fails<OperationCanceledException>(() => {
+      using (var finisher = new FileFinisher()) {
+       for (int i = 0; i < 20; i++) finisher.Add(Unpacked(cancelled, "held-" + i, held, placed));
+       finisher.Complete(() => { new Thread(() => { Thread.Sleep(600); LetGo(held); }).Start(); throw new OperationCanceledException(); });
+      }
+     });
+     Check(Files(cancelled).Length == 0 && placed.Count == 0, "nothing is left after cancelling");
+     // A program that never lets go ends the installation with its reason, and the rest is removed.
+     string stays = Directory.CreateDirectory(Path.Combine(root, "stays")).FullName;
+     FileFinisher.LongestHold = 500; FileFinisher.LongestCleaning = 500;
+     IOException reason = Fails<IOException>(() => {
+      using (var finisher = new FileFinisher()) { finisher.Add(Unpacked(stays, "GUIDE.md", held, placed)); finisher.Complete(() => { }); }
+     });
+     Check(reason.Message == SetupText.F("err.fileHeld", "GUIDE.md"), "message: " + reason.Message);
+     LetGo(held); File.Delete(Path.Combine(stays, "GUIDE.md.tmp"));
+     // What waiting cannot change is still reported at once.
+     Directory.CreateDirectory(Path.Combine(stays, "folder"));
+     FileFinisher.LongestHold = 60000;
+     Fails<IOException>(() => { using (var finisher = new FileFinisher()) { finisher.Add(Unpacked(stays, "folder", null, placed)); finisher.Complete(() => { }); } });
     } else {
      Fails<OperationCanceledException>(() => Package.Extract(root, line => { }, progress, () => Files(root).Length > 150));
      Check(!File.Exists(Path.Combine(root, Package.ExtractReceipt)), "no receipt after cancelling");

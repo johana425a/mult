@@ -621,7 +621,7 @@ class OrchestratorRecoveryTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(self._of(events, "error"), [])
 
     async def test_a_model_that_calls_no_tools_is_named(self):
-        capability = _Capability(_host_failure("MODEL_TOOLS_UNSUPPORTED: The selected model cannot call tools.", code="PI_AI_ERROR"))
+        capability = _Capability(_host_failure("MODEL_TOOLS_UNSUPPORTED: The selected model does not support tools, which a conversation needs.", code="PI_AI_ERROR"))
         _, events = await self._run(capability, language="zh")
         self.assertEqual(capability.calls, 1)
         error = self._of(events, "error")[-1]

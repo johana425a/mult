@@ -25,6 +25,8 @@ export interface SlideLayoutOptions {
 /** Size of the letters, and the least width at which a picture that is not very high may be shown. */
 type LayoutOptions = SlideLayoutOptions & { letters?: number; picture?: number };
 const PICTURE_WIDTHS = [420, 320] as const;
+/** How far the box a model writes for a picture may be from the picture's proportions: rounded numbers, not another shape. */
+const ROUNDED_BOX = 0.02;
 
 function validDimensions(value: ImageDimensions | undefined): value is ImageDimensions {
   return !!value && Number.isFinite(value.width) && Number.isFinite(value.height) &&
@@ -402,6 +404,17 @@ function elementBounds(element: PPTElement): Bounds {
     top: Math.min(...points.map((p) => p.y)), bottom: Math.max(...points.map((p) => p.y)) };
 }
 
+/** Whether something was placed for the box the model wrote for this picture. In another box it would point elsewhere. */
+export function isDrawnOn(picture: PPTImageElement, elements: readonly PPTElement[]): boolean {
+  return elements.some(element => {
+    if (element === picture) return false;
+    if (picture.groupId && element.groupId === picture.groupId) return true;
+    if (element.type !== 'line') return false;
+    try { return intersects(lineBounds(element), elementBounds(picture), GENERATED_SLIDE_LAYOUT.gap); }
+    catch { return false; }
+  });
+}
+
 /** Preserve explicit groups and infer connected nodes from the native line's painted hull. */
 function layoutUnits(body: { element: PPTElement; index: number }[]): LayoutUnit[] {
   const bounds = body.map(({ element }) => elementBounds(element));
@@ -512,11 +525,14 @@ function readableDiagram(unit: LayoutUnit, options: SlideLayoutOptions): PPTElem
       return element;
     }
     if (element.type === 'image') {
-      const intrinsic = dimensionsForImage(element, options);
-      if (Math.abs(element.width / element.height - intrinsic.width / intrinsic.height) > 0.000001) {
-        throw new SlideLayoutError('SLIDE_LAYOUT_UNSUPPORTED', `Connected image ${element.id} must retain its intrinsic aspect ratio before connecting a diagram.`);
+      const intrinsic = dimensionsForImage(element, options), ratio = intrinsic.width / intrinsic.height;
+      if (!(Math.abs(element.width / element.height / ratio - 1) <= ROUNDED_BOX)) {
+        throw new SlideLayoutError('SLIDE_LAYOUT_UNSUPPORTED', `Connected image ${element.id} (left ${Math.round(element.left)}, top ${Math.round(element.top)}) must retain its intrinsic aspect ratio before connecting a diagram: with width ${Math.round(element.width)} its height is ${(element.width / ratio).toFixed(1)}.`);
       }
-      return element;
+      // Inside its box and around the same centre the picture gets its exact proportions, so a line
+      // drawn on it still meets the same place.
+      const width = Math.min(element.width, element.height * ratio), height = width / ratio;
+      return { ...element, width, height, left: element.left + (element.width - width) / 2, top: element.top + (element.height - height) / 2 };
     }
     if (element.type === 'latex') {
       const measured = sized(element, element.width, element.height, options);

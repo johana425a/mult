@@ -22,6 +22,7 @@ import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import NotebookRecordActions from "@/components/notebook/NotebookRecordActions";
 import NotebookRecordEditor from "@/components/notebook/NotebookRecordEditor";
 import { plainTextPreview } from "@/lib/chat-outline";
+import { withFormulasAsText } from "@/lib/formula-text";
 import { notify } from "@/lib/notifications";
 import type { NotebookRecordItem, NotebookSummary } from "@/lib/notebook-api";
 import { recordTypeLabel } from "@/lib/notebook-selection-types";
@@ -361,7 +362,7 @@ export default function NotebookRecordRow({
             <>
               {record.summary && !repeatsTheText(record.summary, record.output) && (
                 <p className="mb-2.5 text-[12.5px] leading-6 text-[var(--foreground)]/80">
-                  {record.summary}
+                  {withFormulasAsText(record.summary)}
                 </p>
               )}
               {record.type !== "chat" && record.user_query && (

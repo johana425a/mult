@@ -41,6 +41,15 @@ def _new_id(prefix: str) -> str:
     return f"{prefix}_{uuid.uuid4().hex}"
 
 
+def _page(limit: int | None, offset: int) -> tuple[int, int]:
+    """LIMIT and OFFSET of a list; without a limit SQLite's -1, which is "all".
+
+    DeepSteam: the library asked for no page and got the newest 200 files and
+    100 collections. The older ones looked lost, also to its search box.
+    """
+    return (-1 if limit is None else max(1, min(int(limit), 500)), max(0, int(offset)))
+
+
 # A collection's folder tint is a palette key the web client maps to its own
 # light/dark tones; anything else falls back to the neutral default.
 COLLECTION_COLORS = frozenset(
@@ -413,7 +422,7 @@ class ReadingCatalogStore:
         search: str = "",
         status: IngestionStatus | str | None = None,
         library_filter: str = "all",
-        limit: int = 200,
+        limit: int | None = None,
         offset: int = 0,
     ) -> list[MaterialRecord]:
         clauses: list[str] = []
@@ -437,7 +446,7 @@ class ReadingCatalogStore:
         elif library_filter != "all":
             raise ReadingError(f"unsupported material library filter: {library_filter}")
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-        params.extend((max(1, min(int(limit), 500)), max(0, int(offset))))
+        params.extend(_page(limit, offset))
         with self._connect() as conn:
             rows = conn.execute(
                 f"SELECT * FROM reading_materials {where} "  # noqa: S608  # nosec B608 - where is built from internal clauses; every value stays bound
@@ -648,7 +657,7 @@ class ReadingCatalogStore:
         self,
         *,
         search: str = "",
-        limit: int = 100,
+        limit: int | None = None,
         offset: int = 0,
     ) -> list[WorkspaceRecord]:
         clauses: list[str] = []
@@ -657,7 +666,7 @@ class ReadingCatalogStore:
             clauses.append("w.title LIKE ? ESCAPE '\\'")
             params.append(f"%{self._escape_like(search.strip())}%")
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-        params.extend((max(1, min(int(limit), 500)), max(0, int(offset))))
+        params.extend(_page(limit, offset))
         with self._connect() as conn:
             rows = conn.execute(
                 f"SELECT w.workspace_id FROM reading_workspaces w {where} "  # noqa: S608  # nosec B608 - where is built from internal clauses; every value stays bound

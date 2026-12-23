@@ -239,6 +239,15 @@ class Store:
             row = db.execute(f'SELECT * FROM {table} WHERE id=?', (key,)).fetchone()
             return dict(row) if row else None
 
+    def counts(self):
+        """How many records there are, for the status that every start asks for again and again.
+
+        Reading them all to count them took the text of every material from the disk each time.
+        """
+        with self.connect() as db:
+            return {table: db.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0]
+                    for table in ('materials', 'lessons', 'attempts')}
+
     def list(self, table):
         if table not in {'materials', 'lessons', 'attempts'}:
             raise ValueError('Unknown table')

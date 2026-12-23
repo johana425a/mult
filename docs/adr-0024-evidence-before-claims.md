@@ -2,7 +2,7 @@
 
 - 状態：提案（PR のマージをもって承認）
 - 日付：2026-12-22
-- 対象：`integration/evidence_guard.py`（判定の唯一の入口）、`integration/learner_record.py`（学習者の記録についての判定）、`integration/evidence_text.py`（文の分け方と字体の統一）、`integration/harness_turn.py`（チャット・読書・Partner のやり直しと注記）、`deeptutor/agents/loop/agent_loop.py`（個別学習のやり直しと注記）、`deeptutor/runtime/agentic/tool_dispatch.py`（成功したツールと失敗したツールの報告）、`portal/app.py` と OpenMAIC の `lib/agent/runtime/harness-agent.ts`（授業の注記）
+- 対象：`integration/evidence_guard.py`（判定の唯一の入口）、`integration/learner_record.py`（学習者の記録についての判定）、`integration/evidence_text.py`（文の分け方と字体の統一）、`integration/harness_turn.py`（チャット・読書・Partner のやり直しと注記）、`deeptutor/agents/loop/agent_loop.py`（個別学習のやり直しと注記）、`deeptutor/runtime/agentic/tool_dispatch.py`（成功したツールと失敗したツールの報告）、`deeptutor/agents/question/pipeline.py`（問題作りの注記）、`portal/app.py` と OpenMAIC の `lib/agent/runtime/harness-agent.ts`（授業の注記）
 
 ## 背景
 
@@ -13,6 +13,7 @@
 - 追記（2026-12-22）：受け入れテストで、実際にツールを使った回答も取り下げられました。`read` の後の「ツールが返した内容は…」や、`write` の後の「write ツールを呼び出して保存しました」です。ツールの呼び出しと、コードの実行や資料の確認を、同じ根拠として扱っていたためです。
 - 追記（2026-12-22）：本物のモデル（gpt-6-luna）での確認で、Web 検索が失敗した後、モデルは失敗に触れずに記憶から答えました。画面には「1 回のツール呼び出し」とだけ出るので、調べた答えに見えました。
 - 追記（2026-12-23）：本物のモデルの回答 500 件のうち 5 件が取り下げられ、4 件は誤判定でした。どれも、検索に失敗したことを書いたうえで「生化学の教科書の一般的な説明に基づいて答えます」と断った回答か、「比較カードにまとめてノートに入れられます」という申し出でした。学習者は書き直しを約 17 秒待ち、二度目の回答は試したことの一覧から始まっていました。
+- 追記（2026-12-23）：本物のモデル（gpt-6.2-sol）に酵素の計算問題を 3 問頼むと、ウェブ検索とページの取得はどちらも失敗したのに、前置きに「《莱宁格生物化学原理》第 6 章を参考にした」と書き、解説の終わりにも同じ書名を「参考」として付けました。その本は誰も開いていません。学習者が見つけられる形で出典を書くよう求めたプロンプトが、開いた資料がないときにも出典を書かせていました。約 800 字のレポートでも、資料を渡さない序論に「出典はいつもどおり書く」と伝えていたため、3 件中 3 件が、誰も開いていない生理学の教科書を参照先として挙げました。
 
 ## 決定
 
@@ -85,11 +86,23 @@ wrong answers    question_bank, course_overview
 
 判定は Python 側に一つだけ置きます。授業は `POST /api/harness/internal/evidence-note` に回答と成功したツール名を送り、返された注記を付けます。ポータルが応答しない場合は、注記なしで授業を続け、警告を記録します。
 
+### 6. 問題作りとレポートでは、開いていない本を出典にしない
+
+問題作りの前置きと解説には、そのターンで本当に開いた資料だけを書くよう、プロンプトで求めます。何も開いていないときは、モデル自身の知識で作ったと前置きに書かせます。
+
+それでも書名、章、ページ、アドレスが前置きにあり、問題の拠り所が一つもない場合は、確かめていないことをサーバーが書き足します。その前置きは、問題の計画と作成には渡しません。解説の「参考：《…》第 6 章」のような文は、画面に出す前に外します。
+
+拠り所として認めるのは、添付やノートなどの資料、写真、開いているページ、質問に貼り付けられた文章、同じ会話で以前に読んだ資料と調べたウェブページ、そのターンで成功した検索と読み取りです。頼まれた文に書名があるだけでは、拠り所になりません。答えを計算するためにコードを実行しても、資料を開いたことにはなりません。
+
+前置きは書かれながら画面に出るため、やり直しは求めません。
+
+レポートの序論には資料を渡さないので、出典を書かせません。本文と結論には、渡した根拠にない教科書や文献を参考として書かないよう求めます。
+
 ## 影響
 
-- 取り決めのテスト：`tests/test_evidence_guard.py`、`tests/test_evidence_wording.py`（見逃しと誤判定を集めた言い回しの一覧）、`tests/test_learner_record_tools.py`、`tests/test_harness_turn_journeys.py` の `EvidenceJourneys`、`tests/r11/test_agent_loop_finish_settlement.py` の `EvidenceLoopTests`、`tests/test_tool_dispatch_success.py`、`web/tests/failed-tool-row.spec.tsx`、`tests/test_classroom_evidence_portal.py`、`upstream/OpenMAIC/tests/deepsteam-evidence-note.test.ts`。
+- 取り決めのテスト：`tests/test_quiz_lookups.py`、`tests/test_quiz_research_replies.py`、`tests/test_evidence_guard.py`、`tests/test_evidence_wording.py`（見逃しと誤判定を集めた言い回しの一覧）、`tests/test_learner_record_tools.py`、`tests/test_harness_turn_journeys.py` の `EvidenceJourneys`、`tests/r11/test_agent_loop_finish_settlement.py` の `EvidenceLoopTests`、`tests/test_tool_dispatch_success.py`、`web/tests/failed-tool-row.spec.tsx`、`tests/test_classroom_evidence_portal.py`、`upstream/OpenMAIC/tests/deepsteam-evidence-note.test.ts`。
 - 不合格の場合だけ、モデルの呼び出しが一回分増えます。授業では増えません。
-- 対象は、チャット、読書、Partner、個別学習、授業、授業の作業台です。
+- 対象は、チャット、読書、Partner、個別学習、問題作り、授業、授業の作業台です。
 
 ## 制約
 
@@ -103,6 +116,7 @@ wrong answers    question_bank, course_overview
 - 失敗の報告は、本当に試して失敗したのかまでは確かめません。
 - 授業から届くのは成功したツール名だけなので、授業では失敗した検索に注記を付けられません。
 - ツールを呼んだことは確かめますが、結果と回答の内容が一致するかは確かめません。
+- 問題作りで見つけられるのは、《》で囲んだ書名、章、ページ、アドレスだけです。資料を一つでも開いた場合は、書名が正しいかを確かめません。
 
 ## 採用しなかった案
 

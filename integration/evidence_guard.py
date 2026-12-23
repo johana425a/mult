@@ -4,7 +4,8 @@ The ledger is written from successful tool results, never from model prose. The
 rules below read the finished answer and the learner's question and name the
 evidence that is missing. The loop that ran the turn asks for one correction
 and adds the server-written note: ``harness_turn`` for chat and reading,
-``agent_loop`` for mastery. The classroom gets its note through the portal.
+``agent_loop`` for mastery. The classroom gets its note through the portal, and
+a quiz (``agents/question/pipeline``) asks when it had nothing to go by.
 Claim wording is recognised in Chinese and English. ``learner_record`` holds the
 rules for the learner's own state, progress and wrong answers.
 """
@@ -447,6 +448,14 @@ def _asks_back(text) -> bool:
         not any(evidence_text.statements(text)) or (len(text) <= 300 and bool(_CLARIFIES.search(text))))
 
 
+def _holds_text(question) -> bool:
+    """Whether text was pasted into the message, which supports what is said about it.
+
+    A file that the message names still has to be opened.
+    """
+    return bool(len(question) > _PASTED_CHARS or _PASTED.search(question)) and not _NAMES_FILE.search(question)
+
+
 def missing_evidence(question, answer, evidence, *, supplied=False, earlier=frozenset(), known=frozenset()) -> str:
     """Name the evidence this answer needs and does not have, or return ''.
 
@@ -469,9 +478,7 @@ def missing_evidence(question, answer, evidence, *, supplied=False, earlier=froz
     if record:
         return record
     have = evidence | ({MATERIAL, ANY} if supplied else set()) | (earlier & {MATERIAL})
-    # Text pasted into the message supports what is said about it. A file that
-    # the message names still has to be opened.
-    pasted = bool(len(question) > _PASTED_CHARS or _PASTED.search(question)) and not _NAMES_FILE.search(question)
+    pasted = _holds_text(question)
     missing = _claimed(text, writing=writing, did=evidence | (earlier & {MADE, WEB})) - have - (known & {MATERIAL}) - ({MATERIAL, ANY} if pasted else set())
     if not _asks_back(text) and not _ADMITS.search(text):
         needs = _requested(question, shown=SHOWN in evidence) - have - ({MATERIAL} if pasted else set())
@@ -583,6 +590,53 @@ def classroom_note(answer, tools, *, supplied=False, earlier_tools=()) -> str:
     kind = missing_evidence('', answer, evidence, supplied=supplied, earlier=earlier,
                             known=learner_record.KINDS if supplied else frozenset())
     return unverified_note(kind, 'zh' if re.search('[\u4e00-\u9fff]', str(answer)) else 'en') if kind else ''
+
+
+# --- a quiz ---------------------------------------------------------------
+# A work by its title, a chapter, a page, an address.
+_NAMED_SOURCE = re.compile(
+    r'《[^》\n]{2,60}》|第\s*[\d一二三四五六七八九十百]+\s*[章页]|https?://|\b(?:chapters?|pages?)\s+\d|\bpp?\.\s*\d', re.IGNORECASE)
+_FROM_MEMORY = re.compile(r'没有?查|未查|凭[^，,。\n]{0,8}知识|\bown knowledge\b|\bnothing was looked up\b', re.IGNORECASE)
+_SOURCE_SENTENCE = re.compile(
+    r'(?:^|(?<=[。！？!?\n])|(?<=\.\s))[^\S\n]*[（(*_]*(?:'
+    r'(?:参考(?:资料|文献|书目|教材|来源|出处)?|(?:题目|内容|资料)?(?:来源|出处)|依据|references?|sources?)[*_]*\s*[:：]|(?:参考|参见|详见|见|出自|选自|改编自)\s*(?=《))'
+    r'(?:[^。\n.]|\.(?=\S)|(?<=\bp)\.|(?<=\bpp)\.|(?<=\bed)\.|(?<=\bal)\.)*[。.]?[）)*_]*', re.IGNORECASE)
+
+
+_TITLE = re.compile(r'《[^》\n]{2,60}》')
+
+
+def opens_a_source(tool_name) -> bool:
+    """Whether a successful call of this tool gives a quiz something to go by."""
+    return bool(evidence_of(tool_name) & {MATERIAL, WEB, ANY})
+
+
+async def has_a_source(context, request) -> bool:
+    """Whether a quiz that opened nothing itself still has something to go by.
+
+    That is a text pasted into the request, a passage selected on the page, or
+    what the conversation read before. The title of a book is no text of it.
+    """
+    question, attached = split_question(request)
+    if attached or _source_in_prompt(context) or _holds_text(_TITLE.sub('', evidence_text.plain(question))):
+        return True
+    return bool(await _earlier_evidence(getattr(context, 'session_id', '')) & {MATERIAL, WEB})
+
+
+def names_a_source(preface) -> bool:
+    """Whether a quiz says that its questions come from a book, a chapter or a page.
+
+    To be asked only about a quiz without a source. The name then comes from the
+    model's memory, however the sentence is worded.
+    """
+    text = evidence_text.prose(preface)
+    return bool(_NAMED_SOURCE.search(text)) and not (_FROM_MEMORY.search(text) or _ADMITS.search(text))
+
+
+def without_sources(explanation) -> str:
+    """The explanation without the sentence that names such a source."""
+    return _SOURCE_SENTENCE.sub(
+        lambda hit: '' if _NAMED_SOURCE.search(evidence_text.plain(hit.group())) else hit.group(), str(explanation or '')).strip()
 
 
 def _zh(language):

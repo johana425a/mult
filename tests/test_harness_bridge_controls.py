@@ -433,6 +433,7 @@ class LauncherTests(unittest.TestCase):
             first = harness_runtime.start()
             try:
                 self.assertTrue(first['running'])
+                self.assertIn(str(ROOT / 'scripts' / 'patient_files.cjs'), handles[0].args)
                 self.assertEqual(harness_runtime.start()['pid'], first['pid'])
                 self.assertTrue(harness_runtime.http('/health')['instance_id'])
                 self.assertTrue(harness_runtime.http('/models')['models'])

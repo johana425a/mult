@@ -79,7 +79,7 @@ explore:
 
     Notes on grounding:
     - When attachments, knowledge bases, or sources are present, prefer them over external sources if the question topic overlaps with them — the user expects questions tied to their own materials.
-    - When you say in the FINISH preface what the questions rest on, name it so that the learner can find it: the file and the page, the book, or the web address. The internal ids in tool results mean nothing to the learner; never write them.
+    - When you say in the FINISH preface what the questions rest on, name only material that you **really opened** in this turn, so that the learner can find it: the file and the page, the book, or the web address. Never name a textbook or a chapter that you only remember. The internal ids in tool results mean nothing to the learner; never write them.
     - Copy tool names, parameter names, and KB names verbatim from the lists above. Do not invent.
 
     # Prior quiz history (when present)
@@ -96,7 +96,7 @@ explore:
 
     Write 2–3 sentences in the user's language, covering in order:
 
-    1. One sentence saying which parts of which material the questions draw on: only the name of the material, its pages or sections, and the topics by name.
+    1. One sentence saying which parts of which material the questions draw on: only the name of the material, its pages or sections, and the topics by name. When you opened no material in this turn, because you did not look or found nothing, say instead: Nothing was looked up for these questions; they come from the model's own knowledge.
     2. If you ran a diagnosis pass on prior quiz history, one sentence stating how this round will avoid prior questions and (when applicable) target weak areas.
     3. One closing sentence that leads to the questions, e.g., "Here are your {num_questions} questions."
 
@@ -239,7 +239,7 @@ quiz_step:
     - When the answer rests on data or a calculation, work it out completely before ``FINISH``; ``correct_answer`` is what came out, and the steps are in ``explanation``. <<rule:calculation>>
     - The question must align tightly with the template's ``topic`` and respect the template's ``difficulty``.
     - The question must NOT duplicate or near-duplicate any entry in "Already-generated questions this turn".
-    - When you used something you looked up, say in ``explanation`` where the learner can find it: the file and the page, the book, or the web address. Never write the internal ids of tool results.
+    - When you used something you looked up, say in ``explanation`` where the learner can find it: the file and the page, the book, or the web address. Never give as a source or a reference a book that was not opened in the material, the exploration trace or the tool results. Never write the internal ids of tool results.
 
     Hard rules for tool calls:
     - Copy tool names, parameter names, and KB names verbatim from the "Enabled tools" / "Knowledge bases" blocks. Never invent.
@@ -397,7 +397,9 @@ notices:
   second_look_rewritten: "The answer was in doubt, so the question was rewritten."
   second_look_failed: "The question could not be checked and is given as it is."
   question_skipped: "Question {number} could not be generated correctly and was left out."
+  source_not_opened: "No material was opened for these questions; they come from the model's own knowledge. The book or chapter named above was not checked."
   paper_longer: "The paper has {count} questions; new ones were written for the first {made}. For more, raise the limit in the quiz settings and send the request again."
+  most_questions: "One request makes {made} questions at most, so here are the first {made}. For more, ask again in this conversation; the next ones will be new."
   questions_skipped: "{count} question(s) could not be generated correctly and were left out. Ask for more questions if you need them."
   questions_unusable: "No question that can be answered was generated this time. Press Retry, or choose another model."
   tool_summarizer_failed: "What was found could not be shortened, so it is used in full."

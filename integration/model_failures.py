@@ -19,6 +19,10 @@ _DECLINED_WORDS = ('content exists risk','data_inspection_failed','datainspectio
                    'input was flagged','safety check declined')
 
 
+#: Contains 'does not support tools', by which the features of DeepTutor know that they may ask without them.
+NO_TOOLS = 'MODEL_TOOLS_UNSUPPORTED: The selected model does not support tools, which a conversation needs. Choose a model that can call tools.'
+
+
 # A key or a sign-in that has to be replaced, whatever the status says: GLM answers the key of another product with 429.
 _WRONG_KEY = ('login expired','sign in','sign-in','authentication required','replace the api key','更换对应产品类型')
 
@@ -116,8 +120,9 @@ def failure_details(exc):
         status=status or 404;code=MODEL_ADDRESS_WRONG;phase='configuration'
         message=WRONG_ADDRESS
     elif calls_no_tools(words):
+        # OpenRouter says it with 404, llama.cpp with 500. Work without tools goes on with this model.
         status=status or 400;code='model_tools_unsupported';phase='configuration'
-        message='MODEL_TOOLS_UNSUPPORTED: The selected model cannot call tools. Choose one that can, or turn on tool calling in the program that runs it.'
+        message=NO_TOOLS
     elif reads_no_pictures(words):
         status=status or 400;code='model_vision_unsupported';phase='request'
         message='MODEL_VISION_UNSUPPORTED: The selected model does not read pictures. Choose one that does, or ask without the picture.'

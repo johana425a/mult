@@ -63,13 +63,6 @@ const tooLong = text => TOO_LONG.test(text) || (/\b413\b/.test(text) || any(text
 const SMALL_WINDOW = 16_000;
 /** Ollama, LM Studio and llama.cpp, where the learner sets the size. The same as in integration/model_failures.py. */
 const SET_BY_THE_LEARNER = ['larger context length', 'try increasing it', 'model_window_too_small'];
-/** A model that calls no tools: Ollama, OpenRouter, Groq, Gemma, SiliconFlow, and vLLM and llama.cpp where it is switched off.
- * The same as in deeptutor/services/llm/turn_recovery.py. */
-const NO_TOOLS = new RegExp('model_tools_unsupported|(?:does not|doesn\'t) support (?:native )?(?:tools?\\b|tool[ -]?(?:use|call)|function[ -]?call)'
-  + '|(?<!parallel )(?:tools|tool use|tool calls?|tool calling|function[ -]?call(?:s|ing)?)[\'"`]? (?:is|are) not (?:supported|enabled)'
-  + '|no endpoints found that support tool use|--enable-auto-tool-choice|tools param requires --jinja'
-  + '|(?:unknown|unsupported|unrecognized) (?:request )?(?:parameter|argument|field)s?(?: supplied)?:? ?[\'"`]?tools\\b(?![.[])'
-  + '|不支持 ?(?:工具|函数调用|function|tools?\\b)');
 /** A model that reads no pictures: Ollama, DeepSeek, OpenRouter, vLLM, xAI, OpenAI, SiliconFlow, GLM. */
 const NO_PICTURES = new RegExp('model_vision_unsupported|(?:does not|doesn\'t) support (?:the )?(?:vision|images?\\b(?! (?:larger|bigger|above|over|in|of|with))|image[ _-]?(?:input|content|url)|multi-?modal)'
   + '|image(?:_url|s| inputs?| content)?[\'"`]? (?:is |are )?not (?:supported|enabled)'
@@ -122,6 +115,15 @@ export const isDeclined = text => any(String(text ?? '').toLowerCase(), ['conten
   'content_filter', 'limited access to this content for safety reasons', 'sensitive content', 'sensitive information', '敏感内容',
   'sensitivecontentdetected', 'riskdetection', 'considered high risk', 'new_sensitive', 'flagged as sensitive', 'content violates usage guidelines',
   'input was flagged', 'safety check declined']);
+/** What the learner's agent gets when a model cannot call tools. The same as in integration/model_failures.py. */
+const NO_TOOLS = 'MODEL_TOOLS_UNSUPPORTED: The selected model does not support tools, which a conversation needs. Choose a model that can call tools.';
+/** Ollama, vLLM, llama.cpp, OpenRouter, Mistral, Groq, DeepSeek, SiliconFlow, Alibaba Cloud. The same as in turn_recovery.py. */
+const LACKS_TOOLS = new RegExp('model_tools_unsupported'
+  + '|(?:does not|doesn\'t|do not) support (?:native )?(?:tools?\\b(?! choice)|tool[ -]?(?:use|call)|function[ -]?call)'
+  + '|(?<!parallel )\\b(?:tools?|tool use|tool call(?:s|ing)?|function[ -]?call(?:s|ing)?)[`\'"]?(?: is| are)? not (?:supported|enabled)'
+  + '|(?:unknown|unsupported|unrecognized) (?:request )?(?:parameter|argument|field)s?(?: supplied)?:? ?[\'"`]?tools\\b(?![.[])'
+  + '|endpoints found that support (?:tool use|the provided .?tool_choice)|tool choice requires|tools param requires'
+  + '|不支持 ?(?:工具|函数调用|function|tools?\\b)');
 /** A provider answers only so many requests of this account at once, and others were under way: Kimi, Claude, relays,
  * and GLM, whose limits count nothing else and whose words speak of a rate. */
 const FULL = /concurren|simultaneous|并发|同时请求|\b1302\b/i;
@@ -216,9 +218,8 @@ export function failureDetails(error) {
   }
   if (isDeclined(words)) return details('model_declined', 'request', 400, DECLINED);
   if (noServiceThere(status, words)) return details('model_address_wrong', 'configuration', status === 200 ? 404 : status || 404, WRONG_ADDRESS);
-  if (NO_TOOLS.test(words))
-    return details('model_tools_unsupported', 'configuration', status || 400,
-      'MODEL_TOOLS_UNSUPPORTED: The selected model cannot call tools. Choose one that can, or turn on tool calling in the program that runs it.');
+  // OpenRouter says it with 404, llama.cpp with 500. Work without tools goes on with this model.
+  if (LACKS_TOOLS.test(words)) return details('model_tools_unsupported', 'configuration', status || 400, NO_TOOLS);
   if (NO_PICTURES.test(words)) return details('model_vision_unsupported', 'request', status || 400, WITHOUT_SIGHT);
   if (status === 404 || [400, 422].includes(status) && missingModel(words))
     return details('model_not_found', 'configuration', status,

@@ -670,12 +670,12 @@ async def test_a_long_lecture_can_be_read_past_its_first_pages():
     assert set(pipeline._block_tool_names()) == set(readers)
 
 
-async def test_a_length_that_was_asked_for_is_shared_out():
-    pipeline, seen = report_pipeline(), []
+async def parts_of_a_short_report(pipeline):
+    """What the model is told for the introduction, a section and the conclusion of a report of 800 words."""
+    told = []
 
-    async def step(*, user_prompt, share, **_kwargs):
-        seen.append(user_prompt.splitlines()[-1])
-        assert f'部分约 {share} 字' in seen[-1]
+    async def step(*, system_prompt, user_prompt, share, **_kwargs):
+        told.append((system_prompt, user_prompt, share))
         return ''
     pipeline._stream_report_step = step
     sections = [{'title': '抑制', 'block_ids': []}, {'title': '判断', 'block_ids': []}]
@@ -684,6 +684,20 @@ async def test_a_length_that_was_asked_for_is_shared_out():
     await pipeline._write_intro(**given)
     await pipeline._write_section(section=outline.sections[0], section_index=1, section_count=2, section_number=2, blocks=[], citations=None, **given)
     await pipeline._write_conclusion(section_bodies=['x'], section_number=4, **given)
+    return told
+
+
+@pytest.mark.parametrize('language,rule,wrong', [('zh', '教科书', '出处照常注明'), ('en', 'textbook', 'cite as usual')])
+async def test_no_part_of_a_report_is_asked_for_a_source_that_it_was_not_given(language, rule, wrong):
+    # Asked for its sources, the introduction, which gets none, named a textbook from memory.
+    for system, user, _share in await parts_of_a_short_report(research.ResearchPipeline(language=language, runtime_config={})):
+        assert rule in system and rule in user.splitlines()[-1] and wrong not in user
+
+
+async def test_a_length_that_was_asked_for_is_shared_out():
+    told = await parts_of_a_short_report(report_pipeline())
+    seen = [user.splitlines()[-1] for _system, user, _share in told]
+    assert all(f'部分约 {share} 字' in line for line, (_system, _user, share) in zip(seen, told, strict=True))
     assert ['约 800 字' in line and re.findall('部分约 ([0-9]+) 字', line) for line in seen] == [['130'], ['270'], ['130']]
 
 

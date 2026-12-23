@@ -26,6 +26,15 @@ const figure = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 90 90">
     <rect id="frame" width="9" height="9" fill="none"/>
     <g transform="translate(1 1)"><rect id="moved" width="9" height="9"/></g>
   </g>
+  <text id="bare">v</text>
+  <g fill="none"><text id="unpainted">v</text></g>
+  <g fill="rgb(7, 7, 7)"><text id="painted">v</text></g>
+  <g class="ts">
+    <text id="tick">0.10</text>
+    <text id="heading" class="th">v</text>
+    <g class="c-teal"><text id="coloured">0.02</text></g>
+    <text id="red" fill="rgb(8, 8, 8)">0.04</text>
+  </g>
 </svg>`;
 
 const look = (id: string) => {
@@ -54,6 +63,19 @@ it("fills a closed path and a shape in a nested group", () => {
   for (const id of ["area", "shape", "moved"]) {
     expect(look(id)).toEqual(["var(--fill)", "var(--stroke)"]);
   }
+});
+
+it("gives a text the colour of the theme, also when its role stands on the group", () => {
+  const colour = (id: string) => look(id)[0];
+  // They were black, on a dark theme too: the numbers on the axes of a chart.
+  expect(colour("tick")).toBe("var(--muted-foreground)");
+  expect(getComputedStyle(document.getElementById("tick")!.parentElement!).fontSize).toBe("12px");
+  for (const id of ["bare", "unpainted", "heading"]) {
+    expect(colour(id)).toBe("var(--foreground)");
+  }
+  expect(colour("coloured")).toBe("var(--text)");
+  // An attribute has no weight in CSS, so the rules must not reach these two.
+  for (const id of ["painted", "red"]) expect(colour(id)).not.toMatch(/var\(/);
 });
 
 it("leaves what the drawing says itself", () => {

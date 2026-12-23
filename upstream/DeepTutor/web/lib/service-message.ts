@@ -139,7 +139,6 @@ const CODED_FAILURES: Record<string, string> = {
   OUTPUT_LIMIT: 'The selected model reached its answer limit before the lesson was complete. Choose a smaller part of the material, or another model.',
   model_context_unavailable: 'The context size of this model is not known. Enter it in the model settings, then generate again.',
   MODEL_WINDOW_TOO_SMALL: 'The context length of this model is too small. Raise it to 32K or more in the program that runs the model, such as Ollama or LM Studio, or choose another model.',
-  MODEL_TOOLS_UNSUPPORTED: 'The selected model cannot call tools. Choose one that can, or turn on tool calling in the program that runs it.',
   MODEL_VISION_UNSUPPORTED: 'The selected model does not read pictures. Choose one that does, or leave the pictures out.',
   MODEL_ADDRESS_WRONG: 'There is no model service at the address of this connection. In model settings, enter the base URL from the documentation of the provider; it usually ends in /v1.',
   MODEL_ACCESS_BLOCKED: 'The model service takes no requests from this network, or the protection of its website stopped this one; the API key is not the reason. Check where your proxy or VPN leads, or choose a model of another provider.',
@@ -147,6 +146,7 @@ const CODED_FAILURES: Record<string, string> = {
   MODEL_NOT_FOUND: 'The provider does not offer the selected model. Check its name and address in model settings.',
   MODEL_DECLINED: "The model's safety check declined this content. Word the question differently or choose another model.",
   MODEL_UNREACHABLE: 'The model service could not be reached. Check the network, and whether your proxy, VPN or the model on this computer is running.',
+  MODEL_TOOLS_UNSUPPORTED: 'The selected model does not support tools, which a conversation needs. Choose a model that can call tools.',
   model_image_unverified: 'The selected model could not read a test picture, and this material has pictures. Choose a model that accepts images, or use the text only.',
 }
 
