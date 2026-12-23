@@ -49,7 +49,7 @@ import { installDeclinedHistory } from './declined_history.mjs';
 import { BEFORE_QUESTION, installSupersededContext, withoutLessonState } from './superseded_context.mjs';
 import { installEarlierAnswers } from './earlier_answers.mjs';
 import { ModelCalls } from './model_calls.mjs';
-import { readStateFile, writeStateFile } from './state_files.mjs';
+import { openStateJournal, readStateFile, writeStateFile } from './state_files.mjs';
 
 export const WORKSPACE_TOOLS = ['read', 'read_image', 'read_document', 'read_document_image', 'document_engine_status', 'prepare_documents', 'document_queue', 'load_workspace_dependencies', 'load_harness_tools', 'catalog_workspace', 'read_task_progress', 'save_task_progress', 'write', 'edit', 'glob', 'grep', 'pwsh', 'todo_write', 'job_output', 'job_list', 'job_kill', 'web_search', 'web_fetch', 'ask_user_question', 'exit_plan_mode', 'present'];
 // A 20 MB image, the most the chat accepts, as base64.
@@ -326,11 +326,13 @@ export async function createWorkspaceAdapter(ctx, options) {
       exists:await lstat(canonical).then(()=>true,()=>false),
       aliases:[path,canonical,source,relative(workspace.path,canonical)]};
   }});
-  const modelStatePath = join(options.profile, 'workspace-model-selections.json');
   // Losing this file also loses which sessions were limited to their folder,
   // so a session without a record then stays limited until its next turn.
   let modelStatesDamaged = false;
-  const modelStates = await readStateFile(modelStatePath, { onDamaged() { modelStatesDamaged = true; } }) ?? {};
+  const savedStates = await openStateJournal(join(options.profile, 'workspace-model-selections.jsonl'), {
+    onDamaged() { modelStatesDamaged = true; },
+    former: { path: join(options.profile, 'workspace-model-selections.json'), entries: Object.entries } });
+  const modelStates = Object.fromEntries(savedStates.entries);
   // The session already stores the images of a turn. Never repeat them here.
   const withoutImages = interaction => {
     if (!interaction?.images) return interaction;
@@ -350,13 +352,7 @@ export async function createWorkspaceAdapter(ctx, options) {
   let accessWrite = Promise.resolve();
   try { const stored = JSON.parse(await readFile(accessPath, 'utf8')); if (ACCESS_LEVELS.includes(stored?.default_access)) accessSettings = { default_access: stored.default_access }; }
   catch (error) { if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error; }
-  let modelWrite = Promise.resolve();
-  const saveModelStates = () => {
-    const content = JSON.stringify(modelStates);
-    const job = modelWrite.then(() => writeStateFile(modelStatePath, content));
-    modelWrite = job.catch(() => {});
-    return job;
-  };
+  const saveModelState = id => savedStates.save([[id, modelStates[id]]]);
   const protectedPaths = await Promise.all([
     options.profile, ...(options.protectedPaths ?? []),
     join(homedir(), '.dsh'), join(homedir(), '.codex'), join(homedir(), '.ssh'), join(homedir(), '.claude'),
@@ -442,7 +438,7 @@ export async function createWorkspaceAdapter(ctx, options) {
   installDeclinedHistory(ctx, {
     modelOf(payload) { const { provider, model } = modelOf(payload); return `${provider}/${model}`; },
     saved: id => modelStates[id]?.declined,
-    async save(id, declined) { if (modelStates[id]) { modelStates[id].declined = declined; await saveModelStates(); } },
+    async save(id, declined) { if (modelStates[id]) { modelStates[id].declined = declined; await saveModelState(id); } },
   });
   // Official maintenance/compaction streams originate at the Host, not the
   // agent scope. Bind their credentials to the exact persisted session route.
@@ -454,7 +450,7 @@ export async function createWorkspaceAdapter(ctx, options) {
       const runState = execution.runs?.at(-1);
       if (!runState || (runState.provider_transport_count ?? 0) >= budget) throw Object.assign(new Error('The teacher provider-call budget was reached.'), {code:'native_provider_transport_budget'});
       runState.provider_transport_count = (runState.provider_transport_count ?? 0) + 1;
-      await saveModelStates();
+      await saveModelState(payload.sessionId);
       const agent = ctx.agents.get(payload.sessionId);
       agent?.session.append('execution/provider-call',{count:runState.provider_transport_count});
       await ctx.sessionPersistence.flush(payload.sessionId);
@@ -1076,7 +1072,7 @@ export async function createWorkspaceAdapter(ctx, options) {
       if (result.status === 'ready' && args.capability !== 'computer') {
         const state = modelStates[exec.agent.id] ??= {};
         state.capabilities = [...new Set([...(state.capabilities ?? []), args.capability])];
-        await saveModelStates();
+        await saveModelState(exec.agent.id);
       }
       // A provider added mid-turn can miss the cached initial system prompt.
       // Include its operating constraints in the tool result the model sees now.
@@ -1226,7 +1222,7 @@ export async function createWorkspaceAdapter(ctx, options) {
     modelStates[agent.id] ??= { ...inherited, parent_session: parentId, runs: [] };
     const parentRoute = runRoutes.get(parentId);
     if (parentRoute) runRoutes.set(agent.id, parentRoute);
-    await saveModelStates(); await setup(agent.ctx, agent);
+    await saveModelState(agent.id); await setup(agent.ctx, agent);
   });
   async function obtain(sessionId) {
     // History remains readable when a workspace is archived or its disk is offline.
@@ -1550,7 +1546,7 @@ export async function createWorkspaceAdapter(ctx, options) {
       const context = modelStates[sessionId]?.task_context;
       if (!context || context.task_id !== taskId || context.interaction?.surface !== interaction.surface) throw new Error('execution_context_mismatch');
       context.interaction = structuredClone(withoutImages(interaction));
-      await saveModelStates();
+      await saveModelState(sessionId);
     },
     async readAttachment(sessionId, attachmentId) {
       const agent = await obtain(sessionId);
@@ -1610,7 +1606,7 @@ export async function createWorkspaceAdapter(ctx, options) {
           record.language = requestLanguages.get(sessionId);
         }, {once:true});
         operation.signal.throwIfAborted();
-        await saveModelStates();
+        await saveModelState(sessionId);
         // A new turn supersedes pending cards from the previous request.
         await ctx.parallel('deepsteam/questions-cancel', sessionId);
         liveResponses.delete(sessionId);
@@ -1620,7 +1616,7 @@ export async function createWorkspaceAdapter(ctx, options) {
         if (modelStates[sessionId]?.runs?.at(-1)?.run_id === runId) {
           if (previous) modelStates[sessionId] = previous;
           else delete modelStates[sessionId];
-          await saveModelStates().catch(() => {});
+          await saveModelState(sessionId).catch(() => {});
         }
         signal?.removeEventListener('abort', abort);
         requestLanguages.delete(sessionId);
@@ -1669,7 +1665,7 @@ export async function createWorkspaceAdapter(ctx, options) {
           requestLanguages.delete(sessionId);
           try {
             await capabilities.finishRun(agent, operation.signal);
-            if (operation.signal.aborted) await saveModelStates();
+            if (operation.signal.aborted) await saveModelState(sessionId);
           }
           finally { busy.delete(sessionId); runRoutes.delete(sessionId); operations.delete(sessionId); }
         }

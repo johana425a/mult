@@ -10,7 +10,7 @@ import * as WebTools from '@deepseek-ai/dsh-tool-web';
 import { DeepSeekSearchProvider, DEEPSEEK_DEFAULT_BASE_URL, DEEPSEEK_DEFAULT_API_VERSION } from '@deepseek-ai/dsh-web-search-deepseek';
 import { createUserMessage } from '@deepseek-ai/dsh-llm';
 import { mkdir, stat } from 'node:fs/promises';
-import { readStateFile, writeStateFile } from './state_files.mjs';
+import { openStateJournal } from './state_files.mjs';
 import { join, basename, extname } from 'node:path';
 import { homedir } from 'node:os';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
@@ -50,13 +50,16 @@ export function validateAnswers(questions, answers) {
 
 /** These services do not alter credentials, permission levels or model selection. */
 export async function createInteractionSurfaces(ctx, options) {
-  const journalPath = join(options.profile, 'interaction-state.json');
-  let journal = { schema: 1, questions: {}, changes: {} };
+  await mkdir(options.profile, { recursive: true });
   // An empty journal holds no open question and therefore no pending consent.
-  const loaded = await readStateFile(journalPath);
-  if (loaded) {
-    if (loaded.schema !== 1 || !loaded.questions || !loaded.changes) throw error('INTERACTION_STATE_INVALID', 503);
-    journal = loaded;
+  const saved = await openStateJournal(join(options.profile, 'interaction-state.jsonl'), {
+    former: { path: join(options.profile, 'interaction-state.json'), entries({ schema, questions, changes }) {
+      if (schema !== 1 || !questions || !changes) throw error('INTERACTION_STATE_INVALID', 503);
+      return Object.entries({ questions, changes }).flatMap(([kind, records]) => Object.entries(records).map(([id, record]) => [`${kind}:${id}`, record]));
+    } } });
+  const journal = { questions: {}, changes: {} };
+  for (const [key, record] of saved.entries) {
+    const end = key.indexOf(':'); journal[key.slice(0, end)][key.slice(end + 1)] = record;
   }
   // Authorization is valid only while the original tool invocation waits.
   // Never turn a late approval into an ordinary user follow-up.
@@ -68,26 +71,18 @@ export async function createInteractionSurfaces(ctx, options) {
     if (question.status === 'continued' && consent(question)) question.status = 'cancelled';
   }
   const liveQuestions = new Map();
-  let writes = Promise.resolve();
-  const save = () => {
-    const data = JSON.stringify(journal);
-    const operation = writes.then(async () => {
-      await mkdir(options.profile, { recursive: true });
-      await writeStateFile(journalPath, data, { mode: 0o600 });
-    });
-    writes = operation.catch(() => {}); return operation;
-  };
+  const save = (...questions) => saved.save(questions.map(record => ['questions:' + record.id, record]));
   let questionCancelled = () => false;
   const stopped = record => questionCancelled(record.session_id,
     record.binding ?? options.workspaces.questionBinding?.(record.session_id, record.seq));
   async function discardQuestions(matches) {
-    let changed = false;
+    const changed = [];
     for (const record of Object.values(journal.questions)) {
       if (!['open', 'continued'].includes(record.status) || !matches(record)) continue;
-      record.status = 'cancelled'; record.updated_at = now(); changed = true;
+      record.status = 'cancelled'; record.updated_at = now(); changed.push(record);
       liveQuestions.get(record.id)?.finish(undefined, new UserQuestionError('The user stopped the turn.', 'ASK_CANCELLED'));
     }
-    if (changed) await save();
+    if (changed.length) await save(...changed);
   }
   ctx.on('deepsteam/questions-cancel', sessionId => discardQuestions(record => record.session_id === sessionId));
   const protectedPaths = [options.profile, ...(options.protectedPaths ?? []),
@@ -217,7 +212,7 @@ export async function createInteractionSurfaces(ctx, options) {
     record.binding ??= options.workspaces.questionBinding?.(agent.id, seq);
     journal.questions[record.id] = record; record.status = 'open';
     if (stopped(record)) record.status = 'cancelled';
-    await save();
+    await save(record);
     if (record.status === 'cancelled' || stopped(record)) throw new UserQuestionError('The user stopped the turn.', 'ASK_CANCELLED');
     return new Promise((resolve, reject) => {
       let finished = false;
@@ -233,7 +228,7 @@ export async function createInteractionSurfaces(ctx, options) {
         // The timed/turn signal has already ended the foreground wait. Late
         // replies must become a new human message, not resolve that old call.
         liveQuestions.delete(record.id);
-        void save().catch(() => {}).finally(() => close(undefined, new UserQuestionError('Question wait interrupted; the question remains in session history.', 'ASK_ABORTED')));
+        void save(record).catch(() => {}).finally(() => close(undefined, new UserQuestionError('Question wait interrupted; the question remains in session history.', 'ASK_ABORTED')));
       };
       liveQuestions.set(record.id, { record, finish: close });
       request.signal?.addEventListener('abort', abort, { once: true });
@@ -267,7 +262,8 @@ export async function createInteractionSurfaces(ctx, options) {
       record.total = record.files.length;
       record.added = record.files.reduce((sum, file) => sum + file.added, 0);
       record.deleted = record.files.reduce((sum, file) => sum + file.deleted, 0);
-      journal.changes[`${session.id}:${event.seq}`] = record; await save();
+      const id = `${session.id}:${event.seq}`;
+      journal.changes[id] = record; await saved.save([['changes:' + id, record]]);
     })();
     captureJobs.add(job); job.catch(() => {}).finally(() => captureJobs.delete(job));
   }, { global: true });
@@ -347,7 +343,7 @@ export async function createInteractionSurfaces(ctx, options) {
       if (input.cancel === true) {
         const previous = clone(record);
         record.status = 'cancelled'; record.updated_at = now();
-        try { await save(); } catch (cause) { Object.assign(record, previous); throw cause; }
+        try { await save(record); } catch (cause) { Object.assign(record, previous); throw cause; }
         if (stopped(record)) throw error('QUESTION_STALE');
         if (live) live.finish(undefined, new UserQuestionError('The user cancelled this question.', 'ASK_CANCELLED'));
         else agent.followup(createUserMessage({ source: { kind: 'user-question-reply', callId: record.call_id, outcome: 'answered' },
@@ -358,7 +354,7 @@ export async function createInteractionSurfaces(ctx, options) {
         // submissions cannot execute the same plan twice.
         const previous = clone(record);
         record.status = 'answered'; record.answers = answer.answers; record.updated_at = now();
-        try { await save(); } catch (cause) { delete record.answers; Object.assign(record, previous); throw cause; }
+        try { await save(record); } catch (cause) { delete record.answers; Object.assign(record, previous); throw cause; }
         // A stop can race the durable answer write. In particular a restored
         // card must never start an untracked follow-up on a cancelled task.
         if (stopped(record)) throw error('QUESTION_STALE');
@@ -411,11 +407,12 @@ export async function createInteractionSurfaces(ctx, options) {
   ctx.effect(() => async () => {
     // Persist unresolved requests, then terminate in-memory waits. A new Host
     // reconstructs the cards and follows up on a human answer.
-    for (const { record, finish } of liveQuestions.values()) {
+    const waiting = [...liveQuestions.values()];
+    for (const { record, finish } of waiting) {
       if (record.status === 'open') record.status = 'continued';
       finish(undefined, new UserQuestionError('Host stopped; question remains pending.', 'ASK_ABORTED'));
     }
-    await Promise.allSettled([...captureJobs]); await save(); await writes;
+    await Promise.allSettled([...captureJobs]); await save(...waiting.map(({ record }) => record));
   });
   return surface;
 }

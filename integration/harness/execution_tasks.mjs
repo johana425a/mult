@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { executionError, safeMessage } from './execution_errors.mjs';
 import { isDeclined } from './model_failures.mjs';
-import { readStateFile, writeStateFile } from './state_files.mjs';
+import { openStateJournal } from './state_files.mjs';
 
 const active = new Set(['queued', 'running', 'cancelling']);
 const terminal = new Set(['completed', 'failed', 'cancelled', 'interrupted']);
@@ -18,9 +18,8 @@ export const executionTaskId = (owner, source, key) => 'task-' + createHash('sha
 const catalogOf = tools => canonical(tools.map(({name,parameters})=>({name,parameters})).sort((a,b)=>a.name.localeCompare(b.name)));
 const catalogDigest = interaction => interaction?.tool_catalog_digest
   ?? createHash('sha256').update(catalogOf(interaction?.tools ?? [])).digest('hex');
-// A finished task never runs again: a failed or interrupted one can. Every
-// save rewrites all tasks, so a finished one keeps only what later admissions
-// compare. Its answer and files stay in the session. A driver still unwinding
+// A finished task never runs again: a failed or interrupted one can. A
+// finished one keeps only what later admissions compare. Its answer and files stay in the session. A driver still unwinding
 // holds the original object, so replace the interaction instead of editing it.
 const finished = new Set(['completed', 'cancelled']);
 const REQUEST_ONLY = ['images', 'history', 'history_summary', 'learner_requirements', 'context', 'runtime_context', 'system_prompt'];
@@ -192,12 +191,14 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
     return workspaces.access?.()?.default_access === 'full' && !levels.includes('workspace') ? 'full' : 'workspace';
   };
   const root = join(profile, 'execution-tasks');
-  const path = join(root, 'tasks.json');
   await mkdir(root, { recursive: true });
-  let tasks = {}, cancellations = {};
-  const saved = await readStateFile(path);
-  if (saved) { tasks = saved.tasks ?? {}; cancellations = saved.cancellations ?? {}; }
-  let saving = Promise.resolve();
+  const CANCELLED = 'cancelled:', stopEntries = entries => entries.map(([id, value]) => [CANCELLED + id, value]);
+  const saved = await openStateJournal(join(root, 'tasks.jsonl'), { former: { path: join(root, 'tasks.json'),
+    entries: ({ tasks = {}, cancellations = {} }) => [...Object.entries(tasks), ...stopEntries(Object.entries(cancellations))] } });
+  const tasks = {}, cancellations = {};
+  for (const [key, value] of saved.entries) {
+    if (key.startsWith(CANCELLED)) cancellations[key.slice(CANCELLED.length)] = value; else tasks[key] = value;
+  }
   let closed = false;
   const drivers = new Map();
   const controllers = new Map();
@@ -210,11 +211,10 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
     admitting = job.catch(() => {});
     return job;
   }
-  const save = () => {
-    for (const task of Object.values(tasks)) if (finished.has(task.status)) releaseRequest(task);
-    const content = JSON.stringify({ schema: 2, tasks, cancellations });
-    const job = saving.then(() => writeStateFile(path, content));
-    saving = job.catch(() => {}); return job;
+  const save = (...changed) => {
+    for (const task of changed) if (finished.has(task.status)) releaseRequest(task);
+    return saved.save([...changed.map(task => [task.id, task]),
+      ...stopEntries(changed.filter(task => cancellations[task.id]).map(task => [task.id, cancellations[task.id]]))]);
   };
   // An accepted write might have run before the process stopped. Explicit resume
   // inspects its persisted session; startup never replays the original prompt.
@@ -244,7 +244,9 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
     task.cancel_requested_at ??= cancellations[task.id]?.cancelled_at ?? new Date().toISOString();
     cancellations[task.id] = {owner:task.owner, cancelled_at:task.cancel_requested_at};
   }
+  const found = [];
   for (const task of Object.values(tasks)) {
+    const { status } = task;
     if (task.stop_failure && !userCancelled(task) && ['cancelling', 'failed'].includes(task.status)) {
       if (task.status !== 'failed') { failedByBridge(task); task.updated_at = new Date().toISOString(); }
     } else if (cancelled(task) && task.status !== 'completed') {
@@ -260,8 +262,9 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
         message: 'The execution service restarted. Continue to resume the saved task.' }, 'execution', task.id);
       task.updated_at = new Date().toISOString();
     }
+    if (task.status !== status || finished.has(status) && task.interaction && !task.interaction.tool_catalog_digest) found.push(task);
   }
-  await save();
+  if (found.length) await save(...found);
   // An interrupted task no longer owns the active session controller. Its
   // restored question may still be open in the separate interaction journal.
   // Old hosts did not include a binding, so allow an exact persisted run match.
@@ -331,7 +334,7 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
       if (closed || task.status !== 'queued') return;
       if (!task.session_id) {
         const result = await workspaces.createSession({ workspace_id: task.workspace_id, title: task.source });
-        task.session_id = result.session.id; await save();
+        task.session_id = result.session.id; await save(task);
         check();
       }
       if (closed || task.status !== 'queued') return;
@@ -344,14 +347,14 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
         console.warn('Stored conversation cannot be opened; a new session continues it:', task.session_id, cause?.code ?? cause?.name, safeMessage(cause?.message));
         check();
         seedAgain(task.interaction);
-        task.session_id = result.session.id; await save();
+        task.session_id = result.session.id; await save(task);
         return workspaces.events(task.session_id);
       });
       check();
       task.start_seq = previous.next_seq;
       delete task.end_seq;
       // Save queued intent before admission. A crash here pauses rather than replays.
-      await save();
+      await save(task);
       check();
       task.workspace_access = scope(task.workspace_access ?? 'workspace');
       const result = await workspaces.turn(task.session_id, { text, llm_selection: task.llm_selection,
@@ -367,7 +370,7 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
       check();
       task.status = 'running';
       task.llm_selection = result.llm_selection ?? task.llm_selection;
-      task.updated_at = new Date().toISOString(); await save();
+      task.updated_at = new Date().toISOString(); await save(task);
       let stopDeadline = null;
       while (!closed && active.has(task.status)) {
         if (controller.signal.aborted || task.status === 'cancelling') {
@@ -383,7 +386,7 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
           // A stopped turn can become idle before the first session event.
           // Never wait indefinitely for a turn/end the idle agent cannot emit.
           if (!settle(task, snapshot.events)) throw error('execution_turn_incomplete');
-          await save(); break;
+          await save(task); break;
         }
         await new Promise(resolve => setTimeout(resolve, pollMs));
         if (superseded()) return;
@@ -393,7 +396,7 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
       if (terminal.has(task.status) && task.status !== 'interrupted') {
         // Stop already closed this task locally; a late driver failure must
         // not rewrite the outcome the learner was shown.
-        task.updated_at = new Date().toISOString(); await save();
+        task.updated_at = new Date().toISOString(); await save(task);
         return;
       }
       task.status = cancelled(task) ? stopped(task) : closed ? 'interrupted' : controller.signal.aborted ? 'cancelled' : 'failed';
@@ -402,14 +405,14 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
         task.error_code = /^[A-Za-z0-9_]{1,80}$/.test(cause.code ?? '') ? cause.code : 'execution_interrupted';
         task.error = executionError(cause, task.run_id ? 'execution' : 'admission', task.id);
       }
-      task.updated_at = new Date().toISOString(); await save();
+      task.updated_at = new Date().toISOString(); await save(task);
     } finally {
       const runId = task.run_id;
       if (!superseded() && task.session_id && runId && !Number.isSafeInteger(task.end_seq) && terminal.has(task.status)) {
         const end = await workspaces.events(task.session_id, { after_seq: task.start_seq }).catch(() => null);
         if (end && !superseded() && task.run_id === runId && terminal.has(task.status)) {
           task.end_seq = runEvents(task, end.events).at(-1)?.seq ?? task.start_seq;
-          await save();
+          await save(task);
         }
       }
     }
@@ -482,10 +485,10 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
         task.workspace_access = scope(task.workspace_access, previous.workspace_access ?? 'workspace');
       }
       if (task.status === 'queued') checkSession(task);
-      tasks[id] = task; await save();
+      tasks[id] = task; await save(task);
       if (task.parent_task_id) {
         const parent=find(task.parent_task_id,input.owner);
-        if(!active.has(parent.status)||cancelled(parent)){rememberCancellation(task);task.status='cancelled';await save();}
+        if(!active.has(parent.status)||cancelled(parent)){rememberCancellation(task);task.status='cancelled';await save(task);}
       }
       if (task.status === 'queued') start(task, task.prompt);
       return { task: publicTask(task), reused: false };
@@ -544,7 +547,7 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
       }
       if (tasks[id]) return api.cancel(id,input.owner);
       cancellations[id] = {owner:input.owner, cancelled_at:new Date().toISOString()};
-      await save(); return {task:{id,status:'cancelled'},pending_admission_cancelled:true};
+      await saved.save(stopEntries([[id, cancellations[id]]])); return {task:{id,status:'cancelled'},pending_admission_cancelled:true};
     },
     async cancel(id, owner, options) {
       const task = find(id, owner);
@@ -557,7 +560,7 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
       // but the outcome is 'cancelled'.
       if (cancelling.has(id)) {
         rememberCancellation(task);
-        delete task.stop_failure; await save();
+        delete task.stop_failure; await save(task);
         await cancelling.get(id);
         return { task: publicTask(task) };
       }
@@ -579,7 +582,7 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
       const {id, owner} = task;
       const wasActive = active.has(task.status);
       if (!failure) rememberCancellation(task);
-      task.status = 'cancelling'; controllers.get(id)?.abort(); await save();
+      task.status = 'cancelling'; controllers.get(id)?.abort(); await save(task);
       await interactions?.discardCancelledQuestions?.(questionCancelled);
       await Promise.all(Object.values(tasks).filter(child => child.parent_task_id === id && child.status !== 'completed').map(child => api.cancel(child.id,owner)));
       // A past task may share a session with a newer turn. Persist its cancelled
@@ -589,7 +592,7 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
       if (wasActive) await settleWithin(drivers.get(id), cancelGraceMs + 1000);
       if (stopped(task) === 'failed') failedByBridge(task);
       else task.status = 'cancelled';
-      task.updated_at = new Date().toISOString(); await save();
+      task.updated_at = new Date().toISOString(); await save(task);
       return { task: publicTask(task) };
     },
     async rebind(id, owner, interaction) {
@@ -640,7 +643,7 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
         task.unfinished_answer = unfinishedAnswer(interaction.history);
       }
       task.requires_context_rebind = false;
-      await save(); return {task:publicTask(task)};
+      await save(task); return {task:publicTask(task)};
     },
     async resume(id, owner, interaction) {
       return orderedAdmission(() => api.resumeNow(id, owner, interaction));
@@ -657,7 +660,7 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
       task.runs = [...(task.runs ?? []), {run_id:task.run_id,start_seq:task.start_seq,end_seq:task.end_seq,status:task.status,
         result:task.result,artifacts:task.artifacts}];
       for (const field of ['error_code','error','run_id','start_seq','end_seq','result','artifacts','recovery','stop_failure']) delete task[field];
-      task.status = 'queued'; await save();
+      task.status = 'queued'; await save(task);
       if (closed || cancelled(task)) return {task:publicTask(task),reused:true};
       start(task, resumeText(task));
       return { task: publicTask(task), reused: false };
@@ -669,8 +672,9 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
       await settleWithin(Promise.allSettled(Object.values(tasks).filter(task => active.has(task.status) && task.session_id)
         .map(task => workspaces.cancel(task.session_id, { task_id: task.id, interrupted: true }))), cancelGraceMs);
       await settleWithin(Promise.allSettled([...drivers.values()]), cancelGraceMs + 1000);
-      for (const task of Object.values(tasks)) if (active.has(task.status)) task.status = cancelled(task) ? 'cancelled' : 'interrupted';
-      await save();
+      const open = Object.values(tasks).filter(task => active.has(task.status));
+      for (const task of open) task.status = cancelled(task) ? 'cancelled' : 'interrupted';
+      await save(...open);
     },
   };
   return api;

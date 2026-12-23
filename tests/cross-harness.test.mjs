@@ -1,12 +1,13 @@
 /** Scripted model transport. Only isolated task and question journals are used. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp,mkdir,readFile,realpath,rm,writeFile } from 'node:fs/promises';
+import { mkdtemp,mkdir,realpath,rm } from 'node:fs/promises';
 import { registerHooks } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname,join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
+import { openStateJournal } from '../integration/harness/state_files.mjs';
 const root = dirname(import.meta.dirname);
 const source = pathToFileURL(join(root,'integration','harness')+'/').href;
 const runtime = pathToFileURL(join(root,'runtime','harness')+'/').href;
@@ -127,14 +128,13 @@ test('stopping an interrupted task retires only its own restored questions', asy
     // 停止を保存した直後、タスクとの関連付けがない旧形式の記録を更新する前の異常終了を再現する。
     await host.ctx.fiber.dispose();
     host = undefined;
-    const path=join(profile,'interaction-state.json');
-    const saved=JSON.parse(await readFile(path,'utf8'));
-    const stale=saved.questions[first.id];
+    const saved=await openStateJournal(join(profile,'interaction-state.jsonl'));
+    const stale=saved.entries.get('questions:'+first.id);
     assert.equal(stale.status,'cancelled');
     assert.equal(stale.binding.task_id,first.task.id);
     delete stale.binding;
     stale.status='continued';
-    await writeFile(path,JSON.stringify(saved));
+    await saved.save([['questions:'+first.id,stale]]);
     host=await open();
     assert.deepEqual(await cards(first.session),[]);
     await assert.rejects(reply(first),{code:'QUESTION_STALE'});
