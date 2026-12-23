@@ -9,7 +9,8 @@
  * answer that is still arriving, lasts to the end of the text: a repair that
  * does not run is better than changed code.
  */
-const FENCE = /^(?:[ \t>]|[-*+][ \t]|\d{1,9}[.)][ \t])*(`{3,}(?=[^`]*$)|~{3,})(.*)$/;
+const MARKS = /^(?:[ \t>]|[-*+][ \t]|\d{1,9}[.)][ \t])*/;
+const FENCE = new RegExp(`${MARKS.source}(\`{3,}(?=[^\`]*$)|~{3,})(.*)$`);
 const CODE_SPAN = /(?<!`)(`+)(?!`)(?:(?!\n[ \t]*\n)[\s\S])*?(?<!`)\1(?!`)/g;
 
 export interface MaskedText {
@@ -39,13 +40,11 @@ function* blocks(content: string): Generator<{ code: boolean; text: string }> {
   if (lines.length) yield { code: Boolean(open), text: lines.join("\n") };
 }
 
-/** Run `transform` on the text between the code blocks. */
-export function mapMarkdownProse(content: string, transform: (text: string) => string): string {
-  if (!content.includes("```") && !content.includes("~~~")) return transform(content);
-  return [...blocks(content)].map(({ code, text }) => (code ? text : transform(text))).join("\n");
-}
+/** Begins and ends every placeholder. No text of an answer holds it. */
+export const MASK = "\u0000";
 
-function keeper(label: string): { keep: (text: string) => string; restore: MaskedText["restore"] } {
+/** Keeps pieces of a text out of reach of the next replacements. Labels must differ when they are nested. */
+export function keeper(label: string): { keep: (text: string) => string; restore: MaskedText["restore"] } {
   const kept: string[] = [];
   return {
     keep: (text) => `\u0000${label}_${kept.push(text) - 1}\u0000`,
@@ -54,7 +53,7 @@ function keeper(label: string): { keep: (text: string) => string; restore: Maske
   };
 }
 
-/** Put every match out of reach of the next replacements. Labels must differ when masks are nested. */
+/** Put every match out of reach of the next replacements. */
 export function maskSpans(content: string, spans: RegExp, label: string): MaskedText {
   const { keep, restore } = keeper(label);
   return { masked: content.replace(spans, keep), restore };
@@ -63,10 +62,13 @@ export function maskSpans(content: string, spans: RegExp, label: string): Masked
 export function maskCodeBlocks(content: string, label = "CODE_BLOCK"): MaskedText {
   if (!content.includes("```") && !content.includes("~~~")) return { masked: content, restore: (value) => value };
   const { keep, restore } = keeper(label);
-  return {
-    masked: [...blocks(content)].map(({ code, text }) => (code ? keep(text) : text)).join("\n"),
-    restore,
-  };
+  // The placeholder stands in the quote or list item of the block.
+  const masked = [...blocks(content)].map(({ code, text }) => {
+    if (!code) return text;
+    const [marks] = MARKS.exec(text)!;
+    return marks + keep(text.slice(marks.length));
+  });
+  return { masked: masked.join("\n"), restore };
 }
 
 export function maskCodeSpans(content: string, label = "CODE_SPAN"): MaskedText {

@@ -39,6 +39,11 @@ const CODE_LIKE_BOOLEAN_ASSIGNMENT_RE =
 const CODE_LIKE_INCREMENT_RE = /^([ijk])\s*=\s*\1\s*[+-]\s*1$/i;
 const SENTENCE_BOUNDARY_CHAR_RE = /^[.,!?;:]$/;
 const TOKEN_RE = /\S+/g;
+/** `25、40、57`, `0.25–1.65`, `10\%` */
+const NUMBERS_RE = /^\d+(?:\.\d+)?(?:[、–]\d+(?:\.\d+)?)*(?:\\?%)?$/;
+
+/** `ESI`, `[NADH]`, `cAMP`, `NAD+`: two capital letters make the name of a substance. */
+const isSubstance = (text: string) => /^\[?[A-Za-z0-9]+[+-]?\]?$/.test(text) && /[A-Z].*[A-Z]/.test(text);
 
 export function isLikelyStandaloneMathText(value: string): boolean {
   const text = value.trim();
@@ -56,7 +61,7 @@ export function isLikelyStandaloneMathText(value: string): boolean {
 
 export function renderLatexToHtml(value: string, displayMode = false): string | null {
   try {
-    return katex.renderToString(escapeLiteralPercents(value), {
+    return katex.renderToString(value, {
       displayMode,
       output: 'html',
       strict: false,
@@ -65,19 +70,6 @@ export function renderLatexToHtml(value: string, displayMode = false): string | 
   } catch {
     return null;
   }
-}
-
-function escapeLiteralPercents(value: string): string {
-  let escaped = '';
-  for (let index = 0; index < value.length; index += 1) {
-    if (value[index] !== '%') {
-      escaped += value[index];
-      continue;
-    }
-
-    escaped += isEscaped(value, index) ? '%' : '\\%';
-  }
-  return escaped;
 }
 
 export function parseQuizMathText(value: string): QuizMathTextSegment[] {
@@ -211,9 +203,11 @@ function isLikelyEmbeddedMathText(value: string): boolean {
 function isLikelyDelimitedMathText(value: string): boolean {
   const text = value.trim();
   if (!text) return false;
+  // What KaTeX cannot draw stays text, so a command is enough: `V_{\text{最大}}`.
+  if (LATEX_COMMAND_RE.test(text) || NUMBERS_RE.test(text) || isSubstance(text)) return true;
   if (!FORMULA_CHAR_RE.test(text)) return false;
   if (SINGLE_SYMBOL_RE.test(text)) return true;
-  if (LATEX_COMMAND_RE.test(text) || EQUATION_OR_POWER_RE.test(text)) return true;
+  if (EQUATION_OR_POWER_RE.test(text)) return true;
   if (INLINE_OPERATOR_RE.test(text) && (text.match(WORD_RE) ?? []).length <= 1) return true;
   return false;
 }
