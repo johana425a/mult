@@ -675,6 +675,21 @@ class PreviousInstallMigrationTests(unittest.TestCase):
         self.assertEqual((journal["state"], pim.summary(journal)["failed"]), ("partial", ["learning-content"]))
         self.assertEqual(journal["items"]["learning-settings"]["state"], "done")
 
+    def test_one_held_file_of_the_window_does_not_cost_its_other_parts(self):
+        for name, held, state, left_out in (
+                ("a copy", lambda: self.held_copy("desktop-session"), "failed", 0),
+                ("the original", lambda: self.refused("000003.log", held=True), "done", 1)):
+            with self.subTest(name), held(), redirect_stdout(io.StringIO()):
+                self.assertEqual(self.migration().run("profile", self.old)["reason"], "file_in_use")
+                # The app starts itself once more for them, and then opens.
+                self.assertEqual(self.migration().run("profile", self.old)["state"], "profile_done")
+                journal = self.run_both_data()
+                session = journal["items"]["desktop-session"]
+                self.assertEqual((journal["state"], session["state"], session["left_out"]), ("partial", state, left_out))
+                self.assertEqual(journal["items"]["desktop-preferences"]["state"], "done")
+            self.tearDown()
+            self.setUp()
+
     def test_the_records_are_placed_after_their_log(self):
         # Seen without their log, or taken for what the learner wrote here, they would be lost.
         real_adjust = pim.adjust_item
