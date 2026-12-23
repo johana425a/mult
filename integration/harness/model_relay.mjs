@@ -13,7 +13,7 @@ import { pipeline } from 'node:stream/promises';
 import { request } from 'undici';
 import { wayOut } from './model_network.mjs';
 import { isCertificateCode, ProviderError } from './model_failures.mjs';
-import { connectionName, SEAT_NEEDED, takeSeat, workOf } from './model_seats.mjs';
+import { connectionName, SEAT_NEEDED, takeSeat, tellAsked, workOf } from './model_seats.mjs';
 
 export const RELAY_HEADER = 'x-deepsteam-relay', ENVELOPE_HEADER = 'x-deepsteam-envelope';
 const HOP = new Set(['connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'proxy-connection', 'te', 'trailer', 'transfer-encoding', 'upgrade', 'host', 'expect']);
@@ -66,6 +66,7 @@ export async function relayModelRequest(req, res, signal, seats) {
     // Only what may be sent a second time is held in memory.
     const later = work.priority !== 'now', body = !hasBody ? null : later ? await wholeBody(req) : req;
     const model = later && hasBody ? modelIn(body) : undefined;
+    if (later) tellAsked(res, name, model);
     do {
       try { seat = await takeSeat(seats, name, { ...work, model, signal }); }
       catch (failure) { if (signal.aborted) throw failure; notAsked(res, failure); return; }

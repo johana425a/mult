@@ -14,6 +14,7 @@ import base64
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass, field
 from functools import lru_cache
 import importlib
 import json
@@ -23,6 +24,7 @@ from pathlib import Path
 import ssl
 from types import ModuleType
 from typing import Any
+from urllib.parse import unquote
 
 import httpx
 
@@ -31,7 +33,7 @@ log = logging.getLogger(__name__)
 RELAY = 'x-deepsteam-relay'
 ENVELOPE = 'x-deepsteam-envelope'
 WORK = 'x-deepsteam-work'
-_work: ContextVar[dict[str, str] | None] = ContextVar('model_work', default=None)
+ASKED = 'x-deepsteam-asked'
 _FAILURES = {
     'connect': ('ConnectError', 'Connection failed'),
     'timeout': ('ConnectTimeout', 'Connection timed out'),
@@ -41,8 +43,23 @@ _FAILURES = {
 }
 
 
+@dataclass
+class ModelWork:
+    """What the model requests of a block are for, and which connection the last one asked."""
+
+    what: str
+    priority: str
+    asked: dict[str, str] = field(default_factory=dict)
+
+    def told(self) -> dict[str, str]:
+        return {'priority': self.priority, 'what': self.what}
+
+
+_work: ContextVar[ModelWork | None] = ContextVar('model_work', default=None)
+
+
 @contextmanager
-def model_work(what: str, priority: str = 'background') -> Iterator[None]:
+def model_work(what: str, priority: str = 'background') -> Iterator[ModelWork]:
     """Say what the model requests inside this block are for (ADR 0104).
 
     ``background`` work leaves a place free for the learner's own question and
@@ -52,9 +69,10 @@ def model_work(what: str, priority: str = 'background') -> Iterator[None]:
     """
     if priority not in ('now', 'next', 'background'):
         raise ValueError(f'unknown priority: {priority}')
-    token = _work.set({'priority': priority, 'what': what})
+    work = ModelWork(what, priority)
+    token = _work.set(work)
     try:
-        yield
+        yield work
     finally:
         _work.reset(token)
 
@@ -91,8 +109,8 @@ class HostWay:
         if request.url.host in ('127.0.0.1', 'localhost') and request.url.port == host.port:
             # The managed DeepSeek connection: the Host is the provider itself.
             if work := _work.get():
-                request.headers[WORK] = json.dumps(work)
-            return await self._without_host(request)
+                request.headers[WORK] = json.dumps(work.told())
+            return _noted(await self._without_host(request))
         try:
             token = _host_token()
         except Exception as exc:
@@ -105,7 +123,7 @@ class HostWay:
             response = await self._host.handle_async_request(carried)
         except (http.ConnectError, http.ConnectTimeout) as exc:
             return await self._without_host(request, exc)
-        state = response.headers.pop(RELAY, None)
+        state = _noted(response).headers.pop(RELAY, None)
         if state == 'answered':
             return response
         if state is None:
@@ -124,7 +142,7 @@ class HostWay:
         value = {'url': str(request.url), 'method': request.method,
                  'headers': [(name.decode('latin-1'), data.decode('latin-1')) for name, data in request.headers.raw],
                  'network': {**_network(str(request.url)), 'verify': self._verify is not False},
-                 **({'work': work} if (work := _work.get()) else {})}
+                 **({'work': work.told()} if (work := _work.get()) else {})}
         return base64.b64encode(json.dumps(value).encode()).decode()
 
     async def _without_host(self, request: Any, reason: Exception | None = None) -> Any:
@@ -140,6 +158,13 @@ class HostWay:
     async def aclose(self) -> None:
         for transport in (self._host, *self._direct.values()):
             await transport.aclose()
+
+
+def _noted(response: Any) -> Any:
+    asked = response.headers.pop(ASKED, None)
+    if asked and (work := _work.get()):
+        work.asked = {name: value for name, value in json.loads(unquote(asked)).items() if value}
+    return response
 
 
 def _length(request: Any):

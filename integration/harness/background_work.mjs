@@ -87,7 +87,7 @@ export async function createBackgroundWork({
   function shown(work) {
     if (work.state === 'queued' && blocked.has(work.id)) return { state: 'waiting', reason: blocked.get(work.id) };
     const live = lives.get(work.id);
-    if (work.state === 'running' && live?.inflight.size && seats) {
+    if (work.state === 'running' && seats && (live?.inflight.size || live?.runner)) {
       const mine = seats.list().filter(entry => entry.what === work.id);
       if (mine.length && mine.every(entry => entry.waiting)) return { state: 'waiting', reason: { code: 'seat', connection: mine[0].connection } };
     }
@@ -203,7 +203,7 @@ export async function createBackgroundWork({
     return live;
   }
   const handout = live => ({ id: live.work.id, key: live.work.key, kind: live.work.kind, number: live.number, workspace: live.work.workspace,
-    input: structuredClone(live.work.input), targets: [...live.work.targets], ...(live.runner ? { lease_ms: leaseMs } : { signal: live.controller.signal }) });
+    input: structuredClone(live.work.input), targets: [...live.work.targets], priority: priorityOf(live.work), ...(live.runner ? { lease_ms: leaseMs } : { signal: live.controller.signal }) });
 
   // ---- the end of a grant ------------------------------------------------
   /** Work that waits holds nothing. A grant ends in one order only: save, tell,
@@ -479,7 +479,7 @@ export async function createBackgroundWork({
         step.state = 'running'; step.starts = (step.starts ?? 0) + 1;
         changed(work);
         await stored(live, save(work)).catch(cause => { putBack(step, false); throw cause; });
-        return { do: 'step', step: { key: step.key, title: step.title, ...(step.data === undefined ? {} : { data: structuredClone(step.data) }) } };
+        return { do: 'step', priority: priorityOf(work), step: { key: step.key, title: step.title, ...(step.data === undefined ? {} : { data: structuredClone(step.data) }) } };
       }
       if (work.steps.some(one => one.state === 'running')) return { do: 'busy' };
       const unclear = work.steps.find(one => one.state === 'unclear');
@@ -560,7 +560,8 @@ export async function createBackgroundWork({
       delete work.planning;
       await release(live, change);
     },
-    /** A sign of life. Returns as soon as the runner must end its work. */
+    /** A sign of life. Returns as soon as the runner must end its work. With `stop` it
+     * breaks off what it is at; without, a request that is paid for may come to its end. */
     async renew(id, own, { wait_ms = 0 } = {}) {
       const live = current(id, own, { ending: true });
       if (!mustEnd(live) && wait_ms > 0) await new Promise(resolve => {
@@ -568,7 +569,8 @@ export async function createBackgroundWork({
         const timer = setTimeout(stopWaiting, Math.min(wait_ms, leaseMs / 2));
         live.wakers.add(stopWaiting);
       });
-      return { end: lives.get(id) !== live || mustEnd(live) };
+      const over = lives.get(id) !== live;
+      return { end: over || mustEnd(live), stop: over || live.void || live.work.state === 'stopping' };
     },
     progress(id, own, { done, total, text: words } = {}) {
       const live = current(id, own, { ending: true });

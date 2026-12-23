@@ -31,7 +31,7 @@ export const COMMIT = 'd743267388641bc76f17c45ce8b4c231aed1d32c';
 export const TOOL_DESCRIPTIONS = Object.freeze({});
 const PERSONA = 'You are DeepSteam. Complete tasks using the user\'s selected model and tools.';
 
-const deepSeekConnection = provider => provider === 'deepseek-account' ? 'https://account.deepseek.com'
+export const deepSeekConnection = provider => provider === 'deepseek-account' ? 'https://account.deepseek.com'
   : connectionName('https://api.deepseek.com', requestCredential.getStore()?.apiKey);
 
 /** Create only this application profile. No global .dsh state or ambient cloud keys are read. */

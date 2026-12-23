@@ -80,6 +80,29 @@ def shape(request):
             **{name: value for name, value in body.items() if name not in ('messages', 'tools')}}
 
 
+async def listed_work():
+    """A piece of work behind the screens, taken from the list of the real Host (ADR 0104)."""
+    from deeptutor.services.llm import complete
+    from integration import background_work as bg
+
+    async def steps(_work):
+        return [{'key': 'ask'}]
+
+    async def run(_step, _work):
+        return await complete('翻译：cell membrane', system_prompt='Translate.', max_retries=0)
+
+    async def product(work):
+        said = await work.result('ask')
+        return said and {'said': said}
+    bg.define_work('fixture', bg.Kind(steps, run, product))
+    asked = await bg.request_work(workspace='fixture', key='one', kind='fixture', wanted_by='test')
+    async with asyncio.timeout(20):
+        while (seen := await bg.seen_work(asked['id'], 'fixture'))['state'] in ('queued', 'running', 'waiting'):
+            await asyncio.sleep(.05)
+    assert seen['state'] == 'done', seen
+    return seen['result']
+
+
 async def exercise(folder, direct):
     import httpx
     import websockets
@@ -194,8 +217,9 @@ async def exercise(folder, direct):
             assert await complete('翻译：cell membrane', system_prompt='Translate.', max_retries=0) == '细胞膜'
             result['feature'] = [shape(item) for item in provider.asked[before:]]
             assert without_host == [], without_host
-            # Two requests of the first chat and the stopped one, then the feature's.
-            assert way == ({'backend': 0, 'relayed': 1} if direct else {'backend': 3, 'relayed': 0}), way
+            assert await listed_work() == {'said': '细胞膜'}
+            # Two requests of the first chat and the stopped one, then the feature's and the listed work's.
+            assert way == ({'backend': 0, 'relayed': 2} if direct else {'backend': 3, 'relayed': 0}), way
         assert KEY not in log.read_text('utf8', 'replace')
         return result
     finally:

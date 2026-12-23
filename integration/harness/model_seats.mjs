@@ -13,6 +13,9 @@ import { createSeats, PRIORITIES, SEAT_NEEDED } from './background_seats.mjs';
 import { failureDetails, libraryFailure, ModelFailure } from './model_failures.mjs';
 
 export const WORK_HEADER = 'x-deepsteam-work';
+/** Tells whoever asked which connection it was, so that its work can wait for this one. */
+const ASKED_HEADER = 'x-deepsteam-asked';
+export const tellAsked = (res, connection, model) => res.setHeader(ASKED_HEADER, encodeURIComponent(JSON.stringify({ connection, model })));
 /** Programs that answer one request after another. Another port can be a relay to a
  * service in the cloud, where cutting a request off would only cost money. */
 const ONE_AT_A_TIME = new Set(['11434', '1234']);

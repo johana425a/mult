@@ -71,7 +71,7 @@ test('a stop reaches a runner outside at once through its open renewal', async (
   await delay(20);
   const from = Date.now();
   await h.post(`/${work.id}/stop`, { workspace: 'home' });
-  assert.deepEqual(await renewal, { end: true });
+  assert.deepEqual(await renewal, { end: true, stop: true });
   assert.ok(Date.now() - from < 500);
   await h.post(`/${work.id}/end`, { number: grant.number });
   assert.equal(h.state(work.id), 'stopped');
