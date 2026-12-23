@@ -1,7 +1,7 @@
 "use client";
 
 import "katex/dist/katex.min.css";
-import React, { useEffect, useState } from "react";
+import React, { memo, useEffect, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import { processLatexContent } from "@/lib/latex";
 import { loadMathPlugins } from "@/lib/markdown-math";
@@ -46,7 +46,7 @@ const COMPONENTS = {
   br: () => <span> </span>,
 } as const;
 
-export default function RichInlineMarkdown({ content }: { content: string }) {
+function RichInlineMarkdown({ content }: { content: string }) {
   const [plugins, setPlugins] = useState<Plugins>({});
 
   useEffect(() => {
@@ -74,3 +74,6 @@ export default function RichInlineMarkdown({ content }: { content: string }) {
     </ReactMarkdown>
   );
 }
+
+/** The same text is the same drawing: a list does not read its formulas anew for one tick. */
+export default memo(RichInlineMarkdown);
