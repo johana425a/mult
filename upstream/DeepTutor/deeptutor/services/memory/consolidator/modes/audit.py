@@ -38,7 +38,7 @@ from deeptutor.services.memory.consolidator.line_doc import (
 )
 from deeptutor.services.memory.consolidator.modes._runtime import (
     OnEvent,
-    call_llm,
+    ask_for_items,
     emit,
     load_doc,
     load_prompt,
@@ -179,7 +179,8 @@ async def _run_audit_l2(
             today=today_iso(),
         )
         user = prompt["user"].format(surface=surface, chunk=chunk.text)
-        raw = await call_llm(
+        raw = await ask_for_items(
+            "edits",
             system_prompt=system,
             user_prompt=user,
             on_event=on_event,
@@ -187,7 +188,7 @@ async def _run_audit_l2(
             chunk_index=chunk.index,
             label="audit",
         )
-        edits = parse_edits_payload(raw, layer="L2")
+        edits = parse_edits_payload(raw or "", layer="L2")
         if not edits:
             await emit(
                 on_event,
@@ -320,7 +321,8 @@ async def _run_audit_l3(
             today=today_iso(),
         )
         user = prompt["user"].format(slot=slot, chunk=chunk.text)
-        raw = await call_llm(
+        raw = await ask_for_items(
+            "edits",
             system_prompt=system,
             user_prompt=user,
             on_event=on_event,
@@ -328,7 +330,7 @@ async def _run_audit_l3(
             chunk_index=chunk.index,
             label="audit",
         )
-        edits = parse_edits_payload(raw, layer="L3")
+        edits = parse_edits_payload(raw or "", layer="L3")
         if not edits:
             await emit(
                 on_event,

@@ -350,6 +350,16 @@ export function ProvidersWorkspace() {
                       {providerServiceSupport(source, "llm", connectionTargets, providers).enabled && option?.api_formats?.length !== 0 && (
                         <ProviderProtocol value={apiFormat} formats={option?.api_formats} onChange={value => change("api_format", value)} />
                       )}
+                      {/* What a new provider needs comes first: test it, then choose a model.
+                          The test also fills in the service types below. */}
+                      <RegistryProbe
+                        input={{ ...providerProbeInput(source, defaultBaseUrl), api_format: apiFormat }}
+                        discovery={connection.discovery}
+                        hints={hints}
+                        showCapabilities={false}
+                        onResult={(result) => change("discovery", result)}
+                      />
+                      {startable && <StartWithModel key={`start:${source.id}`} source={source} />}
                       <ProviderServices key={source.id} source={source} onChange={value => change("service_overrides", value)} />
                       <details className={`p-3.5 ${subPanelClass}`}>
                         <summary className="cursor-pointer select-none rounded text-[13px] font-medium marker:text-[var(--muted-foreground)]">
@@ -381,14 +391,6 @@ export function ProvidersWorkspace() {
                           )}
                         </div>
                       </details>
-                      <RegistryProbe
-                        input={{ ...providerProbeInput(source, defaultBaseUrl), api_format: apiFormat }}
-                        discovery={connection.discovery}
-                        hints={hints}
-                        showCapabilities={false}
-                        onResult={(result) => change("discovery", result)}
-                      />
-                      {startable && <StartWithModel key={`start:${source.id}`} source={source} />}
                     </>
                   )}
                   <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border)] pt-4">

@@ -1,6 +1,9 @@
 "use client";
 
+import { plainTextPreview } from "@/lib/plain-text-preview";
+import { interfaceLocale } from "@/lib/datetime";
 import { calmActionError } from "@/lib/learner-copy";
+import { formatRelativeTime } from "@/lib/relative-time";
 import { FeaturePage, PageHeader, pageActionClass, pageGridClass } from '@/components/layout/FeaturePage'
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -16,22 +19,6 @@ import {
 import { notifyCoWriterChanged } from "@/lib/co-writer-events";
 import { activeWorkspaceId, scopedUrl } from "@/lib/workspace-scope";
 import Tooltip from "@/shared/ui/Tooltip";
-
-function relativeTime(seconds: number): string {
-  if (!seconds || Number.isNaN(seconds)) return "";
-  const diff = Date.now() / 1000 - seconds;
-  // Compact locale-neutral units; the card wraps this as "Updated {x} ago".
-  if (diff < 60) return "1m";
-  const mins = Math.floor(diff / 60);
-  if (mins < 60) return `${mins}m`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h`;
-  const days = Math.floor(hrs / 24);
-  if (days < 30) return `${days}d`;
-  const months = Math.floor(days / 30);
-  if (months < 12) return `${months}mo`;
-  return `${Math.floor(months / 12)}y`;
-}
 
 export default function CoWriterHomePage() {
   const router = useRouter();
@@ -277,8 +264,12 @@ export default function CoWriterHomePage() {
                           {doc.title || t("Untitled draft")}
                         </div>
                         <div className="mt-0.5 text-[11px] text-[var(--muted-foreground)]/70">
-                          {t("Updated")} {relativeTime(doc.updated_at)}{" "}
-                          {t("ago")}
+                          {t("Updated {{when}}", {
+                            when: formatRelativeTime(
+                              doc.updated_at,
+                              interfaceLocale(),
+                            ),
+                          })}
                         </div>
                       </div>
                     </div>
@@ -312,7 +303,7 @@ export default function CoWriterHomePage() {
                     </Tooltip>
                   </div>
                   <p className="mt-2.5 line-clamp-4 flex-1 text-[12px] leading-relaxed text-[var(--muted-foreground)]">
-                    {doc.preview || t("Empty draft")}
+                    {plainTextPreview(doc.preview, 240) || t("Empty draft")}
                   </p>
                 </div>
               );

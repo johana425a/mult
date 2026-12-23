@@ -4,6 +4,7 @@ import dynamic from "next/dynamic";
 import { UsageFooter } from "./UsageFooter";
 import { StoppedLine, TurnFailureLine } from "./TurnEndLine";
 import { ResolvedModelBadge } from '@/components/common/ResolvedModelBadge';
+import { shownPersonaName } from '@/lib/builtin-descriptions';
 import { messageResolvedModel } from '@/lib/resolved-model';
 import { cumulativeMessageUsage, messageUsage, type UsageSummary } from "./usage-summary";
 import {
@@ -1937,7 +1938,7 @@ export const UserMessage = memo(function UserMessage({
             key: "persona",
             icon: UserRound,
             kind: t("Persona"),
-            label: snap.persona,
+            label: shownPersonaName(snap.persona, t),
           } satisfies ContextTreeItem,
         ]
       : []),

@@ -32,6 +32,10 @@ import { useTranslation } from "react-i18next";
 import { apiFetch, apiUrl } from "@/lib/api";
 import { knowledgeBaseRoute, notebookRoute } from "@/lib/resource-routes";
 import { bookRoute } from "@/lib/learning-routes";
+import {
+  recordPreview,
+  recordTitle,
+} from "@/components/memory/memory-records";
 import SpaceSectionHeader from "@/components/space/SpaceSectionHeader";
 import { interfaceLocale } from "@/lib/datetime";
 
@@ -213,11 +217,6 @@ function formatTimestamp(value: string | null, fallback: string): string {
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return value;
   return d.toLocaleString(interfaceLocale());
-}
-
-function shorten(s: string, n: number): string {
-  const trimmed = (s || "").replace(/\s+/g, " ").trim();
-  return trimmed.length > n ? trimmed.slice(0, n - 1) + "…" : trimmed;
 }
 
 function asString(v: unknown): string {
@@ -790,8 +789,8 @@ export function L1View({
       const newChanges: ChangeEntryDTO[] = data?.changes || [];
       onToast(
         newChanges.length > 0
-          ? t("Refreshed: {{n}} changes", { n: newChanges.length })
-          : t("Refreshed: no changes"),
+          ? t("Changes noted: {{n}}", { n: newChanges.length })
+          : t("Nothing has changed"),
       );
       await loadSnapshot();
       await loadChanges();
@@ -822,7 +821,7 @@ export function L1View({
             {pendingCount > 0 && (
               <Tooltip
                 label={t(
-                  "Workspace changed since last refresh. Click Refresh to commit these to the changes log.",
+                  "Changed since the last refresh. Press “Refresh” to note it under “Changes noted”.",
                 )}
                 side="top"
               >
@@ -831,11 +830,11 @@ export function L1View({
                   tabIndex={0}
                   className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300"
                 >
-                  {t("{{n}} pending", { n: pendingCount })}
+                  {t("{{n}} changed", { n: pendingCount })}
                 </span>
               </Tooltip>
             )}
-            <Tooltip label={t("Re-scan workspace and record any changes")} side="top">
+            <Tooltip label={t("Reads your records again and notes what changed")} side="top">
               <button
                 onClick={() => void onRefresh()}
                 disabled={refreshing}
@@ -860,7 +859,7 @@ export function L1View({
             {pendingCount > 0 && (
               <Tooltip
                 label={t(
-                  "Workspace changed since last refresh. Click Refresh to commit these to the changes log.",
+                  "Changed since the last refresh. Press “Refresh” to note it under “Changes noted”.",
                 )}
                 side="top"
               >
@@ -869,11 +868,11 @@ export function L1View({
                   tabIndex={0}
                   className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300"
                 >
-                  {t("{{n}} pending", { n: pendingCount })}
+                  {t("{{n}} changed", { n: pendingCount })}
                 </span>
               </Tooltip>
             )}
-            <Tooltip label={t("Re-scan workspace and record any changes")} side="top">
+            <Tooltip label={t("Reads your records again and notes what changed")} side="top">
               <button
                 onClick={() => void onRefresh()}
                 disabled={refreshing}
@@ -955,9 +954,9 @@ interface ModeStripProps {
 
 function ModeStrip({ mode, setMode, surface, t }: ModeStripProps) {
   const tabs: Array<{ key: L1Mode; label: string; hidden?: boolean }> = [
-    { key: "snapshot", label: t("Snapshot") },
-    { key: "changes", label: t("Changes") },
-    { key: "queries", label: t("Queries"), hidden: surface !== "kb" },
+    { key: "snapshot", label: t("All records") },
+    { key: "changes", label: t("Changes noted") },
+    { key: "queries", label: t("Searches"), hidden: surface !== "kb" },
   ];
   return (
     <div className="inline-flex items-center gap-0.5 rounded-md border border-[var(--border)] bg-[var(--card)] p-0.5 text-[12px]">
@@ -1009,7 +1008,7 @@ function SnapshotList({
     <>
       <div className="flex items-baseline justify-between text-[11.5px] text-[var(--muted-foreground)]">
         <span>
-          {t("{{n}} entities", { n: entities.length })}
+          {t("Records: {{n}}", { n: entities.length })}
           {snapshot?.last_refresh && (
             <>
               {" · "}
@@ -1034,7 +1033,7 @@ function SnapshotList({
         </div>
       ) : entities.length === 0 ? (
         <p className="rounded-xl border border-[var(--border)] px-4 py-10 text-center text-[13px] text-[var(--muted-foreground)]">
-          {t("Nothing in workspace yet.")}
+          {t("No records yet. They appear here by themselves once you use it.")}
         </p>
       ) : (
         <ol className="rounded-xl border border-[var(--border)]">
@@ -1069,7 +1068,7 @@ function EntityRow({ surface, ent, focused, pendingKind, t }: EntityRowProps) {
   const ref = `${surface}:${ent.id}`;
   const meta = SURFACE_META[surface];
   const Icon = meta.icon;
-  const preview = shorten(ent.content, 220);
+  const preview = recordPreview(ent, t);
 
   const inner = (
     <>
@@ -1085,9 +1084,8 @@ function EntityRow({ surface, ent, focused, pendingKind, t }: EntityRowProps) {
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-baseline gap-x-2 text-[11px] text-[var(--muted-foreground)]">
           <span className="truncate text-[13px] font-medium text-[var(--foreground)]">
-            {ent.label}
+            {recordTitle(ent.label, t)}
           </span>
-          <span className="font-mono opacity-70">{ent.id}</span>
           {ent.ts && <span>{formatTimestamp(ent.ts, "")}</span>}
           {pendingKind && <PendingBadge kind={pendingKind} t={t} />}
         </div>
@@ -1155,7 +1153,7 @@ function PendingBadge({
   } as const;
   const cfg = map[kind];
   return (
-    <Tooltip label={t("Pending — not yet committed to changes log")} side="top">
+    <Tooltip label={t("Since the last refresh")} side="top">
       <span
         role="note"
         tabIndex={0}
@@ -1188,7 +1186,7 @@ function ChangesList({ loading, changes, pending, t }: ChangesListProps) {
   if (!hasAny) {
     return (
       <p className="rounded-xl border border-[var(--border)] px-4 py-10 text-center text-[13px] text-[var(--muted-foreground)]">
-        {t("No changes recorded yet. Run Refresh to capture the baseline.")}
+        {t("No changes noted yet. Press “Refresh” to start noting them.")}
       </p>
     );
   }
@@ -1198,15 +1196,15 @@ function ChangesList({ loading, changes, pending, t }: ChangesListProps) {
         <div className="rounded-xl border border-amber-500/40 bg-amber-500/5">
           <div className="flex items-center justify-between border-b border-amber-500/30 px-4 py-1.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
             <span>
-              {t("Pending — {{n}} change(s) since last refresh", {
+              {t("Changed since the last refresh: {{n}}", {
                 n: pending.length,
               })}
             </span>
-            <span className="opacity-70">{t("Click Refresh to commit")}</span>
+            <span className="opacity-70">{t("Press “Refresh” to note it")}</span>
           </div>
           <ol>
             {pending.map((c, i) => (
-              <ChangeRow key={`pending-${c.entity_id}-${i}`} c={c} />
+              <ChangeRow key={`pending-${c.entity_id}-${i}`} c={c} t={t} />
             ))}
           </ol>
         </div>
@@ -1214,7 +1212,7 @@ function ChangesList({ loading, changes, pending, t }: ChangesListProps) {
       {changes.length > 0 && (
         <ol className="rounded-xl border border-[var(--border)]">
           {changes.map((c, i) => (
-            <ChangeRow key={`${c.ts}-${c.entity_id}-${i}`} c={c} />
+            <ChangeRow key={`${c.ts}-${c.entity_id}-${i}`} c={c} t={t} />
           ))}
         </ol>
       )}
@@ -1222,16 +1220,15 @@ function ChangesList({ loading, changes, pending, t }: ChangesListProps) {
   );
 }
 
-function ChangeRow({ c }: { c: ChangeEntryDTO }) {
+function ChangeRow({ c, t }: { c: ChangeEntryDTO; t: (key: string) => string }) {
   return (
     <li className="flex items-start gap-3 border-b border-[var(--border)]/50 px-4 py-2 last:border-0">
       <ChangeGlyph kind={c.kind} />
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-baseline gap-x-2 text-[11px] text-[var(--muted-foreground)]">
           <span className="font-medium text-[var(--foreground)]">
-            {c.label || c.entity_id}
+            {recordTitle(c.label || c.entity_id, t)}
           </span>
-          <span className="font-mono opacity-70">{c.entity_id}</span>
           <span>{formatTimestamp(c.ts, "")}</span>
         </div>
       </div>
@@ -1274,7 +1271,7 @@ function KbQueriesList({ loading, queries, t }: KbQueriesListProps) {
   if (queries.length === 0) {
     return (
       <p className="rounded-xl border border-[var(--border)] px-4 py-10 text-center text-[13px] text-[var(--muted-foreground)]">
-        {t("No RAG queries recorded yet.")}
+        {t("Nothing has been searched in your knowledge bases yet.")}
       </p>
     );
   }

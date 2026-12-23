@@ -450,7 +450,7 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
                 en: `Configure the remote Hermes gateway, model, and run parameters ${PRODUCT_NAME} uses over HTTP.`,
               })
             : tr({
-                zh: `${PRODUCT_NAME} 通过 consult_subagent 调用本机 ${displayName} 时使用的模型、推理强度与运行参数。设置后即覆盖 CLI 的默认值；留空表示沿用 CLI 默认。`,
+                zh: `${PRODUCT_NAME} 请本机的 ${displayName} 帮忙时，用什么模型、想多深、怎样运行。填了就按这里，留空就按它自己的设置。`,
                 en: `Model, reasoning effort, and run parameters ${PRODUCT_NAME} drives the local ${displayName} with when consulting it. These override the CLI defaults; leave blank to keep the CLI's own default.`,
               })
         }
@@ -567,7 +567,7 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
                           en: "The remote gateway does not currently enumerate models here; use its default or enter a model name manually.",
                         })
                       : tr({
-                          zh: "该 CLI 无可枚举的模型接口，下方为常用别名，可自定义任意模型名。",
+                          zh: "它不提供模型清单。下面是常用的名称，也可以自己填。",
                           en: "This CLI has no model-list API; below are the common aliases, and any model name is accepted.",
                         })
               }

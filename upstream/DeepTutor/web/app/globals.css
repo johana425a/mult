@@ -37,7 +37,7 @@
 @container feature-page (min-width: 520px) {
   .dt-page-grid-2,
   .dt-page-grid-3,
-  .dt-page-grid-5 {
+  .dt-page-grid-4 {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
@@ -58,14 +58,14 @@
 
 @container feature-page (min-width: 800px) {
   .dt-page-grid-3,
-  .dt-page-grid-5,
   .dt-page-grid-board {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 
-@container feature-page (min-width: 1040px) {
-  .dt-page-grid-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+/* Four cards go two by two or all in one row, never three and one. */
+@container feature-page (min-width: 960px) {
+  .dt-page-grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 
 @layer base {

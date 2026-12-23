@@ -38,6 +38,15 @@ export function topicDisplayName(
   return `${t("Exploration trail")} · ${suffix}`;
 }
 
+/** What the learner wants to reach, unless the name already says just that. */
+export function topicGoalLine(topic: {
+  name: string;
+  metadata: { description?: string; goal?: string };
+}): string {
+  const line = (topic.metadata.description || topic.metadata.goal || "").trim();
+  return line === topic.name.trim() ? "" : line;
+}
+
 const MINUTE = 60;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;

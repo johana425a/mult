@@ -63,6 +63,28 @@ class BuiltinDescriptionTests(unittest.TestCase):
             {json.dumps(text, ensure_ascii=False) for text in descriptions.values()},
         )
 
+    def test_every_builtin_persona_and_skill_tag_has_a_shown_name(self):
+        import yaml
+
+        source = DEEPTUTOR / "deeptutor"
+        listed = (WEB / "lib" / "builtin-descriptions.ts").read_text("utf-8")
+
+        def names(constant: str) -> dict[str, str]:
+            body = re.search(rf"const {constant}\b[^{{]*{{(.*?)}};", listed, re.S).group(1)
+            return dict(re.findall(r'"?([\w-]+)"?: "([^"]+)"', body))
+
+        personas = {path.parent.name for path in (source / "services" / "persona" / "presets").glob("*/PERSONA.md")}
+        self.assertEqual(set(names("BUILTIN_PERSONAS")), personas)
+        self.assert_translated(names("BUILTIN_PERSONAS"))
+
+        tags = {
+            tag
+            for path in (source / "skills" / "builtin").glob("*/SKILL.md")
+            for tag in yaml.safe_load(path.read_text("utf-8").split("---")[1]).get("tags") or []
+        }
+        self.assertLessEqual(tags, set(names("BUILTIN_SKILL_TAGS")))
+        self.assert_translated(names("BUILTIN_SKILL_TAGS"))
+
 
 if __name__ == "__main__":
     unittest.main()

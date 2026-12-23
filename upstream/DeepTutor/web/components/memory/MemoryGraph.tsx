@@ -38,6 +38,8 @@ import {
   type Layer,
   type MemoryGraph,
 } from "@/lib/memory-graph";
+import { MEMORY_LAYERS } from "@/components/memory/memory-layers";
+import { recordPreview, recordTitle } from "@/components/memory/memory-records";
 import { interfaceLocale } from "@/lib/datetime";
 
 interface ViewState {
@@ -318,7 +320,7 @@ function Header({
           </h1>
           <p className="text-[11.5px] text-[var(--muted-foreground)]">
             {t(
-              "L3 synthesis at the centre, L2 facts in the middle ring, L1 traces on the outside.",
+              "In the middle what is known about you, around it key points, outside your study records.",
             )}
           </p>
         </div>
@@ -519,7 +521,7 @@ function GraphView({
                   style={{ userSelect: "none" }}
                 >
                   {c.count.toLocaleString(interfaceLocale())}{" "}
-                  {c.layer === "L2" ? t("facts") : t("traces")}
+                  {c.layer === "L2" ? t("points") : t("records")}
                 </text>
               </g>
             );
@@ -541,27 +543,15 @@ function GraphView({
             />
             <text
               x={DEFAULT_LAYOUT.width / 2}
-              y={DEFAULT_LAYOUT.height / 2 - 10}
-              fontSize={22}
+              y={DEFAULT_LAYOUT.height / 2}
+              fontSize={20}
               fontWeight={700}
               fill="var(--primary)"
               textAnchor="middle"
               dominantBaseline="central"
-              style={{ letterSpacing: "0.08em", userSelect: "none" }}
+              style={{ userSelect: "none" }}
             >
-              L3
-            </text>
-            <text
-              x={DEFAULT_LAYOUT.width / 2}
-              y={DEFAULT_LAYOUT.height / 2 + 16}
-              fontSize={14}
-              fontWeight={500}
-              fill="var(--muted-foreground)"
-              textAnchor="middle"
-              dominantBaseline="central"
-              style={{ letterSpacing: "0.04em", userSelect: "none" }}
-            >
-              {t("synthesis")}
+              {t(MEMORY_LAYERS.L3.name)}
             </text>
             {graph.clusters
               .filter((c) => c.layer === "L3")
@@ -827,6 +817,7 @@ function Controls({
           <button
             key={layer}
             type="button"
+            aria-pressed={layerOn[layer]}
             onClick={() => setLayerOn({ ...layerOn, [layer]: !layerOn[layer] })}
             className="group inline-flex items-center gap-2 rounded-md px-2 py-1 text-[11.5px] text-[var(--foreground)] transition hover:bg-[var(--muted)]"
           >
@@ -834,14 +825,7 @@ function Controls({
               className="inline-block h-2 w-2 rounded-full"
               style={{ background: LAYER_COLOR[layer] }}
             />
-            <span className="font-medium">{layer}</span>
-            <span className="text-[var(--muted-foreground)]">
-              {layer === "L3"
-                ? t("Synthesis")
-                : layer === "L2"
-                  ? t("Per-surface")
-                  : t("Raw traces")}
-            </span>
+            <span>{t(MEMORY_LAYERS[layer].name)}</span>
             {layerOn[layer] ? (
               <Eye className="ml-1 h-3 w-3 text-[var(--muted-foreground)]" />
             ) : (
@@ -901,7 +885,7 @@ function Legend({ graph }: { graph: MemoryGraph }) {
               style={{ background: LAYER_COLOR[layer] }}
             />
             <span className="font-medium text-[var(--foreground)]">
-              {layer}
+              {t(MEMORY_LAYERS[layer].name)}
             </span>
             <span>{byLayer[layer]}</span>
           </span>
@@ -909,7 +893,7 @@ function Legend({ graph }: { graph: MemoryGraph }) {
       </div>
       <p className="leading-relaxed text-[var(--muted-foreground)]">
         {t(
-          "Hover a node to preview the memory. Click to lock the highlight and trace its references inward (L1 → L2 → L3) or outward.",
+          "Point at a dot to read it. Click it to keep it marked and see what it comes from and what it led to.",
         )}
       </p>
     </div>
@@ -954,10 +938,12 @@ function HoverCard({ hover, view }: { hover: HoverState; view: ViewState }) {
         )}
       </div>
       <p className="leading-relaxed text-[var(--foreground)] line-clamp-6">
-        {node.preview || node.label}
+        {(node.layer === "L1"
+          ? recordPreview({ label: node.label, content: node.preview }, t)
+          : node.preview) || recordTitle(node.label, t)}
       </p>
       <p className="mt-2 text-[10.5px] text-[var(--muted-foreground)]">
-        {t("Click to lock · open in workbench")}
+        {t("Click to keep it marked")}
       </p>
     </div>
   );
@@ -970,20 +956,20 @@ function nodeMeta(
   const [, cluster] = n.cluster.split(":");
   if (n.layer === "L3") {
     return {
-      layerLabel: t("L3 · synthesis"),
+      layerLabel: t(MEMORY_LAYERS.L3.name),
       clusterLabel: t(L3_LABEL[cluster as keyof typeof L3_LABEL] || cluster),
     };
   }
   if (n.layer === "L2") {
     return {
-      layerLabel: t("L2 · curated"),
+      layerLabel: t(MEMORY_LAYERS.L2.name),
       clusterLabel: t(
         SURFACE_LABEL[cluster as keyof typeof SURFACE_LABEL] || cluster,
       ),
     };
   }
   return {
-    layerLabel: t("L1 · raw trace"),
+    layerLabel: t(MEMORY_LAYERS.L1.name),
     clusterLabel: t(
       SURFACE_LABEL[cluster as keyof typeof SURFACE_LABEL] || cluster,
     ),
