@@ -42,6 +42,8 @@ export interface CliAppAccess {
 export interface CliAppState {
   apps: CliApp[];
   access: CliAppAccess;
+  /** False on a computer where no app can be installed, which is any Windows. */
+  can_install: boolean;
   /** The reviewed CLI-Anything commit first-party installs are pinned to. */
   catalog_pin: string;
   /** Install output, present only on the response to an install. */
@@ -161,6 +163,7 @@ function normalizeState(raw: unknown): CliAppState {
       unrestricted: Boolean(access.unrestricted),
       exec_denied: Boolean(access.exec_denied),
     },
+    can_install: data.can_install !== false,
     catalog_pin: str(data.catalog_pin),
     ...(data.log === undefined ? {} : { log: str(data.log) }),
   };

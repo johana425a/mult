@@ -68,6 +68,17 @@ test("an app row keeps the two separate facts about availability", async () => {
   }
 });
 
+test("a computer that cannot install an app says so; silence means that it can", async () => {
+  for (const [answer, expected] of [[{ can_install: false }, false], [{ can_install: true }, true], [{}, true]] as const) {
+    const stub = stubFetch({ apps: [], access: {}, ...answer });
+    try {
+      assert.equal((await getCliApps()).can_install, expected);
+    } finally {
+      stub.restore();
+    }
+  }
+});
+
 test("an app the response says nothing about still reads as catalogued", async () => {
   // Treating an absent field as "withdrawn upstream" would put a warning badge
   // on every working app the moment the field is ever dropped.

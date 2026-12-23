@@ -41,6 +41,7 @@ from deeptutor.services.cli_apps import (
     search_catalog,
 )
 from deeptutor.services.cli_apps.models import TOOL_PREFIX
+from deeptutor.services.cli_apps.paths import installs_here
 from deeptutor.services.cli_apps.state import (
     InstalledApp,
     disabled_apps,
@@ -80,6 +81,8 @@ async def list_apps() -> dict[str, Any]:
             "unrestricted": granted is None,
             "exec_denied": exec_allowed is False,
         },
+        # The page leaves the store out where nothing in it can be installed.
+        "can_install": installs_here(),
         "catalog_pin": catalog_pin(),
     }
 

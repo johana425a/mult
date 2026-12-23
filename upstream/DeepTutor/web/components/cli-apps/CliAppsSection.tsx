@@ -1,6 +1,7 @@
 "use client";
 
 import Tooltip from "@/shared/ui/Tooltip";
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
@@ -85,14 +86,37 @@ export default function CliAppsSection() {
 
   const apps = state?.apps ?? [];
   const usable = apps.filter((app) => app.granted && app.enabled).length;
+  const canInstall = state?.can_install !== false;
+  const heading = {
+    title: t("CLI Apps"),
+    description: t(
+      "Command-line tools from the CLI-Anything catalog. Once enabled, the chat agent can call them directly.",
+    ),
+  };
+
+  if (!canInstall && apps.length === 0) {
+    return (
+      <div className="space-y-6">
+        <SpaceSectionHeader {...heading} />
+        <Empty
+          title={t("CLI apps cannot be installed on Windows")}
+          body={t(
+            "They are built for Linux and macOS. To give the chat more tools, connect an MCP service.",
+          )}
+          action={
+            <Link href="/space/mcp" className={secondaryButton}>
+              {t("MCP Services")}
+            </Link>
+          }
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
       <SpaceSectionHeader
-        title={t("CLI Apps")}
-        description={t(
-          "Command-line tools from the CLI-Anything catalog. Once enabled, the chat agent can call them directly.",
-        )}
+        {...heading}
         meta={
           <span className="rounded-full border border-[var(--border)] bg-[var(--card)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--muted-foreground)]">
             {t("{{count}} available to you", { count: usable })}
@@ -108,11 +132,13 @@ export default function CliAppsSection() {
             active={tab === "installed"}
             onClick={() => setTab("installed")}
           />
-          <TabButton
-            label={t("Store")}
-            active={tab === "store"}
-            onClick={() => setTab("store")}
-          />
+          {canInstall && (
+            <TabButton
+              label={t("Store")}
+              active={tab === "store"}
+              onClick={() => setTab("store")}
+            />
+          )}
         </div>
       </div>
 

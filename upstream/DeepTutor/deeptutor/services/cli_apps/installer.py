@@ -44,6 +44,7 @@ from deeptutor.services.cli_apps.paths import (
     ensure_root,
     executable_path,
     install_log_path,
+    installs_here,
     runtime_dir,
 )
 from deeptutor.services.cli_apps.state import (
@@ -53,6 +54,7 @@ from deeptutor.services.cli_apps.state import (
     now_stamp,
     record_install,
 )
+from deeptutor.services.i18n import t
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +88,13 @@ class InstallOutcome:
 
 async def install_app(entry: CliAppEntry) -> InstallOutcome:
     """Install *entry* for the deployment."""
+    if not installs_here():
+        return InstallOutcome(
+            ok=False,
+            app_id=entry.id,
+            code="cli.not_on_windows",
+            message=t("cli_apps.not_on_windows"),
+        )
     if not entry.install.installable:
         return InstallOutcome(
             ok=False,

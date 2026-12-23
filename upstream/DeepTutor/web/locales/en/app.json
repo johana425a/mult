@@ -6222,5 +6222,7 @@
   "Choose the built-in reader": "Choose the built-in reader",
   "MinerU": "MinerU",
   "Queued. It starts when its turn comes.": "Queued. It starts when its turn comes.",
-  "Re-index complete": "Re-index complete"
+  "Re-index complete": "Re-index complete",
+  "CLI apps cannot be installed on Windows": "CLI apps cannot be installed on Windows",
+  "They are built for Linux and macOS. To give the chat more tools, connect an MCP service.": "They are built for Linux and macOS. To give the chat more tools, connect an MCP service."
 }

@@ -225,3 +225,18 @@ it("connects again when the stream falls silent, which no error announces", asyn
   expect(TestStream.instances.length).toBeGreaterThan(1);
   expect(TestStream.instances.at(-1)!.closed).toBe(false);
 });
+
+it("gives the connection back when the page is left, and asks again on the way back", async () => {
+  page();
+  await screen.findByText("好的");
+  const turned = (type: string, persisted: boolean) =>
+    act(() => void window.dispatchEvent(Object.assign(new Event(type), { persisted })));
+  // The first time a page is shown it has its stream already.
+  turned("pageshow", false);
+  expect(TestStream.instances).toHaveLength(1);
+  turned("pagehide", true);
+  expect(TestStream.instances[0].closed).toBe(true);
+  turned("pageshow", true);
+  expect(TestStream.instances).toHaveLength(2);
+  expect(TestStream.instances[1].closed).toBe(false);
+});

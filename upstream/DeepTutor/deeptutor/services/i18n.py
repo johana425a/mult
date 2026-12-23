@@ -44,6 +44,9 @@ _MESSAGES: dict[str, dict[str, str]] = {
         "cli_apps.not_installed": (
             "The CLI app {app!r} is not installed on this deployment any more."
         ),
+        "cli_apps.not_on_windows": (
+            "CLI apps cannot be installed on Windows; they are built for Linux and macOS."
+        ),
         "cli_apps.still_running": "{app} is still running ({seconds}s)",
         "mcp.configure_command_or_url": "Server {name!r}: configure either a command (stdio) or a url.",
         "mcp.configure_before_testing": "Configure either a command (stdio) or a url before testing.",
@@ -90,6 +93,7 @@ _MESSAGES: dict[str, dict[str, str]] = {
         "cli_apps.install_in_progress": "该应用正在安装中。",
         "cli_apps.not_in_catalog": "目录中没有名为 {id!r} 的 CLI 应用。",
         "cli_apps.not_installed": "CLI 应用 {app!r} 已不在本部署中。",
+        "cli_apps.not_on_windows": "Windows 上不能安装命令行工具，它们是为 Linux 和 macOS 做的。",
         "cli_apps.still_running": "{app} 仍在运行（已 {seconds} 秒）",
         "mcp.configure_command_or_url": "服务器 {name!r}：请配置 command（stdio）或 url。",
         "mcp.configure_before_testing": "测试前请先配置 command（stdio）或 url。",

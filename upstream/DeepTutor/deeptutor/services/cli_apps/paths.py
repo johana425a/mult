@@ -45,6 +45,17 @@ _STATE_FILENAME = "state.json"
 _APPS_DIRNAME = "apps"
 
 
+def installs_here() -> bool:
+    """Whether an app can be installed on this computer at all.
+
+    An app's environment has the layout of Linux and macOS (``bin/...``), and the
+    tools are built for them. Windows has neither, and the Python that DeepSteam
+    brings along there cannot create an environment. Every install would fail, so
+    none is offered.
+    """
+    return sys.platform != "win32"
+
+
 def cli_apps_root() -> Path:
     """The deployment's CLI app tree. Resolved late so tests can redirect it."""
     from deeptutor.multi_user.paths import ADMIN_WORKSPACE_ROOT
@@ -126,6 +137,7 @@ __all__ = [
     "ensure_root",
     "executable_path",
     "install_log_path",
+    "installs_here",
     "runtime_dir",
     "state_path",
 ]

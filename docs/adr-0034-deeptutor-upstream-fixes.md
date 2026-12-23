@@ -91,6 +91,7 @@ PDF を開き直したときの読書位置の修正（`eb270704c`、`2c7735d0f`
 - 音声解説は、ナレッジベースと音声の設定を、台本を書く前に確かめます。声が一つしか分からなければ、二人の役を同じ声で読みます。音声が作れなかったときは、台本だけを残します。
 - 音声入力、手元の動画、音声解説は `ffmpeg` という名前で起動します。同梱の `runtime/ffmpeg/bin` を PATH の最後に加えたので、別に入れなくても使えます。
 - 画面は使えない選択肢を表示しません。すでに有効にしてある連絡先と、既存の知識ベースが使っているエンジンだけは、停止や確認ができるように残します。
+- 学習スペースの「命令行工具」（CLI Apps）は Windows では出しません。約 80 個のツールに「安装」のボタンが並んでいましたが、Linux と macOS の配置を前提に作られているため、Windows では一つも入りませんでした。入れられるかどうかは `services/cli_apps/paths.py` の `installs_here` だけが決めます。アドレスを直接開いた場合は、Windows では入れられないことと、代わりに MCP サービスをつなげることを書きます。
 
 ### 文書を読むエンジン（2026-12-23 追記）
 
@@ -215,6 +216,8 @@ GitHub の Windows にインストールしたアプリで、新しいファイ�
 `tests/test_deeptutor_unavailable_choices.py`、`web/tests/partner-unavailable-channels.spec.tsx`、`web/tests/animation-unavailable.spec.tsx` が、使えない選択肢の扱いとエンジンの追加を確認します。
 
 `tests/test_capability_availability.py` が、使えない機能の表示、音声解説、同梱の ffmpeg を確認します。
+
+`tests/test_cli_apps_on_windows.py` と `web/tests/cli-apps-on-windows.spec.tsx` が、Windows で「命令行工具」を出さないことを確認します。
 
 `tests/test_deeptutor_attached_files.py` が、添付したファイルの渡し方、読み方、失敗の理由、起動の設定を確認します。
 

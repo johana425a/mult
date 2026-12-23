@@ -90,7 +90,16 @@ export function startTaskBoardSync() {
     // server in between keeps the page's connection open and silent, and an
     // error answer makes the browser give up for good. So silence decides.
     let watch: ReturnType<typeof setInterval> | undefined
+    // A browser may keep a page that is left, for the way back, and the page's
+    // connection with it. It allows only six to one address, so after six pages
+    // the next one would not open until the first is given up, a minute later.
+    const leave = () => source?.close()
+    const back = (event: PageTransitionEvent) => {
+      if (event.persisted) open()
+    }
     if (typeof EventSource !== 'undefined') {
+      window.addEventListener('pagehide', leave)
+      window.addEventListener('pageshow', back)
       open()
       watch = setInterval(() => {
         if (Date.now() - heard < STREAM_SILENCE_MS) return
@@ -108,6 +117,8 @@ export function startTaskBoardSync() {
       clearInterval(watch)
       source?.close()
       clearInterval(fallback)
+      window.removeEventListener('pagehide', leave)
+      window.removeEventListener('pageshow', back)
       window.removeEventListener('focus', focus)
       document.removeEventListener('visibilitychange', focus)
     }

@@ -71,9 +71,12 @@ interface DashboardItem {
   /**
    * Live count for the tile. Optional: a surface with no countable rows (an
    * ephemeral room, say) renders as title + blurb instead of showing a
-   * permanently-loading number.
+   * permanently-loading number. `null` says that this computer has no use for
+   * the surface.
    */
-  load?: () => Promise<number>;
+  load?: () => Promise<number | null>;
+  /** The tile waits for `load` and stays away when that answers `null`. */
+  waitsForLoad?: boolean;
   /** GitHub handle of the contributor this surface came from. */
   credit?: string;
   /**
@@ -214,9 +217,12 @@ const GROUPS: DashboardGroup[] = [
         tile: "bg-violet-500/10 text-violet-600 dark:text-violet-400",
         // What this reader can actually use, not what the deployment installed:
         // an app they were not granted is visible on the page but is not theirs.
-        load: async () =>
-          (await getCliApps()).apps.filter(app => app.granted && app.enabled)
-            .length,
+        load: async () => {
+          const { apps, can_install } = await getCliApps();
+          if (!can_install && apps.length === 0) return null;
+          return apps.filter(app => app.granted && app.enabled).length;
+        },
+        waitsForLoad: true,
       },
       {
         key: "memory",
@@ -265,15 +271,17 @@ const ALL_ITEMS = GROUPS.flatMap(g => g.items);
  */
 export function visibleGroups(
   groups: DashboardGroup[],
-  isAvailable: ((name: string) => boolean) | null
+  isAvailable: ((name: string) => boolean) | null,
+  counts: Partial<Record<DashKey, number>> = {}
 ): DashboardGroup[] {
   return groups
     .map(group => ({
       ...group,
       items: group.items.filter(
         item =>
-          !item.requiresCapability ||
-          (isAvailable?.(item.requiresCapability) ?? false)
+          (!item.requiresCapability ||
+            (isAvailable?.(item.requiresCapability) ?? false)) &&
+          (!item.waitsForLoad || counts[item.key] !== undefined)
       ),
     }))
     .filter(group => group.items.length > 0);
@@ -290,8 +298,8 @@ export default function SpaceDashboard() {
 
   const capabilityAvailable = useCapabilityFilter();
   const groups = useMemo(
-    () => visibleGroups(GROUPS, capabilityAvailable),
-    [capabilityAvailable]
+    () => visibleGroups(GROUPS, capabilityAvailable, counts),
+    [capabilityAvailable, counts]
   );
 
   useEffect(() => {
@@ -303,7 +311,8 @@ export default function SpaceDashboard() {
       item
         .load()
         .then(n => {
-          if (!cancelled) setCounts(prev => ({ ...prev, [item.key]: n }));
+          if (cancelled || n === null) return;
+          setCounts(prev => ({ ...prev, [item.key]: n }));
         })
         .catch(() => {
           /* leave undefined → tile just omits the count */
