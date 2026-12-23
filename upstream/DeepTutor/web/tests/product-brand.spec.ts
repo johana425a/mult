@@ -4,7 +4,7 @@ import { brandAppCatalog, PRODUCT_NAME } from "../lib/product-brand";
 import en from "../locales/en/app.json";
 import zh from "../locales/zh/app.json";
 import { APP_LANGUAGES } from "../i18n/languages";
-import { CO_WRITER_SAMPLE_TEMPLATE } from "../app/(workspace)/co-writer/sampleTemplate";
+import { coWriterSample } from "../app/(workspace)/co-writer/sampleTemplate";
 
 describe("application brand boundaries", () => {
   it("brands ordinary product copy in every shipped language without renaming translation keys", () => {
@@ -49,9 +49,13 @@ describe("application brand boundaries", () => {
   });
 
   it("brands new writing examples without a serializer that rewrites saved drafts", () => {
-    expect(CO_WRITER_SAMPLE_TEMPLATE).toContain("# DeepSteam Co-Writer");
-    expect(CO_WRITER_SAMPLE_TEMPLATE).toContain('"app_name": "DeepSteam"');
-    expect(CO_WRITER_SAMPLE_TEMPLATE).not.toContain("DeepTutor");
+    expect(coWriterSample("en")).toContain("# DeepSteam Co-Writer");
+    expect(coWriterSample("en")).toContain('"app_name": "DeepSteam"');
+    expect(coWriterSample("en")).not.toContain("DeepTutor");
+    expect(coWriterSample("zh-CN")).not.toContain("DeepTutor");
+    // A Chinese page begins with a Chinese text.
+    expect(coWriterSample("zh-CN")).toMatch(/^# 智能写作示例\n/);
+    expect(coWriterSample(undefined)).toBe(coWriterSample("en"));
     expect(brandAppCatalog(en)["settings.agentSetup.prompt"])
       .toContain("https://github.com/HKUDS/DeepTutor");
   });

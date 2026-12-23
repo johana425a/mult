@@ -11,6 +11,9 @@ import { tellFailure } from "@/lib/done-or-told";
 import { calmActionError, settingsErrorText } from "@/lib/learner-copy";
 import { calmToast } from "@/lib/learner-failure";
 import { type Notification, subscribeNotifications } from "@/lib/notifications";
+import refusedRequestRows from "./fixtures/refused-requests.json";
+
+const refusedRequests = refusedRequestRows as [string, string][];
 
 initI18n("zh");
 
@@ -55,6 +58,12 @@ beforeEach(async () => {
 describe("a refusal", () => {
   it("gives every reason, not one general line", () => {
     expect(calmActionError(new Error([WAIT, BOOKS, SAME].join("; ")))).toBe(WAIT_ZH + BOOKS_ZH + SAME_ZH);
+  });
+
+  // tests/test_refused_requests.py makes the services say exactly these sentences.
+  it.each(refusedRequests)("%s", (sentence, chinese) => {
+    expect(settingsErrorText(new Error(sentence))).toBe(chinese);
+    expect(calmActionError(new Error(sentence))).toBe(chinese);
   });
 
   it("reaches the learner although a file name looks like a code", () => {

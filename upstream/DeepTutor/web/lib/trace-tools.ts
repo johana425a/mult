@@ -226,6 +226,7 @@ export const TOOL_VERBS: Record<string, string> = {
   partner_search: "Recalling memory",
   partner_memorize: "Saving memory",
   propose_partner: "Proposing a Partner",
+  invoke_other: "Proposing a Partner follow-up",
   consult_subagent: "Consulting an assistant",
   // Setup
   load_harness_tools: "Loading tools",

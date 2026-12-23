@@ -90,3 +90,35 @@ it.each([
   await waitFor(() => expect(yes).toBeEnabled())
   expect(question).toBeInTheDocument()
 })
+
+it('closes its menu after a choice, beside it and with Escape', async () => {
+  fetchTopic.mockResolvedValue({
+    path_id: 'topic_1',
+    name: 'Enzymes',
+    metadata: {},
+    path_revision: 1,
+    sources: [],
+    reviews: [],
+    next: { action: 'complete' },
+    map: { modules: [], counts: { total: 0, mastered: 0 } },
+  })
+  render(<MasteryTopicPage />)
+  const reset = await screen.findByRole('button', { name: 'Reset progress' })
+  const menu = reset.closest('details')!
+  const opened = () => { menu.open = true }
+
+  opened()
+  fireEvent.mouseDown(document.body)
+  expect(menu.open).toBe(false)
+
+  opened()
+  fireEvent.keyDown(reset, { key: 'Escape' })
+  expect(menu.open).toBe(false)
+  expect(menu.querySelector('summary')).toHaveFocus()
+
+  opened()
+  fireEvent.click(reset)
+  expect(menu.open).toBe(false)
+  fireEvent.click(within(screen.getByRole('alertdialog')).getByText('Cancel'))
+  await waitFor(() => expect(menu.querySelector('summary')).toHaveFocus())
+})

@@ -25,10 +25,13 @@ class MinerUParser:
 
     @classmethod
     def is_available(cls) -> bool:
-        # MinerU is an external CLI (local) or hosted API (cloud); the adapter
-        # has no hard Python import. It is always "available" — readiness gates
-        # whether a parse can actually run.
-        return True
+        # DeepSteam runs a MinerU of its own only, and the public installer
+        # leaves it out. A MinerU CLI on PATH is never used. Elsewhere MinerU
+        # is an external CLI or a hosted API, and readiness gates the parse.
+        from .backend import own_runtime
+
+        runtime = own_runtime()
+        return runtime is None or runtime.installed()
 
     def resolve_config(self) -> MinerUConfig:
         return resolve_mineru_config()

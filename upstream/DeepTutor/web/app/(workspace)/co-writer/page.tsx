@@ -22,7 +22,7 @@ import Tooltip from "@/shared/ui/Tooltip";
 
 export default function CoWriterHomePage() {
   const router = useRouter();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [documents, setDocuments] = useState<CoWriterDocumentSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
@@ -58,7 +58,7 @@ export default function CoWriterHomePage() {
       try {
         // The sample text is long and few pages start from it (ADR 0023).
         const content = withTemplate
-          ? (await import("./sampleTemplate")).CO_WRITER_SAMPLE_TEMPLATE
+          ? (await import("./sampleTemplate")).coWriterSample(i18n.language)
           : "";
         const document = await createCoWriterDocument({ content });
         notifyCoWriterChanged();
@@ -68,7 +68,7 @@ export default function CoWriterHomePage() {
         setCreating(false);
       }
     },
-    [creating, router],
+    [creating, i18n.language, router],
   );
 
   const handleImportDocx = useCallback(

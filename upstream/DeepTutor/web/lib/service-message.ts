@@ -59,6 +59,23 @@ export const SERVICE_MESSAGE_TEMPLATES = [
   'Mastery path changed activity while the operation was starting; active session: {{title}}',
   // Courses (deeptutor/services/courses.py)
   'A course named "{{title}}" already exists.',
+  // Requests whose fields do not fit (integration/refused_requests.py)
+  'This text is too long. At most {{count}} characters fit here.',
+  'This text is too short. It needs at least {{count}} characters.',
+  '{{title}} is too small. The smallest number that fits here is {{detail}}.',
+  '{{title}} is too large. The largest number that fits here is {{detail}}.',
+  '{{title}} is too small. The number has to be larger than {{detail}}.',
+  'That is too much at once. At most {{count}} fit here.',
+  // Engines that read documents (deeptutor/services/parsing/engines)
+  "The {{title}} model downloader wasn't found. Reinstall the engine (pip install deeptutor[parse-{{detail}}]) so its CLI is on PATH.",
+  'A {{title}} is already running ({{detail}}).',
+  'Failed to launch: {{detail}}',
+  'Exited with code {{count}}.',
+  'Docling server request failed: {{detail}}',
+  'Docling server returned HTTP {{count}}.',
+  'Tika server request failed: {{detail}}',
+  'Tika server returned HTTP {{count}}.',
+  '{{title}}. DeepSteam recommends Apache Tika >= {{detail}}; update the remote server to enable the current parser and format set.',
   // Files that are too large or empty (co_writer.py, partners.py)
   '"{{title}}" is empty.',
   '"{{title}}" exceeds the {{size}} MB limit.',

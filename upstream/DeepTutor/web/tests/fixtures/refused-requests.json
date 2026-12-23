@@ -1,0 +1,14 @@
+[
+  ["This text is too long. At most 20 characters fit here.", "文字太长了，这里最多 20 个字。"],
+  ["This text is too short. It needs at least 6 characters.", "文字太短了，这里至少要 6 个字。"],
+  ["Something is still empty. Fill it in, then try again.", "还有地方没有填。请填好再试。"],
+  ["0.1 is too small. The smallest number that fits here is 0.25.", "0.1 太小了，这里最小可以填 0.25。"],
+  ["5000000 is too large. The largest number that fits here is 2.", "5000000 太大了，这里最大可以填 2。"],
+  ["0 is too small. The number has to be larger than 0.", "0 太小了，这里的数字要大于 0。"],
+  ["A whole number is needed here.", "这里要填一个整数。"],
+  ["A whole number is needed here.", "这里要填一个整数。"],
+  ["A number is needed here.", "这里要填一个数字。"],
+  ["That is too much at once. At most 2 fit here.", "一次太多了，这里最多 2 个。"],
+  ["This page no longer fits the program. Reload the page, then try again.", "这个页面和程序对不上了。请刷新页面，再试一次。"],
+  ["Choose a configured task model first.", "请先选一个已经配置好的后台任务模型。"]
+]
