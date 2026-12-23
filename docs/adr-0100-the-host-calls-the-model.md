@@ -44,7 +44,7 @@
 
 `tests/test_host_transport.py` は、同じ要求を直接と Host 経由の両方で送り、届いた内容が等しいことを確かめます。分割された回答、途中の切断、停止、証明書、プロキシ、Host がないときも確かめます。`httpx` を使う版と `httpx2` を使う版の SDK で実行しました。
 
-`tests/test_proxy_switched_while_running.py` は、プロキシを入れる、別のポートに変える、切る、のそれぞれの後で、次の要求がその時の道を通ることを、四つのライブラリとサインインで確かめます。Windows の設定は代わりのものを使い、PC のレジストリには触れません。`tests/test_host_transport.py` は同じことを本物の Host で確かめ、SOCKS のプロキシも通します。
+`tests/test_proxy_switched_while_running.py` は、プロキシを入れる、別のポートに変える、切る、のそれぞれの後で、次の要求がその時の道を通ることを、四つのライブラリとサインインで確かめます。Windows の設定は代わりのものを使い、PC のレジストリには触れません。`tests/test_host_transport.py` は同じことを本物の Host で確かめ、SOCKS のプロキシも通します。2026-12-23 に GitHub の Windows で、本物の設定も一度だけ変えて確かめました。入れる、書き方を変える、SOCKS だけにする、空にする、切る、のどれの後でも、次の要求はその時の道を通りました。
 
 `integration/harness/test/model_connections.test.mjs` は、待ち時間、停止、プロキシを確かめます。また、実際の Host で一つの依頼を最後まで行い、キーがどのファイルにもログにも残らないことを確かめます。
 
