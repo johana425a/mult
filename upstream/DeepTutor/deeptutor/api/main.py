@@ -417,6 +417,8 @@ app = FastAPI(
 app.add_middleware(WorkspaceActivityMiddleware)
 from deeptutor.services.competition_profile import CompetitionProfileMiddleware
 app.add_middleware(CompetitionProfileMiddleware)
+from integration.whole_text import WholeTextMiddleware
+app.add_middleware(WholeTextMiddleware)
 
 
 @app.post("/api/app/glossary/confirm")

@@ -24,13 +24,33 @@ const catalogDigest = interaction => interaction?.tool_catalog_digest
 const finished = new Set(['completed', 'cancelled']);
 const REQUEST_ONLY = ['images', 'history', 'history_summary', 'learner_requirements', 'context', 'runtime_context', 'system_prompt'];
 function releaseRequest(task) {
+  delete task.unfinished_answer;
   const { interaction } = task;
   if (!interaction || interaction.tool_catalog_digest) return;
   const kept = Object.fromEntries(Object.entries(interaction).filter(([key]) => !REQUEST_ONLY.includes(key)));
   task.interaction = { ...kept, tools: [], tool_catalog_digest: catalogDigest(interaction) };
 }
+// Continue is a new message below the answer that broke off. That answer stays
+// on the page, but a model reply that was cut is no part of the session, so the
+// model would write all of it again.
+const LONGEST_UNFINISHED = 12000;
+function unfinishedAnswer(history) {
+  let rows; try { rows = JSON.parse(history || '[]'); } catch { return ''; }
+  const last = Array.isArray(rows) ? rows.at(-1) : null;
+  const text = last?.role === 'assistant' && typeof last.content === 'string' ? last.content.trim() : '';
+  if (text.length <= LONGEST_UNFINISHED) return text;
+  const head = text.slice(0, 2000), tail = text.slice(head.length - LONGEST_UNFINISHED);
+  return `${head}\n[... ${text.length - head.length - tail.length} characters left out here ...]\n${tail}`;
+}
+const resumeText = task => 'Resume the previous task. Check existing tool results and generated files first. '
+  + 'Avoid repeating writes, submissions, or commands that already completed. Handle only unfinished work. '
+  + (task.unfinished_answer ? 'The learner keeps the beginning of your answer on the page, in the message above:\n'
+    + `<unfinished_answer>\n${task.unfinished_answer}\n</unfinished_answer>\n`
+    + 'Go on from the exact place where it stops. Do not repeat it, sum it up or announce that you go on. '
+    + 'If it stops inside a code block, a table or a formula, start that part again. ' : '')
+  + `Original task:\n${task.prompt}`;
 const nativeTip = task => task.native_tip ?? task.interaction?.native_branch;
-const publicTask = task => structuredClone({...Object.fromEntries(Object.entries(task).filter(([key]) => !['prompt', 'fingerprint', 'interaction', 'native_tip'].includes(key))),
+const publicTask = task => structuredClone({...Object.fromEntries(Object.entries(task).filter(([key]) => !['prompt', 'fingerprint', 'interaction', 'native_tip', 'unfinished_answer'].includes(key))),
   request_hash:createHash('sha256').update(task.prompt).digest('hex'),
   resume_binding:{owner:task.owner,workspace_id:task.workspace_id,native_workspace_id:task.native_workspace_id,
     ...(nativeTip(task) ? {native_branch:nativeTip(task)} : {}),
@@ -581,7 +601,10 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
       if (cancelled(task)) throw error('execution_task_cancelled');
       if (task.interaction) task.interaction.context_ref = next.context_ref;
       else task.interaction = next;
-      if (advance) task.native_tip = structuredClone(tip);
+      if (advance) {
+        task.native_tip = structuredClone(tip);
+        task.unfinished_answer = unfinishedAnswer(interaction.history);
+      }
       task.requires_context_rebind = false;
       await save(); return {task:publicTask(task)};
     },
@@ -602,7 +625,7 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
       for (const field of ['error_code','error','run_id','start_seq','end_seq','result','artifacts','recovery','stop_failure']) delete task[field];
       task.status = 'queued'; await save();
       if (closed || cancelled(task)) return {task:publicTask(task),reused:true};
-      start(task, `Resume the previous task. Check existing tool results and generated files first. Avoid repeating writes, submissions, or commands that already completed. Handle only unfinished work. Original task:\n${task.prompt}`);
+      start(task, resumeText(task));
       return { task: publicTask(task), reused: false };
     },
     async close() {

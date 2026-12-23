@@ -8,6 +8,7 @@ export type AttachmentProcessingPhase =
   | "retrieving"
   | "completed"
   | "fallback"
+  | "partial"
   | "failed";
 
 export interface AttachmentProcessingItem {
@@ -30,8 +31,14 @@ const PHASES = new Set<AttachmentProcessingPhase>([
   "retrieving",
   "completed",
   "fallback",
+  "partial",
   "failed",
 ]);
+
+/** The file is missing from the answer, or not all of it is there. */
+export function needsAttention(phase: AttachmentProcessingPhase): boolean {
+  return phase === "failed" || phase === "fallback" || phase === "partial";
+}
 
 function parsingEvent(event: StreamEvent): AttachmentProcessingItem | null {
   if (event.type !== "progress" || event.source !== "attachment_parsing") {
@@ -40,7 +47,7 @@ function parsingEvent(event: StreamEvent): AttachmentProcessingItem | null {
   const phase = String(event.metadata.phase || event.stage || "");
   if (!PHASES.has(phase as AttachmentProcessingPhase)) return null;
   const attachmentId = String(event.metadata.attachment_id || "");
-  const filename = String(event.metadata.filename || "PDF attachment");
+  const filename = String(event.metadata.filename || "");
   return {
     attachmentId: attachmentId || filename,
     filename,
@@ -50,9 +57,10 @@ function parsingEvent(event: StreamEvent): AttachmentProcessingItem | null {
 }
 
 /**
- * Return the latest truthful parser state for every PDF in the latest turn.
- * Successful terminal rows disappear when the turn settles; warnings and
- * failures remain visible so the learner can inspect them after the answer.
+ * Return the latest truthful state for every file of the latest turn that the
+ * server reported on: each PDF, and any other file that was not read, or not to
+ * its end. Successful terminal rows disappear when the turn settles; warnings
+ * and failures stay, so the learner sees which file the answer does not know.
  */
 export function selectAttachmentProcessing(
   messages: MessageWithEvents[],
@@ -96,7 +104,5 @@ export function selectAttachmentProcessing(
     }
   }
   if (isStreaming) return items;
-  return items.filter(
-    (item) => item.phase === "failed" || item.phase === "fallback",
-  );
+  return items.filter((item) => needsAttention(item.phase));
 }

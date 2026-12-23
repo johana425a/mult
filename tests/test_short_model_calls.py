@@ -125,6 +125,6 @@ def test_a_one_line_call_does_not_spend_its_budget_on_thinking(monkeypatch, modu
         return '酶动力学入门'
     monkeypatch.setattr(llm, 'complete', complete)
     from deeptutor.services.model_selection import tasks
-    monkeypatch.setattr(tasks, 'task_llm_scope', lambda _kind: nullcontext())
+    monkeypatch.setattr(tasks, 'task_llm_scope', lambda *_: nullcontext())
     assert asyncio.run(call(importlib.import_module(module)))
     assert SHORT_REPLY.items() <= requests[0].items()

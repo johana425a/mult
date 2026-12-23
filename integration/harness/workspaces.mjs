@@ -49,6 +49,7 @@ import { readStateFile, writeStateFile } from './state_files.mjs';
 export const WORKSPACE_TOOLS = ['read', 'read_image', 'read_document', 'read_document_image', 'document_engine_status', 'prepare_documents', 'document_queue', 'load_workspace_dependencies', 'load_harness_tools', 'catalog_workspace', 'read_task_progress', 'save_task_progress', 'write', 'edit', 'glob', 'grep', 'pwsh', 'todo_write', 'job_output', 'job_list', 'job_kill', 'web_search', 'web_fetch', 'ask_user_question', 'exit_plan_mode', 'present'];
 // A 20 MB image, the most the chat accepts, as base64.
 const SOURCE_IMAGE_BASE64_LIMIT = 28 * 1024 * 1024;
+const DAMAGED_IMAGE_NOTE = '[One attached picture is damaged and could not be opened, so you did not get it. Do not describe it. When the question needs it, say that you cannot see it and ask for a new copy.]';
 export const ACCESS_LEVELS = ['workspace', 'full'];
 const FILE_TOOLS = new Set(['read', 'read_image', 'write', 'edit']);
 const MUTATIONS = new Set(['write', 'edit', 'pwsh', 'exec', 'invoke_surface_tool', 'learning_records', 'manage_extension', 'manage_repair']);
@@ -781,13 +782,21 @@ export async function createWorkspaceAdapter(ctx, options) {
     if (!workspace || !publicWorkspace(workspace)) throw managementError('workspace_unknown', 404);
     await activeWorkspace(workspace);
     let root = await checkedRoot(workspace);
-    if (['prepare', 'queue'].includes(action)) return documentBatch(root, action, input, signal, taskMode);
+    // The model is told absolute paths, and the document reader takes paths
+    // inside its folder. An absolute path elsewhere stays one and is refused.
+    const inside = path => {
+      if (typeof path !== 'string' || !isAbsolute(path)) return path;
+      const base = [root, workspace.path].find(folder => isWithin(folder, resolve(path)));
+      return base ? relative(base, resolve(path)) || '.' : path;
+    };
+    if (['prepare', 'queue'].includes(action)) return documentBatch(root, action, input, signal, taskMode, inside);
     if (taskMode && input.path) {
       const actual = await checkedTaskPath(root, input.path, protectedPaths);
       if (!isWithin(root, actual)) { root = dirname(actual); input = { ...input, path: basename(actual) }; }
       else input = { ...input, path: relative(root, actual) };
     }
     const checkPath = path => checkedWorkspacePath(root, path, protectedPaths);
+    input = { ...input, path: inside(input.path) };
     if (typeof input.path !== 'string' && input.path !== undefined || isAbsolute(input.path || '.')) throw managementError('document_path_invalid', 422);
     await checkPath(input.path || '.');
     if (['list', 'search'].includes(action)) return workspaceFileCatalog(root,
@@ -797,7 +806,7 @@ export async function createWorkspaceAdapter(ctx, options) {
     return readDocument(options.python, options.documentHelper, root, action, input, signal);
   }
   /** prepare/queue for several documents; each path follows the access level. */
-  async function documentBatch(root, action, input, signal, taskMode) {
+  async function documentBatch(root, action, input, signal, taskMode, inside) {
     const { paths, ...rest } = input;
     const list = paths === undefined ? [] : Array.isArray(paths) ? paths : [paths];
     if (list.length > 50 || list.some(path => typeof path !== 'string' || !path || path.length > 2048) || (action === 'prepare' && !list.length)) {
@@ -813,8 +822,9 @@ export async function createWorkspaceAdapter(ctx, options) {
           const actual = await checkedTaskPath(root, raw, protectedPaths);
           if (!isWithin(root, actual)) { base = dirname(actual); path = basename(actual); } else path = relative(root, actual);
         } else {
-          if (isAbsolute(raw)) throw new Error('absolute');
-          await checkedWorkspacePath(root, raw, protectedPaths);
+          path = inside(raw);
+          if (isAbsolute(path)) throw new Error('absolute');
+          await checkedWorkspacePath(root, path, protectedPaths);
         }
         if (!groups.has(base)) groups.set(base, []);
         groups.get(base).push({ raw, path });
@@ -1569,8 +1579,15 @@ export async function createWorkspaceAdapter(ctx, options) {
               if (!routeSupportsImages(runRoutes.get(sessionId))) throw new Error(imageVerificationMessage(options.language));
               const match = /^data:(image\/[a-z0-9.+-]+);base64,(.+)$/s.exec(url);
               if (!match || match[2].length > SOURCE_IMAGE_BASE64_LIMIT) throw new Error('Source image is not a valid locally delivered image.');
-              const attachment = await ctx.attachments.saveImage({data:Buffer.from(match[2], 'base64'), mediaType:match[1], name:'interaction-source'});
-              content.push({type:'image', attachment});
+              try {
+                const attachment = await ctx.attachments.saveImage({data:Buffer.from(match[2], 'base64'), mediaType:match[1], name:'interaction-source'});
+                content.push({type:'image', attachment});
+              } catch (cause) {
+                // The teaching service prepares every picture (integration/turn_images.py).
+                // Only the decoder here finds damage inside one, and the question goes on without it.
+                if (!/^(INVALID_IMAGE|IMAGE_)/.test(cause?.code)) throw cause;
+                content.push({type:'text', text:DAMAGED_IMAGE_NOTE});
+              }
             }
             operation.signal.throwIfAborted();
             agent.followup(createUserMessage({ content, source: { kind: 'user' } }));

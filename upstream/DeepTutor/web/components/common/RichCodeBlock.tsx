@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { Check, Copy, TriangleAlert } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
@@ -69,7 +69,10 @@ function CopyCodeButton({ raw }: { raw: string }) {
   );
 }
 
-export default function RichCodeBlock({
+// Colouring code is the dearest part of an answer. While an answer is written
+// its text is drawn many times over, so a block whose code did not change must
+// not be coloured again.
+export default memo(function RichCodeBlock({
   raw,
   lang,
   className,
@@ -156,4 +159,4 @@ export default function RichCodeBlock({
       </SyntaxHighlighter>
     </div>
   );
-}
+});

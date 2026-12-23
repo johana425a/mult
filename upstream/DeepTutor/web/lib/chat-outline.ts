@@ -157,6 +157,31 @@ export function buildChatOutline(
 }
 
 /**
+ * The last of *keys* whose bubble starts above *line* pixels in the scrollport.
+ * It runs with every frame of a scroll. Bubbles stand in the order of the page,
+ * so it finds them once and halves them; a search for each key read the whole
+ * page 150 times in a conversation of 150 questions.
+ */
+export function turnAtLine(
+  container: HTMLElement,
+  keys: ReadonlySet<string>,
+  line: number,
+): string | null {
+  const bubbles = Array.from(
+    container.querySelectorAll<HTMLElement>("[data-turn-key]"),
+  ).filter((bubble) => keys.has(bubble.dataset.turnKey ?? ""));
+  const limit = container.getBoundingClientRect().top + line;
+  let above = 0;
+  let below = bubbles.length;
+  while (above < below) {
+    const middle = (above + below) >> 1;
+    if (bubbles[middle].getBoundingClientRect().top <= limit) above = middle + 1;
+    else below = middle;
+  }
+  return bubbles[above - 1]?.dataset.turnKey ?? null;
+}
+
+/**
  * Scroll a transcript to the user bubble represented by an outline entry.
  * Workspace shells own the auto-scroll pin, but the DOM lookup, offset, and
  * optional arrival flash must stay identical wherever the outline appears.

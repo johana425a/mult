@@ -113,7 +113,9 @@ export async function installSurfaceTools(ctx, options) {
     execute(args, exec) {
       const current = context(exec) ?? {};
       const text = String(current[args.section] ?? ''); const start = Math.max(0, args.offset ?? 0);
-      const end = Math.min(text.length, start + Math.min(24000, Math.max(1000, args.limit ?? 12000)));
+      let end = Math.min(text.length, start + Math.min(24000, Math.max(1000, args.limit ?? 12000)));
+      // The next page starts with the whole character.
+      if (end < text.length && /[\ud800-\udbff]/.test(text[end - 1])) end -= 1;
       return { section: args.section, text: text.slice(start, end), total_chars: text.length,
         next_offset: end < text.length ? end : null, complete: end >= text.length };
     } });

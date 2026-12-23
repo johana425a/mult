@@ -67,6 +67,7 @@ import ComposerResources, {
 import KnowledgeSelector from "./KnowledgeSelector";
 import ModelSelector from "./ModelSelector";
 import { useComposerDraft } from "@/hooks/useComposerDraft";
+import type { DraftChoices } from "@/lib/workspace-drafts";
 import styles from "./ChatComposer.module.css";
 import PersonaSelector from "./PersonaSelector";
 import ResourceSelector from "./ResourceSelector";
@@ -302,6 +303,8 @@ export default memo(function ChatComposer({
   onCancelStreaming,
   prefillInputRef,
   conversationId,
+  draftChoices,
+  onRestoreDraftChoices,
   inputPlaceholder,
   inputPlaceholderCompletion,
   inputHeader,
@@ -451,6 +454,9 @@ export default memo(function ChatComposer({
   prefillInputRef?: React.MutableRefObject<((text: string) => void) | null>;
   /** The conversation that keeps the unsent message; without one, the page does. */
   conversationId?: string | null;
+  /** What the page keeps with the unsent message besides text and files. */
+  draftChoices?: DraftChoices;
+  onRestoreDraftChoices?: (choices: DraftChoices) => void;
   /** Override the composer placeholder (e.g. quiz follow-up). */
   inputPlaceholder?: string;
   /** A line Tab accepts while the composer is empty. See ComposerInput. */
@@ -523,6 +529,8 @@ export default memo(function ChatComposer({
     textareaRef,
     attachments,
     onAddFiles,
+    choices: draftChoices,
+    onRestoreChoices: onRestoreDraftChoices,
   });
   if (lastCapMenuOpen !== capMenuOpen) {
     setLastCapMenuOpen(capMenuOpen);

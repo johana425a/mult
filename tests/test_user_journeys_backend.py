@@ -425,6 +425,14 @@ class Journey:
         await self.runtime.close(drain_timeout_seconds=2.0)
 
 
+# One white pixel. The engine opens every picture, so a stand-in must be a real one.
+PIXEL = ("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGP4DwAB"
+         "AQEAsTj2FAAAAABJRU5ErkJggg==")
+# The page shows the state of an attached file in the learner's language.
+FILE_STATES = json.loads((Path(__file__).resolve().parents[1]
+                          / "upstream/DeepTutor/web/locales/zh/standalone.json").read_text(encoding="utf-8"))
+
+
 class JourneyCase(unittest.IsolatedAsyncioTestCase):
     language = "zh"
 
@@ -462,7 +470,9 @@ class JourneyCase(unittest.IsolatedAsyncioTestCase):
                 # the event text is a protocol marker, not shown.
                 continue
             if kind == "error" or (kind == "progress" and (event.get("content") or "").strip()):
-                yield f"{kind} event", event.get("content")
+                text = event.get("content")
+                yield f"{kind} event", (
+                    FILE_STATES.get(text, text) if event.get("source") == "attachment_parsing" else text)
             if kind == "done" and metadata.get("error"):
                 yield "done.error", metadata["error"]
 
@@ -769,7 +779,7 @@ class SendingTests(JourneyCase):
         from deeptutor.services.session.turn_rejection import has_turn_input
 
         payload = {"content": "", "capability": "chat",
-                   "attachments": [{"type": "image", "filename": "a.png", "base64": "aGk="}]}
+                   "attachments": [{"type": "image", "filename": "a.png", "base64": PIXEL}]}
         self.assertTrue(has_turn_input(payload))
         self.assertFalse(has_turn_input({"content": " ", "capability": "chat"}))
         self.assertTrue(has_turn_input({"content": "", "capability": "deep_question"}))
@@ -861,15 +871,49 @@ class AttachedDocumentTests(JourneyCase):
         turn = await self.app.send("再说一遍")
         await self.assertAnswersFromTheDocument(turn)
 
-    async def test_pictures_inside_a_document_are_attached_once(self):
-        picture = NS(name="image1.png", mime_type="image/png", data=b"png")
-        self.enterContext(patch(
-            "deeptutor.utils.document_extractor._embedded_images_for_document", return_value=(picture,)))
+    def choose_a_model_that_reads_pictures(self):
         self.enterContext(patch("integration.model_image_verification.require_verified_image_config"))
-        # A text-only model is not sent the pictures of a document (ADR 0037).
         self.enterContext(patch(
             "deeptutor.services.model_selection.runtime.resolve_model_selection",
             return_value=(NS(model="offline"), None, {"model_id": "offline", "capabilities": {"vision": True}})))
+
+    @staticmethod
+    def file_states(events):
+        return [(e["metadata"]["filename"], e["metadata"]["phase"]) for e in events
+                if e.get("source") == "attachment_parsing"]
+
+    async def test_a_picture_nobody_can_open_ends_neither_this_question_nor_the_next(self):
+        self.choose_a_model_that_reads_pictures()
+        photo = {"type": "image", "filename": "IMG_1.HEIC", "mime_type": "image/heic",
+                 "base64": base64.b64encode(b"\0\0\0\x18ftypheic" + b"\0" * 99).decode()}
+        named = {"type": "image", "filename": "b.jpg", "mime_type": "image/jpeg", "base64": PIXEL}
+        turn = await self.app.send("看看这两张图", attachments=[photo, named])
+        _, events = await self.assertJourneyHealthy(turn["id"], status="completed")
+        self.assertEqual([("IMG_1.HEIC", "failed")], self.file_states(events))
+        context = self.cap.contexts[-1]
+        self.assertEqual([("b.jpg", "image/png")], [(a.filename, a.mime_type) for a in context.attachments])
+        self.assertIn('"IMG_1.HEIC" could not be opened', context.user_message)
+        # Earlier pictures come along again. The learner has read about this one already.
+        turn = await self.app.send("第二张是什么颜色")
+        _, events = await self.assertJourneyHealthy(turn["id"], status="completed")
+        self.assertEqual([], self.file_states(events))
+        context = self.cap.contexts[-1]
+        self.assertEqual(["b.jpg"], [a.filename for a in context.attachments])
+        self.assertIn('"IMG_1.HEIC" could not be opened', context.user_message)
+
+    async def test_the_learner_sees_which_file_was_not_read(self):
+        broken = {"type": "file", "filename": "作业.docx",
+                  "base64": base64.b64encode(b"PK\x03\x04 broken").decode()}
+        turn = await self.app.send("批改作业", attachments=[self.document, broken])
+        _, events = await self.assertJourneyHealthy(turn["id"], status="completed")
+        self.assertEqual([("作业.docx", "failed")], self.file_states(events))
+
+    async def test_pictures_inside_a_document_are_attached_once(self):
+        picture = NS(name="image1.png", mime_type="image/png", data=base64.b64decode(PIXEL))
+        self.enterContext(patch(
+            "deeptutor.utils.document_extractor._embedded_images_for_document", return_value=(picture,)))
+        # A text-only model is not sent the pictures of a document (ADR 0037).
+        self.choose_a_model_that_reads_pictures()
         turn = await self.app.send("图里是什么", attachments=[self.document])
         await self.assertJourneyHealthy(turn["id"], status="completed")
         first = [(a.id, a.url) for a in self.cap.contexts[-1].attachments]

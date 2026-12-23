@@ -2170,6 +2170,7 @@
     }
   },
   "deepsteam": {
+    "speechNeedsService": "DeepSteam không có sẵn nhận dạng giọng nói. Hãy chọn một dịch vụ trong mục Nhận dạng giọng nói ở phần cài đặt, hoặc gõ câu trả lời.",
     "reading": "Đang đọc mô hình hiện tại của DeepSteam…",
     "unavailable": "Không đọc được kết nối hiện tại. Hãy kiểm tra dịch vụ trên máy đã chạy rồi thử lại.",
     "routeAccount": "Đăng nhập tài khoản",

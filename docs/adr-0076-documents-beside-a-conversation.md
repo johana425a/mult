@@ -14,6 +14,7 @@
 - 資料の処理に失敗すると、それまでの会話が読めませんでした。
 - 1 ページめくるたびに、提案の質問を書くようモデルへ依頼しました。回答の作成中も依頼しました。
 - 途中の手順の表示が閉じて内容が短くなると、画面は利用者が上へ動かしたと判断し、続きの回答に追従しませんでした。この判断は、通常の会話画面と共通です。
+- 引用したページの証拠が、回答の最後や、質問カードの後の手順で届くと、途中の文章の引用はリンクになりませんでした。
 
 ## 決定
 
@@ -38,6 +39,7 @@
 - 動画の再生中や、資料がまだ開けないときに引用を押すと、引用されたページを読む場所として保存し、その資料へ移ります。
 - EPUB の印と行き先は、本が表示された後に反映します。
 - `#` で始まる同じページ内のリンクは、画面の移動として扱いません。
+- 途中の文章は、その回答全体が証明するページが変わったときに描き直します（`ChatMessageList.tsx` の `provenPages`）。
 - 内容が短くなって画面が上がったときは、追従を続けます。利用者が上へ動かしたときは、これまでどおり止めます。
 
 ## 確認方法
@@ -46,6 +48,7 @@
 - `tests/reading-citation-other-document.spec.tsx`
 - `tests/epub-display-preferences.spec.tsx`
 - `tests/reading-ask-hint.spec.tsx`
+- `tests/process-steps-identity.spec.tsx`
 - `tests/chat-auto-scroll.spec.tsx`
 - `tests/workspace-navigation.spec.tsx`
 - `tests/composer-draft.spec.tsx`

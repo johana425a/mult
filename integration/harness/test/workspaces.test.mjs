@@ -99,6 +99,21 @@ test('review: an invalid source image produces a durable failure before any mode
   }finally{await f.close();}
 });
 
+test('a damaged picture is replaced by a note and the question goes on', {skip:!python,timeout:30000},async()=>{
+  const f=await fixture('authorized-task');
+  try {
+    const whole=(await readFile(join(f.folder,'fixture.png'))).toString('base64');
+    const damaged=Buffer.from(whole,'base64').subarray(0,60).toString('base64');
+    const url=data=>'data:image/png;base64,'+data;
+    const text='FIXTURE_TOOL:'+JSON.stringify({name:'read',arguments:{file_path:'notes.txt'}});
+    const {task}=await f.host.tasks.create({owner:'fixture',source:'chat',surface:'chat',task_key:'damaged-image',workspace_id:f.workspace.id,text,
+      interaction:{surface:'chat',context_ref:'fixture',tools:[],output_dir:join(f.folder,'outputs'),system_prompt:'Teach.',images:[url(damaged),url(whole)]}});
+    await until(async()=>(await f.host.tasks.get(task.id,'fixture')).task.status==='completed');
+    assert.match(f.prompts[0],/One attached picture is damaged/);
+    assert.equal(f.prompts[0].match(/"image_url":/g)?.length,1);
+  }finally{await f.close();}
+});
+
 test('the assistant page lists its own sessions, not the chats and lessons of the workspace', {skip:!python,timeout:30000},async()=>{
   const f=await fixture('authorized-task');
   try {
@@ -252,6 +267,29 @@ test('authorized task tools write explicit outside paths without per-action appr
       const schemas = resumed.ctx.tools.schemas(resumed.ctx.agents.get(f.session.id));
       assert.ok(schemas.some(tool => tool.name === 'subagent'));
     } finally { await resumed.ctx.fiber.dispose(); }
+  } finally { await f.close(); }
+});
+
+test('workspace access takes the absolute paths that the model is told, and only those inside', { skip: !python, timeout: 60000 }, async () => {
+  const f = await fixture();
+  try {
+    await mkdir(join(f.folder, 'catalog'));
+    await writeFile(join(f.folder, 'catalog', 'source.md'), '# Synthetic source');
+    for (const path of [f.folder, join(f.folder, 'catalog')]) {
+      const catalog = await f.command('catalog_workspace', { path }, 'allow', 45000);
+      assert.equal(catalog.result.is_error, false, catalog.result.text);
+      const state = JSON.parse(catalog.result.text);
+      assert.equal(state.catalog_complete, true, catalog.result.text);
+      assert.ok(state.sources.some(source => source.source_identity.source_id.endsWith('source.md')), catalog.result.text);
+    }
+    const read = await f.command('read_document', { path: join(f.folder, 'catalog', 'source.md') }, 'allow', 45000);
+    assert.equal(read.result.is_error, false, read.result.text);
+    assert.match(read.result.text, /Synthetic source/);
+    for (const path of [f.outside, join(f.folder, '..', 'outside'), join(f.folder, 'linked-outside')]) {
+      const denied = await f.command('catalog_workspace', { path }, 'allow', 45000);
+      assert.equal(denied.result.is_error, true, path);
+      assert.doesNotMatch(denied.result.text, /secret/);
+    }
   } finally { await f.close(); }
 });
 

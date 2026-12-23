@@ -3,6 +3,7 @@ import { ASR_PROVIDERS } from '@/lib/audio/constants';
 import { getASRServerDisabledError } from '@/lib/audio/asr-enablement';
 import { normalizeASRUploadAudio } from '@/lib/audio/wav-utils';
 import { createLogger } from '@/lib/logger';
+import i18n from '@/lib/i18n/config';
 
 const log = createLogger('AudioRecorder');
 
@@ -276,7 +277,9 @@ export function useAudioRecorder(options: UseAudioRecorderOptions = {}) {
                 errorMessage = '麦克风权限被拒绝';
                 break;
               case 'network':
-                errorMessage = '网络错误';
+                // DeepSteam modification: Electron has the interface but no
+                // recognition service behind it, so this is not about the network.
+                errorMessage = i18n.t('deepsteam.speechNeedsService');
                 break;
               default:
                 errorMessage = `语音识别错误: ${event.error}`;

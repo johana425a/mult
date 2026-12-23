@@ -27,10 +27,15 @@ export function useResourceReusePolicy(scope: string, continuityKey?: number) {
       setByScope((old) => ({ ...old, [scope]: old[previous.scope] }));
     }
   }
-  const policy = byScope[scope] ?? DEFAULT_RESOURCE_REUSE;
+  const chosen = byScope[scope];
+  const policy = chosen ?? DEFAULT_RESOURCE_REUSE;
   return useMemo(
     () => ({
       policy,
+      /** Undefined until the learner changes it. */
+      chosen,
+      restore: (stored: ResourceReuse) =>
+        setByScope((old) => ({ ...old, [scope]: { ...DEFAULT_RESOURCE_REUSE, ...stored } })),
       setEveryTurn: (kind: ResourceKind, enabled: boolean) =>
         setByScope((old) => ({
           ...old,
@@ -40,7 +45,7 @@ export function useResourceReusePolicy(scope: string, continuityKey?: number) {
           },
         })),
     }),
-    [policy, scope],
+    [chosen, policy, scope],
   );
 }
 export const ResourceReuseContext = createContext<ReturnType<

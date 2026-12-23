@@ -15,6 +15,7 @@ import re
 import time
 from typing import Any
 
+from deeptutor.services.model_selection.conversation import session_llm_selection
 from deeptutor.services.prompt.language import is_chinese as _is_zh
 from deeptutor.services.singleflight_cache import AsyncSingleFlightTTLCache
 from deeptutor.utils.plain_math import plain_math
@@ -88,6 +89,7 @@ class _Material:
     selection: str
     transcript: list[tuple[str, str]]
     transcript_length: int
+    model: dict[str, Any] | None = None
 
     def __bool__(self) -> bool:
         return bool(self.material_id)
@@ -142,19 +144,21 @@ def _load_current_material(workspace_id: str, locator: int | None) -> tuple[str,
     )
 
 
-async def _load_transcript(session_id: str) -> tuple[list[tuple[str, str]], int]:
-    """Load the last four user/assistant turns and the full transcript length."""
+async def _load_transcript(
+    session_id: str,
+) -> tuple[list[tuple[str, str]], int, dict[str, Any] | None]:
+    """The last four user/assistant turns, how many there are, and the chosen model."""
     if not session_id:
-        return ([], 0)
+        return ([], 0, None)
     try:
         from deeptutor.services.session import get_session_store
 
         session = await get_session_store().get_session_with_messages(session_id)
     except Exception:
         logger.debug("reading ask-hint: session %s unreadable", session_id, exc_info=True)
-        return ([], 0)
+        return ([], 0, None)
     if not session:
-        return ([], 0)
+        return ([], 0, None)
 
     messages = [
         message
@@ -166,7 +170,7 @@ async def _load_transcript(session_id: str) -> tuple[list[tuple[str, str]], int]
         content = _clean_context(str(message.get("content") or ""), _MAX_MESSAGE_CHARS)
         if content:
             tail.append((str(message.get("role")), content))
-    return (tail, len(messages))
+    return (tail, len(messages), session_llm_selection(session))
 
 
 async def _collect(
@@ -180,7 +184,7 @@ async def _collect(
         _load_transcript(session_id),
     )
     material_id, title, render_mode, unit_text = position
-    transcript, transcript_length = transcript_data
+    transcript, transcript_length, model = transcript_data
     return _Material(
         material_id=material_id,
         title=title,
@@ -190,6 +194,7 @@ async def _collect(
         selection=_clean_context(selection, _MAX_SELECTION_CHARS),
         transcript=transcript,
         transcript_length=transcript_length,
+        model=model,
     )
 
 
@@ -420,7 +425,7 @@ async def _call_llm(material: _Material, language: str) -> str:
     from deeptutor.services.model_selection.tasks import TaskKind, task_llm_scope
 
     zh = _is_zh(language)
-    with task_llm_scope(TaskKind.READING_ASK_HINT):
+    with task_llm_scope(TaskKind.READING_ASK_HINT, material.model):
         return await asyncio.wait_for(
             complete(
                 prompt=_render(material, zh),

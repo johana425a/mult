@@ -2170,6 +2170,7 @@
     }
   },
   "deepsteam": {
+    "speechNeedsService": "O DeepSteam não tem reconhecimento de voz integrado. Escolha um serviço em Reconhecimento de Fala, nas configurações, ou digite sua resposta.",
     "reading": "Lendo o modelo atual do DeepSteam…",
     "unavailable": "Não foi possível ler a conexão atual. Confirme que os serviços do computador estão ativos e tente de novo.",
     "routeAccount": "Login com conta",

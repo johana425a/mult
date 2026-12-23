@@ -104,6 +104,58 @@ test('a turn that failed on the learning side ends resumable, keeps its session 
   } finally { await f.tasks.close(); }
 });
 
+test('Continue below an answer that broke off tells the model what the page already shows', async () => {
+  const f = await fixture();
+  try {
+    const request = (turn, parent, rows = []) => ({ surface: 'chat', context_ref: 'ref-' + turn, tools: [],
+      binding_identity: { owner: 'learner', workspace: 'native-one', conversation: 'conversation-1' }, history: JSON.stringify(rows),
+      native_branch: { turn, path: 'p-' + turn, ...(parent ? { parent_turn: parent, parent_path: 'p-' + parent } : {}) } });
+    const before = [{ role: 'user', content: 'Hello' }, { role: 'assistant', content: 'EARLIER ANSWER' }];
+    const { task: first } = await f.tasks.create({ ...f.request, native_workspace_id: 'native-one', task_key: 'one', interaction: request('t1', null, before) });
+    const fail = async count => {
+      await until(() => f.turns.length === count, 'turn ' + count);
+      f.workspaces.finish(f.turns[count - 1].id, 'error');
+      await until(async () => (await f.tasks.get(first.id, 'learner')).task.status === 'failed', 'failed ' + count);
+    };
+    await fail(1);
+    // The same turn tries again: the page takes the broken text back, so the
+    // whole answer is wanted, and an earlier answer is not an unfinished one.
+    await f.tasks.resume(first.id, 'learner', request('t1', null, before));
+    await fail(2);
+    assert.doesNotMatch(f.turns[1].payload.text, /unfinished_answer|EARLIER/);
+    // The learner presses Continue, and the first try of that turn fails too.
+    const shown = [...before, { role: 'user', content: 'Build the notes' }, { role: 'assistant', content: 'First, the membrane is' }];
+    const next = request('t2', 't1', shown);
+    const { task } = await f.tasks.resume(first.id, 'learner', next);
+    assert.equal(task.unfinished_answer, undefined, 'the text is not part of the public task');
+    await fail(3);
+    await f.tasks.resume(first.id, 'learner', next);
+    await until(() => f.turns.length === 4);
+    for (const turn of f.turns.slice(2)) {
+      assert.match(turn.payload.text, /<unfinished_answer>\nFirst, the membrane is\n<\/unfinished_answer>/);
+      assert.match(turn.payload.text, /Original task:\nBuild the notes$/);
+    }
+  } finally { await f.tasks.close(); }
+});
+
+test('a very long unfinished answer reaches the model with its beginning, its end and the size of the gap', async () => {
+  const f = await fixture();
+  try {
+    const request = (turn, parent, history) => ({ surface: 'chat', context_ref: turn, tools: [], history,
+      binding_identity: { owner: 'learner', workspace: 'native-one', conversation: 'conversation-1' },
+      native_branch: { turn, path: turn, ...(parent ? { parent_turn: parent, parent_path: parent } : {}) } });
+    const { task } = await f.tasks.create({ ...f.request, native_workspace_id: 'native-one', task_key: 'one', interaction: request('t1', null, '[]') });
+    await until(() => f.turns.length === 1); f.workspaces.finish(f.turns[0].id, 'error');
+    await until(async () => (await f.tasks.get(task.id, 'learner')).task.status === 'failed');
+    const content = 'START' + 'x'.repeat(20000) + 'END';
+    await f.tasks.resume(task.id, 'learner', request('t2', 't1', JSON.stringify([{ role: 'assistant', content }])));
+    await until(() => f.turns.length === 2);
+    const { text } = f.turns[1].payload;
+    assert.match(text, /START/); assert.match(text, /END\n<\/unfinished_answer>/);
+    assert.match(text, /\[\.\.\. 8008 characters left out here \.\.\.\]/);
+  } finally { await f.tasks.close(); }
+});
+
 test('after a failed turn the learner can simply send a new message', async () => {
   const f = await fixture();
   try {

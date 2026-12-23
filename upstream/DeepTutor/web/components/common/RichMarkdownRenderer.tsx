@@ -245,7 +245,7 @@ export default function RichMarkdownRenderer({
     pre: ({ children }: any) => <>{children}</>,
     code: ({ node, children }: any) => (
       <code className="rounded bg-[var(--muted)] px-1 py-0.5 font-mono text-[0.95em] text-[var(--foreground)]/90">
-        {String(children).replace(/\n$/, "")}
+        {String(children ?? "").replace(/\n$/, "")}
       </code>
     ),
     img: () => null,
@@ -441,7 +441,7 @@ export default function RichMarkdownRenderer({
     ),
     pre: ({ children }: any) => <>{children}</>,
     code: ({ node, className: blockClassName, children, ...props }: any) => {
-      const raw = String(children).replace(/\n$/, "");
+      const raw = String(children ?? "").replace(/\n$/, "");
       const langMatch = /language-([A-Za-z0-9_+#.-]+)/.exec(
         blockClassName || "",
       );
@@ -748,8 +748,10 @@ export default function RichMarkdownRenderer({
     return p;
   }, [allowHtml, enableMath, plugins.rehypeRaw, plugins.rehypeKatex]);
 
-  return (
-    <div className={`${rootClasses} ${className}`}>
+  // Reading Markdown is dear, and what is around an answer that is being
+  // written changes far more often than the text that is shown.
+  const drawn = useMemo(
+    () => (
       <ReactMarkdown
         remarkPlugins={remarkPlugins}
         rehypePlugins={rehypePlugins}
@@ -758,6 +760,9 @@ export default function RichMarkdownRenderer({
       >
         {processedContent}
       </ReactMarkdown>
-    </div>
+    ),
+    [components, processedContent, rehypePlugins, remarkPlugins],
   );
+
+  return <div className={`${rootClasses} ${className}`}>{drawn}</div>;
 }

@@ -104,6 +104,7 @@ import { notify } from "@/lib/notifications";
 import { subscribeScheduledTurns } from "@/lib/scheduled-turns";
 import { displaySessionTitle } from "@/lib/session-title";
 import { notifySessionsChanged } from "@/lib/session-events";
+import { tellWhenSeen } from "@/lib/unasked-notice";
 import { publicResolvedModel, saveSessionModel, type ResolvedModel } from "@/lib/resolved-model";
 import { forwardReaderAction } from "@/lib/reading-reader-action";
 import {
@@ -146,7 +147,11 @@ import {
   gateUserReply,
   isMirroredControlAction,
   listedTurnStatus,
+  controlsKnownToServer,
   mergeChangedControls,
+  messageControls,
+  type MessageControls,
+  type UnsentControl,
   needsSingleDelivery,
   regenerateReceiptMatches,
   regenerateTarget,
@@ -273,6 +278,8 @@ export interface ChatState {
    *  inherit 鈥?everything the workspace allows 鈥?which is what a conversation
    *  that never opened the pickers keeps sending. */
   resourceSelection: ResourceSelection;
+  /** The message controls the server has; see unsentControls. */
+  serverControls?: MessageControls;
   messages: MessageItem[];
   isStreaming: boolean;
   currentStage: string;
@@ -465,6 +472,7 @@ interface SessionSnapshot {
   language?: string;
   replyLanguageOverride?: string | null;
   selectedBranches?: Record<string, number>;
+  serverControls?: MessageControls;
 }
 
 type Action =
@@ -480,6 +488,7 @@ type Action =
   | { type: "SET_COURSE_ID"; courseId: string }
   | { type: "SET_PERSONA_SELECTION"; persona: string }
   | { type: "SET_RESOURCE_SELECTION"; selection: ResourceSelection }
+  | { type: "SET_UNSENT_CONTROLS"; key: string; controls: UnsentControl[] }
   | { type: "SET_LANGUAGE"; lang: string }
   | { type: "SET_REPLY_LANGUAGE_OVERRIDE"; key: string; language: string | null }
   | {
@@ -862,6 +871,15 @@ function reducer(state: ProviderState, action: Action): ProviderState {
         ...session,
         resourceSelection: action.selection,
       }));
+    case "SET_UNSENT_CONTROLS": {
+      const session = state.sessions[action.key];
+      if (!session) return state;
+      const changed = Object.fromEntries(action.controls.map(({ name, value }) => [name, value]));
+      return {
+        ...state,
+        sessions: { ...state.sessions, [action.key]: { ...session, ...changed } },
+      };
+    }
     case "SET_LANGUAGE":
       return updateSelectedSession(state, (session) => ({
         ...session,
@@ -918,6 +936,7 @@ function reducer(state: ProviderState, action: Action): ProviderState {
               parentId,
               userId,
             ),
+            serverControls: messageControls(session),
             updatedAt: Date.now(),
           },
         },
@@ -1413,6 +1432,7 @@ function reducer(state: ProviderState, action: Action): ProviderState {
               action.resourceSelection !== undefined
                 ? action.resourceSelection
                 : existing.resourceSelection,
+            serverControls: action.serverControls ?? existing.serverControls,
             messages: action.messages,
             isStreaming: (action.status || "idle") === "running",
             currentStage: "",
@@ -1722,6 +1742,8 @@ interface ChatContextValue {
   setCourseId: (courseId: string) => void;
   setPersonaSelection: (persona: string) => void;
   setResourceSelection: (selection: ResourceSelection) => void;
+  /** Put back what was chosen for the next message, once the server's controls are known. */
+  restoreUnsentControls: (sessionId: string, controls: UnsentControl[]) => void;
   setLanguage: (lang: string) => void;
   setReplyLanguageOverride: (language: string | null) => Promise<void>;
   sendMessage: (
@@ -2424,10 +2446,10 @@ export function ChatStateAdapterProvider({
   // open here shows it as if it had been sent here; the list is read again
   // either way, and a learner who is elsewhere gets a short line.
   useEffect(() => subscribeScheduledTurns((turn) => {
-    const inView = !document.hidden && window.location.href.includes(turn.session_id);
+    const open = () => window.location.href.includes(turn.session_id);
     const names = { name: turn.name, title: displaySessionTitle(turn.title, i18n.t("New conversation")) };
     if (turn.waiting) {
-      notify(i18n.t("Your scheduled task “{{name}}” is due. It starts once you have answered the question in “{{title}}”.", names), { durationMs: 12_000 });
+      tellWhenSeen(i18n.t("Your scheduled task “{{name}}” is due. It starts once you have answered the question in “{{title}}”.", names));
       return;
     }
     if (turn.workspace_id === activeWorkspaceId() && stateRef.current.sessions[turn.session_id]) {
@@ -2436,8 +2458,8 @@ export function ChatStateAdapterProvider({
       });
     }
     notifySessionsChanged();
-    if (inView) return;
-    notify(i18n.t("Your scheduled task “{{name}}” has started in “{{title}}”.", names), { durationMs: 12_000 });
+    // The open conversation shows the question itself.
+    tellWhenSeen(i18n.t("Your scheduled task “{{name}}” has started in “{{title}}”.", names), { unless: open });
   }), []);
 
   /** End a regeneration that brought no answer: the reply it was to replace
@@ -2623,10 +2645,16 @@ export function ChatStateAdapterProvider({
         const doneUserMessageId = (event.metadata as {
           user_message_id?: number | string | null;
         } | undefined)?.user_message_id;
-        if (pendingSubmission && doneUserMessageId != null) {
-          clearFailedSubmission(pendingSubmission.storageKey, pendingSubmission.submissionId);
-          if (pendingSubmission.sourceStorageKey) {
-            clearFailedSubmission(pendingSubmission.sourceStorageKey, pendingSubmission.submissionId);
+        // Stop and a terminal error let go of the pending id before DONE; the
+        // runner still knows which submission it carried.
+        const submissionId = pendingSubmission?.submissionId ?? record.startId;
+        if (submissionId && doneUserMessageId != null) {
+          for (const storageKey of new Set([
+            pendingSubmission?.storageKey,
+            pendingSubmission?.sourceStorageKey,
+            event.session_id,
+          ])) {
+            if (storageKey) clearFailedSubmission(storageKey, submissionId);
           }
         }
         pendingSubmissionIdsRef.current.delete(effectiveKey);
@@ -3194,13 +3222,27 @@ export function ChatStateAdapterProvider({
           return Promise.resolve(false);
         }
         return new Promise<boolean>((resolve) => {
-          const timerId = setTimeout(() => {
+          let timerId: ReturnType<typeof setTimeout>;
+          const tryAgainIn = (delay: number) => {
+            timerId = setTimeout(() => {
+              stopWaiting();
+              retryTimersRef.current.delete(timerId);
+              resolve(
+                dispatchToRunner(key, command, { ...options, owner: runner, attempt: attempt + 1 }),
+              );
+            }, delay);
+            retryTimersRef.current.add(timerId);
+          };
+          // A connection opens within some milliseconds. The question leaves
+          // then, not at the end of the interval. The client says "connected"
+          // before it empties its queue, so this waits until that is done.
+          const stopWaiting = runner.client.onConnectionState((connection) => {
+            if (connection !== "connected") return;
+            clearTimeout(timerId);
             retryTimersRef.current.delete(timerId);
-            resolve(
-              dispatchToRunner(key, command, { ...options, owner: runner, attempt: attempt + 1 }),
-            );
-          }, SUBMIT_CONNECT_RETRY_INTERVAL_MS);
-          retryTimersRef.current.add(timerId);
+            tryAgainIn(0);
+          });
+          tryAgainIn(SUBMIT_CONNECT_RETRY_INTERVAL_MS);
         });
       }
       if (start) {
@@ -3369,6 +3411,7 @@ export function ChatStateAdapterProvider({
     return Boolean(session?.isStreaming || session?.activeTurnId);
   }, []);
 
+  const unsentOnLoadRef = useRef(new Map<string, UnsentControl[]>());
   const loadSession = useCallback(
     async (
       sessionId: string,
@@ -3457,26 +3500,25 @@ export function ChatStateAdapterProvider({
           clearFailedSubmission(unboundDraftKey, draftRecord.submissionId);
         }
       }
-      if (!options?.revalidate && loadedStatus !== "running") {
-        for (const failedRecord of readFailedSubmissions(key)) {
-          if (serverContainsFailedSubmission(session.messages ?? [], failedRecord)) {
-            clearFailedSubmission(key, failedRecord.submissionId);
-          } else {
-            restoredMessages = [
-              ...restoredMessages,
-              restoredFailedMessage(
-                failedRecord,
-                tipMessageId(buildVisiblePath(
-                  restoredMessages,
-                  normalizeSelectedBranches(session.preferences?.selected_branches),
-                ).messages),
-              ),
-            ];
-            restoredStatus = "failed";
-          }
+      const showsUnsent = !options?.revalidate && loadedStatus !== "running";
+      for (const failedRecord of readFailedSubmissions(key)) {
+        if (serverContainsFailedSubmission(session.messages ?? [], failedRecord)) {
+          clearFailedSubmission(key, failedRecord.submissionId);
+        } else if (showsUnsent) {
+          restoredMessages = [
+            ...restoredMessages,
+            restoredFailedMessage(
+              failedRecord,
+              tipMessageId(buildVisiblePath(
+                restoredMessages,
+                normalizeSelectedBranches(session.preferences?.selected_branches),
+              ).messages),
+            ),
+          ];
+          restoredStatus = "failed";
         }
       }
-      const loaded: Action & SessionSnapshot = {
+      const snapshot: Action & SessionSnapshot = {
         type: options?.revalidate ? "REVALIDATE_SESSION" : "LOAD_SESSION",
         key,
         sessionId: key,
@@ -3537,10 +3579,20 @@ export function ChatStateAdapterProvider({
           session.preferences?.selected_branches,
         ),
       };
-      // Controls the learner changed during the read keep their new value.
+      const loaded = {
+        ...snapshot,
+        serverControls: messageControls({
+          activeCapability: snapshot.capability,
+          knowledgeBases: snapshot.knowledgeBases,
+          personaSelection: snapshot.personaSelection,
+          resourceSelection: snapshot.resourceSelection,
+        }),
+      };
+      // Controls the learner changed since the server last heard of them keep
+      // their new value.
       const merged = mergeChangedControls(
         loaded,
-        controlsAtRead,
+        controlsKnownToServer(controlsAtRead),
         stateRef.current.sessions[key],
       );
       dispatch(merged);
@@ -3582,6 +3634,11 @@ export function ChatStateAdapterProvider({
       // Subscribed first, then mirrored: an immediate send targets this
       // conversation without the new socket also resuming the turn above.
       stateRef.current = reducer(stateRef.current, merged);
+      const unsent = unsentOnLoadRef.current.get(key);
+      if (unsent) {
+        unsentOnLoadRef.current.delete(key);
+        dispatch({ type: "SET_UNSENT_CONTROLS", key, controls: unsent });
+      }
       return messages;
     },
     [ensureRunner, hydrateMessages, sendThroughRunner, ownsStream, dispatch],
@@ -4683,6 +4740,7 @@ export function ChatStateAdapterProvider({
       courseId: current.courseId,
       personaSelection: current.personaSelection,
       resourceSelection: current.resourceSelection,
+      serverControls: current.serverControls,
       messages: current.messages,
       isStreaming: current.isStreaming,
       currentStage: current.currentStage,
@@ -4794,6 +4852,12 @@ export function ChatStateAdapterProvider({
 
   const setResourceSelection = useCallback((selection: ResourceSelection) => {
     dispatch({ type: "SET_RESOURCE_SELECTION", selection });
+  }, []);
+
+  const restoreUnsentControls = useCallback((key: string, controls: UnsentControl[]) => {
+    if (stateRef.current.sessions[key]?.serverControls) {
+      dispatch({ type: "SET_UNSENT_CONTROLS", key, controls });
+    } else unsentOnLoadRef.current.set(key, controls);
   }, []);
 
   const setLanguage = useCallback((lang: string) => {
@@ -5017,6 +5081,7 @@ export function ChatStateAdapterProvider({
       setCourseId,
       setPersonaSelection,
       setResourceSelection,
+      restoreUnsentControls,
       setLanguage,
       setReplyLanguageOverride,
       sendMessage,
@@ -5051,6 +5116,7 @@ export function ChatStateAdapterProvider({
       setCourseId,
       setPersonaSelection,
       setResourceSelection,
+      restoreUnsentControls,
       setLanguage,
       setReplyLanguageOverride,
       sendMessage,

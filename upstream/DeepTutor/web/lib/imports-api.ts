@@ -17,85 +17,91 @@ export interface ImportResult {
   sessions: ImportSessionOutcome[];
 }
 
-const IMPORTED_CACHE_PREFIX = "imported-sessions:";
+const IMPORTED_CACHE_KEY = "imported-sessions";
 
-export async function importChatHistory(
-  source: ImportSource,
-  sessions: NormalizedSession[],
-  agent?: { id: string; name: string },
-): Promise<ImportResult> {
-  if (sessions.length === 0) {
-    throw new Error("No sessions to import");
+/** Most conversations one request may carry, and roughly how much text. */
+const BATCH_SESSIONS = 100;
+const BATCH_CHARACTERS = 8_000_000;
+/** The server lists at most this many conversations at a time. */
+const LIST_PAGE = 200;
+
+function* batches(sessions: NormalizedSession[], limit: number) {
+  let batch: NormalizedSession[] = [];
+  let characters = 0;
+  for (const session of sessions) {
+    const size = session.messages.reduce((sum, message) => sum + message.content.length, 0);
+    if (batch.length && (batch.length >= limit || characters + size > BATCH_CHARACTERS)) {
+      yield batch;
+      batch = [];
+      characters = 0;
+    }
+    batch.push(session);
+    characters += size;
   }
-  const response = await apiFetch(apiUrl("/api/imports/chat-history"), {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      source,
-      sessions,
-      agent_id: agent?.id ?? "",
-      agent_name: agent?.name ?? "",
-    }),
-  });
-  if (!response.ok) {
-    throw new Error(`Import failed: ${response.status}`);
-  }
-  const data = (await response.json()) as ImportResult;
-  invalidateClientCache(IMPORTED_CACHE_PREFIX);
-  return data;
+  if (batch.length) yield batch;
 }
 
 /**
- * Upload a large static export without crossing the backend's per-request
- * session ceiling. Re-imports are idempotent, so a retry after a partial
- * network failure safely skips batches that already landed.
+ * Upload conversations a part at a time: the server refuses more than 1000 in
+ * one request, and years of history do not fit in one body. Importing the same
+ * conversation again changes nothing, so a retry after a lost connection skips
+ * what has already arrived.
  */
-export async function importChatHistoryInBatches(
+export async function importChatHistory(
   source: ImportSource,
   sessions: NormalizedSession[],
   options?: {
+    agent?: { id: string; name: string };
     batchSize?: number;
     onProgress?: (done: number, total: number) => void;
   },
 ): Promise<ImportResult> {
-  if (sessions.length === 0) throw new Error("No sessions to import");
-  const batchSize = Math.max(1, Math.min(1000, options?.batchSize ?? 100));
   const combined: ImportResult = { imported: 0, skipped: 0, sessions: [] };
-  for (let start = 0; start < sessions.length; start += batchSize) {
-    const batch = sessions.slice(start, start + batchSize);
-    const result = await importChatHistory(source, batch);
-    combined.imported += result.imported;
-    combined.skipped += result.skipped;
-    combined.sessions.push(...result.sessions);
-    options?.onProgress?.(
-      Math.min(start + batch.length, sessions.length),
-      sessions.length,
-    );
+  let done = 0;
+  try {
+    for (const batch of batches(sessions, options?.batchSize ?? BATCH_SESSIONS)) {
+      const response = await apiFetch(apiUrl("/api/imports/chat-history"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          source,
+          sessions: batch,
+          agent_id: options?.agent?.id ?? "",
+          agent_name: options?.agent?.name ?? "",
+        }),
+      });
+      if (!response.ok) throw new Error(`Import failed: ${response.status}`);
+      const result = (await response.json()) as ImportResult;
+      combined.imported += result.imported;
+      combined.skipped += result.skipped;
+      combined.sessions.push(...result.sessions);
+      done += batch.length;
+      options?.onProgress?.(done, sessions.length);
+    }
+  } finally {
+    if (done) invalidateClientCache(IMPORTED_CACHE_KEY);
   }
   return combined;
 }
 
+/** Every imported conversation, newest first. */
 export async function listImportedSessions(
-  limit = 200,
-  offset = 0,
   options?: { force?: boolean },
 ): Promise<SessionSummary[]> {
-  const qs = new URLSearchParams({
-    limit: String(limit),
-    offset: String(offset),
-  });
   return withClientCache<SessionSummary[]>(
-    `${IMPORTED_CACHE_PREFIX}${limit}:${offset}`,
+    IMPORTED_CACHE_KEY,
     async () => {
-      const response = await apiFetch(
-        apiUrl(`/api/imports/chat-history?${qs.toString()}`),
-        { cache: "no-store" },
-      );
-      if (!response.ok) {
-        throw new Error(`Request failed: ${response.status}`);
+      const found = new Map<string, SessionSummary>();
+      for (let offset = 0; ; offset += LIST_PAGE) {
+        const response = await apiFetch(
+          apiUrl(`/api/imports/chat-history?limit=${LIST_PAGE}&offset=${offset}`),
+          { cache: "no-store" },
+        );
+        if (!response.ok) throw new Error(`Request failed: ${response.status}`);
+        const page = ((await response.json()) as { sessions?: SessionSummary[] }).sessions ?? [];
+        for (const session of page) found.set(session.session_id || session.id, session);
+        if (page.length < LIST_PAGE) return [...found.values()];
       }
-      const data = (await response.json()) as { sessions: SessionSummary[] };
-      return data.sessions ?? [];
     },
     { force: options?.force, ttlMs: 15_000 },
   );

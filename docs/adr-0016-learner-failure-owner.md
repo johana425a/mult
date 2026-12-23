@@ -21,6 +21,7 @@
 9. `lib/chat-send-guard.ts` は、React が再描画する前に届いた送信や再生成（Regenerate）の二つ目のコピー（ダブルクリック）を破棄します。最初のコピーのターンが終わった後の送信を止めることはありません。オフラインによる失敗は、ブラウザーの `online` イベントを待ってから一度だけ自動で再試行します。
 
 10. Harness のタスクを伴うターンが失敗し、終了エラーに `task_id` がある場合は、`lib/turn-recovery-policy.ts` の `canContinueFailedTask` が「继续」（英語表示では Continue）の操作を許可します。操作は `continueCommand` の一言を学習者のメッセージとして送り、バックエンド（`integration/harness_execution.py` の `_RESUME_PHRASES`）が同じタスクを同じセッションで再開します。学習者が停止したターン、追加ラウンドの失敗、`retryable: false`、資料・トピック・アカウントの変更、利用上限では表示しません。
+11. ワークスペースのエージェントの画面（`HarnessWorkspaceAgent`）も、同じ種類と文言を使います。以前は、キーの失効、混雑、拒否、空の応答、切断のどれでも、タスクが何も言わずに終わっていました。理由は Host の `turn/end` に記録されていましたが、画面が表示していませんでした。Host は `integration/model_failures.py` の文だけを渡し、コードは渡さないため、文から種類を判定します。停止したタスクには「已停止」と表示します。接続が戻ると、切断の知らせは消えます。
 
 ## 影響
 
@@ -32,4 +33,4 @@
 `node --test tests/learner-failure.test.mjs tests/chat-user-journeys.test.mjs
 tests/classroom-retry.test.mjs`、
 `python -I -B tests/test_patch_chat_calm_failures.py`、および web パッケージ内の更新済みの vitest の仕様 `tests/chat-submission-clock.spec.tsx` と
-`tests/chat/ChatWorkspace.smoke.spec.tsx` で確認します。
+`tests/chat/ChatWorkspace.smoke.spec.tsx` で確認します。ワークスペースのエージェントの画面は `web/tests/harness-workspace-agent.spec.tsx`、文から種類への判定は `web/tests/learner-failure-service.test.ts` で確認します。

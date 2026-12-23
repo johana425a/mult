@@ -91,3 +91,14 @@ test("nothing is revealed once the cursor has caught up", () => {
   assert.equal(revealStep(500, 500), 0);
   assert.equal(revealStep(500, 400), 0);
 });
+
+test("an answer that is dear to draw leaves the page free between two drawings", () => {
+  // Coloured code and formulas cost many times what prose of the same length
+  // does. A fixed gap was shorter than one drawing, so the page only drew and
+  // a pressed key waited for more than a second.
+  assert.equal(revealGapMs(20_000, {}, 10), 120, "a cheap drawing changes nothing");
+  assert.equal(revealGapMs(900, {}, 16), 0, "a short reply still types out");
+  assert.equal(revealGapMs(20_000, {}, 100), 400);
+  assert.equal(revealGapMs(900, {}, 60), 240);
+  assert.equal(revealGapMs(50_000, {}, 5_000), 1000, "the answer is still seen to grow");
+});

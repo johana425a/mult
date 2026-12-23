@@ -17,14 +17,15 @@ import {
 } from "@/lib/partners-api";
 import {
   ATTACHMENT_ACCEPT,
-  classifyFile,
   docIconFor,
   formatBytes,
   isSvgFilename,
 } from "@/lib/doc-attachments";
 import {
+  attachmentRejectionText,
   COMPOSER_MAX_CHARS,
   overlongPasteAsFile,
+  selectAttachmentFiles,
 } from "@/features/chat/controllers/pending-attachments";
 import { useAttachmentLimits } from "@/lib/attachment-limits";
 import { notify } from "@/lib/notifications";
@@ -184,50 +185,19 @@ export const PartnerComposer = memo(function PartnerComposer({
     errorTimerRef.current = setTimeout(() => {
       setAttachmentError(null);
       errorTimerRef.current = null;
-    }, 4000);
+    }, 8000);
   }, []);
 
   const filterFiles = useCallback(
     (files: File[]) => {
-      let runningTotal = attachments.reduce((sum, item) => sum + item.size, 0);
-      const accepted: File[] = [];
-      const rejected: {
-        name: string;
-        reason: "unsupported" | "too_large" | "quota";
-      }[] = [];
-
-      for (const file of files) {
-        if (!classifyFile(file)) {
-          rejected.push({ name: file.name, reason: "unsupported" });
-          continue;
-        }
-        if (file.size > attachmentLimits.maxFileBytes) {
-          rejected.push({ name: file.name, reason: "too_large" });
-          continue;
-        }
-        if (runningTotal + file.size > attachmentLimits.maxTotalBytes) {
-          rejected.push({ name: file.name, reason: "quota" });
-          break;
-        }
-        runningTotal += file.size;
-        accepted.push(file);
-      }
-
+      const { accepted, rejected } = selectAttachmentFiles(
+        files,
+        attachments.reduce((sum, item) => sum + item.size, 0),
+        attachmentLimits,
+      );
       if (rejected.length) {
-        const first = rejected[0];
-        if (first.reason === "too_large") {
-          showAttachmentError(
-            t("File too large: {{name}}", { name: first.name }),
-          );
-        } else if (first.reason === "quota") {
-          showAttachmentError(t("Too many files, skipped some"));
-        } else {
-          showAttachmentError(
-            t("Unsupported file type: {{name}}", { name: first.name }),
-          );
-        }
+        showAttachmentError(attachmentRejectionText(rejected[0], t));
       }
-
       return accepted;
     },
     [attachments, attachmentLimits, showAttachmentError, t],

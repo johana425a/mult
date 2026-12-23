@@ -91,7 +91,7 @@ it("saves a written answer unjudged, then what the learner says, and reports the
 
 it("takes the verdict of the AI judge", async () => {
   api.startQuizJudge.mockImplementation((_request, handlers) => {
-    queueMicrotask(() => handlers.onDone("⚠️ 部分正确：没有提到脱氢反应。"));
+    queueMicrotask(() => handlers.onDone("⚠️ 部分正确：没有提到脱氢反应。", true));
     return { close: vi.fn(), cancel: vi.fn() };
   });
   show("s2");
@@ -100,6 +100,20 @@ it("takes the verdict of the AI judge", async () => {
   await waitFor(() => expect(saved().at(-1)).toEqual(["partial", false]));
   await settle();
   expect(screen.getByText("部分正确")).toBeInTheDocument();
+});
+
+it("keeps the question open when the AI judge did not see every picture", async () => {
+  api.startQuizJudge.mockImplementation((_request, handlers) => {
+    queueMicrotask(() => handlers.onDone("❌ 不正确：没有看到图片，评判可能不完整。", false));
+    return { close: vi.fn(), cancel: vi.fn() };
+  });
+  show("s-unseen");
+  await answer("见图。");
+  fireEvent.click(screen.getByRole("button", { name: "AI 评判" }));
+  expect(await screen.findByText(/没有看到图片/)).toBeInTheDocument();
+  await settle();
+  expect(saved().at(-1)).toEqual(["ungraded", false]);
+  expect(screen.getByRole("button", { name: "答对了" })).toBeInTheDocument();
 });
 
 it.each([

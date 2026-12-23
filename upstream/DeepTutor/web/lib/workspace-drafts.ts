@@ -1,9 +1,22 @@
 import { activeWorkspaceId } from './workspace-scope'
 import { fetchAuthStatus } from './auth'
 
+/** What the learner set in the message box, by name. Only its page can read it. */
+export type DraftChoices = {
+  /** Chosen for the message itself, so it is worth keeping without a text. */
+  material?: Record<string, unknown>
+  /** Settings of a chat that has not started. They stay with its first message. */
+  setup?: Record<string, unknown>
+}
+
 export type WorkspaceDraft = {
   text: string
   attachments: { filename: string; base64?: string; mimeType?: string }[]
+  choices?: DraftChoices
+}
+
+export function isEmptyDraft(draft: WorkspaceDraft): boolean {
+  return !draft.text && !draft.attachments.length && !draft.choices?.material
 }
 
 /**
@@ -53,7 +66,7 @@ async function writeDraft(draftKey: string, draft: WorkspaceDraft, expectedText?
         request.onsuccess = () => {
           if (request.result?.text === expectedText) store.delete(draftKey)
         }
-      } else if (draft.text || draft.attachments.length) store.put(draft, draftKey)
+      } else if (!isEmptyDraft(draft)) store.put(draft, draftKey)
       else store.delete(draftKey)
       tx.oncomplete = () => resolve()
       tx.onerror = () => reject(tx.error)
@@ -125,11 +138,12 @@ export async function transferWorkspaceDraft(destination: string): Promise<void>
   const source = activeWorkspaceId()
   if (source === destination) return
   const draft = await readWorkspaceDraft()
-  if (!draft || (!draft.text && !draft.attachments.length)) return
+  if (!draft || isEmptyDraft(draft)) return
   const prior = await readWorkspaceDraft(destination, '/chat')
   await saveWorkspaceDraft({
     text: [prior?.text, draft.text].filter(Boolean).join('\n\n'),
     attachments: [...(prior?.attachments || []), ...draft.attachments],
+    choices: draft.choices ?? prior?.choices,
   }, destination, '/chat')
   await saveWorkspaceDraft({ text: '', attachments: [] })
 }

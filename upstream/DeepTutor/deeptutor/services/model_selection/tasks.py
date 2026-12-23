@@ -20,14 +20,15 @@ common case and means *follow the global task model*.
 
 Leaving the whole thing empty is the default. Then the scope below is a no-op
 and every call resolves what it always did — for the title, the model the turn
-itself is running on; for the starters, the active default. Failure inherits
+itself is running on; for the line under a composer, the model of that
+conversation; for the starters, the active default. Failure inherits
 too: a task profile pointing at nothing, a catalog that will not load, a
 provider that no longer works — none of that is worth failing a title over.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass
@@ -37,6 +38,8 @@ from typing import Any
 
 from deeptutor.services.config.model_catalog import get_model_catalog_service
 from deeptutor.services.llm.config import LLMConfig
+
+from .conversation import conversation_llm_scope
 
 logger = logging.getLogger(__name__)
 
@@ -210,42 +213,48 @@ def task_service_configured(
         return False
 
 
-@contextmanager
-def task_llm_scope(kind: TaskKind) -> Iterator[LLMConfig | None]:
-    """Install the task model for *kind* for the duration of the block.
-
-    Yields the config that was installed, or ``None`` when this kind inherits —
-    which callers can log but never have to branch on. *kind* is required so
-    that the settings page can list every call that runs on a task model; a new
-    call site with no kind to name is a new :class:`TaskKind` member.
-    """
+def _task_config(kind: TaskKind) -> LLMConfig | None:
+    """The model set for *kind*, or ``None`` when it inherits."""
     try:
         catalog = catalog_for_task(get_model_catalog_service().load(), kind)
-    except Exception:
-        logger.debug("Task catalog unreadable — inheriting", exc_info=True)
-        yield None
-        return
+        if not task_service_configured(catalog):
+            return None
+        from deeptutor.services.config.provider_runtime import resolve_llm_runtime_config
 
-    if not task_service_configured(catalog):
-        yield None
-        return
+        from .runtime import llm_config_from_resolved
 
-    from deeptutor.services.config.provider_runtime import resolve_llm_runtime_config
-    from deeptutor.services.llm import config as llm_config_module
-
-    from .runtime import llm_config_from_resolved
-
-    try:
-        config = llm_config_from_resolved(
+        return llm_config_from_resolved(
             resolve_llm_runtime_config(catalog, service_name=TASK_SERVICE)
         )
-        token = llm_config_module.set_scoped_llm_config(config)
     except Exception:
         # Configured but unusable. Inheriting is strictly better than not
         # writing a title at all.
-        logger.debug("Task model activation failed — inheriting", exc_info=True)
-        yield None
+        logger.debug("Task model unusable — inheriting", exc_info=True)
+        return None
+
+
+@contextmanager
+def task_llm_scope(
+    kind: TaskKind, conversation: Mapping[str, Any] | None = None
+) -> Iterator[LLMConfig | None]:
+    """Install the task model for *kind* for the duration of the block.
+
+    Yields the config that was installed, or ``None`` when this kind inherits —
+    which callers can log but never have to branch on. A call about a
+    conversation but outside its turns passes the model chosen there as
+    *conversation*, to inherit that one. *kind* is required so that the
+    settings page can list every call that runs on a task model; a new call
+    site with no kind to name is a new :class:`TaskKind` member.
+    """
+    config = _task_config(kind)
+    if config is None:
+        with conversation_llm_scope(conversation):
+            yield None
         return
+
+    from deeptutor.services.llm import config as llm_config_module
+
+    token = llm_config_module.set_scoped_llm_config(config)
     try:
         yield config
     finally:

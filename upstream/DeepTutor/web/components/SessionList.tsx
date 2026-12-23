@@ -17,6 +17,8 @@ import {
   type DayGroupKey,
 } from "@/lib/relative-time";
 import { isPlaceholderSessionTitle } from "@/lib/session-title";
+import { calmActionError } from "@/lib/learner-copy";
+import { notify } from "@/lib/notifications";
 
 interface SessionListProps {
   sessions: SessionSummary[];
@@ -88,9 +90,23 @@ export default function SessionList({
       setDraftTitle("");
       return;
     }
-    await onRename(editingId, nextTitle);
+    try {
+      await onRename(editingId, nextTitle);
+    } catch (error) {
+      // The name typed so far stays in the box.
+      notify(calmActionError(error, "save"), { tone: "error" });
+      return;
+    }
     setEditingId(null);
     setDraftTitle("");
+  };
+
+  const remove = async (sessionId: string) => {
+    try {
+      await onDelete(sessionId);
+    } catch (error) {
+      notify(calmActionError(error, "delete"), { tone: "error" });
+    }
   };
 
   if (loading) {
@@ -224,7 +240,7 @@ export default function SessionList({
                 <button
                   onClick={(event) => {
                     event.stopPropagation();
-                    void onDelete(session.session_id);
+                    void remove(session.session_id);
                   }}
                   className="rounded p-0.5 text-[var(--muted-foreground)] hover:text-[var(--destructive)]"
                   aria-label={t("Delete chat")}
@@ -354,7 +370,7 @@ export default function SessionList({
                       <button
                         onClick={(event) => {
                           event.stopPropagation();
-                          void onDelete(session.session_id);
+                          void remove(session.session_id);
                         }}
                         className="rounded p-0.5 text-[var(--muted-foreground)] hover:bg-[var(--background)] hover:text-[var(--destructive)]"
                         aria-label={t("Delete chat")}

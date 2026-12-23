@@ -23,6 +23,8 @@ import {
   useState,
 } from "react";
 import { useChatRouteSession } from "@/features/chat/controllers/useChatRouteSession";
+import { useDraftChoices } from "@/features/chat/controllers/useDraftChoices";
+import { unsentControls } from "@/features/chat/model/chat-controls";
 import { draftFromUnsent } from "@/features/chat/model/unsent-draft";
 import { waitForReplyLanguageSave } from "@/features/chat/controllers/reply-language-save";
 
@@ -84,6 +86,7 @@ import {
   readFileAsDataUrl,
 } from "@/lib/file-attachments";
 import {
+  attachmentRejectionText,
   fileToPendingAttachment,
   overlongPasteAsFile,
   selectAttachmentFiles,
@@ -298,6 +301,7 @@ export default function ChatWorkspace() {
     setLLMSelection,
     setPersonaSelection,
     setResourceSelection,
+    restoreUnsentControls,
     setReplyLanguageOverride,
     sendMessage: sendMessageFromAdapter,
     cancelStreamingTurn,
@@ -320,6 +324,8 @@ export default function ChatWorkspace() {
 
   // What was open before this page; its own conversation is another one.
   const [entrySessionId] = useState(state.sessionId);
+  const conversationId =
+    sessionIdParam || (state.sessionId !== entrySessionId ? state.sessionId : null);
   const [replyLanguageSavingKey, setReplyLanguageSavingKey] = useState<string | null>(null);
   const replyLanguageSaveRef = useRef<{ key: string; pending: Promise<void> } | null>(null);
   const handleReplyLanguageChange = useCallback((value: string) => {
@@ -340,7 +346,10 @@ export default function ChatWorkspace() {
       });
   }, [setReplyLanguageOverride, state.sessionKey, t]);
 
-  const resourceReuse = useResourceReusePolicy(state.sessionKey || "draft", state.messages[0]?.id);
+  const resourceReuse = useResourceReusePolicy(
+    conversationId || state.sessionKey || "draft",
+    state.messages[0]?.id,
+  );
   const [knowledgeBases, setKnowledgeBases] = useState<KnowledgeBase[]>([]);
   const [knowledgeBasesLoaded, setKnowledgeBasesLoaded] = useState(false);
   const availableKbNames = useMemo(
@@ -384,6 +393,11 @@ export default function ChatWorkspace() {
   const draftTaskIds = useMemo(
     () => draftTaskSelections[state.sessionKey] ?? [],
     [draftTaskSelections, state.sessionKey],
+  );
+  const setDraftTaskIds = useCallback(
+    (ids: string[]) =>
+      setDraftTaskSelections((value) => ({ ...value, [state.sessionKey]: ids })),
+    [state.sessionKey],
   );
   const activeWorkspace = useMemo(
     () =>
@@ -1495,7 +1509,7 @@ export default function ChatWorkspace() {
     attachmentErrorTimer.current = setTimeout(() => {
       setAttachmentError(null);
       attachmentErrorTimer.current = null;
-    }, 4000);
+    }, 8000);
   }, []);
 
   const filterAndReportFiles = useCallback(
@@ -1506,16 +1520,7 @@ export default function ChatWorkspace() {
         attachmentLimits,
       );
       if (rejected.length) {
-        const first = rejected[0];
-        let msg: string;
-        if (first.reason === "too_large") {
-          msg = t("File too large: {{name}}", { name: first.name });
-        } else if (first.reason === "quota") {
-          msg = t("Too many files, skipped some");
-        } else {
-          msg = t("Unsupported file type: {{name}}", { name: first.name });
-        }
-        showAttachmentError(msg);
+        showAttachmentError(attachmentRejectionText(rejected[0], t));
       }
       return accepted;
     },
@@ -1858,6 +1863,52 @@ export default function ChatWorkspace() {
   const [subagentBudget, setSubagentBudget] = useState<number | null>(null);
   const [selectedPartner, setSelectedPartner] = useState<string | null>(null);
   const [selectedPartnerGroup, setSelectedPartnerGroup] = useState<string | null>(null);
+  const nextMessageControls = useMemo(
+    () => (state.sessionId === conversationId ? unsentControls(state) : []),
+    // The six fields it reads, not every delta of an answer.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      conversationId,
+      state.sessionId,
+      state.serverControls,
+      state.workspaceMode,
+      state.activeCapability,
+      state.knowledgeBases,
+      state.personaSelection,
+      state.resourceSelection,
+    ],
+  );
+  const { draftChoices, restoreDraftChoices } = useDraftChoices(
+    {
+      books: [selectedBookReferences, setSelectedBookReferences],
+      reading: [selectedReadingReferences, setSelectedReadingReferences],
+      notebooks: [selectedNotebookRecords, setSelectedNotebookRecords],
+      history: [selectedHistorySessions, setSelectedHistorySessions],
+      agentSessions: [selectedAgentSessions, setSelectedAgentSessions],
+      questions: [selectedQuestionEntries, setSelectedQuestionEntries],
+      memory: [selectedMemoryFiles, setSelectedMemoryFiles],
+      partner: [selectedPartner, setSelectedPartner],
+      partnerGroup: [selectedPartnerGroup, setSelectedPartnerGroup],
+      everyTurn: [resourceReuse.chosen, resourceReuse.restore],
+      ...(conversationId && {
+        controls: [
+          nextMessageControls,
+          (controls) => restoreUnsentControls(conversationId, controls),
+        ],
+      }),
+    },
+    conversationId
+      ? null
+      : {
+          model: [state.llmSelection, setLLMSelection],
+          mode: [state.activeCapability, setCapability],
+          knowledgeBases: [state.knowledgeBases, setKBs],
+          persona: [state.personaSelection, setPersonaSelection],
+          resources: [state.resourceSelection, setResourceSelection],
+          language: [state.replyLanguageOverride, (value) => void setReplyLanguageOverride(value)],
+          tasks: [draftTaskIds, setDraftTaskIds],
+        },
+  );
 
   useEffect(() => {
     void getSubagentSettings()
@@ -2840,11 +2891,11 @@ export default function ChatWorkspace() {
                 onToggleKB={handleToggleKB}
                 onSelectLLM={setLLMSelection}
                 taskSessionId={state.sessionId}
-                conversationId={
-                  sessionIdParam || (state.sessionId !== entrySessionId ? state.sessionId : null)
-                }
+                conversationId={conversationId}
+                draftChoices={draftChoices}
+                onRestoreDraftChoices={restoreDraftChoices}
                 draftTaskIds={draftTaskIds}
-                onDraftTaskIdsChange={ids => setDraftTaskSelections(value => ({ ...value, [state.sessionKey]: ids }))}
+                onDraftTaskIdsChange={setDraftTaskIds}
                 onTasksLinked={ensureActivityPanelOpen}
                 onSelectNotebookPicker={handleSelectNotebookPicker}
                 onSelectBookPicker={handleSelectBookPicker}

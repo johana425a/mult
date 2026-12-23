@@ -5,7 +5,7 @@ import { UsageFooter } from "./UsageFooter";
 import { StoppedLine, TurnFailureLine } from "./TurnEndLine";
 import { ResolvedModelBadge } from '@/components/common/ResolvedModelBadge';
 import { messageResolvedModel } from '@/lib/resolved-model';
-import { cumulativeMessageUsage, messageUsage } from "./usage-summary";
+import { cumulativeMessageUsage, messageUsage, type UsageSummary } from "./usage-summary";
 import {
   memo,
   useCallback,
@@ -78,7 +78,7 @@ import type { SelectedBookReference } from "@/lib/book-references";
 import { buildVisiblePath, type SiblingInfo } from "@/lib/message-branches";
 import { hasOpenQuestion, isWaitingForAnswer } from "@/lib/ask-user-state";
 import { turnAnchorKey } from "@/lib/chat-outline";
-import { readingPassageHref } from "@/lib/reading-citations";
+import { readingPassageHref, verifiedReadingLocators } from "@/lib/reading-citations";
 import { shouldSubmitOnEnter } from "@/lib/composer-keyboard";
 import { useImeComposing } from "@/lib/use-ime-composing";
 import type { SpaceMemoryFile } from "@/lib/space-items";
@@ -138,6 +138,7 @@ import {
 } from "@/lib/learner-failure";
 import { canContinueFailedTask } from "@/lib/turn-recovery-policy";
 import { agentGlyph } from "@/components/agents/agent-icons";
+import { useSteadyCallbacks, useSteadyMap, useSteadySet } from "@/hooks/useSteady";
 import { useConsultationReference } from "@/hooks/useConsultationReference";
 import { useConnectedAgentKinds } from "@/hooks/useConnectedAgentKinds";
 import {
@@ -279,9 +280,9 @@ function sameProcess(a: MessageSegment[], b: MessageSegment[]): boolean {
  * number and the segments' keys are not enough: another version of the answer,
  * or the whole record after its preview, can have the same ones.
  *
- * ``events`` is deliberately left out of the comparison. It is read only to
- * verify reading-material locators, and anything that could verify one is a
- * tool call — which lands in a run of steps and moves the key on its own.
+ * ``events`` itself is left out of the comparison: every delta makes a new list.
+ * The prose reads it for one thing, which pages it may link to, and the proof
+ * of a page can arrive in another run of steps. ``provenPages`` stands for it.
  */
 const ProcessBody = memo(
   function ProcessBody({
@@ -294,6 +295,8 @@ const ProcessBody = memo(
   }: {
     segments: MessageSegment[];
     events: StreamEvent[];
+    /** The pages of the open material that the whole message proves. */
+    provenPages: string;
     /** The turn has moved on to its answer, so this run is finished. */
     settled: boolean;
     language?: string;
@@ -343,6 +346,7 @@ const ProcessBody = memo(
     a.language === b.language &&
     a.isStreaming === b.isStreaming &&
     a.settled === b.settled &&
+    a.provenPages === b.provenPages &&
     a.readingMaterialId === b.readingMaterialId &&
     a.readingMaterialRevision === b.readingMaterialRevision &&
     sameProcess(a.segments, b.segments),
@@ -1112,11 +1116,16 @@ export const AssistantMessage = memo(function AssistantMessage({
       : null;
   const bodyBlocks = headerProcess ? messageBlocks.slice(1) : messageBlocks;
 
+  const provenPages = useMemo(
+    () => [...verifiedReadingLocators(events, readingMaterialId, readingMaterialRevision)].join(),
+    [events, readingMaterialId, readingMaterialRevision],
+  );
   const renderSegments = useCallback(
     (segments: MessageSegment[]) => (
       <ProcessBody
         segments={segments}
         events={events}
+        provenPages={provenPages}
         settled={processSettled}
         language={language}
         isStreaming={isStreaming}
@@ -1130,6 +1139,7 @@ export const AssistantMessage = memo(function AssistantMessage({
       readingMaterialId,
       readingMaterialRevision,
       events,
+      provenPages,
       processSettled,
     ],
   );
@@ -2192,6 +2202,421 @@ function WrittenConversation({ messages }: { messages: ChatMessageItem[] }) {
 }
 
 /** The conversation, or its text should the list itself fail. */
+type ChatMessageListProps = ComponentProps<typeof ChatMessageRows>;
+
+/** The plan and the report of a deep research in one message. The same two
+ *  messages give the same one, so it is not drawn again for each later event. */
+const researchMessages = new WeakMap<ChatMessageItem, { plan: ChatMessageItem; whole: ChatMessageItem }>();
+function researchInOneMessage(plan: ChatMessageItem, report: ChatMessageItem): ChatMessageItem {
+  const known = researchMessages.get(report);
+  if (known?.plan === plan) return known.whole;
+  const whole = {
+    ...plan,
+    events: [...(plan.events ?? []), ...(report.events ?? [])],
+    content: authoritativeResearchReport(report.events, report.content || plan.content),
+  };
+  researchMessages.set(report, { plan, whole });
+  return whole;
+}
+
+/** What each row of a conversation gets from the list. */
+type RowProps = Pick<
+  ChatMessageListProps,
+  | "language"
+  | "canResendLastTurn"
+  | "autoRetriedFailure"
+  | "retryingSilently"
+  | "onCopyAssistantMessage"
+  | "onRegenerateMessage"
+  | "onResendLastTurn"
+  | "onPreviewAttachment"
+  | "onSwitchBranch"
+> & {
+  msg: ChatMessageItem;
+  siblings?: SiblingInfo;
+  isLastRow: boolean;
+  isStreaming: boolean;
+};
+
+/** One question with what follows from it: unsent, stopped or failed. */
+const UserRow = memo(function UserRow({
+  msg,
+  index,
+  reply,
+  siblings,
+  isLastRow,
+  isStreaming,
+  editDisabled,
+  language,
+  canResendLastTurn,
+  autoRetriedFailure,
+  retryingSilently,
+  showUnsentLine,
+  showModeBadge,
+  availableKbNames,
+  kbDisplayNames,
+  onCopyAssistantMessage,
+  onRegenerateMessage,
+  onResendLastTurn,
+  onPreviewAttachment,
+  onOpenConsultation,
+  onEditMessage,
+  onSwitchBranch,
+}: RowProps &
+  Pick<
+    ChatMessageListProps,
+    | "showUnsentLine"
+    | "showModeBadge"
+    | "availableKbNames"
+    | "kbDisplayNames"
+    | "onOpenConsultation"
+    | "onEditMessage"
+  > & {
+    index: number;
+    reply?: ChatMessageItem;
+    editDisabled: boolean;
+  }) {
+  const orphanedFailure =
+    reply?.role === "assistant" && reply.parentMessageId === msg.id
+      ? null
+      : msg.orphanedFailedTurn;
+  const consultationEvents = reply?.role === "assistant"
+    ? (reply.events ?? []).filter(event => event.metadata?.trace_kind === "subagent_event")
+    : [];
+  return (
+    <div
+      className="w-full"
+      data-chat-message-id={msg.id}
+      data-chat-message-role={msg.role}
+    >
+      <PartBoundary part="question" content={msg} fallback={writtenWords(msg)}>
+        <UserMessage
+          msg={msg}
+          index={index}
+          onPreviewAttachment={onPreviewAttachment}
+          onCopy={onCopyAssistantMessage}
+          onEdit={onEditMessage}
+          editDisabled={editDisabled}
+          siblingInfo={siblings}
+          onSwitchBranch={onSwitchBranch}
+          availableKbNames={availableKbNames}
+          kbDisplayNames={kbDisplayNames}
+          showModeBadge={showModeBadge}
+          onOpenConsultation={consultationEvents.length && onOpenConsultation
+            ? () => onOpenConsultation(consultationEvents)
+            : undefined}
+        />
+      </PartBoundary>
+      {showUnsentLine && msg.failedSubmission && !orphanedFailure &&
+        isLastRow && !retryingSilently ? (
+        <TurnFailureLine
+          kind={submissionFailureKind(msg.failedSubmissionCode)}
+          action="resend"
+          language={language}
+          autoRetried={autoRetriedFailure}
+          onRetry={
+            !isStreaming && canResendLastTurn && onResendLastTurn &&
+            !msg.failedSubmissionNeedsReview
+              ? onResendLastTurn
+              : undefined
+          }
+        />
+      ) : null}
+      {orphanedFailure?.status === "cancelled" ? (
+        <StoppedLine
+          language={language}
+          onRegenerate={!isStreaming && isChatQuestion(msg) && isLastRow
+            ? () => onRegenerateMessage()
+            : undefined}
+        />
+      ) : orphanedFailure && !(retryingSilently && isLastRow) ? (
+        <TurnFailureLine
+          kind={classifyTurnFailure({
+            cause: orphanedFailure.cause_code,
+            code: orphanedFailure.failure_code,
+            content: orphanedFailure.error,
+            retryable: orphanedFailure.retryable,
+          }).kind}
+          language={language}
+          failedTurnId={orphanedFailure.turn_id}
+          autoRetried={autoRetriedFailure && isLastRow}
+          onRetry={
+            !isStreaming && isLastRow &&
+            canResendLastTurn && onResendLastTurn
+              ? onResendLastTurn
+              : undefined
+          }
+        />
+      ) : null}
+    </div>
+  );
+});
+
+/** One answer with its files, its end and its buttons. */
+const AssistantRow = memo(function AssistantRow({
+  msg,
+  pairedUserMessage,
+  siblings,
+  isLastRow,
+  isLastAssistant,
+  isStreaming,
+  isFreshlyCompleted,
+  sessionId,
+  language,
+  canResendLastTurn,
+  autoRetriedFailure,
+  retryingSilently,
+  outlineStatus,
+  openMasteryQuestion,
+  hostsOpenQuestion,
+  hasLaterCard,
+  replyRunning,
+  masteryGrades,
+  masterySkips,
+  precedingGrades,
+  sessionUsage,
+  onTraceToggle,
+  onCopyAssistantMessage,
+  onRegenerateMessage,
+  onResendLastTurn,
+  onContinueFailedTask,
+  onConfirmOutline,
+  onPreviewAttachment,
+  onDeleteTurn,
+  onSwitchBranch,
+  onSubmitUserReply,
+  onAnswerMasteryQuestion,
+  onSkipMasteryQuestion,
+  onChallengeMasteryQuestion,
+}: RowProps &
+  Pick<
+    ChatMessageListProps,
+    | "sessionId"
+    | "openMasteryQuestion"
+    | "onContinueFailedTask"
+    | "onConfirmOutline"
+    | "onDeleteTurn"
+    | "onSubmitUserReply"
+    | "onAnswerMasteryQuestion"
+    | "onSkipMasteryQuestion"
+    | "onChallengeMasteryQuestion"
+  > &
+  Pick<
+    Parameters<typeof AssistantMessage>[0],
+    | "outlineStatus"
+    | "hostsOpenQuestion"
+    | "hasLaterCard"
+    | "replyRunning"
+    | "masteryGrades"
+    | "masterySkips"
+    | "precedingGrades"
+    | "onTraceToggle"
+  > & {
+    pairedUserMessage: ChatMessageItem | null;
+    isLastAssistant: boolean;
+    isFreshlyCompleted: boolean;
+    sessionUsage?: UsageSummary;
+  }) {
+  const { t, i18n } = useTranslation();
+  const isActiveAssistant = isStreaming && isLastAssistant;
+  // A reload shows a turn that is parked on a question without a stream.
+  const msgDone = !isActiveAssistant && !isWaitingForAnswer(msg.events);
+  const showActions = msgDone && hasVisibleMarkdownContent(msg.content);
+  const events = msg.events ?? [];
+  const terminalError = [...events].reverse().find(
+    (event) => event.type === "error" && Boolean(event.metadata?.turn_terminal),
+  ) ?? (!hasVisibleMarkdownContent(msg.content)
+    ? [...events].reverse().find((event) => event.type === "error")
+    : undefined);
+  const stopped = terminalError?.metadata?.status === "cancelled" ||
+    events.some((event) => event.type === "done" && event.metadata?.status === "cancelled");
+  const emptyResponse = !hasVisibleMarkdownContent(msg.content) &&
+    !msg.attachments?.length &&
+    !events.some((event) => ["result", "tool_call", "tool_result", "wait_for_input"].includes(event.type));
+  const terminalErrorRetryable = Boolean(
+    (terminalError?.metadata as { retryable?: boolean } | undefined)
+      ?.retryable,
+  );
+  const showRegenerate =
+    !isStreaming &&
+    isLastAssistant &&
+    Boolean(pairedUserMessage && isChatQuestion(pairedUserMessage) || isUnfinishedReport(events)) &&
+    (showActions || terminalErrorRetryable);
+  // One way to ask again is enough: both buttons look the same.
+  const showResend =
+    !showRegenerate &&
+    !isStreaming &&
+    isLastAssistant &&
+    canResendLastTurn &&
+    (!terminalError || terminalErrorRetryable) &&
+    Boolean(pairedUserMessage?.requestSnapshot) &&
+    Boolean(onResendLastTurn);
+  const deletableTurnUserId =
+    msgDone && pairedUserMessage?.id != null && onDeleteTurn
+      ? pairedUserMessage.id
+      : null;
+  const showDelete = deletableTurnUserId != null;
+  const costSummary = msgDone ? messageUsage(msg.events) : null;
+  // An answer has other versions when regenerating it did not finish.
+  const versions = msgDone ? siblings : undefined;
+  return (
+    <div
+      className="w-full"
+      data-chat-message-id={msg.id}
+      data-chat-message-role={msg.role}
+    >
+      <PartBoundary part="reply" content={msg} fallback={writtenWords(msg)}>
+        <InlineFileCardProvider
+          attachments={msg.attachments ?? []}
+          events={msg.events}
+          onOpen={onPreviewAttachment}
+        >
+          <AssistantMessage
+            msg={msg}
+            isStreaming={isActiveAssistant}
+            outlineStatus={outlineStatus}
+            sessionId={sessionId}
+            language={language}
+            onConfirmOutline={onConfirmOutline}
+            onSubmitUserReply={onSubmitUserReply}
+            onAnswerMasteryQuestion={onAnswerMasteryQuestion}
+            onSkipMasteryQuestion={onSkipMasteryQuestion}
+            onChallengeMasteryQuestion={onChallengeMasteryQuestion}
+            openMasteryQuestion={openMasteryQuestion}
+            hostsOpenQuestion={hostsOpenQuestion}
+            hasLaterAnswer={!isLastAssistant}
+            hasLaterCard={hasLaterCard}
+            replyRunning={replyRunning}
+            hasLaterMessage={!isLastRow}
+            researchRequestSnapshot={
+              pairedUserMessage?.requestSnapshot ?? null
+            }
+            onTraceToggle={onTraceToggle}
+            masteryGrades={masteryGrades}
+            masterySkips={masterySkips}
+            precedingGrades={precedingGrades}
+          />
+        </InlineFileCardProvider>
+      </PartBoundary>
+      <PartBoundary part="generated files" content={msg.attachments}>
+        <GeneratedFileCards
+          attachments={msg.attachments ?? []}
+          events={msg.events}
+          onOpen={onPreviewAttachment}
+        />
+      </PartBoundary>
+      {(() => {
+        // A turn that died (LLM/provider failure, interruption) ends
+        // with a turn_terminal error event. Surface it as an error
+        // card with an inline retry instead of leaving a bare trace.
+        if (isActiveAssistant) return null;
+        if (stopped) return (
+          <StoppedLine
+            language={language}
+            // Without text there is no action row under the reply to offer it.
+            onRegenerate={!showActions && !isStreaming && isLastAssistant &&
+              pairedUserMessage && isChatQuestion(pairedUserMessage)
+              ? () => onRegenerateMessage()
+              : undefined}
+          />
+        );
+        if (!terminalError && !emptyResponse) return null;
+        if (retryingSilently && isLastAssistant) return null;
+        const failure = classifyTurnFailure(failureInputFromEvent(terminalError));
+        const retry = showRegenerate
+          ? () => onRegenerateMessage()
+          : showResend
+            ? () => onResendLastTurn?.()
+            : undefined;
+        const resumable = Boolean(onContinueFailedTask) && canContinueFailedTask({
+          metadata: terminalError?.metadata as Record<string, unknown> | undefined,
+          kind: failure.kind,
+          isStreaming,
+          isLastAssistant,
+        });
+        return (
+          <TurnFailureLine
+            kind={failure.kind}
+            language={language}
+            autoRetried={autoRetriedFailure && isLastAssistant}
+            partial={hasVisibleMarkdownContent(msg.content)}
+            empty={!terminalError}
+            onRetry={retry}
+            onContinue={resumable
+              ? () => onContinueFailedTask?.(continueCommand(i18n?.language || language))
+              : undefined}
+          />
+        );
+      })()}
+      {msg.unfinishedReplacement && !isStreaming && !terminalError &&
+        isLastRow ? (
+        <KeptAnswerLine
+          attempt={msg.unfinishedReplacement}
+          language={language}
+          hasUnfinishedVersion={Boolean(versions)}
+        />
+      ) : null}
+      <div className="mt-2">
+        {/* A turn that wrote nothing may have ended before any model was asked. */}
+        <ResolvedModelBadge value={messageResolvedModel(msg)} showUnknown={hasVisibleMarkdownContent(msg.content)} />
+      </div>
+      {(showActions || costSummary || showDelete || versions) && (
+        <div className="mt-3 flex items-center">
+          {(showActions || showDelete || versions) && (
+            <div className="flex items-center gap-1">
+              {versions && (
+                <BranchNavigator
+                  info={versions}
+                  onSwitch={(childId) => onSwitchBranch?.(versions.parentId, childId)}
+                />
+              )}
+              {showActions && (
+                <CopyActionButton
+                  content={msg.content}
+                  onCopy={onCopyAssistantMessage}
+                />
+              )}
+              {showActions && (
+                <PlayAudioButton
+                  content={msg.content}
+                  conversationKey={sessionId ?? undefined}
+                  autoPlayFresh={
+                    isLastAssistant && isFreshlyCompleted
+                  }
+                />
+              )}
+              {showActions && showRegenerate && (
+                <RoughActionButton
+                  icon={RefreshCcw}
+                  label={t("Regenerate")}
+                  onClick={() => onRegenerateMessage()}
+                />
+              )}
+              {showResend && (
+                <RoughActionButton
+                  icon={RefreshCcw}
+                  label={t("Resend")}
+                  onClick={() => onResendLastTurn?.()}
+                />
+              )}
+              {showDelete && (
+                <DeleteTurnButton
+                  onDelete={() => onDeleteTurn?.(deletableTurnUserId)}
+                />
+              )}
+            </div>
+          )}
+          {costSummary && (
+            <div className="ml-auto">
+              <UsageFooter turn={costSummary} session={sessionUsage ?? costSummary} />
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+});
+
 export const ChatMessageList = memo(function ChatMessageList(
   props: ComponentProps<typeof ChatMessageRows>,
 ) {
@@ -2320,15 +2745,35 @@ const ChatMessageRows = memo(function ChatMessageRows({
    *  the surface shows its own composer-adjacent banner (ChatWorkspace). */
   showUnsentLine?: boolean;
 }) {
-  const { t, i18n } = useTranslation();
+  // The surfaces hand over new functions and a new set with every event of the
+  // running answer. The rows above it are drawn once, so they get steady ones.
+  const steady = useSteadyCallbacks({
+    onCopyAssistantMessage,
+    onRegenerateMessage,
+    onResendLastTurn,
+    onContinueFailedTask,
+    onConfirmOutline,
+    onPreviewAttachment,
+    onOpenConsultation,
+    onDeleteTurn,
+    onEditMessage,
+    onSwitchBranch,
+    onSubmitUserReply,
+    onAnswerMasteryQuestion,
+    onSkipMasteryQuestion,
+    onChallengeMasteryQuestion,
+  });
+  const trace = useSteadyCallbacks({ onLoadMessageTrace, onReleaseMessageTrace });
+  const steadyKbNames = useSteadySet(availableKbNames);
   // Visible path: when no branching has happened the result is identical
   // to the input. After an edit, sibling branches are filtered out so the
   // UI shows exactly one continuous thread, with arrow nav exposed on the
   // user message where branching diverges.
-  const { messages: visibleMessages, siblingsByMessageId } = useMemo(
+  const { messages: visibleMessages, siblingsByMessageId: siblingsNow } = useMemo(
     () => buildVisiblePath(messages, selectedBranches),
     [messages, selectedBranches],
   );
+  const siblingsByMessageId = useSteadyMap(siblingsNow);
 
   // Deep-research two-turn merge.
   //
@@ -2351,21 +2796,14 @@ const ChatMessageRows = memo(function ChatMessageRows({
   //
   // The followup is dropped from the visible row list so only the
   // merged bubble renders.
-  // One callback for every row rather than a closure per row per render.
-  // ``AssistantMessage`` is memoized, and a fresh function defeats that
-  // outright: every message in the conversation re-rendered on every streamed
-  // delta of the turn at the bottom.
   const handleTraceToggle = useCallback(
     (messageId: number, open: boolean) =>
-      open ? onLoadMessageTrace?.(messageId) : onReleaseMessageTrace?.(messageId),
-    [onLoadMessageTrace, onReleaseMessageTrace],
+      open ? trace.onLoadMessageTrace?.(messageId) : trace.onReleaseMessageTrace?.(messageId),
+    [trace],
   );
 
   const deepResearchMergeMap = useMemo(() => {
-    const map = new Map<
-      number,
-      { mergedEvents: StreamEvent[]; mergedContent: string }
-    >();
+    const map = new Map<number, ChatMessageItem>();
     const followupIndices = new Set<number>();
     for (let i = 0; i < visibleMessages.length; i++) {
       const msg = visibleMessages[i];
@@ -2383,12 +2821,7 @@ const ChatMessageRows = memo(function ChatMessageRows({
       const absoluteFollowupIdx = i + 1 + nextResearchAssistantIdx;
       const followup = visibleMessages[absoluteFollowupIdx];
       if (!isConfirmedResearchFollowup(followup.events)) continue;
-      const mergedEvents = [...(msg.events ?? []), ...(followup.events ?? [])];
-      const mergedContent = authoritativeResearchReport(
-        followup.events,
-        followup.content || msg.content,
-      );
-      map.set(i, { mergedEvents, mergedContent });
+      map.set(i, researchInOneMessage(msg, followup));
       followupIndices.add(absoluteFollowupIdx);
     }
     return { mergedByParent: map, followupIndices };
@@ -2396,17 +2829,14 @@ const ChatMessageRows = memo(function ChatMessageRows({
 
   // One pass for the whole conversation: a question posed in one turn can be
   // graded in a later one, and the card that asked it shows the verdict.
-  const masteryGrades = useMemo(
-    () => collectMasteryGrades(visibleMessages),
-    [visibleMessages],
+  const masteryGrades = useSteadyMap(
+    useMemo(() => collectMasteryGrades(visibleMessages), [visibleMessages]),
   );
-  const masterySkips = useMemo(
-    () => collectMasterySkips(visibleMessages),
-    [visibleMessages],
+  const masterySkips = useSteadySet(
+    useMemo(() => collectMasterySkips(visibleMessages), [visibleMessages]),
   );
-  const precedingGrades = useMemo(
-    () => collectPrecedingGrades(visibleMessages),
-    [visibleMessages],
+  const precedingGrades = useSteadyMap(
+    useMemo(() => collectPrecedingGrades(visibleMessages), [visibleMessages]),
   );
   const openQuestionIndex = useMemo(
     () =>
@@ -2455,8 +2885,18 @@ const ChatMessageRows = memo(function ChatMessageRows({
     // System messages are backend grounding (e.g. quiz follow-up context) and
     // must never be rendered as a chat bubble. Filter them out defensively in
     // addition to the hydration-time filter in UnifiedChatContext.
-    return visibleMessages
-      .map((msg, index) => ({ msg, originalIndex: index }))
+    const rows: {
+      msg: ChatMessageItem;
+      originalIndex: number;
+      pairedUserMessage: ChatMessageItem | null;
+    }[] = [];
+    let asked: ChatMessageItem | null = null;
+    for (const [originalIndex, msg] of visibleMessages.entries()) {
+      const isQuestion = msg.role === "user";
+      rows.push({ msg, originalIndex, pairedUserMessage: isQuestion ? null : asked });
+      if (isQuestion) asked = msg;
+    }
+    return rows
       .filter(({ msg, originalIndex }) => {
         if (msg.role === "system") return false;
         // Drop deep_research followup msgs — their events were merged
@@ -2465,36 +2905,19 @@ const ChatMessageRows = memo(function ChatMessageRows({
           return false;
         return true;
       })
-      .map(({ msg, originalIndex }) => {
-        // Splice in the merged event stream when this row owns a
+      .map((row) => {
+        // Splice in the merged message when this row owns a
         // deep_research two-turn pair.
-        const merged = deepResearchMergeMap.mergedByParent.get(originalIndex);
-        const effectiveMsg: ChatMessageItem = merged
-          ? {
-              ...msg,
-              events: merged.mergedEvents,
-              content: merged.mergedContent,
-            }
-          : msg;
-        if (effectiveMsg.role === "user") {
-          return {
-            msg: effectiveMsg,
-            originalIndex,
-            pairedUserMessage: null as ChatMessageItem | null,
-          };
-        }
-        const pairedUserMessage =
-          [...visibleMessages.slice(0, originalIndex)]
-            .reverse()
-            .find((previous) => previous.role === "user") ?? null;
-        return { msg: effectiveMsg, originalIndex, pairedUserMessage };
+        const merged = deepResearchMergeMap.mergedByParent.get(row.originalIndex);
+        return merged ? { ...row, msg: merged } : row;
       });
   }, [visibleMessages, deepResearchMergeMap]);
 
-  const usageByRow = useMemo(() => {
+  const usageByRow = useSteadyMap(useMemo(() => {
     const totals = cumulativeMessageUsage(messageRows.map(row => row.msg));
     return new Map(messageRows.map((row, index) => [row.originalIndex, totals[index]]));
-  }, [messageRows]);
+  }, [messageRows]));
+  const editDisabled = isStreaming || isWaitingForAnswer(messageRows.at(-1)?.msg.events);
 
   const lastRenderedAssistantIndex = useMemo(() => {
     for (let idx = messageRows.length - 1; idx >= 0; idx -= 1) {
@@ -2528,292 +2951,63 @@ const ChatMessageRows = memo(function ChatMessageRows({
 
   return (
     <>
-      {messageRows.map(({ msg, originalIndex, pairedUserMessage }, rowIndex) => {
-        const i = originalIndex;
+      {messageRows.map(({ msg, originalIndex: i, pairedUserMessage }, rowIndex) => {
+        const isLastRow = rowIndex === messageRows.length - 1;
+        const siblings =
+          msg.id !== undefined ? siblingsByMessageId.get(msg.id) : undefined;
+        // What only the end of the conversation shows is passed to its end
+        // alone. The rows above it stay as they are drawn.
         if (msg.role === "user") {
-          const sib =
-            msg.id !== undefined ? siblingsByMessageId.get(msg.id) : undefined;
-          const reply = messageRows[rowIndex + 1]?.msg;
-          const orphanedFailure =
-            reply?.role === "assistant" && reply.parentMessageId === msg.id
-              ? null
-              : msg.orphanedFailedTurn;
-          const consultationEvents = reply?.role === "assistant"
-            ? (reply.events ?? []).filter(event => event.metadata?.trace_kind === "subagent_event")
-            : [];
           return (
-            <div
+            <UserRow
               key={`${msg.role}-${i}`}
-              className="w-full"
-              data-chat-message-id={msg.id}
-              data-chat-message-role={msg.role}
-            >
-              <PartBoundary part="question" content={msg} fallback={writtenWords(msg)}>
-                <UserMessage
-                  msg={msg}
-                  index={i}
-                  onPreviewAttachment={onPreviewAttachment}
-                  onCopy={onCopyAssistantMessage}
-                  onEdit={onEditMessage}
-                  editDisabled={isStreaming || isWaitingForAnswer(messageRows.at(-1)?.msg.events)}
-                  siblingInfo={sib}
-                  onSwitchBranch={onSwitchBranch}
-                  availableKbNames={availableKbNames}
-                  kbDisplayNames={kbDisplayNames}
-                  showModeBadge={showModeBadge}
-                  onOpenConsultation={consultationEvents.length && onOpenConsultation
-                    ? () => onOpenConsultation(consultationEvents)
-                    : undefined}
-                />
-              </PartBoundary>
-              {showUnsentLine && msg.failedSubmission && !orphanedFailure &&
-                rowIndex === messageRows.length - 1 && !retryingSilently ? (
-                <TurnFailureLine
-                  kind={submissionFailureKind(msg.failedSubmissionCode)}
-                  action="resend"
-                  language={language}
-                  autoRetried={autoRetriedFailure}
-                  onRetry={
-                    !isStreaming && canResendLastTurn && onResendLastTurn &&
-                    !msg.failedSubmissionNeedsReview
-                      ? onResendLastTurn
-                      : undefined
-                  }
-                />
-              ) : null}
-              {orphanedFailure?.status === "cancelled" ? (
-                <StoppedLine
-                  language={language}
-                  onRegenerate={!isStreaming && isChatQuestion(msg) && rowIndex === messageRows.length - 1
-                    ? () => onRegenerateMessage()
-                    : undefined}
-                />
-              ) : orphanedFailure && !(retryingSilently && rowIndex === messageRows.length - 1) ? (
-                <TurnFailureLine
-                  kind={classifyTurnFailure({
-                    cause: orphanedFailure.cause_code,
-                  code: orphanedFailure.failure_code,
-                    content: orphanedFailure.error,
-                    retryable: orphanedFailure.retryable,
-                  }).kind}
-                  language={language}
-                  failedTurnId={orphanedFailure.turn_id}
-                  autoRetried={autoRetriedFailure && rowIndex === messageRows.length - 1}
-                  onRetry={
-                    !isStreaming && rowIndex === messageRows.length - 1 &&
-                    canResendLastTurn && onResendLastTurn
-                      ? onResendLastTurn
-                      : undefined
-                  }
-                />
-              ) : null}
-            </div>
+              {...steady}
+              msg={msg}
+              index={i}
+              reply={messageRows[rowIndex + 1]?.msg}
+              siblings={siblings}
+              isLastRow={isLastRow}
+              isStreaming={isLastRow && isStreaming}
+              editDisabled={editDisabled}
+              language={language}
+              canResendLastTurn={isLastRow && canResendLastTurn}
+              autoRetriedFailure={isLastRow && autoRetriedFailure}
+              retryingSilently={isLastRow && retryingSilently}
+              showUnsentLine={showUnsentLine}
+              showModeBadge={showModeBadge}
+              availableKbNames={steadyKbNames}
+              kbDisplayNames={kbDisplayNames}
+            />
           );
         }
-
-        const isActiveAssistant =
-          isStreaming && i === lastRenderedAssistantIndex;
-        // A reload shows a turn that is parked on a question without a stream.
-        const msgDone = !isActiveAssistant && !isWaitingForAnswer(msg.events);
-        const showActions = msgDone && hasVisibleMarkdownContent(msg.content);
-        const events = msg.events ?? [];
-        const terminalError = [...events].reverse().find(
-          (event) => event.type === "error" && Boolean(event.metadata?.turn_terminal),
-        ) ?? (!hasVisibleMarkdownContent(msg.content)
-          ? [...events].reverse().find((event) => event.type === "error")
-          : undefined);
-        const stopped = terminalError?.metadata?.status === "cancelled" ||
-          events.some((event) => event.type === "done" && event.metadata?.status === "cancelled");
-        const emptyResponse = !hasVisibleMarkdownContent(msg.content) &&
-          !msg.attachments?.length &&
-          !events.some((event) => ["result", "tool_call", "tool_result", "wait_for_input"].includes(event.type));
-        const terminalErrorRetryable = Boolean(
-          (terminalError?.metadata as { retryable?: boolean } | undefined)
-            ?.retryable,
-        );
         const isLastAssistant = i === lastRenderedAssistantIndex;
-        const showRegenerate =
-          !isStreaming &&
-          isLastAssistant &&
-          Boolean(pairedUserMessage && isChatQuestion(pairedUserMessage) || isUnfinishedReport(events)) &&
-          (showActions || terminalErrorRetryable);
-        // One way to ask again is enough: both buttons look the same.
-        const showResend =
-          !showRegenerate &&
-          !isStreaming &&
-          isLastAssistant &&
-          canResendLastTurn &&
-          (!terminalError || terminalErrorRetryable) &&
-          Boolean(pairedUserMessage?.requestSnapshot) &&
-          Boolean(onResendLastTurn);
-        const deletableTurnUserId =
-          msgDone && pairedUserMessage?.id != null && onDeleteTurn
-            ? pairedUserMessage.id
-            : null;
-        const showDelete = deletableTurnUserId != null;
-
-        const costSummary = msgDone ? messageUsage(msg.events) : null;
-        // An answer has other versions when regenerating it did not finish.
-        const versions = msgDone && msg.id !== undefined
-          ? siblingsByMessageId.get(msg.id)
-          : undefined;
-
         return (
-          <div
+          <AssistantRow
             key={`${msg.role}-${i}`}
-            className="w-full"
-            data-chat-message-id={msg.id}
-            data-chat-message-role={msg.role}
-          >
-            <PartBoundary part="reply" content={msg} fallback={writtenWords(msg)}>
-              <InlineFileCardProvider
-                attachments={msg.attachments ?? []}
-                events={msg.events}
-                onOpen={onPreviewAttachment}
-              >
-                <AssistantMessage
-                  msg={msg}
-                  isStreaming={isActiveAssistant}
-                  outlineStatus={outlineStatusByIndex.get(i)}
-                  sessionId={sessionId}
-                  language={language}
-                  onConfirmOutline={onConfirmOutline}
-                  onSubmitUserReply={onSubmitUserReply}
-                  onAnswerMasteryQuestion={onAnswerMasteryQuestion}
-                  onSkipMasteryQuestion={onSkipMasteryQuestion}
-                  onChallengeMasteryQuestion={onChallengeMasteryQuestion}
-                  openMasteryQuestion={openMasteryQuestion}
-                  hostsOpenQuestion={i === openQuestionIndex}
-                  hasLaterAnswer={i < lastRenderedAssistantIndex}
-                  hasLaterCard={i < lastCardIndex}
-                  replyRunning={isStreaming && i === lastCardIndex}
-                  hasLaterMessage={rowIndex < messageRows.length - 1}
-                  researchRequestSnapshot={
-                    pairedUserMessage?.requestSnapshot ?? null
-                  }
-                  onTraceToggle={handleTraceToggle}
-                  masteryGrades={masteryGrades}
-                  masterySkips={masterySkips}
-                  precedingGrades={precedingGrades}
-                />
-              </InlineFileCardProvider>
-            </PartBoundary>
-            <PartBoundary part="generated files" content={msg.attachments}>
-              <GeneratedFileCards
-                attachments={msg.attachments ?? []}
-                events={msg.events}
-                onOpen={onPreviewAttachment}
-              />
-            </PartBoundary>
-            {(() => {
-              // A turn that died (LLM/provider failure, interruption) ends
-              // with a turn_terminal error event. Surface it as an error
-              // card with an inline retry instead of leaving a bare trace.
-              if (isActiveAssistant) return null;
-              if (stopped) return (
-                <StoppedLine
-                  language={language}
-                  // Without text there is no action row under the reply to offer it.
-                  onRegenerate={!showActions && !isStreaming && isLastAssistant &&
-                    pairedUserMessage && isChatQuestion(pairedUserMessage)
-                    ? () => onRegenerateMessage()
-                    : undefined}
-                />
-              );
-              if (!terminalError && !emptyResponse) return null;
-              if (retryingSilently && isLastAssistant) return null;
-              const failure = classifyTurnFailure(failureInputFromEvent(terminalError));
-              const retry = showRegenerate
-                ? () => onRegenerateMessage()
-                : showResend
-                  ? () => onResendLastTurn?.()
-                  : undefined;
-              const resumable = Boolean(onContinueFailedTask) && canContinueFailedTask({
-                metadata: terminalError?.metadata as Record<string, unknown> | undefined,
-                kind: failure.kind,
-                isStreaming,
-                isLastAssistant,
-              });
-              return (
-                <TurnFailureLine
-                  kind={failure.kind}
-                  language={language}
-                  autoRetried={autoRetriedFailure && isLastAssistant}
-                  partial={hasVisibleMarkdownContent(msg.content)}
-                  empty={!terminalError}
-                  onRetry={retry}
-                  onContinue={resumable
-                    ? () => onContinueFailedTask?.(continueCommand(i18n?.language || language))
-                    : undefined}
-                />
-              );
-            })()}
-            {msg.unfinishedReplacement && !isStreaming && !terminalError &&
-              rowIndex === messageRows.length - 1 ? (
-              <KeptAnswerLine
-                attempt={msg.unfinishedReplacement}
-                language={language}
-                hasUnfinishedVersion={Boolean(versions)}
-              />
-            ) : null}
-            <div className="mt-2">
-              {/* A turn that wrote nothing may have ended before any model was asked. */}
-              <ResolvedModelBadge value={messageResolvedModel(msg)} showUnknown={hasVisibleMarkdownContent(msg.content)} />
-            </div>
-            {(showActions || costSummary || showDelete || versions) && (
-              <div className="mt-3 flex items-center">
-                {(showActions || showDelete || versions) && (
-                  <div className="flex items-center gap-1">
-                    {versions && (
-                      <BranchNavigator
-                        info={versions}
-                        onSwitch={(childId) => onSwitchBranch?.(versions.parentId, childId)}
-                      />
-                    )}
-                    {showActions && (
-                      <CopyActionButton
-                        content={msg.content}
-                        onCopy={onCopyAssistantMessage}
-                      />
-                    )}
-                    {showActions && (
-                      <PlayAudioButton
-                        content={msg.content}
-                        conversationKey={sessionId ?? undefined}
-                        autoPlayFresh={
-                          isLastAssistant && freshlyCompletedIndex === i
-                        }
-                      />
-                    )}
-                    {showActions && showRegenerate && (
-                      <RoughActionButton
-                        icon={RefreshCcw}
-                        label={t("Regenerate")}
-                        onClick={() => onRegenerateMessage()}
-                      />
-                    )}
-                    {showResend && (
-                      <RoughActionButton
-                        icon={RefreshCcw}
-                        label={t("Resend")}
-                        onClick={() => onResendLastTurn?.()}
-                      />
-                    )}
-                    {showDelete && (
-                      <DeleteTurnButton
-                        onDelete={() => onDeleteTurn?.(deletableTurnUserId)}
-                      />
-                    )}
-                  </div>
-                )}
-                {costSummary && (
-                  <div className="ml-auto">
-                    <UsageFooter turn={costSummary} session={usageByRow.get(i) ?? costSummary} />
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
+            {...steady}
+            msg={msg}
+            pairedUserMessage={pairedUserMessage}
+            siblings={siblings}
+            isLastRow={isLastRow}
+            isLastAssistant={isLastAssistant}
+            isStreaming={isLastAssistant && isStreaming}
+            isFreshlyCompleted={freshlyCompletedIndex === i}
+            sessionId={sessionId}
+            language={language}
+            canResendLastTurn={isLastAssistant && canResendLastTurn}
+            autoRetriedFailure={isLastAssistant && autoRetriedFailure}
+            retryingSilently={isLastAssistant && retryingSilently}
+            outlineStatus={outlineStatusByIndex.get(i)}
+            openMasteryQuestion={openMasteryQuestion}
+            hostsOpenQuestion={i === openQuestionIndex}
+            hasLaterCard={i < lastCardIndex}
+            replyRunning={isStreaming && i === lastCardIndex}
+            onTraceToggle={handleTraceToggle}
+            masteryGrades={masteryGrades}
+            masterySkips={masterySkips}
+            precedingGrades={precedingGrades}
+            sessionUsage={usageByRow.get(i)}
+          />
         );
       })}
       {/* A conversation opened while its answer is being written: nothing of
@@ -2828,7 +3022,7 @@ const ChatMessageRows = memo(function ChatMessageRows({
           question={openMasteryQuestion}
           grade={masteryGrades.get(openMasteryQuestion.questionId) ?? null}
           answered={masteryGrades.has(openMasteryQuestion.questionId)}
-          skipped={masterySkips.has(openMasteryQuestion.questionId)}
+          skipped={masterySkips?.has(openMasteryQuestion.questionId) ?? false}
           submittedAnswer=""
           onSubmit={({ text }) =>
             onAnswerMasteryQuestion

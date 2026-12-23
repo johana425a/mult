@@ -696,7 +696,9 @@ export default function OrganizedSessionList({
                   onClick={() => {
                     setOpenMenuId(null);
                     setMenuPosition(null);
-                    void onDelete(session.session_id);
+                    void Promise.resolve(onDelete(session.session_id)).catch((error) =>
+                      notify(calmActionError(error, "delete"), { tone: "error" }),
+                    );
                   }}
                 />
               </div>,
