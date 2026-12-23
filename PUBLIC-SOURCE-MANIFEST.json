@@ -706,9 +706,9 @@
     },
     {
       "path": "docs/adr-0034-deeptutor-upstream-fixes.md",
-      "bytes": 25078,
-      "sha256": "a3808fbba1d4d83d65b3a31a47f33e83b16f2e0e8a18bd38b971080607fcb1f2",
-      "git_blob_sha": "7fda120c1cf984cdffcfd32aaccc1099aa48e7b3"
+      "bytes": 25581,
+      "sha256": "0998a37f83dc131cd30fc10128226d1361fd6f871fe9d48df0277fe70c5f938b",
+      "git_blob_sha": "efe2a3e3214386dc3ff3bd251de2715fc2aee5e2"
     },
     {
       "path": "docs/adr-0035-mastery-course-flow.md",
@@ -7132,9 +7132,9 @@
     },
     {
       "path": "scripts/sitecustomize.py",
-      "bytes": 2050,
-      "sha256": "aee7fa3a507e42a36c3cebae8cbe7f68fa65ec6e2a5047ec24e82262c8fcbea0",
-      "git_blob_sha": "d7feb6b27664e0f59758c15c91c3a9cc479899b0"
+      "bytes": 2165,
+      "sha256": "f620fa680be2215165aef614f59a4c406f972a26d7d85775ce6ffb704b9bfc3d",
+      "git_blob_sha": "33749512a4d4904919dc351e76719a81c74f2ff2"
     },
     {
       "path": "scripts/smoke_gate.ps1",
@@ -8872,9 +8872,9 @@
     },
     {
       "path": "tests/test_long_windows_paths.py",
-      "bytes": 9786,
-      "sha256": "34bc46c4607d7c90f67afd2ffdab25c5b321a39aab74cb27f370ce858c835c4b",
-      "git_blob_sha": "bce8631a06813dced6a7faa1597dfc7e1a6d3eeb"
+      "bytes": 13125,
+      "sha256": "07287ae93c285cc8ae038fb74262cf539f9ff2fc98f80a097557e23032ae053a",
+      "git_blob_sha": "1598c9f5fbd2a44617cdb46b331d3c955f4aac32"
     },
     {
       "path": "tests/test_loopback_proxy_environment.py",
@@ -48595,9 +48595,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/capabilities/audio_overview/pipeline.py",
-      "bytes": 24346,
-      "sha256": "8d2eceac3cf6550e1f6e70dde087365c43fedb6f6ed52a1a28ce3b535076d2de",
-      "git_blob_sha": "0103ff6f48d1ad23420024fa0b78080d2e23576f"
+      "bytes": 24674,
+      "sha256": "3a1fe0242480eec54f317b8e4058465c864d32d6a6d581a0cbf620922dd35541",
+      "git_blob_sha": "96c2aef11a2446023a1b938fe15bc6f55a045a6d"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/capabilities/audio_overview/request_config.py",
