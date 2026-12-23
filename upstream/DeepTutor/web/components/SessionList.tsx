@@ -5,7 +5,7 @@ import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { tellFailure } from "@/lib/done-or-told";
 import { SESSION_TITLE_MAX, sessionWorkspaceId, type SessionSummary } from "@/lib/session-api";
-import { normalizeMessageContent, truncateText } from "@/lib/message-content";
+import { plainLine } from "@/lib/message-content";
 import {
   deriveSessionMark,
   sessionKindOf,
@@ -331,10 +331,7 @@ export default function SessionList({
                       )}
                       {!isEditing && (
                         <div className="mt-0.5 line-clamp-1 text-[11px] leading-tight text-[var(--muted-foreground)]">
-                          {truncateText(
-                            normalizeMessageContent(session.last_message),
-                            120,
-                          ) ||
+                          {plainLine(session.last_message, 120) ||
                             formatRelativeTime(
                               session.updated_at,
                               i18n.language,

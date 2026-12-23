@@ -272,6 +272,17 @@
     box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
   }
 
+  /* Its cards are glass: what lies below shows through. A menu, a panel or a
+     dialog lies over other text, so it takes the ground of the popovers. */
+  .theme-glass
+    :is(
+      :where(.absolute, .fixed, .sticky, .fixed.inset-0 > *)[class~="bg-[var(--card)]"],
+      [class~="bg-[var(--card)]/92"],
+      [class~="bg-[var(--card)]/95"]
+    ) {
+    background-color: var(--popover);
+  }
+
   @media (min-width: 768px) {
     .theme-glass .surface-card {
       backdrop-filter: blur(12px);
