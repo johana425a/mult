@@ -5,6 +5,7 @@ DeepSteam tries again, and does not wait where that cannot help.
 """
 from __future__ import annotations
 
+import asyncio
 import importlib
 import importlib.util
 import os
@@ -16,9 +17,11 @@ import threading
 import time
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
-START = Path(__file__).resolve().parents[1] / "scripts" / "sitecustomize.py"
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / "upstream" / "DeepTutor")]
+START = ROOT / "scripts" / "sitecustomize.py"
 CHANGED = ("unlink", "remove", "rmdir", "replace", "rename")
 
 
@@ -185,6 +188,30 @@ class OnThisSystem(unittest.TestCase):
                         kept.unlink()
                     self.assertEqual(waited.call_count, pauses)
                     waited.reset_mock()
+
+
+class WhileStarting(unittest.TestCase):
+    """The start asks the portal twice a second whether everything runs, and gives it 3 seconds.
+
+    Each time a database is opened and closed, Windows creates and deletes two files beside it.
+    SQLite waits for them as well, so three databases in one answer took more than 5 seconds."""
+
+    def test_the_portal_answers_with_one_look_at_its_records(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            with patch.dict(os.environ, {"EDUAGENT_DATA": folder}):
+                portal = importlib.import_module("portal.app")
+            store = importlib.import_module("portal.storage").Store(Path(folder) / "records")
+            for name in ("one", "two"):
+                store.insert("materials", {"id": name, "text": "a whole book", "created_at": name})
+            store.insert("lessons", {"id": "lesson", "created_at": "x"})
+            with (
+                patch.object(portal, "store", store),
+                patch.object(portal, "healthy", AsyncMock(return_value=True)),
+                patch.object(store, "connect", wraps=store.connect) as opened,
+            ):
+                answer = asyncio.run(portal.status())
+            self.assertEqual(answer["counts"], {"materials": 2, "lessons": 1, "attempts": 0})
+            self.assertEqual(opened.call_count, 1)
 
 
 if __name__ == "__main__":

@@ -207,7 +207,7 @@ DEMO_VIDEO = ROOT / 'reports' / 'demo-lesson-video.mp4'
 @app.get('/api/status')
 async def status():
     dt, om = await asyncio.gather(healthy(DT_URL + '/api/auth/status'), healthy(OM_URL + '/api/health'))
-    return {'services': {'deeptutor': {'ok': dt, 'entry': 'learning'}, 'openmaic': {'ok': om, 'entry': 'classroom'}}, 'counts': {table: len(store.list(table)) for table in ('materials', 'lessons', 'attempts')},
+    return {'services': {'deeptutor': {'ok': dt, 'entry': 'learning'}, 'openmaic': {'ok': om, 'entry': 'classroom'}}, 'counts': store.counts(),
             'example_video': DEMO_VIDEO.is_file()}
 
 

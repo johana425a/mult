@@ -228,6 +228,12 @@ class Store:
         with self.connect() as db:
             return [dict(r) for r in db.execute(f'SELECT * FROM {table} ORDER BY created_at DESC')]
 
+    def counts(self):
+        """How many rows each table has. The start asks twice a second, so nothing is read for it."""
+        with self.connect() as db:
+            return {table: db.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0]
+                    for table in ('materials', 'lessons', 'attempts')}
+
     def settings(self, secret=False):
         defaults = dict(model_mode='api', base_url='', model='', tts_enabled=True, tts_mode='local', tts_base_url='', tts_model='', tts_voice='', api_key='', tts_api_key='')
         with self.connect() as db:
