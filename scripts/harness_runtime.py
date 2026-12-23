@@ -5,6 +5,7 @@ from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import socket
 import subprocess
@@ -45,12 +46,24 @@ def http(path: str, value=None):
     with opener.open(req, timeout=5) as response:
         return json.load(response)
 
+def _own_account() -> str:
+    """The learner's account by its number, the way icacls takes one.
+
+    whoami writes the name in the code page of the console, and Python reads it in the one of
+    the computer. On most European computers these differ: "José" became an account that does
+    not exist, and the Harness did not start. The number is the same in every code page.
+    """
+    said = subprocess.check_output(["whoami.exe", "/user", "/fo", "csv", "/nh"])
+    number = re.search(rb"S-1(?:-\d+)+(?=\W*$)", said)
+    if not number:
+        raise RuntimeError("Could not protect Harness storage")
+    return "*" + number.group().decode("ascii")
+
 def private_directory(path: Path) -> None:
     path.mkdir(parents=True, exist_ok=True)
     if os.name == "nt":
         # The parent ACL is inherited by token, grant and session files.
-        username = subprocess.check_output(["whoami.exe"], text=True).strip()
-        result = subprocess.run(["icacls.exe", str(path), "/inheritance:r", "/grant:r", username + ":(OI)(CI)F"], capture_output=True)
+        result = subprocess.run(["icacls.exe", str(path), "/inheritance:r", "/grant:r", _own_account() + ":(OI)(CI)F"], capture_output=True)
         if result.returncode:
             raise RuntimeError("Could not protect Harness storage")
     else:
