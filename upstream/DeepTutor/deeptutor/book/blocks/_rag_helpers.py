@@ -1,15 +1,17 @@
 """
 Optional RAG lookup helper for block generators.
 
-If the block context has a primary KB and ``rag_enabled``, run a single
-``rag_search`` call and return both the synthesised text and a list of
-``SourceAnchor`` objects. Failures are swallowed silently – RAG is treated as
-"nice to have" by every generator.
+If the block context has libraries and ``rag_enabled``, ask each of them once
+and return both the synthesised text and a list of ``SourceAnchor`` objects.
+Failures are swallowed silently – RAG is treated as "nice to have" by every
+generator.
 """
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
+from itertools import zip_longest
 import logging
 
 from ..evidence import excerpt_of, source_text
@@ -51,7 +53,7 @@ async def optional_rag_lookup(*, query: str, ctx) -> RagLookup:
     Lookup order (BookEngine v2):
 
     1. Local exploration chunks attached to ``ctx`` (free, deterministic).
-    2. Live ``rag_search`` against ``ctx.primary_kb`` (network round-trip).
+    2. Live ``rag_search`` against every library of the book (network round-trip).
 
     Returns an empty ``RagLookup`` if neither path produced anything; failures
     are swallowed silently because every generator treats RAG as optional.
@@ -75,7 +77,7 @@ async def optional_rag_lookup(*, query: str, ctx) -> RagLookup:
         anchors = [
             SourceAnchor(
                 kind=c.source or "kb",
-                kb_name=str(c.kb_name or ctx.primary_kb or "")[:120],
+                kb_name=str(c.kb_name or "")[:120],
                 ref=str(c.ref or c.chunk_id or "")[:200],
                 snippet=excerpt_of(c, limit=300, query=query),
             )
@@ -85,29 +87,45 @@ async def optional_rag_lookup(*, query: str, ctx) -> RagLookup:
             return RagLookup(text=text, anchors=anchors, used=True)
 
     # ── Step 2: fall back to a live RAG call ─────────────────────────
-    if not ctx.rag_enabled or not ctx.primary_kb:
+    if not ctx.rag_enabled or not ctx.knowledge_bases:
         return RagLookup()
+    from deeptutor.agents._shared.turn_knowledge import turn_knowledge
 
-    try:
-        from deeptutor.multi_user.knowledge_access import resolve_kb
-        from deeptutor.services.rag.factory import PAGEINDEX_OSS_PROVIDER, PAGEINDEX_PROVIDER
-        from deeptutor.services.rag.provider_binding import resolve_bound_provider
+    # Only what ``rag_search`` can read. The evidence of a PageIndex library is
+    # gathered once, by SourceExplorer's own agent loop.
+    libraries = (await turn_knowledge(ctx.knowledge_bases)).searched
+    rows = await asyncio.gather(*(_ask_library(query, name) for name in libraries))
+    found = _on_subject(query, [row for row in rows if row.used])
+    in_turn = zip_longest(*(row.anchors for row in found))
+    return RagLookup(
+        text="\n\n".join(row.text for row in found if row.text),
+        anchors=[anchor for turn in in_turn for anchor in turn if anchor],
+        used=bool(found),
+    )
 
-        resource = resolve_kb(ctx.primary_kb, require_write=False)
-        provider = resolve_bound_provider(str(resource.base_dir), resource.name)
-        if provider in {PAGEINDEX_PROVIDER, PAGEINDEX_OSS_PROVIDER}:
-            # PageIndex evidence is gathered once by SourceExplorer's own agent
-            # loop and reused through relevant_chunks; never fall back to search().
-            return RagLookup()
-    except Exception:
-        pass
 
+def _on_subject(query: str, found: list[RagLookup]) -> list[RagLookup]:
+    """*found* without the libraries that share no word with *query*.
+
+    An index returns its nearest passages even when it holds nothing on the
+    subject, and such text only leads the writer away.
+    """
+    if len(found) < 2:
+        return found
+    from deeptutor.reading.search import terms_of  # the reading package is heavy
+
+    terms = terms_of(query)
+    hits = [sum(term in row.text.lower() for term in terms) for row in found]
+    return [row for row, count in zip(found, hits) if count] or found
+
+
+async def _ask_library(query: str, kb_name: str) -> RagLookup:
     try:
         from deeptutor.tools.rag_tool import rag_search
 
-        result = await rag_search(query=query, kb_name=ctx.primary_kb)
+        result = await rag_search(query=query, kb_name=kb_name)
     except Exception as exc:
-        logger.debug(f"RAG lookup skipped ({ctx.primary_kb}): {exc}")
+        logger.debug(f"RAG lookup skipped ({kb_name}): {exc}")
         return RagLookup()
 
     if not isinstance(result, dict):
@@ -120,7 +138,7 @@ async def optional_rag_lookup(*, query: str, ctx) -> RagLookup:
     # index quietly became source material in the finished book.
     if result.get("error_type") or result.get("needs_reindex"):
         logger.debug(
-            f"RAG lookup unusable ({ctx.primary_kb}): "
+            f"RAG lookup unusable ({kb_name}): "
             f"error_type={result.get('error_type')!r} "
             f"needs_reindex={bool(result.get('needs_reindex'))}"
         )
@@ -130,7 +148,7 @@ async def optional_rag_lookup(*, query: str, ctx) -> RagLookup:
     sources = result.get("sources")
     anchors = _coerce_anchors(sources if isinstance(sources, list) else None)
     for anchor in anchors:
-        anchor.kb_name = anchor.kb_name or str(ctx.primary_kb or "")[:120]
+        anchor.kb_name = anchor.kb_name or kb_name[:120]
     return RagLookup(
         text=answer,
         anchors=anchors,

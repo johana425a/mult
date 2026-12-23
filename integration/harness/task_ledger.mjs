@@ -5,40 +5,28 @@ import { createHash } from 'node:crypto';
 import { readStateFile, writeStateFile } from './state_files.mjs';
 
 const normalized = path => String(path).replaceAll('\\','/').replace(/^\.\//,'');
-const scopeOf = identity => JSON.stringify([identity.owner,identity.scope]);
-/** Listed by a catalog, nothing read from it yet. */
-const unread = source => !source.sha256 && !source.units?.length && !Object.keys(source.delivered_units ?? {}).length;
-/** A path inside the folder works at both access levels. A reading material's own file does not open at all. */
-const nameRank = name => name.startsWith('reading:') ? 1 : name.startsWith('../') ? 3 : /^([a-z]:)?\//i.test(name) ? 2 : 0;
+const hasBeenRead = source => Boolean(source.units?.length || Object.keys(source.delivered_units ?? {}).length);
+/** Inside the folder a path works at both access levels. The file of a reading material does not open by its own path. */
+const placeRank = place => place.startsWith('reading:') ? 1 : /^(?:\/|[a-z]:|\.\.\/)/i.test(place) ? 2 : 0;
+const betterPlace = (known, other) => known === undefined || other !== undefined && placeRank(other) < placeRank(known) ? other : known;
 
-/** What the tools call each source. Its key is the ledger's own, and no other tool can open that. */
-function namesOf(ledger) {
-  const names = new Map();
-  for (const [alias, key] of Object.entries(ledger.aliases ?? {})) {
-    const identity = ledger.sources[key]?.source_identity;
-    if (!identity) continue;
-    const name = alias.slice(scopeOf(identity).length + 1), known = names.get(key);
-    if (known === undefined || nameRank(name) < nameRank(known)
-      || nameRank(name) === nameRank(known) && name.length < known.length) names.set(key, name);
-  }
-  return key => names.get(key) ?? key;
-}
-
-/** The first read takes over the listed entry. A version that was read stays available under its own key. */
+/** The first read takes over what was listed or noted of a file. A version that was read stays available under its own key. */
 function supersede(ledger, priorKey, key) {
-  const prior = ledger.sources[priorKey], source = ledger.sources[key];
-  const kept = ['supported','bytes','mtime_ns', ...(unread(prior) ? ['source_summary','output_references','notes_provenance'] : [])];
+  const prior = ledger.sources[priorKey], source = ledger.sources[key], read = hasBeenRead(prior);
+  const kept = ['supported','bytes','mtime_ns', ...(read ? [] : ['source_summary','output_references','notes_provenance'])];
   for (const field of kept) if (prior[field] !== undefined) source[field] ??= prior[field];
+  source.location = betterPlace(source.location, prior.location);
   for (const alias of Object.keys(ledger.aliases ?? {})) if (ledger.aliases[alias] === priorKey) ledger.aliases[alias] = key;
-  if (unread(prior)) delete ledger.sources[priorKey];
-  else { prior.archived=true; prior.superseded_by=key; }
+  if (read) { prior.archived=true; prior.superseded_by=key; } else delete ledger.sources[priorKey];
 }
 
-/** Ledgers saved earlier kept the listed entry of every file next to the one that was read. */
+/** Ledgers saved by earlier versions: a list that nothing reads, and listed files beside their reading. */
 function tidied(ledger) {
   delete ledger.version_aliases;
-  for (const [key, source] of Object.entries(ledger.sources))
-    if (source.archived && unread(source) && ledger.sources[source.superseded_by]) supersede(ledger, key, source.superseded_by);
+  for (const [key, source] of Object.entries(ledger.sources ?? {}))
+    if (source.archived && !hasBeenRead(source)) {
+      if (ledger.sources[source.superseded_by]) supersede(ledger, key, source.superseded_by); else delete ledger.sources[key];
+    }
   return ledger;
 }
 
@@ -81,32 +69,43 @@ export async function createTaskLedger(profile, options = {}) {
     target.complete=Number.isInteger(target.unit_count)&&Object.values(target.delivered_units).filter(unit=>unit.delivered).length===target.unit_count;
     if(Number.isInteger(target.unit_count))target.pending_units=Array.from({length:target.unit_count},(_,i)=>i+1).filter(i=>!target.delivered_units[i]?.delivered);
   }
-  async function sourceKey(id, ledger, path, result) {
-    const binding=await options.resolveSource?.(id,path,result);
-    if(!binding)return normalized(path);
+  /** The ledger's key of a source, which is made when it is new. A lookup makes nothing and may return undefined. */
+  async function sourceKey(id, ledger, path, result, { lookup = false } = {}) {
+    if (lookup) {
+      if (ledger.sources[path]) return path;
+      const place = normalized(path);
+      const shown = Object.keys(ledger.sources).find(key => !ledger.sources[key].archived && placeOf(ledger.sources[key]) === place);
+      if (shown) return shown;
+    }
+    let binding;
+    try { binding = await options.resolveSource?.(id, path, result); }
+    catch (cause) { if (lookup) return undefined; throw cause; }
+    if(!binding) {
+      // The resolver knows files. A reading material is found by the name it was recorded under.
+      const recorded = lookup && Object.entries(ledger.aliases ?? {}).find(([alias, key]) =>
+        alias.endsWith(']:' + normalized(path)) && ledger.sources[key] && !ledger.sources[key].archived);
+      return recorded ? recorded[1] : normalized(path);
+    }
     if(!binding.owner||!binding.scope||!binding.source_id||!Array.isArray(binding.aliases))throw new Error('source_identity_invalid');
     ledger.aliases ??= {};
-    const scope=scopeOf(binding), aliases=[...new Set([path,...binding.aliases].map(normalized))];
+    const scope=JSON.stringify([binding.owner,binding.scope]), aliases=[...new Set([path,...binding.aliases].map(normalized))];
     const priorKeys=[...new Set([...aliases,...aliases.map(alias=>ledger.aliases[scope+':'+alias]).filter(Boolean)])];
     // A raw file read has no extraction revision. It may use the latest exact,
     // broker-registered alias, but cannot transfer evidence across revisions.
     const existing=aliases.map(alias=>ledger.sources[ledger.aliases[scope+':'+alias]]).find(source=>source && !source.archived
       && source.source_identity?.owner===binding.owner && source.source_identity?.scope===binding.scope
       && (!binding.sha256 || source.sha256===binding.sha256));
-    if (binding.version == null && existing) return existing.path;
+    const location=normalized(binding.location ?? path);
+    if (binding.version == null && existing) { existing.location = betterPlace(existing.location, location); return existing.path; }
     const sourceIdentity={owner:binding.owner,scope:binding.scope,source_id:normalized(binding.source_id),
       version:binding.version ?? null,sha256:binding.sha256 ?? null};
     const serialized=JSON.stringify(sourceIdentity);
     const key='source:'+createHash('sha256').update(serialized).digest('hex');
-    if(!ledger.sources[key]) {
-      const added=[key,{path:key,units:[],complete:false,status:'pending',source_identity:sourceIdentity,sha256:binding.sha256 ?? null}];
-      const entries=Object.entries(ledger.sources), place=entries.findIndex(([name])=>priorKeys.includes(name));
-      // It stands where the entry before it stood. A list that shifts while its
-      // files are read makes a page-by-page reader skip the ones that move up.
-      entries.splice(place<0?entries.length:place,0,added);ledger.sources=Object.fromEntries(entries);
-    }
+    // Notes may be saved for a file that was read with another tool, but not for one that does not exist.
+    if (lookup && !ledger.sources[key] && (lookup !== 'existing file' || binding.exists === false)) return undefined;
+    ledger.sources[key] ??= {path:key,location,units:[],complete:false,status:'pending',source_identity:sourceIdentity,sha256:binding.sha256 ?? null};
     // Contents that come back are the current version again.
-    delete ledger.sources[key].archived;delete ledger.sources[key].superseded_by;
+    delete ledger.sources[key].archived; delete ledger.sources[key].superseded_by;
     for(const alias of aliases)ledger.aliases[scope+':'+alias]=key;
     for(const priorKey of priorKeys)if(priorKey!==key&&ledger.sources[priorKey]) {
       const prior=ledger.sources[priorKey];
@@ -118,38 +117,67 @@ export async function createTaskLedger(profile, options = {}) {
     }
     return key;
   }
-  /** The key behind a name or a key that a tool showed. Asking about a source never adds one. */
-  async function knownKey(id, ledger, path) {
-    const current=key=>ledger.sources[key] && !ledger.sources[key].archived;
-    if(current(path) || ledger.sources[path] && path.startsWith('source:'))return path;
-    const binding=await options.resolveSource?.(id,path,{}), name=normalized(path), aliases=ledger.aliases ?? {};
-    // The resolver knows files. A reading material is found by the name it was recorded under.
-    const keys=binding ? [name,...binding.aliases.map(normalized)].map(alias=>aliases[scopeOf(binding)+':'+alias])
-      : [name,...Object.keys(aliases).filter(alias=>alias.endsWith(']:'+name)).map(alias=>aliases[alias])];
-    return keys.find(current) ?? (ledger.sources[path] ? path : undefined);
+  // `path` of a source is the ledger's own key, which is often a checksum. The
+  // model gets the path that its tools take.
+  const placeOf = source => source.location ?? source.source_identity?.source_id ?? source.path;
+  const deliveredCount = source => Object.values(source.delivered_units ?? {}).filter(unit => unit.delivered).length;
+  function ranges(numbers) {
+    const parts = [];
+    for (const number of numbers) {
+      const last = parts.at(-1);
+      if (last && last[1] + 1 === number) last[1] = number; else parts.push([number, number]);
+    }
+    const written = parts.slice(0, 20).map(([from, to]) => from === to ? `${from}` : `${from}-${to}`).join(', ');
+    return parts.length > 20 ? `${written}, ...` : written;
   }
-  function summary(ledger, offset = 0, limit = 30, shown = () => true) {
-    const sources = Object.values(ledger.sources).filter(source=>!source.archived), nameOf = namesOf(ledger);
+  /** One source for the model: its path and what is left to read. Checksums, owners and times stay here. */
+  function row(source) {
+    return { path: placeOf(source), ...(source.title ? { title: source.title } : {}),
+      complete: Boolean(source.complete), status: source.status ?? 'pending',
+      ...(source.bytes != null && !source.complete ? { bytes: source.bytes } : {}),
+      ...(Number.isInteger(source.unit_count) ? { unit_count: source.unit_count, delivered_unit_count: deliveredCount(source) } : {}),
+      ...(!source.complete && source.pending_units?.length ? { pending_units: ranges(source.pending_units) } : {}),
+      ...(source.native_delivered_locators?.length ? { pages_returned: ranges(source.native_delivered_locators) } : {}),
+      ...(source.coverage?.visual_review_required ? { visual_review_required: true } : {}),
+      ...(source.source_summary ? { has_saved_summary: true } : {}),
+      ...(source.output_references?.length ? { output_reference_count: source.output_references.length } : {}) };
+  }
+  const byName = new Intl.Collator(undefined, { numeric: true }).compare;
+  const isLeft = source => !source.complete && source.supported !== false;
+  /** The files by name. The order does not change while they are read, or a reader that goes page by page skips some. */
+  function listed(ledger, folder) {
+    const inside = folder && normalized(folder).replace(/\/+$/, '').toLowerCase();
+    return Object.values(ledger.sources).filter(source => {
+      if (source.archived) return false;
+      if (!inside || inside === '.') return true;
+      const place = placeOf(source).toLowerCase();
+      return place === inside || place.startsWith(inside + '/');
+    }).map(source => ({ source, place: placeOf(source) }))
+      .sort((a, b) => byName(a.place, b.place)).map(({ source }) => source);
+  }
+  const nextLeft = sources => sources.filter(isLeft).slice(0, 5).map(placeOf);
+  function state(ledger) {
+    const sources = Object.values(ledger.sources).filter(source => !source.archived);
     const completed = sources.filter(source => source.complete).length;
     const unsupported = sources.filter(source => source.supported === false).length;
-    // A row says what is read and what is left. What the last read returned, the
-    // digest and the ledger's own identity of a source stay out of it.
-    const rows = sources.filter(shown).slice(offset, offset + limit).map(({ delivered_units, units, pending_units, source_summary, output_references,
-      source_identity, sha256, mtime_ns, coverage, ...source }) => ({
-      ...source, path: nameOf(source.path), delivered_unit_count: Object.values(delivered_units ?? {}).filter(unit => unit.delivered).length,
-      visual_review_unit_count: Object.values(delivered_units ?? {}).filter(unit => unit.visual_review_required).length,
-      pending_unit_count: pending_units?.length ?? null, pending_units_preview: pending_units?.slice(0, 10) ?? [],
-      has_saved_summary: Boolean(source_summary), output_reference_count: output_references?.length ?? 0,
-      detail_tool: 'read_task_progress(source_path=path)' }));
-    return { summary: ledger.summary, next_steps: ledger.next_steps, manifest_complete: ledger.manifest_complete,
+    return { manifest_complete: ledger.manifest_complete,
       coverage: { source_count: sources.length, complete_count: completed, unsupported_count: unsupported,
         scope: 'tool_result_delivery', semantic_completeness: 'not_guaranteed',
         pending_count: sources.length - completed - unsupported,
         excluded_entries: ledger.excluded_entries ?? 0, unavailable_entries: ledger.unavailable_entries ?? 0,
         skipped_entries: ledger.skipped_entries ?? 0,
-        reading_complete: ledger.manifest_complete && sources.length === completed && !(ledger.unavailable_entries > 0) },
+        reading_complete: ledger.manifest_complete && sources.length === completed && !(ledger.unavailable_entries > 0) } };
+  }
+  function summary(ledger, offset = 0, limit = 30, folder = undefined) {
+    const sources = listed(ledger, folder), rows = sources.slice(offset, offset + limit).map(row);
+    return { summary: ledger.summary, next_steps: ledger.next_steps, ...state(ledger),
+      ...(folder ? { folder, folder_source_count: sources.length } : {}), next_unread: nextLeft(sources),
       sources: rows, offset, next_offset: offset + rows.length < sources.length ? offset + rows.length : null };
   }
+  /** A source of which nothing was read, or whose content was replaced since. */
+  const fresh = (key, prior) => ({ path: key, ...(prior?.location ? { location: prior.location } : {}),
+    ...(prior?.source_identity ? { source_identity: prior.source_identity } : {}), units: [], complete: false, status: 'pending' });
+  const knownPlaces = ledger => listed(ledger).slice(0, 12).map(placeOf);
   const api = {
     async recordTeaching(id, references) {
       const ledger = await load(id), keys = new Set();
@@ -158,8 +186,9 @@ export async function createTaskLedger(profile, options = {}) {
         const key=await sourceKey(id,ledger,`reading:${ref.material_id}@${ref.material_revision}`,ref);keys.add(key);
         const digest=ref._source_binding?.sha256;
         const previous=ledger.sources[key];
-        const source=previous && (!digest||!previous.sha256||previous.sha256===digest) ? previous : {path:key,title:ref.title,units:[],complete:false,status:'partially_delivered',semantic_completeness:'not_guaranteed'};
-        source.sha256=digest || source.sha256;source.title ??= ref.title;
+        const source=previous && (!digest||!previous.sha256||previous.sha256===digest) ? previous : {path:key,units:[],complete:false,status:'partially_delivered',semantic_completeness:'not_guaranteed'};
+        if (ref.title) source.title = ref.title;
+        source.sha256=digest || source.sha256;
         source.units=[...new Map([...source.units,{page:ref.page}].map(unit=>[unit.page,unit])).values()];
         // Native references prove these locators were returned. They don't
         // include character spans or total scope, so never assert completion.
@@ -167,7 +196,7 @@ export async function createTaskLedger(profile, options = {}) {
         source.coverage_source='native_reading_tool_references';ledger.sources[key]=source;
       }
       if(keys.size)await save(id,ledger);
-      return [...keys].map(namesOf(ledger));
+      return [...keys].map(key => placeOf(ledger.sources[key]));
     },
     async recordDocument(id, requestedPath, result) {
       if (!result?.ok) return;
@@ -175,7 +204,7 @@ export async function createTaskLedger(profile, options = {}) {
       const key = await sourceKey(id,ledger,requestedPath,result);
       const digest = result.document?.sha256;
       let source = ledger.sources[key];
-      if (!source || digest && source.sha256 && digest !== source.sha256) source = { path: key, units: [], complete: false };
+      if (!source || digest && source.sha256 && digest !== source.sha256) source = fresh(key, source);
       source.sha256 = digest ?? source.sha256;
       source.unit_count = result.document?.unit_count ?? source.unit_count;
       source.delivered_units ??= {};
@@ -220,13 +249,12 @@ export async function createTaskLedger(profile, options = {}) {
       for (const entry of entries) {
         if (!entry.path || entry.kind === 'directory' || entry.type === 'directory') continue;
         const key = await sourceKey(id,ledger,entry.path,entry);
-        const source = ledger.sources[key] ??= { path: key, units: [], complete: false, status: 'pending' };
-        // The next read decides: the same digest brings the saved coverage back,
-        // another one starts a new version of this source.
-        if (!unread(source) && source.mtime_ns != null && entry.mtime_ns != null &&
-          (source.mtime_ns !== entry.mtime_ns || source.bytes !== entry.bytes)) {
+        const source = ledger.sources[key] ??= fresh(key);
+        // The next read decides: the same contents bring back what was read of
+        // them, others start a new version of this source.
+        if (hasBeenRead(source) && source.mtime_ns != null && entry.mtime_ns != null &&
+          (source.mtime_ns !== entry.mtime_ns || source.bytes !== entry.bytes))
           Object.assign(source, { complete: false, status: 'changed_since_read' });
-        }
         Object.assign(source, { supported: entry.supported, bytes: entry.bytes, mtime_ns: entry.mtime_ns });
         if (entry.supported === false) source.status = 'unsupported';
       }
@@ -238,18 +266,14 @@ export async function createTaskLedger(profile, options = {}) {
     },
     async update(id, input) {
       const ledger = await load(id);
-      if(input.source_path && typeof input.source_path==='string') {
-        // A file that no catalog listed yet joins the ledger with its first note.
-        const known=await knownKey(id,ledger,input.source_path);
-        input={...input,source_path:known ?? (input.source_path.startsWith('source:') ? input.source_path : await sourceKey(id,ledger,input.source_path,{}))};
-      }
+      if (typeof input.source_path === 'string') input = { ...input,
+        source_path: await sourceKey(id, ledger, input.source_path, {}, { lookup: 'existing file' }) ?? '' };
       const invalid = () => Object.assign(new Error('Progress is too large or malformed. Save per-source notes with source_path/source_summary and store full outputs in task files; no existing progress was changed.'), { code: 'task_progress_size_limit' });
       if (input.summary !== undefined && (typeof input.summary !== 'string' || input.summary.length > 12000)) throw invalid();
       if (input.next_steps !== undefined && (!Array.isArray(input.next_steps) || input.next_steps.length > 100
         || input.next_steps.some(value => typeof value !== 'string' || value.length > 1000))) throw invalid();
       if (input.source_path !== undefined && (typeof input.source_path !== 'string' || !ledger.sources[input.source_path]))
-        throw Object.assign(new Error('Unknown source_path. Use read_task_progress to get its recorded path. Known paths: '
-          +Object.values(ledger.sources).filter(source=>!source.archived).slice(0,12).map(source=>namesOf(ledger)(source.path)).join(', ')),{code:'task_progress_source_unknown'});
+        throw Object.assign(new Error('Unknown source_path. Use read_task_progress to get its recorded path. Known paths: '+knownPlaces(ledger).join(', ')),{code:'task_progress_source_unknown'});
       if (input.source_summary !== undefined && (!input.source_path || typeof input.source_summary !== 'string' || input.source_summary.length > 24000)) throw invalid();
       if (input.output_references !== undefined && (!input.source_path || !Array.isArray(input.output_references) || input.output_references.length > 100
         || input.output_references.some(value => typeof value !== 'string' || value.length > 2000))) throw invalid();
@@ -261,29 +285,37 @@ export async function createTaskLedger(profile, options = {}) {
         if (input.output_references !== undefined) source.output_references = [...input.output_references];
         source.notes_provenance = 'task_summary_not_independent_verification';
       }
-      await save(id, ledger); return summary(ledger);
+      await save(id, ledger);
+      // The answer to every saved note. The whole list again each time filled the conversation.
+      return { saved: true, ...(input.source_path ? { source_path: placeOf(ledger.sources[input.source_path]) } : {}), ...state(ledger),
+        next_unread: nextLeft(listed(ledger)) };
     },
-    async read(id, offset = 0, limit = 30) { return summary(await load(id), offset, Math.min(100, Math.max(1, limit))); },
+    /** The sources, or those in one folder. A folder is named as the tools take it. */
+    async read(id, offset = 0, limit = 30, folder = undefined) {
+      const binding = folder ? await Promise.resolve(options.resolveSource?.(id, folder, {})).catch(() => null) : null;
+      return summary(await load(id), offset, Math.min(100, Math.max(1, limit)), binding?.location ?? folder);
+    },
     async source(id, path, offset = 0, limit = 30) {
       const ledger = await load(id);
-      const key = await knownKey(id,ledger,path), source = ledger.sources[key];
-      if (!source) return { found: false, path };
-      const earlier = Object.values(ledger.sources).filter(version => version.archived && version.superseded_by === key);
+      const key = await sourceKey(id, ledger, path, {}, { lookup: true }), source = ledger.sources[key];
+      if (!source) return { found: false, path, known_paths: knownPlaces(ledger) };
+      const earlier = Object.values(ledger.sources).filter(version => version.archived && version.superseded_by === key)
+        .map(version => ({ source_path: version.path, complete: version.complete, has_saved_summary: Boolean(version.source_summary) }));
       const count = source.unit_count ?? 0, end = Math.min(count, offset + Math.min(100, Math.max(1, limit)));
       return { found: true, path, unit_count: count, complete: source.complete, status: source.status,
         source_summary: source.source_summary ?? '', output_references: source.output_references ?? [],
-        notes_provenance: source.notes_provenance,
+        notes_provenance: source.notes_provenance, ...(earlier.length ? { earlier_versions: earlier } : {}),
         units: Array.from({ length: Math.max(0, end - offset) }, (_, i) => source.delivered_units?.[offset + i + 1]
           ?? { unit_index: offset + i + 1, delivered: false, spans: [] }),
-        offset, next_offset: end < count ? end : null, next_cursor: source.next_cursor,
-        ...(earlier.length && { earlier_versions: earlier.map(version => ({ source_path: version.path, complete: version.complete,
-          has_saved_summary: Boolean(version.source_summary) })) }) };
+        offset, next_offset: end < count ? end : null, next_cursor: source.next_cursor };
     },
+    /** For the instructions of a turn. Empty while no source was listed or read and nothing was saved. */
     async context(id) {
       const ledger = await load(id);
-      if (!Object.keys(ledger.sources).length && !ledger.summary && !ledger.next_steps.length && !ledger.manifest_complete) return '';
-      const { offset, next_offset, ...state } = summary(ledger, 0, 8, source => !source.complete && source.supported !== false);
-      return `Persistent task source ledger. The sources below are the next unfinished ones; read_task_progress lists all of them.\n${JSON.stringify(state)}`;
+      if (!Object.keys(ledger.sources).length && !ledger.summary && !ledger.next_steps.length) return '';
+      return 'Persistent task source ledger as it was when this turn began. The sources below are the next ones to read; '
+        + 'read_task_progress shows the present state and all of them:\n' + JSON.stringify({ summary: ledger.summary,
+          next_steps: ledger.next_steps, ...state(ledger), sources: listed(ledger).filter(isLeft).slice(0, 8).map(row) });
     },
   };
   // Serialize the entire read/modify/write operation, including asynchronous

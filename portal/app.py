@@ -24,6 +24,7 @@ from portal import material_sources
 from portal.desktop_auth import DesktopUiGuard
 from integration.harness_bridge import HarnessBridge, HarnessError, GUIDE
 from integration.harness_recovery import HostRecovery
+from integration.whole_text import WholeTextMiddleware
 from integration.workspace_management import WorkspaceManager
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -143,6 +144,7 @@ async def lifespan(app):
 
 
 app = FastAPI(title='DeepSteam', lifespan=lifespan)
+app.add_middleware(WholeTextMiddleware)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=['127.0.0.1', 'localhost', 'testserver'])
 app.add_middleware(CORSMiddleware, allow_origins=['http://127.0.0.1:3792'],
                    allow_methods=['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],

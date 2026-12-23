@@ -34,8 +34,9 @@ async function pickerFixture(options = {}) {
       contents.isLoadingMainFrame = () => false;
       contents.send = () => {};
       contents.stop = () => {};
-      contents.setWindowOpenHandler = () => {};
-      contents.session = { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} };
+      contents.setWindowOpenHandler = (handler) => { this.windowOpen = handler; };
+      contents.id = windows.length + 1;
+      contents.session = { setPermissionRequestHandler() {}, setPermissionCheckHandler() {}, on() {} };
       windows.push(this);
     }
     isDestroyed() { return this.destroyed; }
@@ -58,7 +59,7 @@ async function pickerFixture(options = {}) {
         return socket;
       }};
       if (module === 'electron') return {
-        app, BrowserWindow: TestWindow, protocol: { registerSchemesAsPrivileged() {}, handle() {} }, session: { defaultSession: { cookies: new EventEmitter(), async clearCache() {}, protocol: { handle() {}, unhandle() {} }, webRequest: { onBeforeRequest() {}, onBeforeSendHeaders() {} } } }, net: { fetch() {} },
+        app, BrowserWindow: TestWindow, protocol: { registerSchemesAsPrivileged() {}, handle() {} }, session: { defaultSession: { on() {}, cookies: new EventEmitter(), async clearCache() {}, protocol: { handle() {}, unhandle() {} }, webRequest: { onBeforeRequest() {}, onBeforeSendHeaders() {} } } }, net: { fetch() {} },
         ipcMain: { handle: (name, handler) => ipc.set(name, handler), on: (name, handler) => ipc.set(name, handler) },
         dialog: { showErrorBox() {}, showOpenDialog: async (...args) => {
           dialogs.push(args);
@@ -85,7 +86,7 @@ async function pickerFixture(options = {}) {
   const ownedWindow = windows[0];
   ownedWindow.navigate('deepsteam://app/workspace');
   return {
-    app, window: ownedWindow, children, dialogs, openedPaths,
+    app, window: ownedWindow, windows, children, dialogs, openedPaths,
     picker: ipc.get('deepsteam:pick-workspace-directory'),
     openDirectory: ipc.get('deepsteam:open-workspace-directory'),
     openRegisteredDirectory: ipc.get('deepsteam:open-registered-workspace-directory'),
@@ -284,4 +285,18 @@ test('persisted Explorer discards lookup after navigation, close, or directory d
   }
   const deleted = await pickerFixture({ statSync: () => { throw new Error('Deleted fixture directory'); } });
   assert.equal(await deleted.openRegisteredDirectory(deleted.event(), 'workspace-fixture'), false);
+});
+
+test('a file opened from the conversation leaves the conversation where it is', async () => {
+  const fixture = await pickerFixture();
+  const conversation = 'deepsteam://app/chat/one';
+  const file = 'deepsteam://app/files/attachments/one/a/notes.pdf';
+  fixture.window.navigate(conversation);
+  assert.equal(fixture.window.windowOpen({ url: file }).action, 'deny');
+  assert.equal(fixture.window.webContents.getURL(), conversation);
+  assert.deepEqual(fixture.windows.slice(1).map((window) => window.webContents.getURL()), [file]);
+  // The classroom has its own way back and stays in the main window.
+  fixture.window.windowOpen({ url: 'deepsteam://classroom/classroom/abc' });
+  assert.equal(fixture.window.webContents.getURL(), 'deepsteam://classroom/classroom/abc');
+  assert.equal(fixture.windows.length, 2);
 });

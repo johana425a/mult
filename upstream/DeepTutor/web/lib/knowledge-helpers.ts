@@ -219,6 +219,21 @@ export interface KnowledgeBase {
   available?: boolean;
 }
 
+const OWN_PLACES: ReadonlySet<string> = new Set([
+  "Account library",
+  "Admin workspace",
+  "Assigned by admin",
+  "Created by you",
+]);
+
+/** Where a resource is kept: a workspace by the name it was given, the service's own places translated. */
+export function resourcePlace(
+  label: string | undefined,
+  t: (key: string) => string,
+): string {
+  return label && OWN_PLACES.has(label) ? t(label) : (label ?? "");
+}
+
 export type ProviderConnectionStatus =
   "ready" | "needs_key" | "needs_setup" | "unavailable";
 
@@ -233,18 +248,6 @@ export const embeddingLabel = (
   if (!model) return t("Default embedding");
   return dimension ? `${model} · ${dimension}${t("d")}` : model;
 };
-
-// The server's own words for where a material comes from. Every other label is the
-// name that the learner gave to a workspace, and a name is shown as it was typed.
-const OWN_PROVENANCE_LABELS = new Set([
-  "Account library",
-  "Admin workspace",
-  "Assigned by admin",
-  "Created by you",
-]);
-
-export const provenanceText = (label: string, t: (key: string) => string): string =>
-  OWN_PROVENANCE_LABELS.has(label) ? t(label) : label;
 
 export const providerConnectionStatus = (provider: {
   id: string;

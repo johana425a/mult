@@ -30,7 +30,7 @@ import {
 } from "@/lib/practice-content";
 import Tooltip from "@/shared/ui/Tooltip";
 import { interfaceLocale } from "@/lib/datetime";
-import { DIFFICULTY_LABEL_KEYS } from "@/lib/quiz-types";
+import { DIFFICULTY_LABEL_KEYS, QUIZ_TYPE_LABEL_KEYS } from "@/lib/quiz-types";
 import { ASSESSMENT_SOURCE_LABELS } from "@/lib/assessment-sources";
 import { VERDICT_BADGES, entryVerdict } from "@/lib/quiz-verdict";
 
@@ -39,25 +39,6 @@ const ASSESSMENT_TYPE_LABELS: Record<string, string> = {
   focus_check: "Focus Check",
   qualitative: "Qualitative",
   review: "Review_learning",
-};
-
-const QUESTION_TYPE_LABELS: Record<string, string> = {
-  choice: "Single Choice",
-  short: "Short Answer",
-  open: "Short Answer",
-  written: "Written Answer",
-  concept: "Concept Check",
-  fill_in_blank: "Fill in the Blank",
-  single_choice: "Single Choice",
-  multiple_choice: "Single Choice",
-  mcq: "Single Choice",
-  multi_choice: "Multiple Select",
-  true_false: "True or False",
-  fill_blank: "Fill in the Blank",
-  short_answer: "Short Answer",
-  free_response: "Short Answer",
-  essay: "Short Answer",
-  coding: "Coding",
 };
 
 const TREND_LABELS: Record<NotebookEntry["score_trend"], string> = {
@@ -247,7 +228,7 @@ export default function QuestionCard({
             )}
             {entry.question_type && (
               <span className="rounded-md bg-[var(--muted)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--muted-foreground)]">
-                {t(QUESTION_TYPE_LABELS[entry.question_type] || entry.question_type)}
+                {t(QUIZ_TYPE_LABEL_KEYS[entry.question_type] ?? entry.question_type)}
               </span>
             )}
             <span className="rounded-md bg-[var(--muted)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--muted-foreground)]">

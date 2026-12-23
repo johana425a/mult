@@ -19,7 +19,7 @@ from deeptutor.tools.builtin_specs import (
 from deeptutor.tools.prompting import load_prompt_hints
 from deeptutor.tools.question_bank import ACTIONS as QB_ACTIONS
 from deeptutor.tools.question_bank import FILTERS as QB_FILTERS
-from deeptutor.tools.source_pages import source_page, source_passages
+from deeptutor.tools.source_pages import SOURCE_PAGE_CHARS, source_page, source_passages
 
 logger = logging.getLogger(__name__)
 
@@ -1009,7 +1009,7 @@ class ReadSourceTool(_PromptHintsMixin, BaseTool):
         def shown(_text: str = "") -> tuple[str, dict[str, Any]]:
             if query and not offset:
                 return source_passages(text, query)
-            return source_page(text, offset)
+            return source_page(text, offset, kwargs.get("_page_chars") or SOURCE_PAGE_CHARS)
 
         if source_id.startswith('wf-') and kwargs.get('_mastery_path_id'):
             from deeptutor.learning.corpus_index import material_path

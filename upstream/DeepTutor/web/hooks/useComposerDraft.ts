@@ -3,8 +3,10 @@ import type { ComposerInputHandle } from "@/components/chat/home/ComposerInput";
 import {
   conversationDraftPath,
   heldDrafts,
+  isEmptyDraft,
   readWorkspaceDraft,
   saveWorkspaceDraft,
+  type DraftChoices,
   type WorkspaceDraft,
 } from "@/lib/workspace-drafts";
 import { activeWorkspaceId } from "@/lib/workspace-scope";
@@ -13,10 +15,12 @@ import { activeWorkspaceId } from "@/lib/workspace-scope";
 const SAVE_AFTER_MS = 400;
 
 const NOTHING: WorkspaceDraft = { text: "", attachments: [] };
-const isEmpty = (draft: WorkspaceDraft) => !draft.text && !draft.attachments.length;
 const under = (stored: WorkspaceDraft, typed: WorkspaceDraft): WorkspaceDraft => ({
   text: [stored.text, typed.text].filter(Boolean).join("\n"),
   attachments: [...stored.attachments, ...typed.attachments],
+  choices: typed.choices && stored.choices
+    ? { ...stored.choices, ...typed.choices }
+    : (typed.choices ?? stored.choices),
 });
 
 /**
@@ -34,12 +38,17 @@ export function useComposerDraft({
   textareaRef,
   attachments,
   onAddFiles,
+  choices,
+  onRestoreChoices,
 }: {
   conversationId?: string | null;
   inputHandleRef: React.RefObject<ComposerInputHandle | null>;
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
   attachments: WorkspaceDraft["attachments"];
   onAddFiles: (files: File[]) => void;
+  /** What else belongs to the message; see useDraftChoices. */
+  choices?: DraftChoices;
+  onRestoreChoices?: (choices: DraftChoices) => void;
 }): { draftChanged: () => void; draftSent: () => void } {
   const conversationRef = useRef(conversationId || null);
   const pageRef = useRef<[workspaceId: string, pathname: string] | null>(null);
@@ -47,6 +56,10 @@ export function useComposerDraft({
   // Files of a restored draft that the composer is still reading.
   const arrivingRef = useRef<WorkspaceDraft["attachments"]>([]);
   const addFilesRef = useRef(onAddFiles);
+  const choicesRef = useRef(choices);
+  const restoreChoicesRef = useRef(onRestoreChoices);
+  // A send empties the stored draft; what stays in the box is stored again.
+  const sentRef = useRef(false);
   const mountedRef = useRef(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // The stored draft: on its way, in the box (or found to be none), or unread.
@@ -63,6 +76,7 @@ export function useComposerDraft({
       attachments: [...attachmentsRef.current, ...arrivingRef.current].map(
         ({ filename, base64, mimeType }) => ({ filename, base64, mimeType }),
       ),
+      choices: choicesRef.current,
     }),
     [inputHandleRef],
   );
@@ -74,7 +88,7 @@ export function useComposerDraft({
 
   const hold = useCallback((draft: WorkspaceDraft, focused: boolean) => {
     if (!conversationRef.current) return;
-    if (isEmpty(draft) && !focused) heldDrafts.delete(conversationRef.current);
+    if (isEmptyDraft(draft) && !focused) heldDrafts.delete(conversationRef.current);
     else heldDrafts.set(conversationRef.current, { ...draft, focused, storedToo: !inBoxRef.current });
   }, []);
 
@@ -96,7 +110,7 @@ export function useComposerDraft({
       // The stored draft never made it into the box, so saving the box as it
       // is could clobber it. If even the second read fails, the caller hears
       // of it instead of losing the new input.
-      if (isEmpty(draft)) return;
+      if (isEmptyDraft(draft)) return;
       rereadRef.current ??= (await readWorkspaceDraft(...at)) ?? NOTHING;
       await saveWorkspaceDraft(under(rereadRef.current, draft), ...at);
       return;
@@ -119,6 +133,7 @@ export function useComposerDraft({
     if (timerRef.current) clearTimeout(timerRef.current);
     timerRef.current = null;
     arrivingRef.current = [];
+    sentRef.current = true;
     hold(NOTHING, false);
     // A stored draft that could not be read was not sent either.
     if (readFailedRef.current && !rereadRef.current) return;
@@ -134,6 +149,7 @@ export function useComposerDraft({
         const whole = !current || `\n${draft.text}`.endsWith(`\n${current}`);
         inputHandleRef.current?.setValue(whole ? draft.text : `${draft.text}\n${current}`);
       }
+      if (draft.choices) restoreChoicesRef.current?.(draft.choices);
       const arriving = draft.attachments.filter(
         (item) => item.base64 && !alreadyThere.some((there) => there.base64 === item.base64),
       );
@@ -178,15 +194,22 @@ export function useComposerDraft({
 
   useEffect(() => {
     addFilesRef.current = onAddFiles;
-  }, [onAddFiles]);
+    restoreChoicesRef.current = onRestoreChoices;
+  }, [onAddFiles, onRestoreChoices]);
+  // After every render: the page takes away what it does not send again.
   useEffect(() => {
-    if (attachmentsRef.current === attachments) return;
-    attachmentsRef.current = attachments;
-    arrivingRef.current = arrivingRef.current.filter(
-      (item) => !attachments.some((there) => there.filename === item.filename),
-    );
+    const sent = sentRef.current;
+    sentRef.current = false;
+    if (!sent && attachmentsRef.current === attachments && choicesRef.current === choices) return;
+    if (attachmentsRef.current !== attachments) {
+      attachmentsRef.current = attachments;
+      arrivingRef.current = arrivingRef.current.filter(
+        (item) => !attachments.some((there) => there.filename === item.filename),
+      );
+    }
+    choicesRef.current = choices;
     draftChanged();
-  }, [attachments, draftChanged]);
+  });
 
   useLayoutEffect(() => {
     pageRef.current ??= [activeWorkspaceId(), window.location.pathname];
@@ -221,7 +244,7 @@ export function useComposerDraft({
     readFailedRef.current = false;
     rereadRef.current = null;
     restore();
-    if (!isEmpty(typed)) draftChanged();
+    if (!isEmptyDraft(typed)) draftChanged();
   }, [collect, conversationId, draftChanged, hold, place, restore]);
 
   return { draftChanged, draftSent };

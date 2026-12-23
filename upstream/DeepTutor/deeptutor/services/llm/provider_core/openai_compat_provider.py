@@ -1257,6 +1257,9 @@ class OpenAICompatProvider(LLMProvider):
                 else:
                     raise
 
+            from integration.whole_text import WholeDeltas
+
+            stream = WholeDeltas(stream)
             chunks: list[Any] = []
             # Mirrors the accumulation ``_parse_chunks`` does after the fact,
             # but live, so ``on_tool_args_delta`` can report a call while it is

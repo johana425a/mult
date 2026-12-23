@@ -381,6 +381,47 @@ it("renders a chartjs chart from a parsed JSON config", async () => {
   expect(screen.getByText("Chart.js · bar")).toBeInTheDocument();
 });
 
+it("writes the formulas of an axis and of a drawing as a person would", async () => {
+  const native = (kind: string) => ({
+    id: kind, version: "1.0.0", target: "native" as const, native_renderer: kind, entry_url: "",
+  });
+  render(
+    <VisualizationViewer
+      result={canvasResult({
+        render_type: "chartjs",
+        renderer: native("chartjs"),
+        code: {
+          language: "json",
+          content: JSON.stringify({
+            type: "line",
+            data: { labels: ["$K_m$", "$5"], datasets: [{ label: "$V_{max}$", data: [1, 2] }] },
+          }),
+        },
+      })}
+    />,
+  );
+  await waitFor(() => expect(fixture.chartInstances).toHaveLength(1));
+  expect(fixture.chartInstances[0].config.data).toEqual({
+    labels: ["Km", "$5"],
+    datasets: [{ label: "Vmax", data: [1, 2] }],
+  });
+
+  const { container } = render(
+    <VisualizationViewer
+      result={canvasResult({
+        render_type: "svg",
+        renderer: native("svg"),
+        code: {
+          language: "svg",
+          content:
+            '<svg xmlns="http://www.w3.org/2000/svg"><text>$\\Delta G &lt; 0$ 时 <tspan>$k_{cat}$</tspan></text></svg>',
+        },
+      })}
+    />,
+  );
+  expect(container.querySelector(".dt-svg-root text")?.textContent).toBe("ΔG < 0 时 kcat");
+});
+
 it("strips markdown fences before parsing a chartjs config", async () => {
   render(
     <VisualizationViewer

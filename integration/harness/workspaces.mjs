@@ -49,6 +49,7 @@ import { readStateFile, writeStateFile } from './state_files.mjs';
 export const WORKSPACE_TOOLS = ['read', 'read_image', 'read_document', 'read_document_image', 'document_engine_status', 'prepare_documents', 'document_queue', 'load_workspace_dependencies', 'load_harness_tools', 'catalog_workspace', 'read_task_progress', 'save_task_progress', 'write', 'edit', 'glob', 'grep', 'pwsh', 'todo_write', 'job_output', 'job_list', 'job_kill', 'web_search', 'web_fetch', 'ask_user_question', 'exit_plan_mode', 'present'];
 // A 20 MB image, the most the chat accepts, as base64.
 const SOURCE_IMAGE_BASE64_LIMIT = 28 * 1024 * 1024;
+const DAMAGED_IMAGE_NOTE = '[One attached picture is damaged and could not be opened, so you did not get it. Do not describe it. When the question needs it, say that you cannot see it and ask for a new copy.]';
 export const ACCESS_LEVELS = ['workspace', 'full'];
 const FILE_TOOLS = new Set(['read', 'read_image', 'write', 'edit']);
 const MUTATIONS = new Set(['write', 'edit', 'pwsh', 'exec', 'invoke_surface_tool', 'learning_records', 'manage_extension', 'manage_repair']);
@@ -309,9 +310,13 @@ export async function createWorkspaceAdapter(ctx, options) {
     }
     if(String(path).startsWith('reading:'))return null;
     const check=accessLevel(id)==='full'?checkedTaskPath:checkedWorkspacePath;
-    const canonical=await check(await checkedRoot(workspace),path,protectedPaths);
+    const root=await checkedRoot(workspace);
+    const canonical=await check(root,path,protectedPaths);
     const source=process.platform==='win32'?canonical.toLowerCase():canonical;
-    return {owner,scope,source_id:source,sha256:result?.document?.sha256,
+    // The spelling that read_document takes: inside the folder relative to it, elsewhere whole.
+    const location=isWithin(root,canonical)?relative(root,canonical):canonical;
+    return {owner,scope,source_id:source,sha256:result?.document?.sha256,location,
+      exists:await lstat(canonical).then(()=>true,()=>false),
       aliases:[path,canonical,source,relative(workspace.path,canonical)]};
   }});
   const modelStatePath = join(options.profile, 'workspace-model-selections.json');
@@ -780,24 +785,37 @@ export async function createWorkspaceAdapter(ctx, options) {
     const workspace = registry().get(workspaceId);
     if (!workspace || !publicWorkspace(workspace)) throw managementError('workspace_unknown', 404);
     await activeWorkspace(workspace);
-    let root = await checkedRoot(workspace);
-    if (['prepare', 'queue'].includes(action)) return documentBatch(root, action, input, signal, taskMode);
+    let root = await checkedRoot(workspace), elsewhere = false;
+    // The model is told absolute paths, and the document reader takes paths
+    // inside its folder. An absolute path elsewhere stays one and is refused.
+    const inside = path => {
+      if (typeof path !== 'string' || !isAbsolute(path)) return path;
+      const base = [root, workspace.path].find(folder => isWithin(folder, resolve(path)));
+      return base ? relative(base, resolve(path)) || '.' : path;
+    };
+    if (['prepare', 'queue'].includes(action)) return documentBatch(root, action, input, signal, taskMode, inside);
     if (taskMode && input.path) {
       const actual = await checkedTaskPath(root, input.path, protectedPaths);
-      if (!isWithin(root, actual)) { root = dirname(actual); input = { ...input, path: basename(actual) }; }
+      if (!isWithin(root, actual)) { root = dirname(actual); input = { ...input, path: basename(actual) }; elsewhere = true; }
       else input = { ...input, path: relative(root, actual) };
     }
     const checkPath = path => checkedWorkspacePath(root, path, protectedPaths);
+    input = { ...input, path: inside(input.path) };
     if (typeof input.path !== 'string' && input.path !== undefined || isAbsolute(input.path || '.')) throw managementError('document_path_invalid', 422);
     await checkPath(input.path || '.');
     if (['list', 'search'].includes(action)) return workspaceFileCatalog(root,
       { ...input, depth: input.depth ?? (action === 'search' ? 3 : 1) }, checkPath, signal);
     if (!['read', 'asset', 'status', 'cancel', 'inventory', 'coverage'].includes(action)) throw managementError('document_action_invalid', 422);
     // The caller can never choose a root or subprocess command.
-    return readDocument(options.python, options.documentHelper, root, action, input, signal);
+    const value = await readDocument(options.python, options.documentHelper, root, action, input, signal);
+    if (!elsewhere || !value?.ok) return value;
+    // The reader names files from the folder it was given. Outside the opened folder only the whole path finds them again.
+    const whole = path => join(root, path).replaceAll('\\', '/');
+    return { ...value, ...(typeof value.path === 'string' ? { path: whole(value.path) } : {}),
+      ...(Array.isArray(value.entries) ? { entries: value.entries.map(entry => ({ ...entry, path: whole(entry.path) })) } : {}) };
   }
   /** prepare/queue for several documents; each path follows the access level. */
-  async function documentBatch(root, action, input, signal, taskMode) {
+  async function documentBatch(root, action, input, signal, taskMode, inside) {
     const { paths, ...rest } = input;
     const list = paths === undefined ? [] : Array.isArray(paths) ? paths : [paths];
     if (list.length > 50 || list.some(path => typeof path !== 'string' || !path || path.length > 2048) || (action === 'prepare' && !list.length)) {
@@ -813,8 +831,9 @@ export async function createWorkspaceAdapter(ctx, options) {
           const actual = await checkedTaskPath(root, raw, protectedPaths);
           if (!isWithin(root, actual)) { base = dirname(actual); path = basename(actual); } else path = relative(root, actual);
         } else {
-          if (isAbsolute(raw)) throw new Error('absolute');
-          await checkedWorkspacePath(root, raw, protectedPaths);
+          path = inside(raw);
+          if (isAbsolute(path)) throw new Error('absolute');
+          await checkedWorkspacePath(root, path, protectedPaths);
         }
         if (!groups.has(base)) groups.set(base, []);
         groups.get(base).push({ raw, path });
@@ -934,11 +953,12 @@ export async function createWorkspaceAdapter(ctx, options) {
     ctx.effect(() => ctx.tools.register(defineTool({
       name,
       description: name === 'catalog_workspace'
-        ? 'Enumerate all workspace sources in persistent batches before an all-files task. A partial catalog must be continued using its cursor. Results are retained in the task ledger, not discarded after the response limit.'
-        : name === 'read_task_progress' ? 'Read durable source coverage, locators, pending ranges and previous batch summaries. Paginate until next_offset is null when reviewing all sources.'
+        ? 'Enumerate all workspace sources, or those in one folder, in persistent batches before an all-files task. A partial catalog must be continued using its cursor. Lists up to 100 paths for read_document, unread first; when next_offset is not null, read the others with read_task_progress(folder, offset).'
+        : name === 'read_task_progress' ? 'Read durable source coverage, locators, pending ranges and previous batch summaries. Without source_path: the sources, unread first, with paths for read_document. Paginate until next_offset is null when reviewing all sources. With source_path: the saved notes and the units of that source.'
           : 'Save a concise task/batch summary with source locators and next steps before continuing or compacting context. Cannot mark unread documents as read.',
       parameters: name === 'catalog_workspace' ? { path: { type: 'string' }, cursor: { type: 'string' } }
-        : name === 'read_task_progress' ? { source_path: { type: 'string' }, offset: { type: 'integer' }, limit: { type: 'integer' } }
+        : name === 'read_task_progress' ? { source_path: { type: 'string' }, folder: { type: 'string', description: 'List only the sources in this folder.' },
+          offset: { type: 'integer' }, limit: { type: 'integer', description: 'Sources or units in one answer, up to 100; default 30.' } }
           : { summary: { type: 'string' }, next_steps: { type: 'array', items: { type: 'string' } },
             source_path: { type: 'string', description: 'Exact source path in this task ledger.' },
             source_summary: { type: 'string', description: 'Per-file batch findings with locators, at most 24000 characters. Write longer results to task output files.' },
@@ -948,7 +968,7 @@ export async function createWorkspaceAdapter(ctx, options) {
         const rootId = ledgerId(exec.agent.id);
         if (name === 'read_task_progress') return args.source_path
           ? ledger.source(rootId, args.source_path, Math.max(0, args.offset ?? 0), args.limit ?? 30)
-          : ledger.read(rootId, Math.max(0, args.offset ?? 0), args.limit ?? 30);
+          : ledger.read(rootId, Math.max(0, args.offset ?? 0), args.limit ?? 30, args.folder);
         if (name === 'save_task_progress') return ledger.update(rootId, args);
         const deadline = Date.now() + 20000; let cursor = args.cursor; let inventoryId; let page;
         do {
@@ -958,7 +978,7 @@ export async function createWorkspaceAdapter(ctx, options) {
           cursor = page.next_cursor; inventoryId = page.inventory_id;
           await ledger.manifest(rootId, page.entries ?? [], page.catalog_complete === true && cursor == null, cursor, page);
         } while (cursor != null && Date.now() < deadline);
-        return { ...await ledger.read(rootId), inventory_id: inventoryId, next_cursor: cursor,
+        return { ...await ledger.read(rootId, 0, 100, args.path), inventory_id: inventoryId, next_cursor: cursor,
           catalog_complete: page.catalog_complete === true && cursor == null, total_discovered: page.total_discovered };
       },
     })));
@@ -1115,13 +1135,23 @@ export async function createWorkspaceAdapter(ctx, options) {
       const interaction = modelStates[ledgerId(agent.id)]?.task_context?.interaction;
       return interaction ? INTERACTION_POLICY + String(interaction.system_prompt || '') : '';
     } });
-    let instructions = '';
+    // The list of files that were read changes with every file, and a changed
+    // context is added to the conversation again, whole, after each of them. So
+    // a turn keeps the list it began with, until compaction or pruning rewrites
+    // the conversation. read_task_progress shows the present state.
+    let instructions = '', sources = '', sourcesOf;
+    const sourcesNow = async () => {
+      const moment = `${modelStates[agent.id]?.runs?.at(-1)?.start_seq}:${agent.session.surface.contentGeneration}`;
+      if (moment !== sourcesOf) { sources = await ledger.context(ledgerId(agent.id)); sourcesOf = moment; }
+      return sources;
+    };
     scope.on('system-prompt/assemble', async (_assembly, _context, next) => {
       const workspace = member(agent.id);
       const access = accessLevel(agent.id) === 'full'
         ? `Access level: Full computer. Besides ${workspace.path}, you may use other folders and drives when the task needs them, and you may proactively look for relevant material (for example list drives with Get-PSDrive, then use glob/grep or catalog_workspace with absolute paths under the user's folders). Say which locations you searched. Credential stores and application state remain off limits.`
         : `Access level: Workspace only (chosen by the user). Use files inside ${workspace.path}. If the user asks for material elsewhere, explain that Full computer access can be switched back on from the access switch; do not try to work around it.`;
-      instructions = `Task starting directory: ${workspace.path}\n${access}\n${await ledger.context(ledgerId(agent.id))}\n${await localInstructions(await checkedRoot(workspace))}`;
+      instructions = [`Task starting directory: ${workspace.path}`, access, await sourcesNow(), await localInstructions(await checkedRoot(workspace))]
+        .filter(Boolean).join('\n');
       // The official loop takes its schemas from assembly.tools, not the
       // agent/request config. Context functions also ran before this async hook.
       const assembled = await next();
@@ -1569,8 +1599,15 @@ export async function createWorkspaceAdapter(ctx, options) {
               if (!routeSupportsImages(runRoutes.get(sessionId))) throw new Error(imageVerificationMessage(options.language));
               const match = /^data:(image\/[a-z0-9.+-]+);base64,(.+)$/s.exec(url);
               if (!match || match[2].length > SOURCE_IMAGE_BASE64_LIMIT) throw new Error('Source image is not a valid locally delivered image.');
-              const attachment = await ctx.attachments.saveImage({data:Buffer.from(match[2], 'base64'), mediaType:match[1], name:'interaction-source'});
-              content.push({type:'image', attachment});
+              try {
+                const attachment = await ctx.attachments.saveImage({data:Buffer.from(match[2], 'base64'), mediaType:match[1], name:'interaction-source'});
+                content.push({type:'image', attachment});
+              } catch (cause) {
+                // The teaching service prepares every picture (integration/turn_images.py).
+                // Only the decoder here finds damage inside one, and the question goes on without it.
+                if (!/^(INVALID_IMAGE|IMAGE_)/.test(cause?.code)) throw cause;
+                content.push({type:'text', text:DAMAGED_IMAGE_NOTE});
+              }
             }
             operation.signal.throwIfAborted();
             agent.followup(createUserMessage({ content, source: { kind: 'user' } }));

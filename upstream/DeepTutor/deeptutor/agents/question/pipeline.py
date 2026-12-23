@@ -26,7 +26,7 @@ to :mod:`deeptutor.runtime.agentic` and the shared tool-composition policy.
 from __future__ import annotations
 from deeptutor.product_brand import PRODUCT_NAME
 
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Iterable, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 import json
@@ -36,6 +36,7 @@ import re
 from typing import Any
 
 from deeptutor.agents._shared.capability_result import emit_capability_result
+from deeptutor.agents._shared.read_through import NOTES_PROTOCOL, read_through
 from deeptutor.agents._shared.tool_composition import (
     ToolMountFlags,
     compose_enabled_tools,
@@ -49,6 +50,13 @@ from deeptutor.agents._shared.tool_runtime import (
     drop_unconfigured_generation_tools,
     fallback_task_dir_from_metadata,
 )
+from deeptutor.agents._shared.turn_knowledge import TurnKnowledge, turn_knowledge
+from deeptutor.agents._shared.turn_sources import (
+    LOOK_CHARS,
+    PLAN_CHARS,
+    TurnSources,
+    told_by,
+)
 from deeptutor.core.context import Attachment, UnifiedContext
 from deeptutor.core.trace import (
     build_trace_metadata,
@@ -56,6 +64,7 @@ from deeptutor.core.trace import (
     merge_trace_metadata,
     new_call_id,
 )
+from deeptutor.learning.lesson_brief import tokens_of
 from deeptutor.runtime.agentic import (
     DispatchOutcome,
     LabeledStepResult,
@@ -91,6 +100,12 @@ from deeptutor.utils.json_parser import parse_json_response
 from deeptutor.utils.latex_text import loads_with_latex, restore_latex
 from deeptutor.agents.question.plan_contract import (
     TYPE_ALIASES, QuizGenerationError, QuizPlanningError, plan_payload, plan_issues,
+    says_there_is_nothing,
+)
+from deeptutor.agents.question.quiz_tools import (
+    lookup_tools,
+    question_tools,
+    withheld_workspace_tools,
 )
 
 logger = logging.getLogger(__name__)
@@ -98,6 +113,11 @@ logger = logging.getLogger(__name__)
 
 SOURCE = "deep_question"
 FEATURE = "deep_question"
+#: A template that follows one question of a paper, as the prompts have it written.
+_FOLLOWS_A_QUESTION = re.compile(r"\s*(?:仿第|like question\b)", re.IGNORECASE)
+#: How many questions of earlier quizzes a new one is told not to repeat.
+_ASKED_ALIKE = 4
+_ASKED_CHARS = 160
 
 STAGE_EXPLORING = "exploring"
 STAGE_PLANNING = "planning"
@@ -164,6 +184,9 @@ FINALIZATION_REPAIR_ATTEMPTS = 2
 # iterations — and the exploration_trace passed downstream — see only the
 # distilled version. Cost: one extra main-model LLM call per tool result.
 TOOL_SUMMARIZER_TEMPERATURE = 0.2
+#: A result up to this length goes on as it is. A summary would hardly be
+#: shorter, costs a call and the time for it, and loses the exact words.
+SHORT_TOOL_RESULT = 2_000
 
 
 class QuestionType(StrEnum):
@@ -366,6 +389,8 @@ class QuizTemplate:
     source: str = "custom"
     reference_question: str | None = None
     reference_answer: str | None = None
+    #: The passages of the learner's material that the planner had in mind.
+    passages: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -376,13 +401,13 @@ class QuizPlan:
 
 @dataclass(frozen=True)
 class QuizHistoryEntry:
-    """One prior quiz item the learner attempted in this session."""
+    """One prior quiz item of this session, whether the learner has answered it or not."""
 
     question: str
     question_type: str
     correct_answer: str
-    user_answer: str
-    is_correct: bool | None
+    user_answer: str = ""
+    is_correct: bool | None = None
     turn_id: str = ""
     partly: bool = False
 
@@ -410,6 +435,11 @@ class QuizPair:
 # ---------------------------------------------------------------------------
 
 
+def _passage_numbers(value: Any) -> tuple[int, ...]:
+    """The numbers in what a plan says about its passages: ``[3, 4]``, ``"3, 4"`` or ``3``."""
+    return tuple(dict.fromkeys(int(number) for number in re.findall(r"\d{1,6}", str(value or ""))))
+
+
 def _is_answerable(qa_pair: QuizPair) -> bool:
     if _UNANSWERABLE & set(qa_pair.metadata.get("issues") or ()):
         return False
@@ -426,13 +456,15 @@ class QuestionPipeline:
         *,
         language: str = "en",
         kb_name: str | None = None,
+        knowledge_bases: Iterable[str] = (),
         enabled_tools: list[str] | None = None,
         max_explore_iterations: int = DEFAULT_MAX_EXPLORE_ITERATIONS,
         max_quiz_iterations_per_question: int = DEFAULT_MAX_QUIZ_ITERATIONS_PER_QUESTION,
         runtime_config: dict[str, Any] | None = None,
     ) -> None:
         self.language = parse_language(language)
-        self.kb_name = (kb_name or "").strip() or None
+        #: Everything that was chosen; ``kb_name`` is the older way to name one.
+        self.knowledge_bases = [name for name in (kb_name, *knowledge_bases) if name]
         self.enabled_tools = list(enabled_tools or [])
         self.runtime_config: dict[str, Any] = dict(runtime_config or {})
 
@@ -519,6 +551,8 @@ class QuestionPipeline:
         attachments: list[Attachment] | None = None,
         quiz_history: list[QuizHistoryEntry] | None = None,
         templates_override: list[QuizTemplate] | None = None,
+        sources: TurnSources | None = None,
+        imitate: bool = False,
         stream: StreamBus,
     ) -> dict[str, Any]:
         """Drive the pipeline. ``templates_override`` is the mimic-mode hook:
@@ -531,7 +565,17 @@ class QuestionPipeline:
         type). ``per_type_counts`` optionally pins how many questions of
         each type to produce; when supplied, it must sum to
         ``num_questions`` (caller's responsibility).
+
+        ``sources`` is what the learner put before the quiz. The planner sees
+        something of every part of it, each question the passages it is about.
+        With ``imitate`` it is an exam paper: each of its questions, up to
+        ``num_questions`` of them, gets a new one that is like it. The questions
+        may also stand in the request or in the conversation. When there are none
+        anywhere, nothing is written and the result is empty.
         """
+        self._sources = sources or TurnSources()
+        self._imitate = imitate
+        self._asked_before = [entry.question for entry in quiz_history or ()]
         attachments = list(attachments or [])
         image_attachments = [a for a in attachments if getattr(a, "type", "") == "image"]
         quiz_history = list(quiz_history or [])
@@ -545,7 +589,8 @@ class QuestionPipeline:
         client = await build_openai_client_async(self.client_config)
 
         try:
-            await self._prepare_pageindex_tools()
+            self._knowledge = await turn_knowledge(self.knowledge_bases, registry=self.registry)
+            self.registry = self._knowledge.registry
             from deeptutor.agents.question.reading_grounding import prepare_reading_grounding
             self._reading_grounding = await prepare_reading_grounding(context)
             return await self._run_inner(
@@ -590,7 +635,7 @@ class QuestionPipeline:
             "QuestionPipeline.run: lang=%s kb=%s tools=%s requested=%d "
             "explore_iter=%d quiz_iter/q=%d history=%d mode=%s",
             self.language,
-            self.kb_name,
+            self.knowledge_bases,
             self.enabled_tools,
             num_questions,
             self.max_explore_iterations,
@@ -609,21 +654,26 @@ class QuestionPipeline:
             plan = QuizPlan(analysis="", templates=list(templates_override or []))
         else:
             # ----- Phase 1: Explore -----
-            async with stream.stage(STAGE_EXPLORING, source=SOURCE):
-                finish_text, exploration_trace = await self._explore(
-                    context=context,
-                    user_message=user_message,
-                    num_questions=num_questions,
-                    difficulty=difficulty,
-                    allowed_types=allowed_types,
-                    per_type_counts=per_type_counts,
-                    conversation_context=conversation_context,
-                    attachments=attachments,
-                    image_attachments=image_attachments,
-                    quiz_history=quiz_history,
-                    stream=stream,
-                    client=client,
-                )
+            if self._imitate:
+                # Everything there is to know is in the paper, or was said before.
+                paper = self._sources.main or image_attachments
+                exploration_trace = "" if paper else conversation_context
+            else:
+                async with stream.stage(STAGE_EXPLORING, source=SOURCE):
+                    finish_text, exploration_trace = await self._explore(
+                        context=context,
+                        user_message=user_message,
+                        num_questions=num_questions,
+                        difficulty=difficulty,
+                        allowed_types=allowed_types,
+                        per_type_counts=per_type_counts,
+                        conversation_context=conversation_context,
+                        attachments=attachments,
+                        image_attachments=image_attachments,
+                        quiz_history=quiz_history,
+                        stream=stream,
+                        client=client,
+                    )
 
             # ----- Phase 2: Plan -----
             async with stream.stage(STAGE_PLANNING, source=SOURCE):
@@ -634,13 +684,19 @@ class QuestionPipeline:
                     difficulty=difficulty,
                     allowed_types=allowed_types,
                     per_type_counts=per_type_counts,
+                    # Nobody has looked at them yet when there was nothing to explore.
+                    image_attachments=image_attachments if self._imitate else [],
                     stream=stream,
                     client=client,
                 )
+            if not plan.templates:
+                return {}
 
         # ----- Phase 3: Quiz (per-question) -----
         qa_pairs: list[QuizPair] = []
         skipped = 0
+        notes = [self._knowledge.notice(self.language)] if self._knowledge else []
+        notes = [note for note in (*notes, self._sources.notice()) if note]
         async with stream.stage(STAGE_QUIZZING, source=SOURCE):
             for index, template in enumerate(plan.templates):
                 self._check_reading_source(context)
@@ -669,6 +725,10 @@ class QuestionPipeline:
                         metadata={"trace_kind": "warning", "code": "quiz_question_skipped"},
                     )
                     continue
+                if not qa_pairs:
+                    # With the first question and not before: words on screen
+                    # end the quiet repetition of a call that failed.
+                    await self._emit_notes(stream, notes)
                 await self._emit_quiz_question(
                     stream=stream,
                     qa_pair=qa_pair,
@@ -676,12 +736,18 @@ class QuestionPipeline:
                     total=len(plan.templates),
                 )
                 qa_pairs.append(qa_pair)
+            if skipped and qa_pairs:
+                # DeepSteam: this was only in the result, which no page shows,
+                # so somebody who asked for five questions got four in silence.
+                left_out = [self._t("notices.questions_skipped", count=skipped)]
+                await self._emit_notes(stream, left_out)
+                notes += left_out
 
         # ----- Result envelope -----
         if skipped and not qa_pairs:
             raise QuizGenerationError(self._t("notices.questions_unusable"))
         result_payload = self._build_result_payload(
-            plan, qa_pairs, is_mimic=is_mimic, finish_text=finish_text, skipped=skipped
+            plan, qa_pairs, is_mimic=is_mimic, finish_text=finish_text, skipped=skipped, notes=notes
         )
         await emit_capability_result(stream, result_payload, source=SOURCE, usage=self.usage)
         return result_payload
@@ -715,17 +781,17 @@ class QuestionPipeline:
         embedded in it have already been replaced by the Tool Summarizer
         step's compressed output.
         """
+        tools = self._usable_tools(context)
         system_prompt = self._t(
             "explore.system",
             kb_note=self._kb_system_note(),
-            tool_list=self._tool_list_text(context),
+            tool_list=self._tool_list_text(tools),
             num_questions=num_questions,
         )
-        from deeptutor.agents._shared.workspace_prompt import workspace_system_note
+        if "workspace_list" in tools:
+            from deeptutor.agents._shared.workspace_prompt import workspace_lookup_note
 
-        workspace_note = workspace_system_note(context, language=self.language)
-        if workspace_note:
-            system_prompt = f"{system_prompt}\n\n{workspace_note}"
+            system_prompt = f"{system_prompt}\n\n{workspace_lookup_note()}"
         grounding = getattr(self, '_reading_grounding', None)
         if grounding:
             system_prompt += '\n\n' + grounding.prompt
@@ -742,17 +808,22 @@ class QuestionPipeline:
             conversation_context=conversation_context or self._t("empty.no_conversation"),
             quiz_history=self._render_quiz_history(quiz_history),
         )
-        messages = self._build_system_user_messages(
-            system_prompt, user_prompt, image_attachments=image_attachments
+        look = "read_source" in tools
+        room = LOOK_CHARS if self._sources.read_whole else PLAN_CHARS
+        if material := self._sources.plan(room, lookup=look):
+            how = [
+                self._t("sources.explore"),
+                self._t("sources.explore_look") if look else "",
+                self._t("sources.explore_all") if self._sources.read_whole else "",
+            ]
+            user_prompt = "\n\n".join(filter(None, [material, *how, user_prompt]))
+        messages = self._with_pictures(
+            system_prompt, user_prompt, image_attachments, about=user_message
         )
         # Capture the initial-message count so the trace renderer can skip
         # them: only post-system+user iteration messages constitute the
         # exploration trace passed downstream.
         initial_message_count = len(messages)
-
-        tool_schemas = (
-            self._build_llm_tool_schemas(context) if self._use_native_tools(context) else None
-        )
 
         host = _ExploreLoopHost(pipeline=self, stream=stream, context=context, client=client)
         outcome = await run_agentic_loop(
@@ -762,7 +833,7 @@ class QuestionPipeline:
             model=self.model,
             completion_kwargs=self._completion_kwargs(self._budgets["answering"]["max_tokens"]),
             binding=self.binding,
-            tool_schemas=tool_schemas,
+            tool_schemas=self._build_llm_tool_schemas(tools, context),
             stream=stream,
             source=SOURCE,
             stage=STAGE_EXPLORING,
@@ -773,10 +844,13 @@ class QuestionPipeline:
             eager_sub_trace=True,
         )
         finish_text = (outcome.final_text or "").strip()
-        exploration_trace = self._render_exploration_trace(
-            outcome.messages[initial_message_count:],
-            finish_text=finish_text,
-        )
+        explored = outcome.messages[initial_message_count:]
+        self._explored_with = {
+            str((call.get("function") or {}).get("name") or "")
+            for message in explored
+            for call in message.get("tool_calls") or ()
+        }
+        exploration_trace = self._render_exploration_trace(explored, finish_text=finish_text)
         if grounding:
             # Original source evidence must reach planning, writing and repair,
             # even when exploration does not request another read tool.
@@ -795,6 +869,7 @@ class QuestionPipeline:
         difficulty: str,
         allowed_types: list[str],
         per_type_counts: dict[str, int],
+        image_attachments: Sequence[Attachment] = (),
         stream: StreamBus,
         client: Any,
     ) -> QuizPlan:
@@ -809,7 +884,23 @@ class QuestionPipeline:
             per_type_counts=_format_per_type_counts(per_type_counts),
             difficulty=difficulty or "auto",
         )
-        messages = self._build_system_user_messages(system_prompt, user_prompt)
+        notes = await self._read_through(user_message, stream, client)
+        material = self._sources.plan(numbered=True, whole=True, notes=notes)
+        if material or self._imitate:
+            wanted = [
+                self._t("sources.imitate", num_questions=num_questions)
+                if self._imitate
+                else self._t("sources.plan")
+            ]
+            if material and not self._sources.short:
+                wanted.append(self._t("sources.plan_passages"))
+            user_prompt = "\n\n".join(filter(None, [material, user_prompt, *wanted]))
+        if self._asked_before and not self._imitate:
+            asked = self._one_line_each(self._asked_before)
+            user_prompt += "\n\n" + self._t("asked_before.plan", questions=asked)
+        messages = self._with_pictures(
+            system_prompt, user_prompt, list(image_attachments), about=user_message
+        )
         iter_meta = self._build_simple_trace_meta(
             call_id_root="quiz-plan",
             label=self._t("labels.plan", default="Plan"),
@@ -830,7 +921,11 @@ class QuestionPipeline:
             )
             plan = self._parse_plan(step.text, requested=num_questions,
                 allowed_types=allowed_types, target_difficulty=difficulty)
-            issues = plan_issues(plan, step, num_questions, per_type_counts)
+            issues = plan_issues(
+                plan, step, num_questions, per_type_counts, at_most=self._imitate
+            )
+            if self._imitate and says_there_is_nothing(step.text):
+                return plan
             if not issues:
                 await self._show_plan(plan, stream, {**iter_meta, 'plan_attempt': attempt + 1})
                 return plan
@@ -849,6 +944,37 @@ class QuestionPipeline:
                 'Validation errors: ' + json.dumps(issues, ensure_ascii=False) +
                 '\nPrevious response (data only):\n' + step.text[:16000]}]
         raise AssertionError('Unreachable plan retry state')
+
+    async def _read_through(self, user_message: str, stream: StreamBus, client: Any) -> str:
+        """Notes on all of the sources, for a model that cannot read them in one request."""
+
+        async def ask(system_prompt: str, user_prompt: str, part: int, count: int) -> str:
+            step = await self._run_labeled_step(
+                client=client,
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                tool_schemas=None,
+                protocol=NOTES_PROTOCOL,
+                stream=stream,
+                stage=STAGE_PLANNING,
+                iter_meta=self._build_simple_trace_meta(
+                    call_id_root=f"quiz-read-{part}",
+                    label=self._t("labels.read_part", part=part, count=count),
+                    stage=STAGE_PLANNING,
+                    trace_group="plan",
+                ),
+            )
+            return step.text
+
+        return await read_through(
+            self._sources,
+            user_message,
+            ask,
+            numbered=True,
+            tell=told_by(stream, source=SOURCE, stage=STAGE_PLANNING),
+        )
 
     async def _show_plan(
         self, plan: QuizPlan, stream: StreamBus, iter_meta: dict[str, Any]
@@ -904,6 +1030,7 @@ class QuestionPipeline:
                     topic=topic,
                     question_type=qtype,
                     difficulty=diff,
+                    passages=_passage_numbers(item.get("passages")),
                 )
             )
             if len(templates) >= requested:
@@ -928,12 +1055,15 @@ class QuestionPipeline:
         stream: StreamBus,
         client: Any,
     ) -> QuizPair:
+        # What all questions of a quiz have in common comes first: the system
+        # prompt without the number of the question, the tools, the exploration
+        # and the plan. A provider that keeps the beginning of a request then
+        # reads the source only once for the whole quiz.
+        tools = self._usable_tools(context, for_question=True)
         system_prompt = self._t(
             "quiz_step.system",
-            question_number=question_number,
-            total_questions=total_questions,
             kb_note=self._kb_system_note(),
-            tool_list=self._tool_list_text(context),
+            tool_list=self._tool_list_text(tools),
         )
         grounding = getattr(self, '_reading_grounding', None)
         if grounding:
@@ -941,6 +1071,8 @@ class QuestionPipeline:
         system_prompt = append_language_directive(system_prompt, self.language, allow_user_override=True)
         user_prompt = self._t(
             "quiz_step.user_template",
+            question_number=question_number,
+            total_questions=total_questions,
             question_id=template.question_id,
             topic=template.topic,
             question_type=template.question_type,
@@ -950,15 +1082,22 @@ class QuestionPipeline:
             previous_questions=self._render_previous_questions(previous_pairs),
             reference_block=self._render_reference_block(template),
         )
+        passages = self._sources.for_step(template.topic, template.passages)
+        if material := self._sources.common() or self._sources.written(passages):
+            # What every question has goes first, the passages of this one last.
+            whole = self._sources.short
+            user_prompt = "\n\n".join([material, user_prompt] if whole else [user_prompt, material])
+            user_prompt += "\n\n" + self._t("sources.question")
+        if self._imitate or _FOLLOWS_A_QUESTION.match(template.topic):
+            user_prompt += "\n\n" + self._t("sources.imitate_question")
+        if asked := self._asked_alike(template.topic):
+            user_prompt += "\n\n" + self._t("asked_before.question", questions=asked)
         if user_message:
             user_prompt += "\n\nCurrent user request (distinct from source evidence):\n" + user_message
-        messages = self._build_system_user_messages(
-            system_prompt, user_prompt, image_attachments=image_attachments
+        messages = self._with_pictures(
+            system_prompt, user_prompt, image_attachments, about=template.topic, passages=passages
         )
 
-        tool_schemas = (
-            self._build_llm_tool_schemas(context) if self._use_native_tools(context) else None
-        )
         host = _QuizLoopHost(
             pipeline=self,
             template=template,
@@ -973,7 +1112,7 @@ class QuestionPipeline:
             model=self.model,
             completion_kwargs=self._completion_kwargs(self._budgets["quiz_finish"]["max_tokens"]),
             binding=self.binding,
-            tool_schemas=tool_schemas,
+            tool_schemas=self._build_llm_tool_schemas(tools, context),
             stream=stream,
             source=SOURCE,
             stage=STAGE_QUIZZING,
@@ -1000,7 +1139,7 @@ class QuestionPipeline:
                 issues=issues,
                 stream=stream,
                 client=client,
-                exploration_trace=exploration_trace,
+                exploration_trace="\n\n".join(filter(None, [material, exploration_trace])),
             )
             if repaired:
                 normalized = self._normalize_quiz_payload(template, repaired)
@@ -1113,11 +1252,11 @@ class QuestionPipeline:
         which then substitutes it for the raw result in the loop's message
         buffer.
 
-        Returns ``None`` on failure / empty input so the caller can keep the
-        raw result instead.
+        Returns ``None`` on failure or for a short result, so the caller keeps
+        the raw result instead.
         """
         text = (tool_result or "").strip()
-        if not text:
+        if len(text) <= SHORT_TOOL_RESULT:
             return None
 
         system_prompt = self._t("tool_summarizer.system")
@@ -1208,11 +1347,7 @@ class QuestionPipeline:
             await stream.progress(
                 self._t(
                     "notices.tool_summarizer_failed",
-                    error=str(exc),
-                    default=(
-                        f"Tool summarizer could not produce a summary ({exc}); "
-                        "passing raw tool result forward."
-                    ),
+                    default="What was found could not be shortened, so it is used in full.",
                 ),
                 source=SOURCE,
                 stage=STAGE_EXPLORING,
@@ -1378,6 +1513,25 @@ class QuestionPipeline:
             metadata=merge_trace_metadata(meta, {"trace_kind": "llm_output"}),
         )
 
+    async def _emit_notes(self, stream: StreamBus, notes: Iterable[str]) -> None:
+        """Sentences of the program, as part of the answer: shown and saved."""
+        for note in notes:
+            call_id = new_call_id("quiz-note")
+            await stream.content(
+                f"\n\n{note}",
+                source=SOURCE,
+                stage=STAGE_QUIZZING,
+                metadata=build_trace_metadata(
+                    call_id=call_id,
+                    phase=STAGE_QUIZZING,
+                    label="",
+                    call_kind="llm_final_response",
+                    trace_id=call_id,
+                    trace_role="response",
+                    trace_group="stage",
+                ),
+            )
+
     # ------------------------------------------------------------------
     # Final result envelope
     # ------------------------------------------------------------------
@@ -1389,18 +1543,14 @@ class QuestionPipeline:
         is_mimic: bool = False,
         finish_text: str = "",
         skipped: int = 0,
+        notes: Iterable[str] = (),
     ) -> dict[str, Any]:
         """Compose the terminal envelope.
 
-        On result-event arrival the frontend overwrites the chat bubble's
-        body with ``response``. The QuizViewer renders the per-question
-        cards from ``summary.results`` independently, **above** which it
-        now stacks the response body — so we put ONLY the explore FINISH
-        preface in ``response`` (no per-question markdown). Mimic mode
-        has no Phase 1, so ``finish_text`` is empty and ``response``
-        falls back to the rendered question summary so something still
-        shows in the bubble even though the QuizViewer carries the same
-        content.
+        ``response`` is for the command line and the SDK: the page shows what
+        was streamed, and draws the cards from ``summary.results``. It holds
+        the preface of the exploration and the notes, or, without a preface
+        (mimic mode), the questions as text.
         """
         results = [
             {
@@ -1416,18 +1566,8 @@ class QuestionPipeline:
         successful = sum(1 for qa in qa_pairs if not qa.metadata.get("issues"))
         markdown = self._render_summary_markdown(qa_pairs)
         finish_block = finish_text.strip()
-        if finish_block:
-            # Custom mode: the user already watched FINISH stream into the
-            # bubble. Keep that as the bubble's body so it doesn't disappear
-            # when QuizViewer mounts. Question markdown lives in QuizViewer
-            # — duplicating it here would render every question twice.
-            response_body = finish_block
-        else:
-            # Mimic mode: no Phase 1 ran, so there's no streamed preface
-            # to preserve. Fall back to the legacy summary markdown.
-            response_body = markdown or "No questions generated."
-        if skipped:
-            response_body += "\n\n" + self._t("notices.questions_skipped", count=skipped)
+        response_body = finish_block or markdown or "No questions generated."
+        response_body = "\n\n".join([response_body, *notes])
         payload: dict[str, Any] = {
             "response": response_body,
             "summary": {
@@ -1682,26 +1822,23 @@ class QuestionPipeline:
     # ------------------------------------------------------------------
     # Tool integration (mirrors chat's policy)
     # ------------------------------------------------------------------
-    async def _prepare_pageindex_tools(self) -> None:
-        from deeptutor.services.rag.pipelines.pageindex.tools import (
-            build_pageindex_tool_context,
-        )
+    #: The chosen libraries, once ``run`` has looked them up.
+    _knowledge: TurnKnowledge | None = None
 
-        self._pageindex_tool_context = await build_pageindex_tool_context(
-            self.kb_name,
-            base_registry=self.registry,
-        )
-        if self._pageindex_tool_context is not None:
-            self.registry = self._pageindex_tool_context.registry
+    #: What the learner attached or chose, once ``run`` has begun, and whether
+    #: it is an exam paper whose questions are to be imitated.
+    _sources = TurnSources()
+    _imitate = False
+    #: The questions of the quizzes before this one, the newest last.
+    _asked_before: Sequence[str] = ()
 
-    def _pageindex_tool_names(self) -> list[str]:
-        tool_context = getattr(self, "_pageindex_tool_context", None)
-        return [tool.name for tool in tool_context.tools] if tool_context is not None else []
+    def _library_tools(self) -> list[str]:
+        return self._knowledge.tool_names() if self._knowledge else []
 
     def _mount_flags(self, context: UnifiedContext) -> ToolMountFlags:
         return ToolMountFlags(
-            has_kb=bool(self.kb_name and not getattr(self, "_pageindex_tool_context", None)),
-            has_sources=bool(self._source_index(context)),
+            has_kb=bool(self._knowledge and self._knowledge.searched),
+            has_sources=bool(self._sources.index),
             has_memory=user_has_memory(),
             has_notebooks=user_has_notebooks(),
             can_save_notes=user_has_notebooks(),
@@ -1710,14 +1847,20 @@ class QuestionPipeline:
         )
 
     def _resolved_tools(self, context: UnifiedContext) -> list[str]:
+        """What the quiz may look things up with (:mod:`.quiz_tools`)."""
+        reading = bool(getattr(self, '_reading_grounding', None))
         names = compose_enabled_tools(
             registry=self.registry,
             requested_tools=self.enabled_tools,
             optional_whitelist=self._optional_tools,
             mount_flags=self._mount_flags(context),
+            builtin_whitelist=lookup_tools(context.allowed_builtin_tools, reading=reading),
+            suppressed=withheld_workspace_tools(
+                reading=reading, workspace=context.runtime.workspace is not None
+            ),
         )
-        resolved = list(dict.fromkeys([*names, *self._pageindex_tool_names()]))
-        if getattr(self, '_reading_grounding', None):
+        resolved = list(dict.fromkeys([*names, *self._library_tools()]))
+        if reading:
             from deeptutor.agents.question.reading_grounding import READING_QUIZ_TOOLS
             reading_tools = [name for name in READING_QUIZ_TOOLS
                 if context.allowed_builtin_tools is None or name in context.allowed_builtin_tools]
@@ -1731,19 +1874,29 @@ class QuestionPipeline:
         if grounding:
             grounding.check(context)
 
-    def _use_native_tools(self, context: UnifiedContext) -> bool:
-        """Native tool calling is only worth enabling when (a) the binding /
-        model actually supports it and (b) we have at least one tool to
-        mount. Returning True with no tools would make the model improvise
-        text-based "tool calls" since the prompt still mentions tools."""
-        return bool(self._resolved_tools(context)) and can_use_native_tool_calling(
-            binding=self.binding, model=self.model
+    def _usable_tools(self, context: UnifiedContext, *, for_question: bool = False) -> list[str]:
+        """The tools of one step, both for its prompt and for the request.
+
+        None for a model without native tool calling: a prompt that lists tools
+        all the same makes it write "calls" as text, and nothing runs those."""
+        if not can_use_native_tool_calling(binding=self.binding, model=self.model):
+            return []
+        names = self._resolved_tools(context)
+        if not for_question:
+            return names
+        return question_tools(
+            names, [*getattr(self, "_explored_with", ()), *self._library_tools()]
         )
 
-    def _build_llm_tool_schemas(self, context: UnifiedContext) -> list[dict[str, Any]]:
-        schemas = self.registry.build_openai_schemas(self._resolved_tools(context))
-        kb_choices = [self.kb_name] if self.kb_name else []
-        source_ids = sorted((self._source_index(context) or {}).keys())
+    def _build_llm_tool_schemas(
+        self, names: list[str], context: UnifiedContext
+    ) -> list[dict[str, Any]] | None:
+        if not names:
+            return None
+        schemas = self.registry.build_openai_schemas(names)
+        if self._knowledge:
+            self._knowledge.narrow(schemas)
+        source_ids = sorted(self._sources.index)
         for schema in schemas:
             function = schema.get("function") if isinstance(schema, dict) else None
             if not isinstance(function, dict):
@@ -1757,9 +1910,6 @@ class QuestionPipeline:
                 query_schema = properties.get("query")
                 if isinstance(query_schema, dict):
                     query_schema.setdefault("minLength", 1)
-                kb_schema = properties.get("kb_name")
-                if isinstance(kb_schema, dict) and kb_choices:
-                    kb_schema["enum"] = kb_choices
             if name == "read_source" and isinstance(properties, dict):
                 sid_schema = properties.get("source_id")
                 if isinstance(sid_schema, dict) and source_ids:
@@ -1786,10 +1936,12 @@ class QuestionPipeline:
             context,
             fallback_task_dir=task_dir,
         )
+        if self._knowledge:
+            self._knowledge.bind(tool_name, kwargs)
         if tool_name == "rag":
             kwargs.setdefault("mode", "hybrid")
-            if self.kb_name:
-                kwargs.setdefault("kb_name", self.kb_name)
+        elif tool_name == "kb_files":
+            kwargs["language"] = self.language
         elif tool_name in {"reason", "brainstorm"}:
             kwargs.setdefault("context", context.user_message)
         elif tool_name == "web_search":
@@ -1801,7 +1953,7 @@ class QuestionPipeline:
             kwargs.setdefault("years_limit", 3)
             kwargs.setdefault("sort_by", "relevance")
         elif tool_name == "read_source":
-            kwargs["source_index"] = self._source_index(context)
+            kwargs["source_index"] = self._sources.index
         elif tool_name == "write_note":
             kwargs["conversation_history"] = list(context.conversation_history or [])
             kwargs["current_user_message"] = context.user_message or ""
@@ -1831,14 +1983,9 @@ class QuestionPipeline:
             query=str(tool_args.get("query", "") or ""),
         )
 
-    @staticmethod
-    def _source_index(context: UnifiedContext) -> dict[str, str]:
-        idx = context.metadata.get("source_index")
-        return idx if isinstance(idx, dict) and idx else {}
-
-    def _tool_list_text(self, context: UnifiedContext) -> str:
+    def _tool_list_text(self, names: list[str]) -> str:
         text = self.registry.build_prompt_text(
-            self._resolved_tools(context),
+            names,
             format="list_with_usage",
             language=self.language,
         )
@@ -1848,36 +1995,7 @@ class QuestionPipeline:
         return "- 无" if self.language == "zh" else "- none"
 
     def _kb_system_note(self) -> str:
-        if not self.kb_name:
-            return ""
-        tool_context = getattr(self, "_pageindex_tool_context", None)
-        if tool_context is not None:
-            docs = (
-                "; ".join(
-                    f"{name} (doc_id: {doc_id})"
-                    for name, doc_id in sorted(tool_context.documents.items())
-                )
-                or "(no indexed documents)"
-            )
-            tools = ", ".join(self._pageindex_tool_names())
-            instructions = tool_context.instructions.strip()
-            if self.language == "zh":
-                return (
-                    f"已挂载 PageIndex 知识库 {self.kb_name!r}。使用这些工具在当前推理循环中"
-                    f"阅读文档，不要调用 rag：{tools}。文档：{docs}。"
-                    + (f"\nPageIndex SDK 阅读说明：\n{instructions}" if instructions else "")
-                )
-            return (
-                f"Attached PageIndex knowledge base: {self.kb_name!r}. Read it inside this "
-                f"reasoning loop with these tools; do not call rag: {tools}. Documents: {docs}."
-                + (f"\nPageIndex SDK reading instructions:\n{instructions}" if instructions else "")
-            )
-        if self.language == "zh":
-            return f"用户已挂载知识库：{self.kb_name}。调用 rag 时，kb_name 必须填这个名称。"
-        return (
-            f"Attached knowledge bases: {self.kb_name}. When calling rag, kb_name "
-            f"must be {self.kb_name!r}."
-        )
+        return self._knowledge.note(self.language) if self._knowledge else ""
 
     # ------------------------------------------------------------------
     # LLM call helpers
@@ -1937,6 +2055,17 @@ class QuestionPipeline:
     # ------------------------------------------------------------------
     # Message + trace assembly
     # ------------------------------------------------------------------
+    def _with_pictures(
+        self, system_prompt: str, user_prompt: str, pictures: list[Attachment] | None, **step: Any
+    ) -> list[dict[str, Any]]:
+        """The messages of one step with those of *pictures* that belong to it.
+
+        *step* is what :meth:`TurnSources.pictures` goes by.
+        """
+        shown, which = self._sources.pictures(pictures or [], **step)
+        user_prompt = "\n\n".join(filter(None, [user_prompt, which]))
+        return self._build_system_user_messages(system_prompt, user_prompt, image_attachments=shown)
+
     def _build_system_user_messages(
         self,
         system_prompt: str,
@@ -2030,6 +2159,17 @@ class QuestionPipeline:
                 f"{template.difficulty}) {template.topic}"
             )
         return "\n".join(lines)
+
+    def _asked_alike(self, topic: str) -> str:
+        """The questions of earlier quizzes that are closest to *topic*."""
+        wanted = set(tokens_of(topic))
+        shared = [(len(wanted & set(tokens_of(q))), at) for at, q in enumerate(self._asked_before)]
+        closest = sorted((row for row in shared if row[0] > 1), reverse=True)[:_ASKED_ALIKE]
+        return self._one_line_each(self._asked_before[at] for _, at in closest)
+
+    @staticmethod
+    def _one_line_each(questions: Iterable[str]) -> str:
+        return "\n".join(f"- {' '.join(question.split())[:_ASKED_CHARS]}" for question in questions)
 
     def _render_previous_questions(self, qa_pairs: list[QuizPair]) -> str:
         if not qa_pairs:

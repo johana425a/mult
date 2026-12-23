@@ -14,7 +14,7 @@ import tempfile
 import threading
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from integration import document_jobs as module
 
@@ -309,6 +309,73 @@ class DocumentJobsTests(unittest.TestCase):
                 second.drain()
             execute.assert_not_called()
         self.assertEqual(self.status(path, job)['status'], 'queued')
+
+    def test_a_scan_that_is_read_behind_other_work_holds_up_no_other_read(self):
+        """Three pages are recognized in thirteen seconds, and a textbook has hundreds."""
+        scan, note = self.source('scan.md'), self.source('note.md')
+        behind = self.jobs.submit(self.workspace, self.payload(scan, max_recognized=3))
+        look = self.jobs.submit(self.workspace, self.payload(note, max_recognized=0))
+        started, go_on = threading.Event(), threading.Event()
+
+        def recognize(row):
+            started.set()
+            self.assertTrue(go_on.wait(10))
+            return self.ready(row)
+
+        lane = module.DocumentJobs(test_root=self.root, python=PYTHON)
+        with patch.object(lane, '_execute', side_effect=recognize):
+            thread = threading.Thread(target=lane.drain, args=('scan',), daemon=True)
+            thread.start()
+            self.addCleanup(go_on.set)
+            self.assertTrue(started.wait(10))
+            with patch.object(self.jobs, '_execute', side_effect=self.ready) as execute:
+                self.jobs.drain()
+            self.assertEqual([call.args[0]['id'] for call in execute.call_args_list], [look['job_id']])
+            self.assertEqual(self.status(note, look)['status'], 'ready')
+            # Nor does the lane that was started later take it for interrupted work.
+            self.assertEqual((self.row(behind)['status'], self.row(behind)['attempt']), ('running', 1))
+            go_on.set()
+            thread.join(10)
+        self.assertEqual(self.status(scan, behind)['status'], 'ready')
+
+    def test_only_a_lane_with_work_is_started_also_after_it_stopped_half_way(self):
+        scan, note = self.source('scan.md'), self.source('note.md')
+        with patch.object(self.jobs, '_spawn') as spawn:
+            self.jobs.ensure_worker()
+            spawn.assert_not_called()
+            self.jobs.submit(self.workspace, self.payload(note))
+            self.jobs.ensure_worker()
+            self.assertEqual([call.args for call in spawn.call_args_list], [('worker.lock', '--drain')])
+            spawn.reset_mock()
+            behind = self.jobs.submit(self.workspace, self.payload(scan, max_recognized=3))
+            with self.jobs.connect() as db:
+                db.execute("UPDATE jobs SET status='ready' WHERE id<>?", (behind['job_id'],))
+                db.execute("UPDATE jobs SET status='running' WHERE id=?", (behind['job_id'],))
+            self.jobs.ensure_worker()
+            self.assertEqual([call.args for call in spawn.call_args_list], [('scan.lock', '--drain-scans')])
+
+    def test_the_lane_of_scans_gives_way_to_what_the_learner_does(self):
+        started = []
+        with patch.object(module.os, 'name', 'nt'), \
+                patch.object(self.jobs, '_lane_busy', return_value=False), \
+                patch.object(module.subprocess, 'Popen', side_effect=lambda argv, **options: started.append(options) or Mock()):
+            for lock, flag, _ in module.READ_LANES.values():
+                self.jobs._spawn(lock, flag)
+        no_window, below_normal = 0x08000000, 0x4000
+        self.assertEqual([options['creationflags'] for options in started], [no_window, no_window | below_normal])
+
+    def test_both_lanes_are_real_processes(self):
+        self.require_python()
+        path = self.source()
+        for budget in (0, 1):
+            value = self.jobs.wait(self.workspace, self.payload(path, max_recognized=budget), seconds=20)
+            self.assertEqual((value['ok'], value['status']), (True, 'ready'))
+        for lane in module.READ_LANES:
+            def has_exited():
+                with self.jobs.worker_lock(lane) as acquired:
+                    return acquired
+
+            self.until(has_exited)
 
     def test_missing_completed_result_is_requeued_by_a_fresh_read(self):
         path = self.source()

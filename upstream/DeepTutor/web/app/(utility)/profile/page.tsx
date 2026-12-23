@@ -181,11 +181,6 @@ export default function ProfilePage() {
     }
   }, []);
 
-  const handleSignOut = useCallback(async () => {
-    await logout();
-    router.replace("/login");
-  }, [router]);
-
   const descriptor = parseAvatarMarker(profile?.avatar);
   const hasImage = descriptor.kind === "image";
   const fallback = fallbackAvatarFor(profile?.username ?? "");
@@ -392,7 +387,7 @@ export default function ProfilePage() {
                 </p>
               </div>
               <button
-                onClick={() => void handleSignOut()}
+                onClick={() => void logout()}
                 className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm
                            border border-red-500/40 text-red-600 dark:text-red-400
                            hover:bg-red-500/10 transition-colors"

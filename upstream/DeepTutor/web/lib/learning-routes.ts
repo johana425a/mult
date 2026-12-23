@@ -18,6 +18,22 @@ export function bookRoute(bookId?: string | null, pageId?: string | null, worksp
   const book = `${BOOKS_HOME}/${segment(bookId)}`
   return inWorkspace(pageId?.trim() ? `${book}/pages/${segment(pageId)}` : book, workspaceId)
 }
+/** What the form for a new goal or book starts with. */
+export interface CreationStart {
+  /** Documents of the reading library, already chosen. */
+  materials: readonly string[]
+  /** What they are about: the title of the document or of the collection. */
+  about: string
+  course?: string
+}
+/** The page of the goals or of the books with its form open. */
+export function creationRoute(home: string, start: CreationStart, workspaceId = activeWorkspaceId()): string {
+  const query = new URLSearchParams({ create: '1' })
+  if (start.materials.length) query.set('materials', start.materials.join(','))
+  if (start.about) query.set('about', start.about)
+  if (start.course) query.set('course', start.course)
+  return inWorkspace(`${home}?${query}`, workspaceId)
+}
 export function masteryTopicRoute(pathId: string, workspaceId = activeWorkspaceId()): string {
   return inWorkspace(`${MASTERY_HOME}/${segment(pathId)}`, workspaceId)
 }

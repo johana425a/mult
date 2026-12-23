@@ -31,14 +31,16 @@ read the sources itself, how long each one is, and where the original file is.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import asyncio
+from dataclasses import dataclass, field, replace
 import hashlib
 import logging
 import os
 from pathlib import Path
 from typing import Any, Sequence
 
-from deeptutor.reading.references import resolve_reading_sources
+from deeptutor.learning.topic_materials import STILL_BEING_READ
+from deeptutor.reading.references import pages_to_read, resolve_reading_sources
 from deeptutor.services.session.protocol import SessionStoreProtocol
 
 logger = logging.getLogger(__name__)
@@ -72,19 +74,25 @@ class SourceEntry:
     # within the active branch's lineage. Fresh sources use the **current**
     # turn's ordinal so the manifest can label them consistently.
     first_seen_turn: int
-    # Set (and full_text empty) when the source exists but its text could not
-    # be served — for an attachment whose extraction produced nothing. The
-    # manifest renders the reason so the model can tell the learner *why* a
-    # file is not quotable instead of silently dropping it or asking for a
-    # blind re-upload (#1438 expected behavior 6).
+    # Why the text of an attachment is not there, with ``full_text`` empty, or
+    # what is missing from it. The manifest renders it so the model can tell the
+    # learner *why* a file is not quotable instead of silently dropping it or
+    # asking for a blind re-upload (#1438 expected behavior 6).
     availability_note: str = ""
     # Workspace-relative path of the original file, when the turn has file
     # tools that can open it.
     file: str = ""
+    # The part of a document that the learner chose, in their language.
+    place: str = ""
 
     @property
     def char_count(self) -> int:
         return len(self.full_text)
+
+    @property
+    def label(self) -> str:
+        """The name and the part, for the screen."""
+        return f"{self.name} · {self.place}" if self.place else self.name
 
 
 @dataclass
@@ -160,8 +168,14 @@ async def build_inventory(
         notebook_records=fresh_notebook_records,
         book_context_text=fresh_book_context_text,
         book_references=fresh_book_references,
-        reading_references=fresh_reading_references,
         session_id=session_id,
+    )
+    await _add_reading_sources(
+        inv,
+        references=fresh_reading_references,
+        fresh=True,
+        turn_ordinal=current_turn_ordinal,
+        language=language,
     )
     # History + question entries are async (per-id store fetches), keep them
     # in a separate phase so the sync fresh additions don't block.
@@ -191,7 +205,38 @@ async def build_inventory(
         leaf_message_id=leaf_message_id,
         language=language,
     )
+    await _add_the_ends(inv)
     return inv
+
+
+async def _add_the_ends(inv: SourceInventory) -> None:
+    """A long file is there to its end, not only as far as its message had room."""
+    from deeptutor.services.session.attachment_reading import to_the_end
+
+    for at, entry in enumerate(inv.entries):
+        if entry.kind == "attachment" and entry.file:
+            text = await to_the_end(entry.full_text, entry.name, entry.file)
+            inv.entries[at] = replace(entry, full_text=text)
+
+
+def source_entries(inv: SourceInventory, turn: int) -> list[dict[str, Any]]:
+    """The rows without their text, for a capability that picks passages itself.
+
+    ``age`` counts the messages back from *turn*, where 0 is its own. See
+    :func:`~deeptutor.agents._shared.turn_sources.turn_sources`.
+    """
+    return [
+        {
+            "id": entry.sid,
+            "kind": entry.kind,
+            "name": entry.name,
+            "place": entry.place,
+            "age": 0 if entry.fresh else max(1, turn - entry.first_seen_turn),
+            "note": entry.availability_note,
+            "file": entry.file,
+        }
+        for entry in inv.entries
+    ]
 
 
 def render_manifest(inv: SourceInventory) -> tuple[str, dict[str, str]]:
@@ -247,13 +292,21 @@ def _render_for_reader(inv: SourceInventory) -> str:
         "identity. When the question is about text that is not shown here, read "
         "it before you say anything about it, with the teaching tool `read_source` "
         "(listed by surface_tools): `source_id` from this list, plus `query` to find a passage or `offset` to read on. "
+        "When the user asks about all of a source, such as for a summary, read it from the beginning to its end. "
         "`file` is the original in this workspace. Open it with the file tools "
         "for page numbers, figures, tables, calculations or changes. Refer to "
         "sources by name; never invent source ids."
     )
+    if any(entry.availability_note.startswith(STILL_BEING_READ) for entry in inv.entries):
+        header += (
+            f" A row with the note `{STILL_BEING_READ}` gets the rest of its text while the "
+            "conversation goes on. Answer from the pages that are there and tell the user which "
+            "part that is. When the question is about a later page, open that page of `file` "
+            "with the file tools. If there is no `file`, tell them to ask again in a while."
+        )
     rows, left = [], MANIFEST_WHOLE_CHARS_TOTAL
     for entry in inv.entries:
-        identity = f"- id={entry.sid}  type={entry.kind}  name={entry.name!r}"
+        identity = _identity(entry)
         if not entry.fresh:
             identity += (
                 f"  length: {entry.char_count} characters"
@@ -264,7 +317,7 @@ def _render_for_reader(inv: SourceInventory) -> str:
             lines.append(f"  file: {entry.file!r}")
         if entry.availability_note:
             lines.append(f"  note: {entry.availability_note}")
-        elif entry.fresh:
+        if entry.fresh and entry.full_text.strip():
             text = entry.full_text.strip()
             whole = len(text) <= min(MANIFEST_WHOLE_CHARS, max(left, MANIFEST_PREVIEW_CHARS_FRESH))
             shown = text if whole else _clip_preview(text)
@@ -276,7 +329,7 @@ def _render_for_reader(inv: SourceInventory) -> str:
     return header + "\n\n" + "\n\n".join(rows)
 
 
-def _attachment_file(session_id: str, record: dict[str, Any]) -> str:
+def attachment_file(session_id: str, record: dict[str, Any]) -> str:
     """Workspace-relative path of a stored attachment that file tools can open."""
     if not session_id or not _model_reads_sources():
         return ""
@@ -346,21 +399,25 @@ def _format_size(char_count: int) -> str:
     return f"~{char_count} chars"
 
 
+def _identity(entry: SourceEntry) -> str:
+    part = f"  part: {entry.place}" if entry.place else ""
+    return f"- id={entry.sid}  type={entry.kind}  name={entry.name!r}{part}"
+
+
 def _render_row(entry: SourceEntry) -> str:
+    identity = _identity(entry)
     if entry.availability_note:
-        identity = (
-            f"- id={entry.sid}  type={entry.kind}  name={entry.name!r}  "
-            f"source: previously attached (turn {entry.first_seen_turn})"
-        )
-        if entry.fresh:
-            identity = f"- id={entry.sid}  type={entry.kind}  name={entry.name!r}"
-        return f"{identity}\n  note: {entry.availability_note}"
+        row = identity
+        if not entry.fresh:
+            row += f"  source: previously attached (turn {entry.first_seen_turn})"
+        row += f"\n  note: {entry.availability_note}"
+        if entry.fresh and entry.full_text.strip():
+            row += f"\n  preview: {_clip_preview(entry.full_text)!r}"
+        return row
     if entry.fresh:
-        preview = _clip_preview(entry.full_text)
-        return f"- id={entry.sid}  type={entry.kind}  name={entry.name!r}\n  preview: {preview!r}"
+        return f"{identity}\n  preview: {_clip_preview(entry.full_text)!r}"
     return (
-        f"- id={entry.sid}  type={entry.kind}  name={entry.name!r}"
-        f"  size={_format_size(entry.char_count)}  "
+        f"{identity}  size={_format_size(entry.char_count)}  "
         f"source: previously attached (turn {entry.first_seen_turn})"
     )
 
@@ -376,7 +433,6 @@ def _add_fresh(
     notebook_records: Sequence[dict[str, Any]],
     book_context_text: str,
     book_references: Sequence[dict[str, Any]],
-    reading_references: Sequence[dict[str, Any]],
     session_id: str = "",
 ) -> None:
     """Add the synchronously-available fresh sources (notebook records,
@@ -417,53 +473,53 @@ def _add_fresh(
             )
         )
 
-    _add_reading_sources(
-        inv,
-        references=reading_references,
-        fresh=True,
-        turn_ordinal=current_turn_ordinal,
-    )
-
     for record in attachment_records:
         if str(record.get("type", "")).lower() == "image":
             continue
         mime = str(record.get("mime_type", "")).lower()
         if mime.startswith(_IMAGE_MIME_PREFIX):
             continue
-        text = str(record.get("extracted_text", "") or "")
-        att_id = str(record.get("id", "") or "").strip()
-        if not att_id:
-            continue
-        if not text.strip():
-            # The file is real but its text could not be extracted (scanned
-            # pages, an unsupported format, a failed parse). Surface the
-            # reason instead of silently dropping the attachment: the model
-            # can then tell the learner what happened and whether re-uploading
-            # is worth another try, rather than a blind "please upload again".
-            inv.add(
-                SourceEntry(
-                    sid=f"at-{att_id}",
-                    kind="attachment",
-                    name=str(record.get("filename") or "Untitled file"),
-                    full_text="",
-                    fresh=True,
-                    first_seen_turn=current_turn_ordinal,
-                    availability_note=unreadable_note(record),
-                    file=_attachment_file(session_id, record),
-                )
-            )
-            continue
-        inv.add(
-            SourceEntry(
-                sid=f"at-{att_id}",
-                kind="attachment",
-                name=str(record.get("filename") or "Untitled file"),
-                full_text=text,
-                fresh=True,
-                first_seen_turn=current_turn_ordinal,
-                file=_attachment_file(session_id, record),
-            )
-        )
+        if entry := _attachment_entry(
+            record,
+            session_id=session_id,
+            text=str(record.get("extracted_text") or ""),
+            note=str(record.get("reading_note") or ""),
+            fresh=True,
+            turn_ordinal=current_turn_ordinal,
+        ):
+            inv.add(entry)
+
+
+def _attachment_entry(
+    record: dict[str, Any],
+    *,
+    session_id: str,
+    text: str,
+    note: str,
+    fresh: bool,
+    turn_ordinal: int,
+) -> SourceEntry | None:
+    """The row for an attached document, also for one without text.
+
+    The file is real even if its text could not be extracted (scanned pages, an
+    unsupported format, a failed parse). With the reason the model can tell the
+    learner what happened and whether re-uploading is worth another try, rather
+    than a blind "please upload again".
+    """
+    attachment_id = str(record.get("id") or "").strip()
+    if not attachment_id:
+        return None
+    text = text if text.strip() else ""
+    return SourceEntry(
+        sid=f"at-{attachment_id}",
+        kind="attachment",
+        name=str(record.get("filename") or "Untitled file"),
+        full_text=text,
+        fresh=fresh,
+        first_seen_turn=turn_ordinal,
+        availability_note=note or ("" if text else unreadable_note(record)),
+        file=attachment_file(session_id, record),
+    )
 
 
 async def _add_fresh_history(
@@ -594,47 +650,30 @@ async def _collect_from_user_message(
     re-resolved through their respective services so the historical
     full text always reflects the current state of the referenced object.
     """
-    # Attachments — extracted_text was persisted at upload time, no
-    # external lookup needed.
+    # Attachments — extracted_text was persisted at upload time. One that was
+    # not read to its end by then has more of it now.
     for att in msg.get("attachments") or []:
-        att_id = str(att.get("id", "") or "").strip()
-        if not att_id:
-            continue
-        sid = f"at-{att_id}"
-        if sid in inv:
+        if f"at-{str(att.get('id') or '').strip()}" in inv:
             continue
         mime = str(att.get("mime_type", "")).lower()
         if mime.startswith(_IMAGE_MIME_PREFIX):
             continue
-        text = str(att.get("extracted_text") or "")
-        if not text.strip():
-            # Same as the fresh path: an earlier turn's file whose extraction
-            # produced nothing still gets a manifest row, with the reason
-            # attached, so the failure is visible on every later turn.
-            inv.add(
-                SourceEntry(
-                    sid=sid,
-                    kind="attachment",
-                    name=str(att.get("filename") or "Untitled file"),
-                    full_text="",
-                    fresh=False,
-                    first_seen_turn=turn_ordinal,
-                    availability_note=unreadable_note(att),
-                    file=_attachment_file(session_id, att),
-                )
-            )
-            continue
-        inv.add(
-            SourceEntry(
-                sid=sid,
-                kind="attachment",
-                name=str(att.get("filename") or "Untitled file"),
-                full_text=text,
-                fresh=False,
-                first_seen_turn=turn_ordinal,
-                file=_attachment_file(session_id, att),
-            )
-        )
+        text, note = str(att.get("extracted_text") or ""), ""
+        if att.get("reading_note"):
+            from deeptutor.services.session.attachment_reading import text_by_now
+
+            by_now = await text_by_now(session_id, att)
+            text, note = by_now.text, by_now.note
+            att = {**att, "extraction_error": by_now.error}
+        if entry := _attachment_entry(
+            att,
+            session_id=session_id,
+            text=text,
+            note=note,
+            fresh=False,
+            turn_ordinal=turn_ordinal,
+        ):
+            inv.add(entry)
 
     snap = (msg.get("metadata") or {}).get("request_snapshot") or {}
     if not isinstance(snap, dict):
@@ -694,11 +733,12 @@ async def _collect_from_user_message(
             )
         )
 
-    _add_reading_sources(
+    await _add_reading_sources(
         inv,
         references=snap.get("readingReferences") or [],
         fresh=False,
         turn_ordinal=turn_ordinal,
+        language=language,
     )
 
     # History sessions — async, one store fetch per id.
@@ -890,21 +930,32 @@ async def collect_prior_image_attachments(
 # ----- Per-type resolvers shared by fresh + historical paths --------------
 
 
-def _add_reading_sources(
+async def _add_reading_sources(
     inv: SourceInventory,
     *,
     references: Sequence[dict[str, Any]],
     fresh: bool,
     turn_ordinal: int,
+    language: str,
 ) -> None:
     """Resolve reading locators from the active user's store.
 
     Persisted chat metadata never supplies source text. Re-resolution here
     preserves user isolation and makes a deleted material disappear from later
     turns instead of leaving a stale or spoofable copy in session metadata.
-    """
 
-    for source in resolve_reading_sources(list(references)):
+    Pages of a PDF without a text yet are waited for before this, or not at all.
+    An earlier message may have gone on without them, or the app was closed: they
+    are read behind this one.
+    """
+    if not references:
+        return
+    if not fresh:
+        for pages in await asyncio.to_thread(pages_to_read, list(references)):
+            pages.read(again=False)
+    for source in await asyncio.to_thread(
+        resolve_reading_sources, list(references), language=language
+    ):
         if source.source_id in inv and not fresh:
             continue
         inv.add(
@@ -915,6 +966,8 @@ def _add_reading_sources(
                 full_text=source.full_text,
                 fresh=fresh,
                 first_seen_turn=turn_ordinal,
+                availability_note=source.note,
+                place=source.place,
             )
         )
 
@@ -1016,6 +1069,8 @@ def serialize_referenced_transcript(
     be confused with the model's own ``assistant`` role. Returns ``""`` when
     there is no content to serialize.
     """
+    from deeptutor.services.session.context_builder import expand_message_context
+
     lang = "zh" if str(language or "en").lower().startswith("zh") else "en"
     agent = _imported_agent_label(meta, lang)
     if agent is not None:
@@ -1047,7 +1102,9 @@ def serialize_referenced_transcript(
         )
     user_label = "用户" if lang == "zh" else "User"
     lines: list[str] = []
-    for message in messages:
+    # A lesson or a quiz is on its cards. The text beside them often only says
+    # "let us see what you know", so a transcript of the text alone is empty.
+    for message in (part for row in messages for part in expand_message_context(row)):
         content = str(message.get("content", "") or "").strip()
         if not content:
             continue

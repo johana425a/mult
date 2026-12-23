@@ -14,11 +14,17 @@ import asyncio
 import base64
 import logging
 from pathlib import Path
-import re
 import tempfile
 from typing import Any
 
 from deeptutor.agents._shared.capability_result import emit_capability_result
+from deeptutor.agents._shared.turn_sources import (
+    COURSE,
+    MESSAGE,
+    TurnSources,
+    told_by,
+    turn_sources,
+)
 from deeptutor.core.capability_protocol import CapabilityManifest, TurnCapability
 from deeptutor.core.context import UnifiedContext
 from deeptutor.core.trace import merge_trace_metadata
@@ -28,15 +34,6 @@ from deeptutor.runtime.request_contracts import get_capability_request_schema
 from deeptutor.runtime.stream_bus import StreamBus
 
 logger = logging.getLogger(__name__)
-
-_UNREADABLE_DOCUMENT = re.compile(r"^\[File: .* [—-] could not be read: .*\]$", re.MULTILINE)
-
-
-def _only_unreadable_documents(message: str) -> bool:
-    """Whether the documents attached to ``message`` hold a reason and no text."""
-    documents = message.split("[Attached Documents]", 1)[1].split("[User Question]", 1)[0]
-    rest, unreadable = _UNREADABLE_DOCUMENT.subn("", documents)
-    return unreadable > 0 and not rest.strip()
 
 
 class DeepQuestionCapability(TurnCapability):
@@ -53,13 +50,14 @@ class DeepQuestionCapability(TurnCapability):
         from deeptutor.services.llm.config import get_llm_config
 
         llm_config = get_llm_config()
-        kb_name = context.knowledge_bases[0] if context.knowledge_bases else None
         turn_id = str(context.metadata.get("turn_id", "") or context.session_id or "deep-question")
         i18n = StatusI18n(self.name, context.language, module="question")
 
         overrides = context.config_overrides
         mode = str(overrides.get("mode", "custom") or "custom").strip().lower()
         topic = str(overrides.get("topic") or context.user_message or "").strip()
+        if not topic and context.metadata.get("source_entries"):
+            topic = i18n.t("from_sources", "Write the questions from the material I provided.")
         # Validate user-fixable input before allocating a workspace or invoking
         # any provider/parser.  This keeps an empty custom request from
         # surfacing a low-level filesystem error such as ``Operation not
@@ -85,6 +83,13 @@ class DeepQuestionCapability(TurnCapability):
             from deeptutor.services.path_service import get_path_service
 
             output_dir = get_path_service().get_task_workspace("deep_question", turn_id)
+        sources = await turn_sources(
+            context,
+            request=str(overrides.get("topic") or ""),
+            llm_config=llm_config,
+            tell=told_by(stream, source=self.name, stage="exploring"),
+            same_files=mode == "mimic",
+        )
         followup_question_context = context.metadata.get("question_followup_context", {}) or {}
         if isinstance(followup_question_context, dict) and followup_question_context.get(
             "question"
@@ -102,7 +107,7 @@ class DeepQuestionCapability(TurnCapability):
             agent.set_trace_callback(self._build_trace_bridge(stream, i18n=i18n))
             async with stream.stage("generation", source=self.name):
                 answer = await agent.process(
-                    user_message=context.user_message,
+                    user_message="\n\n".join(filter(None, [sources.plan(), context.user_message])),
                     question_context=followup_question_context,
                     history_context=str(
                         context.metadata.get("conversation_context_text", "") or ""
@@ -121,8 +126,6 @@ class DeepQuestionCapability(TurnCapability):
                 )
             return
 
-        mode = str(overrides.get("mode", "custom") or "custom").strip().lower()
-        topic = str(overrides.get("topic") or context.user_message or "").strip()
         num_questions = int(overrides.get("num_questions", 1) or 1)
         difficulty = str(overrides.get("difficulty", "") or "")
         raw_types = overrides.get("question_types") or []
@@ -146,12 +149,16 @@ class DeepQuestionCapability(TurnCapability):
             )
             from deeptutor.services.config import load_config_with_main
 
-            if not topic:
+            pictures = any(attachment.type == "image" for attachment in context.attachments)
+            if sources.nothing_to_go_by and not (context.knowledge_bases or pictures):
+                # DeepSteam: "make a quiz from this handout", and nobody can
+                # read the handout. Any question would be about something else.
                 await self._decline(
                     stream,
                     i18n.t(
-                        "topic_required",
-                        "Topic is required for custom question generation.",
+                        "sources_unread",
+                        "{notice} So no questions were generated.",
+                        notice=sources.notice(),
                     ),
                 )
                 return
@@ -162,7 +169,7 @@ class DeepQuestionCapability(TurnCapability):
             )
             pipeline = QuestionPipeline(
                 language=context.language,
-                kb_name=kb_name,
+                knowledge_bases=context.knowledge_bases,
                 enabled_tools=list(context.enabled_tools or []),
                 runtime_config=runtime_config,
             )
@@ -176,6 +183,7 @@ class DeepQuestionCapability(TurnCapability):
                 conversation_context=history_context,
                 attachments=context.attachments,
                 quiz_history=quiz_history,
+                sources=sources,
                 stream=stream,
             )
             return
@@ -186,11 +194,11 @@ class DeepQuestionCapability(TurnCapability):
         await self._run_mimic_mode(
             context=context,
             stream=stream,
-            kb_name=kb_name,
             output_dir=output_dir,
             overrides=overrides,
             history_context=history_context,
             num_questions=num_questions,
+            sources=sources,
             i18n=i18n,
         )
 
@@ -199,24 +207,22 @@ class DeepQuestionCapability(TurnCapability):
         *,
         context: UnifiedContext,
         stream: StreamBus,
-        kb_name: str | None,
         output_dir,
         overrides: dict[str, Any],
         history_context: str,
         num_questions: int,
+        sources: TurnSources | None = None,
         i18n: StatusI18n | None = None,
     ) -> None:
         """Resolve an exam paper → templates → ``QuestionPipeline.run`` with
         ``templates_override``. No legacy AgentCoordinator involvement.
 
-        Three input shapes:
+        Four input shapes:
 
+        * A paper that can be read, or photos of one → the pipeline follows its questions
         * Uploaded PDF attachment      → write to tmpfile, parse with MinerU
         * Server-side parsed directory → skip parsing, just extract questions
-        * ``[Attached Documents]`` in  → no paper available; fall back to
-          the user_message text          custom-mode pipeline with a
-                                         "mimic the attached source" hint
-                                         prefixed onto the user_message
+        * No paper → the pipeline follows the questions of the message or the conversation
         """
         from deeptutor.agents.question.history import load_session_quiz_history
         from deeptutor.agents.question.mimic_source import (
@@ -236,6 +242,11 @@ class DeepQuestionCapability(TurnCapability):
             "This exam paper could not be read, so no questions were generated. Check that the "
             "file opens and has no password, or paste the questions into the chat.",
         )
+        needs_paper = i18n.t(
+            "mimic_needs_paper",
+            "There is no exam paper to follow. Attach one (PDF, Word or photos), or paste its "
+            "questions into the message.",
+        )
         paper_path = str(overrides.get("paper_path", "") or "").strip()
         max_questions = int(overrides.get("max_questions", 10) or 10)
         pdf_attachment = next(
@@ -254,11 +265,34 @@ class DeepQuestionCapability(TurnCapability):
         )
         pipeline = QuestionPipeline(
             language=context.language,
-            kb_name=kb_name,
+            knowledge_bases=context.knowledge_bases,
             enabled_tools=list(context.enabled_tools or []),
             runtime_config=runtime_config,
         )
         quiz_history = await load_session_quiz_history(context.session_id or "")
+
+        paper = sources and any(source.origin != COURSE for source in sources.main)
+
+        async def _follow_the_questions() -> None:
+            followed = await pipeline.run(
+                context=context,
+                user_message=context.user_message
+                or i18n.t("like_the_paper", "Write questions like those of this exam paper."),
+                num_questions=max_questions,
+                conversation_context=history_context,
+                attachments=context.attachments,
+                quiz_history=quiz_history,
+                sources=sources if paper else None,
+                imitate=True,
+                stream=stream,
+            )
+            if not followed:
+                await self._decline(stream, needs_paper)
+
+        # DeepSteam: many papers are photos, and the model can see those.
+        if paper or any(attachment.type == "image" for attachment in context.attachments):
+            await _follow_the_questions()
+            return
 
         async def _emit_parse_notice(message: str) -> None:
             async with stream.stage("exploring", source=self.name):
@@ -348,38 +382,16 @@ class DeepQuestionCapability(TurnCapability):
             )
             return
 
-        if "[Attached Documents]" in context.user_message:
-            if _only_unreadable_documents(context.user_message):
-                # DeepSteam: imitating a paper that nobody could read produced
-                # questions about something else, without a word about it.
-                await self._decline(stream, unreadable_paper)
-                return
-            # No paper available — degrade to custom-mode generation but
-            # bias the pipeline toward shadowing the attached source by
-            # prefixing the user message with an explicit instruction.
-            mimic_hint = (
-                "[Mimic the attached source document as closely as possible: "
-                "style, difficulty, structure, and assessed concepts.]\n\n"
-            )
-            await pipeline.run(
-                context=context,
-                user_message=mimic_hint + context.user_message,
-                num_questions=max_questions,
-                difficulty="",
-                conversation_context=history_context,
-                attachments=context.attachments,
-                quiz_history=quiz_history,
-                stream=stream,
-            )
+        if sources and any(source.origin == MESSAGE for source in sources.unread):
+            # DeepSteam: imitating a paper that nobody could read produced
+            # questions about something else, without a word about it.
+            await self._decline(stream, unreadable_paper)
             return
-
-        await self._decline(
-            stream,
-            i18n.t(
-                "mimic_needs_paper",
-                "Mimic mode requires either an uploaded PDF or a parsed exam directory.",
-            ),
-        )
+        if context.user_message.strip():
+            # The advice above is to paste the questions, and that was refused here.
+            await _follow_the_questions()
+            return
+        await self._decline(stream, needs_paper)
 
     async def _decline(self, stream: StreamBus, message: str, **metadata: Any) -> None:
         """End a request that the learner has to change first.

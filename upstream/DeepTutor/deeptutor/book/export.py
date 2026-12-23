@@ -20,6 +20,8 @@ import base64
 import re
 from typing import Any
 
+from deeptutor.agents._shared.turn_knowledge import library_name
+
 from .models import Block, BlockStatus, BlockType, Book, ContentType, Page, Spine
 
 _SAFE_FILENAME = re.compile(r"[^\w.-]+")
@@ -325,9 +327,8 @@ def render_book_markdown(book: Book, spine: Spine | None, pages: list[Page]) -> 
 
     meta: list[str] = []
     if book.knowledge_bases:
-        meta.append(
-            f"**{labels['sources']}**{labels['separator']}{', '.join(book.knowledge_bases)}"
-        )
+        libraries = ", ".join(map(library_name, book.knowledge_bases))
+        meta.append(f"**{labels['sources']}**{labels['separator']}{libraries}")
     chapters = [
         chapter
         for chapter in (spine.chapters if spine else [])

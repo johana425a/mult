@@ -9,9 +9,9 @@ import {
   kbDetailSections,
   kbProvider,
   knowledgeBaseName,
-  provenanceText,
   providerUsesEmbeddingMetadata,
   resolveKnowledgeIndexFailure,
+  resourcePlace,
   taskFailureMessage,
   uploadPolicyForProvider,
   validateFiles,
@@ -292,10 +292,10 @@ test("a library that is not in the list at hand is named, not shown as a referen
   assert.equal(knowledgeBaseName("Plain name"), "Plain name");
 });
 
-test("a workspace keeps the name the learner gave it", () => {
-  const translate = (key: string) => `<${key}>`;
-  assert.equal(provenanceText("Account library", translate), "<Account library>");
-  assert.equal(provenanceText("Assigned by admin", translate), "<Assigned by admin>");
-  assert.equal(provenanceText("History", translate), "History");
-  assert.equal(provenanceText("生化:第一章", translate), "生化:第一章");
+test("the service's own places are translated, a workspace keeps the name it was given", () => {
+  const t = (key: string) => `(${key})`;
+  assert.equal(resourcePlace("Account library", t), "(Account library)");
+  assert.equal(resourcePlace("Assigned by admin", t), "(Assigned by admin)");
+  assert.equal(resourcePlace("Biochemistry", t), "Biochemistry");
+  assert.equal(resourcePlace(undefined, t), "");
 });

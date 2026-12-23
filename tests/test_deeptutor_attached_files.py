@@ -4,10 +4,13 @@ from __future__ import annotations
 import ast
 import asyncio
 import base64
+import io
 import os
+import re
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -32,6 +35,44 @@ def pdf(pages: list[str]) -> bytes:
             if text:
                 page.insert_text((72, 72), text)
         return document.tobytes()
+
+
+def word(lines: list[str]) -> bytes:
+    import docx
+
+    document = docx.Document()
+    for line in lines:
+        document.add_paragraph(line)
+    file = io.BytesIO()
+    document.save(file)
+    return file.getvalue()
+
+
+def epub(lines: list[str]) -> bytes:
+    chapter = "".join(f"<p>{line}</p>" for line in lines)
+    file = io.BytesIO()
+    with zipfile.ZipFile(file, "w") as book:
+        book.writestr("mimetype", "application/epub+zip")
+        book.writestr("META-INF/container.xml", """<?xml version="1.0"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles>
+<rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>""")
+        book.writestr("book.opf", """<?xml version="1.0"?>
+<package version="3.0" xmlns="http://www.idpf.org/2007/opf"><manifest>
+<item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/></manifest>
+<spine><itemref idref="c1"/></spine></package>""")
+        book.writestr("c1.xhtml", f'<html xmlns="http://www.w3.org/1999/xhtml"><body>{chapter}</body></html>')
+    return file.getvalue()
+
+
+class KindsOfFiles(unittest.TestCase):
+    def test_the_page_offers_every_kind_that_can_be_read(self):
+        """It refused an EPUB book as an unknown kind of file, though the service reads one."""
+        from deeptutor.utils.document_extractor import SUPPORTED_DOC_EXTENSIONS
+
+        page = (DEEPTUTOR / "web/lib/doc-attachments.ts").read_text(encoding="utf-8")
+        lists = re.findall(r"export const (?:OFFICE|TEXT_LIKE)_EXTS = \[(.*?)\] as const;", page, re.DOTALL)
+        self.assertEqual(len(lists), 2)
+        self.assertEqual(set(re.findall(r'"(\.\w+)"', "".join(lists))), set(SUPPORTED_DOC_EXTENSIONS))
 
 
 class ManifestTests(unittest.TestCase):
@@ -75,6 +116,83 @@ class ManifestTests(unittest.TestCase):
         records = [attachment(f"{n}.txt", str(n) * 5900, id=f"f{n}") for n in range(8)]
         self.assertLess(len(self.manifest(*records)), 32_000)
 
+    def test_a_long_pdf_is_there_to_its_last_page(self):
+        """A message keeps 150,000 characters of it; the model read as far as that and no further."""
+        from deeptutor.services.session import attachment_reading as reading
+        from deeptutor.services.session import source_inventory as sources
+        from deeptutor.utils.document_extractor import within_quota
+
+        whole = "\n\n".join(f"--- Page {n} ---\n第 {n} 页讲第 {n} 种酶。" for n in range(1, 301))
+        kept, _ = within_quota(whole, 2_000)
+        read = {"text": whole, "engine": reading.DOCUMENT_PARSING_ENGINE_TEXT_ONLY, "path": "chat/long.pdf"}
+
+        async def text_of(file):
+            self.assertEqual(file.metadata["path"], "chat/long.pdf")
+            return reading.FileText(read["text"])
+
+        for patch in (mock.patch.object(reading, "_text_of", text_of),
+                      mock.patch.object(reading, "get_parse_service",
+                                        lambda: SimpleNamespace(active_engine=lambda: read["engine"])),
+                      mock.patch.object(sources, "attachment_file", lambda *_: read["path"])):
+            patch.start()
+            self.addCleanup(patch.stop)
+        long = attachment("long.pdf", kept)
+        for given in ({"prior": [long]}, {}):
+            manifest = self.manifest(*([] if given else [long]), **given)
+            self.assertEqual(self.index["at-a1"], whole)
+            self.assertIn(f"length: {len(whole)} characters", manifest)
+        self.assertIn("from the beginning to its end", manifest)
+        # The marks of its pictures stay on their pages.
+        marked = whole.replace("第 2 种酶。", "第 2 种酶。\n[图片 1: image-01.jpg]")
+        self.manifest(attachment("long.pdf", within_quota(marked, 2_000)[0]))
+        self.assertEqual(self.index["at-a1"], marked)
+        # Positions that the model knows must stay true, and what is not cut needs no look at the file.
+        for change in ({"text": "An other reader wrote this. " * 900}, {"text": ""}, {"engine": "mineru"}, {"path": ""}):
+            with self.subTest(change), mock.patch.dict(read, change):
+                self.manifest(long)
+                self.assertEqual(self.index["at-a1"], kept)
+
+    def test_every_other_long_file_is_there_to_its_end(self):
+        """Word, text and EPUB files ended at the same place as a PDF; a second file could have no text at all."""
+        from deeptutor.services import storage
+        from deeptutor.services.session import attachment_reading as reading
+        from deeptutor.services.session import source_inventory as sources
+        from deeptutor.services.session.attachment_parsing import reading_state
+        from deeptutor.utils import document_extractor as documents
+
+        lines = [f"第{n}节：编号{n}的内容，讲的是第{n}种酶。" for n in range(1, 401)]
+        made = {"笔记.txt": "\n".join(lines).encode(), "讲义.docx": word(lines), "课本.epub": epub(lines)}
+        with tempfile.TemporaryDirectory() as directory:
+            root, sent = Path(directory), []
+            for name, data in made.items():
+                (root / name).write_bytes(data)
+                sent.append({"id": name, "type": "file", "filename": name, "base64": base64.b64encode(data).decode()})
+            path_of = lambda _session, row: row["filename"]  # noqa: E731
+            for patch in (mock.patch.object(reading, "attachment_file", path_of),
+                          mock.patch.object(sources, "attachment_file", path_of),
+                          mock.patch.object(storage, "attachment_workspace_root", return_value=root)):
+                patch.start()
+                self.addCleanup(patch.stop)
+            limits = (10**7, 10**7, 3_000, 4_000)
+            with mock.patch.object(documents, "_current_limits", return_value=limits):
+                _, records = documents.extract_documents_from_records(sent)
+            self.assertNotIn(lines[-1], "".join(row["extracted_text"] for row in records))
+            for given in ({}, {"prior": records}):
+                self.manifest(*([] if given else records), **given)
+                for row in records:
+                    with self.subTest(row["filename"], **{"asked later": bool(given)}):
+                        self.assertEqual([line for line in lines if line not in self.index[f"at-{row['id']}"]], [])
+            # Only a mode that keeps to the text of the message has to warn the learner.
+            self.assertEqual([reading_state(row)[0] for row in records], ["partial", "partial", "failed"])
+            open_to_the_end = [reading.rest_is_readable("s1", row) for row in records]
+            self.assertEqual(open_to_the_end, [True] * 3)
+            self.assertIsNone(reading_state(records[0], reads_on=True))
+            # Without the file there is still what the message had.
+            for row in records:
+                (root / row["filename"]).unlink()
+            self.manifest(*records)
+            self.assertEqual(self.index["at-笔记.txt"], records[0]["extracted_text"])
+
     def test_an_earlier_file_is_listed_with_its_length(self):
         manifest = self.manifest(prior=[attachment(text="y" * 900)])
         self.assertIn("previously attached (turn 1)", manifest)
@@ -116,12 +234,12 @@ class ManifestTests(unittest.TestCase):
             with mock.patch.dict(os.environ, {"DEEPSTEAM_HARNESS_CORE": "1"}), \
                     mock.patch.object(storage, "attachment_workspace_root", return_value=root), \
                     mock.patch.object(storage, "get_attachment_store", return_value=store):
-                self.assertEqual(sources._attachment_file("s1", attachment("data.xlsx")),
+                self.assertEqual(sources.attachment_file("s1", attachment("data.xlsx")),
                                  "chat/attachments/s1/a1_data.xlsx")
             # A folder outside the workspace is not something the file tools can open.
             with mock.patch.dict(os.environ, {"DEEPSTEAM_HARNESS_CORE": "1"}), \
                     mock.patch.object(storage, "attachment_workspace_root", return_value=None):
-                self.assertEqual(sources._attachment_file("s1", attachment("data.xlsx")), "")
+                self.assertEqual(sources.attachment_file("s1", attachment("data.xlsx")), "")
 
 
 class ReadSourceTests(unittest.TestCase):
@@ -147,8 +265,29 @@ class ReadSourceTests(unittest.TestCase):
             offset = result.metadata["next_offset"]
         self.assertEqual("".join(parts), self.text)
 
+    def test_a_model_with_a_large_window_gets_more_at_once(self):
+        from deeptutor.tools.source_pages import page_size
+
+        sizes = [page_size(window) for window in (16_000, 65_536, 200_000, 400_000, 1_000_000)]
+        self.assertEqual(sizes, [24_000, 24_000, 40_000, 80_000, 150_000])
+        first = self.read(_page_chars=150_000)
+        rest = self.read(_page_chars=150_000, offset=first.metadata["next_offset"])
+        self.assertIsNone(rest.metadata["next_offset"])
+        self.assertEqual("".join(part.content.split("]\n", 1)[1] for part in (first, rest)), self.text)
+
     def test_reading_past_the_end_says_so(self):
         self.assertIn("nothing is left to read", self.read(offset=len(self.text)).content)
+
+    def test_a_text_that_was_cut_says_where_the_rest_is(self):
+        from deeptutor.utils.document_extractor import within_quota
+
+        length = len(self.text)
+        self.text, _ = within_quota(within_quota(self.text, 90_000)[0], 30_000)
+        self.assertIn(f"truncated, {length} chars total", self.text)
+        for offset in (25_000, len(self.text)):
+            said = self.read(offset=offset).content
+            self.assertIn("Open its `file`", said)
+            self.assertNotIn("This is the end of the source", said)
 
     def test_a_short_source_is_returned_as_it_is(self):
         self.text = "A short note."

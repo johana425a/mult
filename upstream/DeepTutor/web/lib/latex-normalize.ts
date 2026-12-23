@@ -27,6 +27,8 @@ import { mapMarkdownProse } from "./markdown-code";
 const INLINE_CODE_SPAN_RE = /(`+)([^`\n]+?)\1/g;
 // `$$...$$` first so a display span is never split into two inline ones.
 const MATH_SPAN_RE = /\$\$[\s\S]*?\$\$|\$(?!\s)(?:\\.|[^$\n])*?(?<!\s)\$/g;
+// A `$$` block that is not closed (yet) is a formula up to the end of the text.
+const OPEN_DISPLAY_RE = /(?:^|\n)[ \t>]*\$\$(?![\s\S]*\$\$)[\s\S]*$/;
 const CJK_RE =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]|(?![\x00-\x7f])\p{P}/u;
 const LATEX_STRUCTURE_RE = /\\[a-zA-Z]+|[\^_]|\\\\/;
@@ -326,6 +328,10 @@ function continuesAfterSpace(line: string, spaceIndex: number): boolean {
   return false;
 }
 
+// A group that is never closed would otherwise be read to the end of the line
+// again for every command after it.
+const LONGEST_BARE_FORMULA = 2000;
+
 function scanFragmentEnd(
   line: string,
   start: number,
@@ -334,7 +340,8 @@ function scanFragmentEnd(
   let i = start;
   let depth = 0;
 
-  while (i < line.length) {
+  const limit = Math.min(line.length, start + LONGEST_BARE_FORMULA);
+  while (i < limit) {
     const ch = line[i];
 
     if (ch === "\\") {
@@ -386,7 +393,7 @@ function scanFragmentEnd(
     break;
   }
 
-  if (depth !== 0) return start;
+  if (depth !== 0 || (i >= limit && limit < line.length)) return start;
   // Trailing sentence punctuation belongs to the prose, not the formula.
   while (i > start && " ,.;:!".includes(line[i - 1])) i -= 1;
   return i;
@@ -567,10 +574,11 @@ function normalizeProse(text: string, mathContext: boolean, place: PlaceDisplay)
   result = convertParenDelimiters(result);
 
   const math = maskSpans(result, MATH_SPAN_RE, "MATH");
-  result = math.restore(wrapBareLatex(math.masked, place));
+  const open = maskSpans(math.masked, OPEN_DISPLAY_RE, "OPEN");
+  result = math.restore(wrapBareLatex(open.masked, place));
   result = escapeStrayDollars(result);
 
-  return code.restore(result);
+  return code.restore(math.restore(open.restore(result)));
 }
 
 /**

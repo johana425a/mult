@@ -873,6 +873,70 @@ it("a later successful send clears only its own record", async () => {
   }
 });
 
+it.each(["failed", "stopped"])(
+  "keeps no unsent copy of a question whose answer %s, so it stays deleted",
+  async (end) => {
+    vi.useFakeTimers();
+    try {
+      fixture.session = completedServerSession();
+      render(<ChatStateAdapterProvider><Harness /></ChatStateAdapterProvider>);
+      await act(async () => { fireEvent.click(screen.getByText("Load")); });
+      fixture.connected = true;
+      fireEvent.click(screen.getByText("Send"));
+      const event = (seq: number, type: string, metadata: Record<string, unknown>) => ({
+        type, source: "chat", stage: "", content: "", session_id: "s1",
+        turn_id: "turn-1", seq, timestamp: Date.now() / 1000, metadata,
+      });
+      await act(async () => {
+        fixture.emit?.(event(1, "session", { session_id: "s1", turn_id: "turn-1" }));
+      });
+      expect(readFailedSubmissions("s1")).toHaveLength(1);
+
+      if (end === "stopped") {
+        await act(async () => { fireEvent.click(screen.getByText("Stop")); });
+      } else {
+        await act(async () => {
+          fixture.emit?.(event(2, "error", {
+            turn_terminal: true, status: "failed", error_code: "provider_rejected", retryable: true,
+          }));
+        });
+      }
+      await act(async () => {
+        fixture.emit?.(event(3, "done", {
+          status: end === "stopped" ? "cancelled" : "failed",
+          user_message_id: 3, assistant_message_id: 4,
+        }));
+      });
+
+      expect(readFailedSubmissions("s1")).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
+it("drops the record of a question whose answer is still being written after a reload", async () => {
+  const submissionId = seedUnsentSubmission();
+  fixture.session = {
+    ...completedServerSession(),
+    status: "running",
+    active_turns: [{ id: "turn-1", turn_id: "turn-1", status: "running" }],
+    messages: [
+      ...completedServerSession().messages,
+      {
+        id: 3, session_id: "s1", role: "user", content: "Hello offline",
+        metadata: { client_submission_id: submissionId },
+        events: [], attachments: [], created_at: 3, parent_message_id: 2,
+      },
+    ],
+  };
+  render(<ChatStateAdapterProvider><Harness /></ChatStateAdapterProvider>);
+
+  await act(async () => { fireEvent.click(screen.getByText("Load")); });
+
+  expect(readFailedSubmissions("s1")).toEqual([]);
+});
+
 it("moves an older failed draft message into the server session after a later send succeeds", async () => {
   vi.useFakeTimers();
   try {

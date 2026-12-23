@@ -1,6 +1,6 @@
 'use client'
 
-import { useId, useState } from 'react'
+import { useId, useRef, useState, type ReactNode } from 'react'
 import {
   AlertCircle,
   Brain,
@@ -22,13 +22,22 @@ import {
   Ruler,
   Sprout,
   Telescope,
+  Upload,
   Users,
 } from 'lucide-react'
 
-import type { SourceChildren, SourceCandidate, SourceLibrary } from '@/hooks/useTopicSourceLibrary'
+import { useFileDrop } from '@/hooks/useFileDrop'
+import { MATERIAL_FILES, type MaterialUpload } from '@/hooks/useMaterialPicker'
+import {
+  fileSource,
+  type SourceChildren,
+  type SourceCandidate,
+  type SourceLibrary,
+} from '@/hooks/useTopicSourceLibrary'
 
 import { AddSourceFolder, useLibraryFilter, WorkspaceLabel } from '@/components/learning/LibraryWorkspace'
 import { ChosenMaterials } from './ChosenMaterials'
+import { NoteLines } from './MaterialNotes'
 import { useTranslation } from 'react-i18next'
 
 /**
@@ -55,11 +64,14 @@ export function GoalStep({
   emoji,
   onGoal,
   onEmoji,
+  children,
 }: {
   goal: string
   emoji: string
   onGoal: (value: string) => void
   onEmoji: (value: string) => void
+  /** Below the fields: what has been chosen for the goal already. */
+  children?: ReactNode
 }) {
   const { t } = useTranslation()
   return (
@@ -108,6 +120,7 @@ export function GoalStep({
           ))}
         </div>
       </fieldset>
+      <div className="mt-5 empty:hidden">{children}</div>
     </div>
   )
 }
@@ -118,10 +131,14 @@ export function SourcesStep({
   selected,
   chosen = [],
   leftOut = 0,
+  full = 0,
   onToggle,
   childLists,
   onExpand,
+  uploads = [],
+  onUpload,
   automaticDiscovery = true,
+  placeIsOpen = true,
 }: {
   library: SourceLibrary
   loading: boolean
@@ -130,13 +147,22 @@ export function SourcesStep({
   chosen?: SourceCandidate[]
   /** Files of the workspace chosen before, which this one cannot use. */
   leftOut?: number
+  /** How many can be chosen at most, once that many are. */
+  full?: number
   onToggle: (key: string) => void
   /** Child lists per opened row, fetched on demand. */
   childLists: Record<string, SourceChildren>
   onExpand: (candidate: SourceCandidate) => void
+  uploads?: readonly MaterialUpload[]
+  /** Takes in files of this computer. */
+  onUpload?: (files: File[]) => void
   automaticDiscovery?: boolean
+  /** Where these materials are for can still be chosen: nothing is saved yet. */
+  placeIsOpen?: boolean
 }) {
   const { t } = useTranslation()
+  const chooser = useRef<HTMLInputElement>(null)
+  const { dragging, area } = useFileDrop(files => onUpload?.(files))
   // Which libraries are open. Local to this step: it is view state, and the
   // documents themselves are cached in the hook that fetched them.
   const [opened, setOpened] = useState<Set<string>>(new Set())
@@ -151,6 +177,7 @@ export function SourcesStep({
   }
   const groups = [
     { key: 'workspaceFiles', label: 'Workspace files', icon: FolderOpen },
+    { key: 'readings', label: 'Immersive Reading', icon: FileText },
     { key: 'knowledgeBases', label: 'Knowledge bases', icon: Database },
     { key: 'notebooks', label: 'Notebooks', icon: Notebook },
     { key: 'books', label: 'Books', icon: BookOpen },
@@ -179,7 +206,10 @@ export function SourcesStep({
       `${item.label} ${item.detail}`.toLowerCase().includes(search.toLowerCase())
   )
   return (
-    <div className="space-y-4">
+    <div
+      {...(onUpload ? area : {})}
+      className={`space-y-4 rounded-xl outline-2 outline-offset-8 outline-primary ${dragging ? 'outline-dashed' : ''}`}
+    >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h3 className="text-sm font-semibold">{t('Knowledge sources')}</h3>
         <span className="text-xs text-muted-foreground" aria-live="polite">
@@ -188,13 +218,32 @@ export function SourcesStep({
       </div>
       <p className="text-xs leading-5 text-muted-foreground">
         {t(
-          'Choose from all workspaces. Sources stay where they are; new content is saved to your chosen workspace.'
+          placeIsOpen
+            ? 'Choose from all workspaces. Sources stay where they are; new content is saved to your chosen workspace.'
+            : 'Choose from all workspaces. Sources stay where they are.'
         )}
       </p>
-      <ChosenMaterials title={t('Chosen materials')} items={chosen} onRemove={onToggle} />
+      <ChosenMaterials
+        title={t('Chosen materials')}
+        items={chosen.map(item => ({ key: item.key, label: item.label, source: fileSource(item) }))}
+        onRemove={onToggle}
+      />
+      <NoteLines
+        notes={uploads.map(({ key, name, problem }) => ({
+          key,
+          label: name,
+          text: problem || t('Being added…'),
+          tone: problem ? 'problem' : 'busy',
+        }))}
+      />
       {leftOut > 0 && (
         <p role="status" className="text-xs leading-5 text-muted-foreground">
           {t('{{count}} files of the workspace chosen before were left out. Only files of the workspace you save to can be used.', { count: leftOut })}
+        </p>
+      )}
+      {full > 0 && (
+        <p role="status" className="text-xs leading-5 text-muted-foreground">
+          {t('{{count}} materials are the most that can be chosen. Take one out to add another, or put files into a knowledge base and choose that.', { count: full })}
         </p>
       )}
       <div className="flex flex-wrap items-center gap-3">
@@ -207,6 +256,31 @@ export function SourcesStep({
           onChange={event => setSearch(event.target.value)}
           className="h-9 min-w-40 flex-1 rounded-lg border border-border bg-background px-3 text-sm outline-none focus:ring-2 focus:ring-primary/20"
         />
+        {onUpload && (
+          <>
+            <input
+              ref={chooser}
+              type="file"
+              multiple
+              hidden
+              accept={MATERIAL_FILES}
+              aria-label={t('Upload files')}
+              onChange={event => {
+                onUpload(Array.from(event.target.files ?? []))
+                event.target.value = ''
+              }}
+            />
+            <button
+              type="button"
+              disabled={full > 0}
+              onClick={() => chooser.current?.click()}
+              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-border px-3 text-sm transition hover:bg-accent disabled:opacity-50"
+            >
+              <Upload size={14} />
+              {t('Upload files')}
+            </button>
+          </>
+        )}
       </div>
       <div
         role="tablist"
@@ -259,7 +333,8 @@ export function SourcesStep({
         </p>
       )}
       {tab === 'workspaceFiles' && <p className="text-xs leading-5 text-muted-foreground">{automaticDiscovery ? t('Workspace files are available without uploading. Pick specific files to focus the learning plan; otherwise the tutor can find relevant files when needed.') : t('Pick the workspace files this book should use. Files stay in their original folder; no upload is needed.')}{library.workspaceTruncated && ` ${t('The file list is limited. Open a subfolder to narrow it down.')}`}</p>}
-      {library.workspaceFiles === undefined && <AddSourceFolder />}
+      {tab === 'readings' && onUpload && <p className="text-xs leading-5 text-muted-foreground">{t('Files you upload or drop here are kept in Immersive Reading, where you can read them too.')}</p>}
+      {library.workspaceFiles === undefined && placeIsOpen && <AddSourceFolder />}
       <div
         role="tabpanel"
         id={`${tabId}-panel`}
@@ -277,6 +352,7 @@ export function SourcesStep({
             empty={t(search.trim() ? 'No matching materials' : 'Nothing here yet.')}
             items={visible}
             selected={selected}
+            locked={full > 0}
             onToggle={onToggle}
             childLists={childLists}
             opened={opened}
@@ -347,7 +423,7 @@ function SourceRow({
           {item.label}
         </span>
         <span className="mt-0.5 block truncate text-xs text-[var(--muted-foreground)]">
-          {note || (item.available ? item.detail : t('Currently unavailable'))}
+          {note || (item.available ? item.detail : t(item.whyUnavailable || 'Currently unavailable'))}
           {item.content_workspace_id !== undefined && !item.parentKey && (
             <>
               {(note || item.detail) && ' · '}
@@ -372,6 +448,7 @@ function ChildSourceList({
   parent,
   state,
   selected,
+  locked,
   onToggle,
   parentSelected,
   childLists,
@@ -381,6 +458,7 @@ function ChildSourceList({
   parent: SourceCandidate
   state: SourceChildren | undefined
   selected: Set<string>
+  locked: boolean
   onToggle: (key: string) => void
   parentSelected: boolean
   childLists?: Record<string, SourceChildren>
@@ -415,14 +493,14 @@ function ChildSourceList({
   }
   return (
     <div className="max-h-56 space-y-1 overflow-y-auto px-2 pb-2">
-      {parent.kind === 'workspace_directory' ? <SourceSection icon={FolderOpen} title="" empty={t('No matching materials')} items={state.candidates} selected={selected} onToggle={onToggle} childLists={childLists} opened={opened} onToggleOpen={onToggleOpen} /> : <>
+      {parent.kind === 'workspace_directory' ? <SourceSection icon={FolderOpen} title="" empty={t('No matching materials')} items={state.candidates} selected={selected} locked={locked} onToggle={onToggle} childLists={childLists} opened={opened} onToggleOpen={onToggleOpen} /> : <>
       {state.candidates.map(child => (
         <SourceRow
           key={child.key}
           item={child}
           active={selected.has(child.key)}
           onToggle={() => onToggle(child.key)}
-          disabled={parentSelected}
+          disabled={parentSelected || (locked && !selected.has(child.key))}
           note={
             parentSelected
               ? t('Already covered by the whole library')
@@ -441,6 +519,7 @@ function SourceSection({
   empty,
   items,
   selected,
+  locked,
   onToggle,
   hint = '',
   childLists,
@@ -452,6 +531,8 @@ function SourceSection({
   empty: string
   items: SourceCandidate[]
   selected: Set<string>
+  /** As many are chosen as can be: only those can still be clicked. */
+  locked: boolean
   onToggle: (key: string) => void
   hint?: string
   /** Present for sections whose rows can be opened up. */
@@ -501,6 +582,8 @@ function SourceSection({
                         item.selectable === false ? onToggleOpen?.(item) : onToggle(item.key)
                       }
                       bare
+                      // A whole library takes the place of the files chosen in it.
+                      disabled={locked && item.selectable !== false && !selected.has(item.key) && !picked}
                       note={picked > 0 ? `${picked} ${t('selected inside')}` : ''}
                     />
                   </div>
@@ -526,6 +609,7 @@ function SourceSection({
                       parent={item}
                       state={state}
                       selected={selected}
+                      locked={locked}
                       onToggle={onToggle}
                       parentSelected={selected.has(item.key)}
                       childLists={childLists}
@@ -546,6 +630,7 @@ function SourceSection({
               item={item}
               active={selected.has(item.key)}
               onToggle={() => onToggle(item.key)}
+              disabled={locked && !selected.has(item.key)}
             />
           ))}
         </div>

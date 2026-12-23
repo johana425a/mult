@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 interface SmoothStreamOptions {
   /**
@@ -32,7 +32,7 @@ interface SmoothStreamOptions {
    * here is words appearing, not motion.
    */
   revealGapCharsPerMs?: number;
-  /** Longest gap the rate cap will impose, however long the message runs. */
+  /** Longest gap the length alone will impose, however long the message runs. */
   maxRevealGapMs?: number;
   /**
    * When ``false``, the hook is a pass-through: the smoother is disabled
@@ -65,20 +65,40 @@ export function revealStep(
   );
 }
 
+/** The page is left free for this many times as long as the last drawing took. */
+const FREE_TIME_PER_DRAWING = 3;
+/** A drawing this short leaves the page free anyway. */
+const CHEAP_DRAWING_MS = 25;
+/** However dear a drawing is, the answer must be seen to grow. */
+const MAX_DRAWING_GAP_MS = 1000;
+
 /**
- * The shortest time allowed between two reveals of a message this long.
+ * The shortest time allowed between two reveals of a message this long, whose
+ * last reveal took ``drawingMs`` to draw.
  *
  * Zero for anything short enough that re-parsing it is free; rising with
  * length so the work per second stays flat instead of growing with the
  * answer. See ``revealGapCharsPerMs``.
+ *
+ * Length alone is only a guess at the price. Formulas, tables and coloured
+ * code cost many times what prose does, and a slow computer pays more for all
+ * of them: once a drawing took as long as the gap, the page did nothing but
+ * draw, and a key pressed in the message box appeared more than a second
+ * later. So the measured price counts as well.
  */
 export function revealGapMs(
   length: number,
   { revealGapCharsPerMs = 100, maxRevealGapMs = 120 }: SmoothStreamOptions = {},
+  drawingMs = 0,
 ): number {
   const gap = Math.floor(length / revealGapCharsPerMs);
   // Below a frame it is not a cap at all — rAF is already the floor.
-  return gap <= 16 ? 0 : Math.min(maxRevealGapMs, gap);
+  const byLength = gap <= 16 ? 0 : Math.min(maxRevealGapMs, gap);
+  const byPrice =
+    drawingMs <= CHEAP_DRAWING_MS
+      ? 0
+      : Math.min(MAX_DRAWING_GAP_MS, drawingMs * (1 + FREE_TIME_PER_DRAWING));
+  return Math.max(byLength, byPrice);
 }
 
 /**
@@ -91,7 +111,7 @@ export function revealGapMs(
  *     longer than what we've shown, a single ``requestAnimationFrame``
  *     loop advances the cursor towards ``content.length``.
  *   - Frames are skipped once the message is long enough that re-rendering it
- *     on every one costs more than it shows — see ``revealGapCharsPerMs``.
+ *     on every one costs more than it shows — see ``revealGapMs``.
  *   - When ``isStreaming`` flips false, we snap to the full ``content``
  *     on the next frame so the finished message lands instantly. This
  *     also handles short messages where the smoother would otherwise
@@ -124,6 +144,16 @@ export function useSmoothStreamText(
   // Survives the cancel/re-arm that every delta puts the rAF chain through,
   // so the rate cap is a property of the message rather than of one chain.
   const lastRevealRef = useRef<number>(0);
+  // What the last reveal cost: from the moment it was asked for until the
+  // consumer below had put it on the page.
+  const drawingSinceRef = useRef<number>(0);
+  const drawingMsRef = useRef<number>(0);
+
+  useLayoutEffect(() => {
+    if (!drawingSinceRef.current) return;
+    drawingMsRef.current = performance.now() - drawingSinceRef.current;
+    drawingSinceRef.current = 0;
+  }, [shown]);
 
   useEffect(() => {
     if (!enabled) {
@@ -167,7 +197,11 @@ export function useSmoothStreamText(
       const target = content.length;
       const current = shownLenRef.current;
       if (current >= target) return;
-      const gap = revealGapMs(target, { revealGapCharsPerMs, maxRevealGapMs });
+      const gap = revealGapMs(
+        target,
+        { revealGapCharsPerMs, maxRevealGapMs },
+        drawingMsRef.current,
+      );
       if (gap > 0 && now - lastRevealRef.current < gap) {
         // Too soon to pay for another full re-parse. Keep waiting rather than
         // rendering; the text arriving meanwhile rides on the next reveal.
@@ -175,13 +209,17 @@ export function useSmoothStreamText(
         return;
       }
       const advance = revealStep(current, target, {
-        maxCharsPerFrame,
+        // Fewer reveals must show as much per second as before.
+        maxCharsPerFrame: Math.floor(
+          maxCharsPerFrame * Math.max(1, gap / maxRevealGapMs),
+        ),
         minCharsPerFrame,
         catchUpDivisor,
       });
       const next = Math.min(target, current + advance);
       shownLenRef.current = next;
       lastRevealRef.current = now;
+      drawingSinceRef.current = performance.now();
       setShown(content.slice(0, next));
       if (next < target) {
         rafRef.current = requestAnimationFrame(step);

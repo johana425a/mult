@@ -52,7 +52,6 @@ vi.mock('@/components/reading/workspace/useReadingWorkspace', () => ({
     removeMaterial: vi.fn(),
     newConversation: vi.fn(),
     organizeNotes: vi.fn(),
-    buildMasteryPath: vi.fn(),
     renameWorkspace: vi.fn(),
     reportViewport: vi.fn(),
   }),

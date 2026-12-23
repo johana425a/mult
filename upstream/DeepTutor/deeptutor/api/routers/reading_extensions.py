@@ -194,9 +194,11 @@ async def read_material_aloud(material_id: str, payload: ReadAloudAudioPayload) 
         )
 
     try:
-        text = spoken_text(ReadingStore().unit_text(material_id, payload.locator))
+        # The first look at a page of a PDF reads it, which takes seconds.
+        page = await asyncio.to_thread(ReadingStore().unit_text, material_id, payload.locator)
     except Exception as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    text = spoken_text(page)
     if not text:
         raise _without_text()
 
@@ -244,8 +246,8 @@ async def run_extension_action(
         raise HTTPException(status_code=404, detail="Reading extension action not found.")
     store = ReadingStore()
     try:
-        unit_text = store.unit_text(material_id, payload.locator)
-        position = store.position(material_id)
+        unit_text = await asyncio.to_thread(store.unit_text, material_id, payload.locator)
+        position = await asyncio.to_thread(store.position, material_id)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     # A scan keeps the names of its pictures; a model asked about those would

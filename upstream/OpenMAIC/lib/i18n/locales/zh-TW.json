@@ -2170,6 +2170,7 @@
     }
   },
   "deepsteam": {
+    "speechNeedsService": "DeepSteam 裡沒有內建的語音辨識。請在設定的「語音辨識」裡選擇一個服務，或直接打字。",
     "reading": "正在讀取 DeepSteam 目前的模型…",
     "unavailable": "暫時無法讀取目前的連線，請確認桌面服務已啟動後重試。",
     "routeAccount": "帳號登入",

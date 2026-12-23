@@ -21,6 +21,8 @@ export interface HarnessEvent {
   resolved_model?: ResolvedModel
   seq: number; type: string; timestamp: string; text?: string; tool_name?: string
   arguments?: unknown; content?: unknown; is_error?: boolean; approval?: HarnessApproval; approval_id?: string; outcome?: string
+  /** Why a task ended with the outcome `error`. */
+  error?: { code?: string; message?: string; retryable?: boolean }
 }
 export interface WorkspaceEvents { session: HarnessSession; events: HarnessEvent[]; next_seq: number; pending_approvals: HarnessApproval[] }
 

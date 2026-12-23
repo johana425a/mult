@@ -389,7 +389,9 @@ class TopicSourceKind(str, Enum):
     NOTEBOOK = "notebook"
     KNOWLEDGE_BASE = "knowledge_base"
     FILE = "file"
-    # DeepSteam: one relative document in the current native content workspace.
+    # DeepSteam: one document that is read by page or by section. ``metadata``
+    # says where it is: ``path`` in the folder of the current content workspace,
+    # or ``material_id`` in the reading library of any workspace (ADR 0069).
     WORKSPACE_FILE = "workspace_file"
     #: One chat session. ``source_id`` is its session id, or a
     #: ``partner:{pid}:{session_key}`` reference for a study partner's.

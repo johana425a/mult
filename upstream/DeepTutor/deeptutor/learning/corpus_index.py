@@ -48,6 +48,8 @@ _MAX_FILE_BYTES = 20 * 1024 * 1024
 
 #: The line the document reader puts above each page, slide or range of lines.
 _UNIT_RE = re.compile(r"^\[locator=(\{.*?\}); extraction=[^\]]*\]$")
+#: The line that a file attached to a message has in the same places.
+_MARK_RE = re.compile(r"^--- (?:(Page|Slide) (\d+)|Sheet: (.+)) ---$")
 _MATERIAL_PATH_RE = re.compile(r"^\[Workspace document: (.+?); sha256=")
 _MATERIAL_PART_RE = re.compile(r"^\[Workspace document: .+?; sha256=[^;\]]*; partial excerpt")
 
@@ -279,13 +281,15 @@ def place_of(locator: Mapping[str, Any]) -> tuple[str, ...]:
         if locator.get(key):
             row = _span(locator, "row", "row_end") if key == "sheet" else ""
             return (key, str(locator[key]), row) if row else (key, str(locator[key]))
+    if locator.get("section"):
+        return ("section", str(locator["section"]))
     for kind, first, last in (
         ("lines", "line_start", "line_end"),
         ("paragraphs", "paragraph", "paragraph_end"),
     ):
         if locator.get(first):
             return (kind, _span(locator, first, last))
-    return ()
+    return ("unit", str(locator["unit"])) if locator.get("unit") else ()
 
 
 def _span(locator: Mapping[str, Any], first: str, last: str) -> str:
@@ -295,20 +299,30 @@ def _span(locator: Mapping[str, Any], first: str, last: str) -> str:
     return f"{start}-{end}" if end and end != start else str(start)
 
 
+def announced_place(line: str) -> tuple[str, ...] | None:
+    """The place that begins below *line*, or None when it is a line like any other."""
+    if mark := _MARK_RE.match(line):
+        kind, number, sheet = mark.groups()
+        return (kind.lower(), number) if kind else ("sheet", sheet)
+    match = _UNIT_RE.match(line)
+    if match is None:
+        return None
+    try:
+        locator = json.loads(match.group(1))
+    except ValueError:
+        locator = {}
+    return place_of(locator if isinstance(locator, dict) else {})
+
+
 def units_of(text: str) -> list[tuple[tuple[str, ...], list[str]]]:
-    """Text of the document reader, split at the places it names."""
+    """Text of a document, split at the places that its lines name."""
     units: list[tuple[tuple[str, ...], list[str]]] = [((), [])]
     for line in text.splitlines():
-        match = _UNIT_RE.match(line)
-        if match is None:
-            if not _MATERIAL_PATH_RE.match(line):
-                units[-1][1].append(line)
-            continue
-        try:
-            locator = json.loads(match.group(1))
-        except ValueError:
-            locator = {}
-        units.append((place_of(locator if isinstance(locator, dict) else {}), []))
+        place = announced_place(line)
+        if place is not None:
+            units.append((place, []))
+        elif not _MATERIAL_PATH_RE.match(line):
+            units[-1][1].append(line)
     return [unit for unit in units if any(line.strip() for line in unit[1])]
 
 
@@ -493,6 +507,7 @@ __all__ = [
     "Chunk",
     "CorpusManifest",
     "SourceDocument",
+    "announced_place",
     "build_corpus_manifest",
     "build_materials_manifest",
     "material_path",

@@ -23,6 +23,7 @@ from deeptutor.book import engine as engine_module  # noqa: E402
 from deeptutor.book.agents import spine_synthesizer  # noqa: E402
 from deeptutor.book.agents.page_planner import _named_block_type  # noqa: E402
 from deeptutor.book.blocks import base, callout, flash_cards, timeline  # noqa: E402
+from deeptutor.book.blocks.concept_graph import render_mermaid  # noqa: E402
 from deeptutor.book.compiler import CompilerOptions, is_planned  # noqa: E402
 from deeptutor.book.engine import BookEngine, _source_limits  # noqa: E402
 from deeptutor.book.errors import OutlineUnavailable  # noqa: E402
@@ -30,7 +31,8 @@ from deeptutor.book.evidence import balanced_slice, best_passage, excerpt_of  # 
 from deeptutor.book.export import render_block, render_book_markdown  # noqa: E402
 from deeptutor.book.inputs import BookInputs  # noqa: E402
 from deeptutor.book.models import (  # noqa: E402
-    Block, BlockStatus, BlockType, Book, BookProposal, BookStatus, Chapter, ContentType, ExplorationReport,
+    Block, BlockStatus, BlockType, Book, BookProposal, BookStatus, Chapter, ConceptEdge, ConceptGraph,
+    ConceptNode, ContentType, ExplorationReport,
     Page, PageStatus, Progress, SourceChunk, Spine)
 from deeptutor.book.overview_copy import overview_copy  # noqa: E402
 from deeptutor.book.storage import BookStorage  # noqa: E402
@@ -418,6 +420,19 @@ class WhatTheOverviewAdmits(unittest.TestCase):
         self.assertIn('4 张图片', lines[2])
         self.assertNotIn('好.md', ''.join(lines))
         self.assertNotIn('选段.pdf', ''.join(lines))
+
+
+class TheChapterMap(unittest.TestCase):
+    def test_its_nodes_are_numbered_whatever_the_chapters_are_called(self):
+        # Mermaid stops at "CO₂" and "复合体Ⅱ" as a name and keeps "end" for itself.
+        titles = ['生物化学', 'CO₂ 的固定', '复合体Ⅱ', 'end']
+        chart = render_mermaid(ConceptGraph(
+            nodes=[ConceptNode(id=title, label=title, chapter_id='' if title == '生物化学' else f'c-{title}')
+                   for title in titles],
+            edges=[ConceptEdge(src='生物化学', dst=title) for title in titles[1:]]))
+        self.assertEqual(chart.splitlines(), [
+            'graph TD', '  n1(["生物化学"])', '  n2["01 · CO₂ 的固定"]', '  n3["02 · 复合体Ⅱ"]',
+            '  n4["03 · end"]', '  n1 --> n2', '  n1 --> n3', '  n1 --> n4'])
 
 
 class ABookTakenOut(unittest.TestCase):

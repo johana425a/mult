@@ -11,6 +11,7 @@ from deeptutor.agents.research import checkpoint as checkpoints
 from deeptutor.agents.research import pipeline as research
 from deeptutor.agents.research.data_structures import DynamicTopicQueue, ToolTrace
 from deeptutor.agents.research.utils.citation_manager import CitationManager
+from deeptutor.agents.research.utils.readings import Reading
 from deeptutor.core.context import UnifiedContext
 from deeptutor.runtime.stream_bus import StreamBus
 from deeptutor.services.workspace.service import ContentWorkspaceService
@@ -112,28 +113,24 @@ def test_what_was_found_so_far_is_no_file_of_the_learner(study, monkeypatch):
     assert '第一讲.pdf' in said[0] and 'before you say' in said[0] and 'not_searched' not in said[1]
 
 
-async def _file(citations, block, path):
-    number = await citations.file_citation_id_async(block, path)
-    citations._citations[number] = {'citation_id': number, 'tool_type': 'workspace_read', 'query': path}
-    citations._save_citations()
-    return number
-
-
-def test_a_lecture_keeps_its_number_when_the_part_that_read_it_first_starts_again(study, tmp_path):
+def test_a_page_keeps_its_number_when_the_part_that_read_it_first_starts_again(study, tmp_path):
     folder = tmp_path / 'c'
     kept = checkpoints.ResearchCheckpoint(folder, {'topic': '酶'})
     queue, citations = DynamicTopicQueue('t', max_length=5), CitationManager('t', cache_dir=kept.folder)
-    first, second = queue.add_block('结构', ''), queue.add_block('抑制', '')
-    assert asyncio.run(_file(citations, first.block_id, '第一讲.pdf')) == asyncio.run(_file(citations, second.block_id, '第一讲.pdf')) == 'CIT-1-01'
-    second.add_tool_trace(ToolTrace(tool_id='x', citation_id='CIT-1-01', tool_type='workspace_read', query='第一讲.pdf', raw_answer='', summary='s'))
+    queue.add_block('结构', '')
+    second = queue.add_block('抑制', '')
+
+    def number(citations, page):
+        return asyncio.run(citations.cite_place_async(Reading('第一讲.pdf', '第一讲.pdf', ('page', page), '')))
+    assert number(citations, '4') == number(citations, '4') == 'CIT-0-01'
+    second.add_tool_trace(ToolTrace(tool_id='x', citation_id='CIT-0-01', tool_type='document', query='', raw_answer='', summary='s'))
     queue.mark_researching(second.block_id)
     queue.mark_completed(second.block_id)
-    kept.save(queue, second, '竞争性抑制 [CIT-1-01]')
+    kept.save(queue, second, '竞争性抑制 [CIT-0-01]')
     again, queue = checkpoints.ResearchCheckpoint(folder, {'topic': '酶'}), DynamicTopicQueue('t', max_length=5)
     assert list(again.restore(queue)) == [second.block_id]
     citations = CitationManager('t', cache_dir=again.folder)
-    assert asyncio.run(_file(citations, first.block_id, '第二讲.pdf')) == 'CIT-1-02'
-    assert citations.format_citation_for_report('CIT-1-01') == '第一讲.pdf'
+    assert (number(citations, '9'), number(citations, '4')) == ('CIT-0-02', 'CIT-0-01')
 
 
 @pytest.mark.parametrize('change', [{'topic': '核酸'}, {'outline': OUTLINE[:2]}, {'knowledge_bases': ['生化']}])

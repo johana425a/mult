@@ -21,6 +21,7 @@ export type PreviewKind =
   | "docx"
   | "xlsx"
   | "office-text"
+  | "extracted-text"
   | "fallback";
 
 export interface FilePreviewSource {
@@ -116,6 +117,9 @@ export function previewKindFor(source: FilePreviewSource): PreviewKind {
     return "xlsx";
   if (OFFICE_BINARY_EXTS.has(ext) || OFFICE_TEXT_MIMES.has(mime))
     return "office-text";
+  // The pages of a book are laid out by the reader, one button away.
+  if (ext === ".epub" || mime === "application/epub+zip")
+    return "extracted-text";
   // Catches both extension-based mappings (.js, .ts, .go, .vue, .lua, …)
   // and special filenames without extensions (Dockerfile, Makefile, …).
   if (langForFilename(source.filename || "")) return "code";

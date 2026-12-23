@@ -80,11 +80,21 @@ class ExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(request.await_args_list[1].args[1], '/task-1/resume')
         for changed in ({'llm_selection': {**SELECTION, 'profile_id': 'other'}},
                         {'resolved_model': {**MODEL, 'configuration_revision': 'old'}}):
-            request = self.client.request = AsyncMock(return_value={'tasks': [{**waiting, **changed}]})
+            # A task that still runs keeps its model.
+            request = self.client.request = AsyncMock(return_value={'tasks': [{**ACTIVE, **changed}]})
             with self.assertRaises(client.HarnessError) as error:
                 await self.client.execute(**{**PARAMS, 'text': 'resume'})
             self.assertEqual(error.exception.code, 'model_configuration_changed')
             self.assertEqual(request.await_count, 1)
+            # One that ended is left alone: the learner chose another model, or
+            # corrected the settings, and goes on in a new task.
+            for ended in ('interrupted', 'failed'):
+                request = self.client.request = AsyncMock(side_effect=[
+                    {'tasks': [{**waiting, **changed, 'status': ended}]}, {'task': ACTIVE}, {'task': DONE}])
+                self.assertEqual(await self.client.execute(**{**PARAMS, 'text': 'resume'}), DONE)
+                self.assertEqual(request.await_args_list[1].args[:2], ('POST', ''))
+                self.assertEqual(request.await_args_list[1].args[2]['task_key'], 'new-turn')
+                self.assertEqual(request.await_args_list[1].args[2]['llm_selection'], SELECTION)
 
     async def test_retry_of_same_continuation_requires_exact_branch(self):
         tip = {'turn': 'second', 'path': 'path-two', 'parent_turn': 'first', 'parent_path': 'path-one',

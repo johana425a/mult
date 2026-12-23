@@ -32,6 +32,7 @@ export const MIRRORED_CONTROL_ACTIONS: ReadonlySet<string> = new Set([
   "SET_LLM_SELECTION",
   "SET_PERSONA_SELECTION",
   "SET_RESOURCE_SELECTION",
+  "SET_UNSENT_CONTROLS",
   "SET_MASTERY_PATH_ID",
   "SET_MASTERY_SESSION_MODE",
   "SET_COURSE_ID",
@@ -81,6 +82,59 @@ export function mergeChangedControls<A extends object>(
     (merged as Record<string, unknown>)[actionField] = now[sessionField];
   }
   return merged ?? loaded;
+}
+
+/** Choices of the message box that reach the server only with a message. */
+const MESSAGE_CONTROLS = [
+  "activeCapability",
+  "knowledgeBases",
+  "personaSelection",
+  "resourceSelection",
+] as const;
+type MessageControl = (typeof MESSAGE_CONTROLS)[number];
+export type MessageControls = Readonly<Record<MessageControl, unknown>>;
+export type UnsentControl = { name: MessageControl; value: unknown };
+type ControlledSession = MessageControls & {
+  workspaceMode: unknown;
+  serverControls?: MessageControls;
+};
+
+/** What the server knows of them, from a message or from its own answer. */
+export function messageControls(from: MessageControls): MessageControls {
+  return Object.fromEntries(
+    MESSAGE_CONTROLS.map((name) => [name, from[name]]),
+  ) as MessageControls;
+}
+
+/**
+ * What a learner chose for the next message of a conversation: every control
+ * that differs from what the server has. A study or reading workspace sets
+ * its own controls, so nothing there is a choice.
+ */
+export function unsentControls(session: ControlledSession): UnsentControl[] {
+  const known = session.serverControls;
+  if (!known || session.workspaceMode) return [];
+  return MESSAGE_CONTROLS.filter(
+    (name) => JSON.stringify(known[name]) !== JSON.stringify(session[name]),
+  ).map((name) => ({ name, value: session[name] }));
+}
+
+/**
+ * The controls a transcript read may replace. An unsent choice is newer than
+ * the server's last message, also when it was made before the read, so it
+ * counts as changed.
+ */
+export function controlsKnownToServer<S extends ControlledSession>(
+  session: S | undefined,
+): S | undefined {
+  if (!session) return session;
+  const changed = unsentControls(session);
+  return changed.length
+    ? {
+        ...session,
+        ...Object.fromEntries(changed.map(({ name }) => [name, session.serverControls?.[name]])),
+      }
+    : session;
 }
 
 /* ------------------------------------------------------------------ v1 --- */

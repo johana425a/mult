@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
 import io
 from pathlib import Path
 import logging
@@ -17,9 +17,11 @@ import wave
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from deeptutor.agents._shared.turn_knowledge import library_name
 from deeptutor.capabilities.audio_overview.request_config import AudioOverviewRequestConfig
 from deeptutor.services.llm.reasoning_params import RETRY_REASONING_EFFORT
 from deeptutor.utils.json_parser import parse_json_response
+from deeptutor.utils.passages import shares
 
 logger = logging.getLogger(__name__)
 
@@ -54,10 +56,12 @@ class SourceCitation:
     title: str
     locator: str
     snippet: str
+    kb_name: str = ""
 
     def reference_dict(self) -> dict[str, str]:
         return {
             "source_id": self.source_id,
+            "kb_name": self.kb_name,
             "title": self.title,
             "locator": self.locator,
         }
@@ -67,6 +71,8 @@ class SourceCitation:
 class RetrievedContext:
     answer: str
     citations: list[SourceCitation]
+    #: Chosen libraries whose search failed, although others answered.
+    failed: tuple[str, ...] = ()
 
     @property
     def citation_ids(self) -> set[str]:
@@ -318,6 +324,29 @@ def normalize_rag_result(result: Mapping[str, Any]) -> RetrievedContext:
     return RetrievedContext(answer=answer[:_MAX_CONTEXT_CHARS], citations=citations)
 
 
+def join_contexts(found: Mapping[str, RetrievedContext], failed: Sequence[str] = ()) -> RetrievedContext:
+    """What several libraries returned, as one context with one numbering."""
+    room = shares([len(context.answer) for context in found.values()], _MAX_CONTEXT_CHARS)
+    parts = [
+        f"## {library_name(name)}\n{context.answer[:size]}" if len(found) > 1 else context.answer
+        for (name, context), size in zip(found.items(), room)
+        if context.answer
+    ]
+    citations = [
+        replace(citation, kb_name=name)
+        for name, context in found.items()
+        for citation in context.citations
+    ]
+    return RetrievedContext(
+        answer="\n\n".join(parts),
+        citations=[
+            replace(citation, source_id=f"S{index}")
+            for index, citation in enumerate(citations, start=1)
+        ],
+        failed=tuple(failed),
+    )
+
+
 def _safe_stem(value: str, fallback: str) -> str:
     cleaned = re.sub(r"[^A-Za-z0-9._-]+", "-", value).strip("-.")
     return (cleaned[:100] or fallback).lower()
@@ -336,11 +365,15 @@ def _transcript(script: AudioOverviewScript, citations: list[SourceCitation], la
     lines = [f"# {script.title}", ""]
     if citations:
         lines.extend(["## 资料来源" if chinese else "## Sources", ""])
-        lines.extend(
-            f"- [{citation.source_id}] {citation.title}"
-            + (f" — {citation.locator}" if citation.locator else "")
-            for citation in citations
-        )
+        several = len({citation.kb_name for citation in citations}) > 1
+        for citation in citations:
+            line = f"- [{citation.source_id}] {citation.title}"
+            if citation.locator:
+                line += f" — {citation.locator}"
+            if several:
+                name = library_name(citation.kb_name)
+                line += f"（{name}）" if chinese else f" ({name})"
+            lines.append(line)
         lines.append("")
     lines.append("## 文字稿" if chinese else "## Transcript")
     lines.append("")
@@ -383,20 +416,38 @@ class AudioOverviewPipeline:
         self.workspace_id = workspace_id
 
     async def retrieve(
-        self, *, topic: str, kb_name: str, request_config: AudioOverviewRequestConfig
+        self,
+        *,
+        topic: str,
+        knowledge_bases: Sequence[str],
+        request_config: AudioOverviewRequestConfig,
     ) -> RetrievedContext:
+        """Ask every library. One without an answer does not stop the others."""
         query = topic.strip()[:_MAX_QUERY_CHARS]
         rag_search = self._rag_search_func
         if rag_search is None:
             from deeptutor.tools.rag_tool import rag_search as rag_search_impl
 
             rag_search = rag_search_impl
-        result = await rag_search(
-            query,
-            kb_name,
-            top_k=request_config.max_context_chunks,
-        )
-        return normalize_rag_result(result)
+        # The number is for the whole overview, not for each library.
+        chunks = request_config.max_context_chunks
+        top_k = max(min(3, chunks), -(-chunks // max(1, len(knowledge_bases))))
+
+        async def ask(name: str) -> RetrievedContext:
+            return normalize_rag_result(await rag_search(query, name, top_k=top_k))
+
+        answers = await asyncio.gather(*map(ask, knowledge_bases), return_exceptions=True)
+        found: dict[str, RetrievedContext] = {}
+        failed: dict[str, BaseException] = {}
+        for name, answer in zip(knowledge_bases, answers):
+            if isinstance(answer, RetrievedContext):
+                found[name] = answer
+            elif getattr(answer, "reason", "") != "kb_empty":
+                logger.warning("Audio overview could not search %s: %s", name, answer)
+                failed[name] = answer
+        if not found:
+            raise next(iter(failed.values()), answers[0])
+        return join_contexts(found, tuple(failed))
 
     async def generate_script(
         self,
@@ -564,6 +615,7 @@ __all__ = [
     "AudioOverviewScript",
     "RetrievedContext",
     "SourceCitation",
+    "join_contexts",
     "normalize_rag_result",
     "parse_script",
 ]

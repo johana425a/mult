@@ -11,7 +11,7 @@ import { useTranslation } from "react-i18next";
 import { BookOpen, Database, NotebookPen } from "lucide-react";
 import { listKnowledgeBases } from "@/features/knowledge/api/catalog";
 import { shownDescription } from "@/lib/builtin-descriptions";
-import { provenanceText } from "@/lib/knowledge-helpers";
+import { resourcePlace } from "@/lib/knowledge-helpers";
 import { listSkills } from "@/lib/skills-api";
 import { listNotebooks } from "@/lib/notebook-api";
 import Tooltip from "@/shared/ui/Tooltip";
@@ -133,7 +133,7 @@ export default function AssetPicker({
             .map((kb) => ({
               id: kb.id || kb.name,
               label: kb.name,
-              hint: kb.provenance_label && provenanceText(kb.provenance_label, t),
+              hint: kb.provenance_label,
             })),
         );
         setSkills(
@@ -193,7 +193,10 @@ export default function AssetPicker({
       <ChipGroup
         icon={Database}
         title={t("Knowledge bases")}
-        options={visible(kbs, excluded?.knowledge_bases)}
+        options={visible(kbs, excluded?.knowledge_bases).map((kb) => ({
+          ...kb,
+          hint: resourcePlace(kb.hint, t),
+        }))}
         selected={value.knowledge_bases}
         onToggle={(id) => toggle("knowledge_bases", id)}
         emptyText={t("No knowledge bases available.")}

@@ -9,6 +9,8 @@ from typing import TYPE_CHECKING, Any
 from deeptutor.core.stream import StreamEvent, StreamEventType
 from deeptutor.core.trace import build_trace_metadata
 
+from .._turn_runtime_shared import _topic_material_manifest
+
 if TYPE_CHECKING:
     from deeptutor.learning.storage import MasteryPathLease
     from deeptutor.services.session.protocol import SessionStoreProtocol
@@ -17,6 +19,9 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger(__name__)
+
+#: Shorter than this, reading the materials is not worth a word.
+_UNNOTICED_SECONDS = 0.7
 
 
 class LearningTurnAdapter:
@@ -70,6 +75,44 @@ class LearningTurnAdapter:
             path_id,
             turn_id=lease.turn_id,
         )
+
+    def _begin_topic_materials(
+        self, path_id: str, *, designing: bool
+    ) -> asyncio.Task[tuple[str, dict[str, str]]]:
+        """What the tutor is told about the goal's materials, and their texts.
+
+        Long files are read behind the turns, so this takes seconds at most
+        (ADR 0069), longer only for the turn that designs the outline.
+        """
+        from deeptutor.learning.whole_documents import OUTLINE_SECONDS, TURN_SECONDS
+
+        wait = OUTLINE_SECONDS if designing else TURN_SECONDS
+        return asyncio.create_task(asyncio.to_thread(_topic_material_manifest, path_id, wait))
+
+    async def _finish_topic_materials(
+        self,
+        execution: _TurnExecution,
+        reading: asyncio.Task[tuple[str, dict[str, str]]],
+    ) -> tuple[str, dict[str, str]]:
+        """Wait for the materials, and tell the learner about it when that takes a while."""
+
+        async def tell(state: str) -> None:
+            await self._publish_live_event(
+                execution,
+                StreamEvent(
+                    type=StreamEventType.PROGRESS,
+                    source="mastery",
+                    metadata={"trace_kind": "materials_reading", "call_state": state},
+                ),
+            )
+
+        done, _ = await asyncio.wait({reading}, timeout=_UNNOTICED_SECONDS)
+        if done:
+            return reading.result()
+        await tell("running")
+        materials = await reading
+        await tell("complete")
+        return materials
 
     async def _commit_mastery_card_answer(
         self,

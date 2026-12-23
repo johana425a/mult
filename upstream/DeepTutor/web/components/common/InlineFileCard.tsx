@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useMemo, type ReactNode } from "react";
+import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
 
 import type { MessageAttachment } from "@/features/chat/ChatStateAdapter";
 import { docIconFor } from "@/lib/doc-attachments";
@@ -362,6 +362,22 @@ const basename = (name: string): string => name.split(/[\\/]/).pop() ?? name;
  * ``attachment:`` links fall back to plain text, so the generic renderers stay
  * generic.
  */
+/** The same files, whatever array and objects they came in. */
+function sameFiles(a: MessageAttachment[], b: MessageAttachment[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every((file, index) => {
+      const other = b[index];
+      if (file === other) return true;
+      const keys = Object.keys(file) as (keyof MessageAttachment)[];
+      return (
+        keys.length === Object.keys(other).length &&
+        keys.every((key) => Object.is(file[key], other[key]))
+      );
+    })
+  );
+}
+
 export function InlineFileCardProvider({
   attachments,
   events,
@@ -373,10 +389,15 @@ export function InlineFileCardProvider({
   onOpen?: (attachment: MessageAttachment) => void;
   children: ReactNode;
 }) {
-  const files = useMemo(
+  const merged = useMemo(
     () => mergeGeneratedFiles(attachments, events),
     [attachments, events],
   );
+  // The events of an answer grow with every piece of its text; the files
+  // seldom do. Every consumer reads the whole answer again when this list
+  // changes, so it changes only when the files do.
+  const [files, setFiles] = useState(merged);
+  if (files !== merged && !sameFiles(files, merged)) setFiles(merged);
   const value = useMemo<InlineFileCardValue>(() => {
     const exact = new Map<string, MessageAttachment>();
     const lower = new Map<string, MessageAttachment>();

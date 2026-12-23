@@ -10,6 +10,8 @@ const { createHash, randomBytes } = require('node:crypto');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { isLocalPage, canonicalLocalPage, isOfficialLink, isExternalPage } = require('./policy.cjs');
+const { createFileWindows } = require('./file-window.cjs');
+const { attachEditMenu } = require('./edit-menu.cjs');
 const { SCHEME, PRIVILEGES, SERVICES, applicationOrigin, forwardRequest, socketUrl, websocketHeaders, sessionFetcher, verifyRetainedCookies, allowApplicationRequest, applicationHeaders, loopbackFetch } = require('./transport.cjs');
 const { MIGRATION_PATH, MIGRATION_HTML, migrateOwnedOriginStorage } = require('./storage-migration.cjs');
 const { createBilibiliBridge } = require('./bilibili.cjs');
@@ -20,6 +22,7 @@ const { readReport, supportText } = require('./startup-report.cjs');
 const { createServiceWatch, probe: probeService } = require('./service-watch.cjs');
 const { createPreferences, modelUsable, chooseStartRoute, safeRoute, sameDay } = require('./desktop-preferences.cjs');
 const previousInstall = require('./previous-install.cjs');
+const { createLearnerNotice } = require('./learner-notice.cjs');
 
 protocol.registerSchemesAsPrivileged([{ scheme: SCHEME, privileges: PRIVILEGES }]);
 
@@ -107,7 +110,7 @@ function showMainWindow() {
 // a hidden process that also kept DeepSteam from ever opening again.
 const UNLOAD_QUESTION = "(() => { const event = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(event); return event.defaultPrevented; })()";
 function unsavedDialog() {
-  const words = startupCopy.shellCopy(language);
+  const words = currentWords();
   return { type: 'question', title: words.unsavedTitle, message: words.unsavedMessage, detail: words.unsavedDetail,
     buttons: [words.unsavedLeave, words.unsavedStay], defaultId: 1, cancelId: 1, noLink: true };
 }
@@ -156,6 +159,7 @@ function createTray() {
   tray = new Tray(fileIcon.isEmpty() ? nativeImage.createFromBitmap(pixels, { width: size, height: size }) : fileIcon);
   tray.on('double-click', showMainWindow);
   tray.on('click', showMainWindow);
+  tray.on('balloon-click', showMainWindow);
   refreshTrayMenu();
 }
 
@@ -361,19 +365,24 @@ function currentUiToken() {
   return desktopUiToken;
 }
 
+const addEditMenu = (owner) => attachEditMenu(owner, { Menu, clipboard, isExternalPage, words: currentWords });
+const fileWindows = createFileWindows({ BrowserWindow, applicationOrigin, isExternalPage, openExternalPage, icon: path.join(__dirname, 'icon.png'), onOpen: addEditMenu });
+
 function installApplicationTransport() {
   const fetchOwnedService = sessionFetcher(session.defaultSession);
   session.defaultSession.webRequest.onBeforeRequest({ urls: ['deepsteam://*/*'] }, (details, callback) => {
-    callback({ cancel: !allowApplicationRequest(details, window?.webContents, migrationContents, MIGRATION_PATH) });
+    callback({ cancel: !fileWindows.allows(details) && !allowApplicationRequest(details, window?.webContents, migrationContents, MIGRATION_PATH) });
   });
+  session.defaultSession.on('will-download', (_event, item, contents) => fileWindows.downloading(contents, item));
   protocol.handle(SCHEME, async request => {
     const origin = applicationOrigin(request.url);
     if (origin && new URL(request.url).pathname === MIGRATION_PATH && request.method === 'GET') return new Response(MIGRATION_HTML, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
     const response=await forwardRequest(request, fetchOwnedService, { uiToken: currentUiToken, language: () => language });
     if(request.url==='deepsteam://app/connect')recordCaptionEvent('app_document_response',{status:response.status});
-    return response;
+    return fileWindows.present(request, response);
   });
   session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ['deepsteam://*/*', 'ws://127.0.0.1/*', 'wss://127.0.0.1/*'] }, async (details, callback) => {
+    if (fileWindows.allows(details)) { callback({ requestHeaders: fileWindows.requestHeaders(details) }); return; }
     if (applicationOrigin(details.url)) { callback(applicationHeaders(details, window?.webContents, migrationContents, MIGRATION_PATH)); return; }
     const result = websocketHeaders(details, window?.webContents);
     if (result.cancel) { callback(result); return; }
@@ -503,7 +512,7 @@ async function showStartupFailure(stage, phase, error, port = null) {
   if (window.webContents.getURL() !== startupURL) {
     try { await window.loadFile(startupFile); }
     catch {
-      const words = startupCopy.shellCopy(language);
+      const words = currentWords();
       dialog.showErrorBox(words.pageErrorTitle, words.pageErrorBody);
       return false;
     }
@@ -610,9 +619,11 @@ async function carryOverPreviousInstall() {
     try { window.webContents.send('deepsteam:startup-copy', { ...startupWording(), ...extra }); } catch {}
   };
   sendCopy(previousInstall.movingCopy(language, null));
-  const result = await previousInstall.runDataPhase({ spawn, path, python, root,
+  const moveData = () => previousInstall.runDataPhase({ spawn, path, python, root,
     withoutProfile: previousInstallRelaunched,
     onProgress: (progress) => sendCopy(previousInstall.movingCopy(language, progress)) });
+  let result = await moveData();
+  if (previousInstall.brokeOff(result) && !closing) result = await moveData();
   const step = previousInstall.nextStep(result, { relaunched: previousInstallRelaunched });
   if (step === 'relaunch') {
     // Copy the window profile on a fresh start, before Chromium opens it.
@@ -626,11 +637,10 @@ async function carryOverPreviousInstall() {
       report: { ok: false, reason: 'port_in_use', services: [{ service: 'portal', port: 3791, holder_kind: 'deepsteam' }] } });
   if (step === 'no_space')
     return showStartupFailure('error-services', 'service_start', { code: 'PREVIOUS_NO_SPACE', report: { ok: false, reason: 'disk_full', services: [] } });
-  if (result && ['done', 'partial'].includes(result.state)) {
-    // The interface language came over with the settings.
-    language = detectStartupLanguage();
-    previousInstallNote = previousInstall.resultNote(result, language);
-  }
+  // The interface language came over with the settings.
+  if (['done', 'partial'].includes(result?.state)) language = detectStartupLanguage();
+  previousInstallNote = previousInstall.resultNote(result, language);
+  if (!closing) previousInstall.noteServicesStart({ fs, path, stateRoot });
   sendStartupCopy();
   return true;
 }
@@ -686,7 +696,7 @@ async function pickWorkspaceDirectory(event) {
   const ownedWindow = window;
   workspaceDirectoryDialogPending = true;
   try {
-    const words = startupCopy.shellCopy(language);
+    const words = currentWords();
     const result = await dialog.showOpenDialog(ownedWindow, {
       title: words.workspaceTitle,
       buttonLabel: words.workspaceButton,
@@ -748,7 +758,7 @@ async function openExternalPage(value) {
   if (!isExternalPage(value)) return false;
   try { await shell.openExternal(value); return true; }
   catch {
-    if (window && !window.isDestroyed()) { const words = startupCopy.shellCopy(language); dialog.showErrorBox(words.browserErrorTitle, words.browserErrorBody); }
+    if (window && !window.isDestroyed()) { const words = currentWords(); dialog.showErrorBox(words.browserErrorTitle, words.browserErrorBody); }
     return false;
   }
 }
@@ -760,7 +770,7 @@ function askCloseAction() {
   if (closePromptOpen || !window || window.isDestroyed()) return;
   closePromptOpen = true;
   const owner = window;
-  const words = startupCopy.shellCopy(language);
+  const words = currentWords();
   Promise.resolve().then(() => dialog.showMessageBox(owner, { type: 'question', title: words.closeTitle, message: words.closeMessage, detail: words.closeDetail,
     buttons: [words.closeKeep, words.closeQuit, words.closeCancel], defaultId: 0, cancelId: 2, noLink: true }))
     .then(({ response }) => {
@@ -778,6 +788,7 @@ function makeWindow() {
   window = new BrowserWindow({ width: 1320, height: 900, minWidth: 860, minHeight: 640, title: 'DeepSteam', backgroundColor: '#1c1814', icon: path.join(__dirname, 'icon.png'), show: !startInBackground,
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true, allowRunningInsecureContent: false } });
   window.setMenuBarVisibility(false);
+  addEditMenu(window);
   let frontendErrors=0;
   window.webContents.on('console-message', (...args) => {
     const details=args[1];
@@ -807,6 +818,7 @@ function makeWindow() {
     // request. It never receives our preload or displays an external page.
     if (url === 'about:blank' && loginPlaceholders.size < 2) return { action: 'allow', overrideBrowserWindowOptions: { show: false, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, preload: path.join(__dirname, 'oauth-placeholder.cjs') } } };
     if (isExternalPage(url)) void openExternalPage(url);
+    else if (fileWindows.isFile(canonicalLocalPage(url))) fileWindows.open(canonicalLocalPage(url));
     else if (isLocalPage(url)) void window.loadURL(canonicalLocalPage(url));
     return { action: 'deny' };
   });
@@ -836,15 +848,29 @@ function makeWindow() {
     event.preventDefault();
     if (local) void window.loadURL(local);
   });
+  // Electron checks a folder without naming the page's contents, so there the
+  // origin decides. A page may read what the learner picks, never write to it.
+  const mayReadPickedFolder = (contents, from, details) => (!contents || contents === window?.webContents) && isLocalPage(from) && details?.fileAccessType === 'readable';
   window.webContents.session.setPermissionRequestHandler((contents, permission, callback, details) => {
     // User-initiated lesson and video fullscreen is a local display action.
     // Automatic fullscreen and requests from external frames stay denied.
-    if (permission === 'fullscreen') return callback(contents === window?.webContents && isLocalPage(details.requestingUrl || contents.getURL()));
+    // The copy buttons only write text, and only after a click.
+    if (permission === 'fullscreen' || permission === 'clipboard-sanitized-write') return callback(contents === window?.webContents && isLocalPage(details.requestingUrl || contents.getURL()));
+    // Reading a folder the learner has just picked, to import old conversations.
+    if (permission === 'fileSystem') return callback(mayReadPickedFolder(contents, details.requestingUrl || contents.getURL(), details));
     if (contents !== window?.webContents || permission !== 'media' || !isLocalPage(details.requestingUrl || contents.getURL()) || !details.mediaTypes?.length || details.mediaTypes.some(type => type !== 'audio')) return callback(false);
-    const words = startupCopy.shellCopy(language);
+    const words = currentWords();
     void dialog.showMessageBox(window, { type: 'question', title: words.micTitle, message: words.micMessage, detail: words.micDetail, buttons: [words.micDeny, words.micAllow], defaultId: 0, cancelId: 0 }).then(({ response }) => callback(response === 1)).catch(() => callback(false));
   });
-  window.webContents.session.setPermissionCheckHandler((contents, permission, requestingOrigin) => (permission === 'media' || permission === 'fullscreen') && contents === window?.webContents && isLocalPage(requestingOrigin));
+  window.webContents.session.setPermissionCheckHandler((contents, permission, requestingOrigin, details) => permission === 'fileSystem'
+    ? mayReadPickedFolder(contents, requestingOrigin, details)
+    : ['media', 'fullscreen', 'clipboard-sanitized-write'].includes(permission) && contents === window?.webContents && isLocalPage(requestingOrigin));
+  // Chromium refuses a whole user folder. Without an answer the page waits for good.
+  window.webContents.session.on('file-system-access-restricted', (_event, _details, callback) => {
+    const words = currentWords();
+    void dialog.showMessageBox(window, { type: 'info', title: words.folderTitle, message: words.folderTitle, detail: words.folderBody })
+      .then(() => callback('tryAgain')).catch(() => callback('deny'));
+  });
   // Reached when a page objects to being left. Without an answer Electron keeps it.
   window.webContents.on('will-prevent-unload', (event) => {
     if (closing || explicitQuit || !window || window.isDestroyed() || !window.isVisible()
@@ -872,7 +898,8 @@ function makeWindow() {
     for (const child of loginPlaceholders) if (!child.isDestroyed()) child.close();
   });
   window.on('query-session-end', () => { explicitQuit = true; });
-  window.on('closed', () => { workspaceDirectoryGrants.clear(); window = null; });
+  window.on('blur', currentWords);
+  window.on('closed', () => { workspaceDirectoryGrants.clear(); fileWindows.close(); window = null; });
   return window;
 }
 
@@ -888,6 +915,14 @@ function detectStartupLanguage() {
   try { system = typeof app.getPreferredSystemLanguages === 'function' ? app.getPreferredSystemLanguages() : []; } catch {}
   try { if (!system.length && typeof app.getLocale === 'function') system = [app.getLocale()]; } catch {}
   return startupCopy.detectLanguage({ saved, system });
+}
+
+// The learner can change the interface language while DeepSteam runs. Menus,
+// questions and the tray then follow the page without a restart.
+function currentWords() {
+  const now = detectStartupLanguage();
+  if (now !== language) { language = now; refreshTrayMenu(); }
+  return startupCopy.shellCopy(language);
 }
 
 // An unexpected main-process exception must never surface as Electron's raw
@@ -925,6 +960,7 @@ else {
     } });
   ipcMain.handle('deepsteam:domestic-video', domesticMedia.handle);
   app.on('before-quit', domesticMedia.close);
+  app.on('before-quit', fileWindows.close);
   if(process.argv.includes('--verify-video-quality'))app.whenReady().then(()=>{
     require('./video-quality-acceptance.cjs').run({BrowserWindow,WebContentsView,session,output:path.join(stateRoot,'logs','desktop','video-quality-acceptance.json')}).catch(()=>{});
   });
@@ -973,6 +1009,8 @@ else {
   ipcMain.handle('deepsteam:open-workspace-directory', openWorkspaceDirectory);
   ipcMain.handle('deepsteam:open-registered-workspace-directory', openRegisteredWorkspaceDirectory);
   ipcMain.handle('deepsteam:open-uninstaller', openUninstaller);
+  const learnerNotice = createLearnerNotice({ getWindow: () => window, getTray: () => tray });
+  ipcMain.handle('deepsteam:learner-notice', (event, message) => isWorkspaceDirectorySender(event) && learnerNotice(message));
   ipcMain.handle('deepsteam:retry-startup', (event) => {
     if (!isStartupSender(event) || startupAttempt || !startupStage.startsWith('error-')) return false;
     if (bootProblem) {

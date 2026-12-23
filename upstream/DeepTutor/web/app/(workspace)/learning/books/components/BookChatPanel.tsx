@@ -25,6 +25,7 @@ import { getSession } from "@/lib/session-api";
 import {
   ATTACHMENT_ACCEPT,
   classifyFile,
+  unsupportedFileText,
   formatBytes,
 } from "@/lib/doc-attachments";
 import { useAttachmentLimits } from "@/lib/attachment-limits";
@@ -248,7 +249,7 @@ export default function BookChatPanel({
     for (const file of files) {
       const type = attachmentTypeFor(file);
       if (!type) {
-        setAttachmentError(t("Unsupported file type."));
+        setAttachmentError(t(unsupportedFileText(file), { name: file.name }));
         continue;
       }
       if (file.size > attachmentLimits.maxFileBytes) {

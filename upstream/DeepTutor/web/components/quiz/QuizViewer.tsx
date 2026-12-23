@@ -49,7 +49,9 @@ import {
   startQuizJudge,
   type QuizJudgeHandle,
 } from "@/lib/quiz-judge";
+import { classifyFile, unsupportedFileText } from "@/lib/doc-attachments";
 import { calmActionError } from "@/lib/learner-copy";
+import { notify } from "@/lib/notifications";
 import {
   DIFFICULTY_LABEL_KEYS,
   QUIZ_TYPE_LABEL_KEYS,
@@ -667,7 +669,10 @@ export default function QuizViewer({
 
       const newImages: AnswerImage[] = [];
       for (const file of files) {
-        if (!file.type.startsWith("image/")) continue;
+        if (classifyFile(file) !== "image") {
+          notify(t(unsupportedFileText(file), { name: file.name }), { tone: "error" });
+          continue;
+        }
         try {
           const { base64, mime, name } = await readFileAsBase64(file);
           newImages.push({
@@ -751,6 +756,7 @@ export default function QuizViewer({
           mime_type: image.mime,
         })),
         language: judgeLanguage,
+        session_id: sessionId ?? null,
       },
       {
         onChunk: (chunk) => {
@@ -762,7 +768,7 @@ export default function QuizViewer({
             };
           });
         },
-        onDone: (finalText) => {
+        onDone: (finalText, whole) => {
           setJudgments((prev) => {
             const current = prev[idx] ?? EMPTY_JUDGMENT;
             return {
@@ -785,7 +791,7 @@ export default function QuizViewer({
               () => {},
             );
           }
-          const judged = judgedVerdict(finalText);
+          const judged = whole ? judgedVerdict(finalText) : null;
           if (judged) recordVerdict(idx, answer, judged);
         },
         onError: (message) => {
@@ -801,7 +807,7 @@ export default function QuizViewer({
       },
     );
     judgeHandlesRef.current.set(idx, handle);
-  }, [answers, entryIds, idx, language, q, recordVerdict]);
+  }, [answers, entryIds, idx, language, q, recordVerdict, sessionId]);
 
   const handleStopAiJudge = useCallback(() => {
     judgeHandlesRef.current.get(idx)?.cancel();

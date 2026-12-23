@@ -1,7 +1,7 @@
 "use client";
 
 import { FeaturePage, PageHeader, pageActionClass, pageGridClass } from '@/components/layout/FeaturePage'
-import { knowledgeBaseRef, provenanceText } from "@/lib/knowledge-helpers";
+import { knowledgeBaseRef, resourcePlace } from "@/lib/knowledge-helpers";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -389,7 +389,7 @@ export default function KnowledgeHome({
                               />
                             )}
                           </div>
-                          {kb.provenance_label && <p className="mt-1 truncate text-xs text-[var(--muted-foreground)]">{provenanceText(kb.provenance_label, t)}</p>}
+                          {kb.provenance_label && <p className="mt-1 truncate text-xs text-[var(--muted-foreground)]">{resourcePlace(kb.provenance_label, t)}</p>}
                           <div className="mt-2 flex items-center gap-2 text-[11px] text-[var(--muted-foreground)]">
                             <span className="rounded-full border border-[var(--border)] px-1.5 py-0.5">
                               {providerName(kbProvider(kb))}

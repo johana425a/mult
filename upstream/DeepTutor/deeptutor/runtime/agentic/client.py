@@ -206,7 +206,12 @@ def _sanitize_chat_client(client: Any, provider_name: str | None = None) -> Any:
             request["messages"] = OpenAICompatProvider.project_messages(
                 request["messages"], provider_name=provider_name
             )
-        return await create_within_limits(create, request, route=str(client.base_url))
+        response = await create_within_limits(create, request, route=str(client.base_url))
+        if not request.get("stream"):
+            return response
+        from integration.whole_text import WholeDeltas
+
+        return WholeDeltas(response)
 
     client.chat.completions.create = create_chat_completion
     return client

@@ -326,6 +326,13 @@ function kindFromProse(text: string): [string, LearnerFailureKind] | null {
   const lower = text.toLowerCase();
   if (lower.includes("rejected this request as invalid")) return ["provider_rejected", "rejected"];
   if (lower.includes("did not complete this request")) return ["provider_unavailable", "busy"];
+  // integration/model_failures.py: the Host passes on the sentence, not the code.
+  if (lower.includes("model account needs authorization")) return ["model_authentication_required", "setup_needed"];
+  if (lower.includes("reports a usage limit for this account")) return ["quota", "usage_limit"];
+  if (lower.includes("model service is busy") || lower.includes("model service is overloaded")) return ["model_overloaded", "busy"];
+  if (lower.includes("exceeds the context window")) return ["model_context_exceeded", "too_long"];
+  if (lower.includes("could not accept this request as sent")) return ["model_request_rejected", "rejected"];
+  if (lower.includes("model selection changed or expired")) return ["model_configuration_changed", "setup_changed"];
   if (
     lower.includes("material has changed") ||
     lower.includes("source changed during this answer") ||

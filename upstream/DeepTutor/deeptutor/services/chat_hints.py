@@ -35,6 +35,7 @@ import time
 import unicodedata
 from typing import Any
 
+from deeptutor.services.model_selection.conversation import session_llm_selection
 from deeptutor.services.prompt.language import is_chinese as _is_zh
 from deeptutor.services.prompt.language import language_label
 from deeptutor.services.singleflight_cache import AsyncSingleFlightTTLCache
@@ -156,6 +157,7 @@ class _Material:
     transcript: list[tuple[str, str]]
     transcript_length: int
     scope: tuple[str, str, int | str] = ("", "", 0)
+    model: dict[str, Any] | None = None
 
     def __bool__(self) -> bool:
         # Nothing to continue without at least one real exchange.
@@ -291,7 +293,8 @@ async def _collect(session_id: str, visible_leaf: str | None = None) -> _Materia
         if content:
             tail.append((str(message.get("role")), content[:_MAX_MESSAGE_CHARS]))
     return _Material(transcript=tail, transcript_length=len(path),
-                     scope=(owner, workspace, messages[-1]["id"]))
+                     scope=(owner, workspace, messages[-1]["id"]),
+                     model=session_llm_selection(session))
 
 
 # -- Generation ---------------------------------------------------------------
@@ -468,7 +471,7 @@ async def _call_llm(material: _Material, language: str) -> str:
 
     # Same call class as titles and starter lines — short, frequent, and
     # nobody asked for it — so it runs on the task model when one is set.
-    with task_llm_scope(TaskKind.CHAT_ASK_HINT):
+    with task_llm_scope(TaskKind.CHAT_ASK_HINT, material.model):
         return await asyncio.wait_for(
             complete(
                 prompt=_render(material),

@@ -63,7 +63,7 @@ async function desktopFixture(options = {}) {
       contents.send = (...args) => this.sent.push(args);
       contents.setWindowOpenHandler = () => {};
       contents.stop = () => { contents.loading = false; };
-      contents.session = { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} };
+      contents.session = { setPermissionRequestHandler() {}, setPermissionCheckHandler() {}, on() {} };
       windows.push(this);
     }
     isDestroyed() { return false; }
@@ -131,7 +131,7 @@ async function desktopFixture(options = {}) {
         return { ...real, createServiceWatch: config => real.createServiceWatch({ ...config, checkMs: 2 }) };
       }
       if (module === 'electron') return {
-        app, BrowserWindow: TestWindow, protocol: { registerSchemesAsPrivileged() {}, handle() {} }, session: { defaultSession: { cookies: options.cookies || new EventEmitter(), clearCache: options.clearCache || (async () => {}), protocol: { handle() {}, unhandle() {} }, webRequest: { onBeforeRequest() {}, onBeforeSendHeaders() {} } } }, net: { fetch() {} },
+        app, BrowserWindow: TestWindow, protocol: { registerSchemesAsPrivileged() {}, handle() {} }, session: { defaultSession: { on() {}, cookies: options.cookies || new EventEmitter(), clearCache: options.clearCache || (async () => {}), protocol: { handle() {}, unhandle() {} }, webRequest: { onBeforeRequest() {}, onBeforeSendHeaders() {} } } }, net: { fetch() {} },
         dialog: { showErrorBox: (...args) => alerts.push(args), showMessageBox: async (_owner, value) => { dialogs.push(value); return { response: options.closeResponse ?? 0 }; },
           showMessageBoxSync: (_owner, value) => { dialogs.push(value); return options.closeResponse ?? 0; } },
         clipboard: { writeText: value => clipboardWrites.push(value) },
@@ -141,7 +141,7 @@ async function desktopFixture(options = {}) {
         shell: { openExternal() {}, openPath: async value => { openedPaths.push(value); return ''; } },
       };
       if (module === './storage-migration.cjs') return { MIGRATION_PATH: '/__fixture__', MIGRATION_HTML: '', migrateOwnedOriginStorage: async () => {} };
-      if (module === 'node:child_process') return { spawn: (_program, args, config) => { const child = new EventEmitter(); child.args = args; child.config = config; children.push(child); return child; } };
+      if (module === 'node:child_process') return { spawn: (_program, args, config) => { const child = new EventEmitter(); child.args = args; child.config = config; child.stdout = new EventEmitter(); children.push(child); return child; } };
       if (module === 'node:fs') return fakeFs;
       if (module === './transport.cjs') return { ...require('./transport.cjs'), loopbackFetch: options.loopbackFetch || offline };
       if (module === './policy.cjs') return require('./policy.cjs');
@@ -158,6 +158,38 @@ function stages(fixture) {
   return fixture.window.sent.filter(([channel]) => channel === 'deepsteam:startup-status').map(([, stage]) => stage);
 }
 async function startServices(fixture, code = 0) { fixture.children[0].emit('exit', code); await flush(); }
+
+test('an unfinished move is tried once more, and noted before the services start', async () => {
+  const journal = JSON.stringify({ state: 'profile_done' });
+  const notes = [];
+  const options = { files: { 'journal.json': journal }, writeMarker: file => notes.push(path.basename(String(file))) };
+  const fixture = await desktopFixture(options);
+  const isMove = child => child.args.some(value => String(value).endsWith('previous_install_migration.py'));
+  assert.deepEqual(fixture.children.map(isMove), [true]);
+  fixture.children[0].emit('exit', 1);  // it died without a result
+  await flush();
+  assert.deepEqual(fixture.children.map(isMove), [true, true]);
+  assert.ok(!notes.includes('services-started'));
+  fixture.children[1].emit('exit', 1);
+  await flush();
+  assert.equal(notes.filter(name => name === 'services-started').length, 1);
+  assert.deepEqual(fixture.children.map(isMove), [true, true, false]);
+  const copies = fixture.window.sent.filter(([channel]) => channel === 'deepsteam:startup-copy');
+  assert.match(JSON.stringify(copies.at(-1)), /still complete in the earlier version/);
+});
+
+test('a postponed move does not start the services', async () => {
+  const notes = [];
+  const fixture = await desktopFixture({ files: { 'journal.json': JSON.stringify({ state: 'copying' }) },
+    writeMarker: file => notes.push(path.basename(String(file))) });
+  const helper = fixture.children[0];
+  helper.stdout.emit('data', '{"event":"result","state":"copying","reason":"previous_running"}\n');
+  helper.emit('exit', 0);
+  await flush();
+  assert.equal(fixture.children.length, 1);
+  assert.ok(!notes.includes('services-started'));
+  assert.equal(stages(fixture).at(-1), 'error-services');
+});
 
 test('same URL with changed static bytes refreshes only HTTP cache, and unchanged bytes reuse it', async () => {
   const markers = [];
@@ -473,7 +505,7 @@ test('preload distinguishes error phases and exposes no retry/log capability to 
   assert.match(dom.window.document.getElementById('startup-status').textContent, /未能完成启动/);
   assert.deepEqual(Object.keys(exposed).sort(), [
     'bilibiliPlayback', 'bilibiliSessionStatus', 'domesticVideo', 'importBilibiliSubtitles',
-    'onBilibiliSessionChanged', 'openBilibiliLogin', 'openOfficial', 'openRegisteredWorkspaceDirectory',
+    'learnerNotice', 'onBilibiliSessionChanged', 'openBilibiliLogin', 'openOfficial', 'openRegisteredWorkspaceDirectory',
     'openUninstaller', 'openWorkspaceDirectory', 'pickWorkspaceDirectory', 'signOutBilibili', 'version', 'webSocketUrl'
   ].sort());
   dom.window.close();
@@ -613,6 +645,20 @@ test('startup wording follows the saved app language before the Windows language
   assert.equal(sentOn(japanese, 'deepsteam:startup-failure')[0].title, '学習サービスを起動できませんでした');
   const saved = await desktopFixture({ systemLanguages: ['ja-JP'], files: { 'interface.json': '{"language":"en","theme":"dark"}' } });
   assert.equal(sentOn(saved, 'deepsteam:startup-copy')[0].language, 'en');
+});
+
+test('the tray follows a language changed while the app runs', async () => {
+  let saved = '{"language":"en"}';
+  const menus = [];
+  const fixture = await desktopFixture({ tray: { menus }, files: { 'interface.json': () => saved } });
+  const quit = () => menus.at(-1).at(-1).label;
+  assert.equal(quit(), 'Quit and stop services');
+  const before = menus.length;
+  fixture.window.emit('blur');
+  assert.equal(menus.length, before);
+  saved = '{"language":"zh"}';
+  fixture.window.emit('blur');
+  assert.equal(quit(), '退出并停止服务');
 });
 
 test('startup and failure wording default to English without a supported system language', async () => {

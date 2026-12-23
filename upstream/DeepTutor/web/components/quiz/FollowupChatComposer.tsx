@@ -13,7 +13,7 @@
  * very first send.
  */
 
-import { memo, useCallback, useMemo, useRef } from "react";
+import { memo, useCallback, useMemo, useRef, useState } from "react";
 import { MessageSquare } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -25,6 +25,8 @@ import {
   useFollowupThread,
   useQuizFollowupController,
 } from "@/context/QuizFollowupContext";
+import { useChatStateAdapter } from "@/features/chat/ChatStateAdapter";
+import type { LLMSelection } from "@/features/chat/model/protocol";
 import {
   hasPendingAskUser,
   REPLY_KEPT_FOR_NEWER_QUESTION,
@@ -77,6 +79,12 @@ function FollowupChatComposerImpl({ context }: FollowupChatComposerProps) {
   const prefillInputRef = useRef<((text: string) => void) | null>(null);
   const controller = useQuizFollowupController();
   const thread = useFollowupThread(context.questionKey);
+
+  // The learner's choice here, else the model this chat used before, else the
+  // one of the conversation it was opened from.
+  const conversation = useChatStateAdapter().state.llmSelection;
+  const [picked, setPicked] = useState<LLMSelection | null>();
+  const llmSelection = [picked, thread.llmSelection, conversation].find((one) => one !== undefined);
 
   // Until the server has the conversation, nothing of the question has arrived.
   const isFirstSend = !thread.sessionId;
@@ -185,6 +193,8 @@ function FollowupChatComposerImpl({ context }: FollowupChatComposerProps) {
       onSubmit={handleSubmit}
       onCancelStreaming={handleCancelStreaming}
       prefillInputRef={prefillInputRef}
+      llmSelection={llmSelection}
+      onLLMSelectionChange={setPicked}
       conversationId={`side:${context.questionKey}`}
       inputPlaceholder={t(followupHint(context))}
     />

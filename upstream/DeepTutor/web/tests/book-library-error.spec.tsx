@@ -17,6 +17,8 @@ it('a failed book list offers retry without claiming the library is empty', () =
       onNewBook={vi.fn()}
       onSelectBook={vi.fn()}
       onDeleteBook={vi.fn()}
+      onRetryOrder={vi.fn()}
+      onDropOrder={vi.fn()}
     />
   )
   expect(screen.getByRole('alert')).toHaveTextContent('Failed to load books')
