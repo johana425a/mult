@@ -1547,10 +1547,10 @@ class ContinuedAnswerTests(JourneyCase):
 class ProviderFailureTests(JourneyCase):
     async def test_offline_for_several_attempts_then_back(self):
         refused = ConnectionRefusedError(111, "Connection refused")
-        self.cap.script(fail(refused), fail(refused), fail(refused))
+        self.cap.script(*[fail(refused)] * 4)
         turn = await self.app.send("问题")
         await self.assertJourneyHealthy(turn["id"], status="failed", retryable=True)
-        self.assertEqual(3, self.cap.calls)  # bounded in-turn retries
+        self.assertEqual(4, self.cap.calls)  # bounded in-turn retries
         # Provider back: Retry and a new message both work.
         self.cap.script(say("恢复。"))
         regenerated = await self.app.regenerate()

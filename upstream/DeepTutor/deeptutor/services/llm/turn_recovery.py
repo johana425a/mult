@@ -37,11 +37,13 @@ CANCELLED = "cancelled"
 OTHER = "other"
 
 #: Automatic retries of a transient failure inside one turn (attempts = 1 + this).
-MAX_TRANSIENT_RETRIES = 2
-#: Base backoff per transient retry, seconds. A small jitter is added.
-TRANSIENT_BACKOFF = (1.0, 2.5)
-#: Providers count requests per minute, so a refused rate needs longer pauses.
-RATE_LIMIT_BACKOFF = (8.0, 25.0)
+MAX_TRANSIENT_RETRIES = 3
+#: Base backoff per transient retry, seconds. A small jitter is added. The last
+#: one outlasts an overloaded service or a network that comes back after sleep.
+TRANSIENT_BACKOFF = (1.0, 2.5, 10.0)
+#: Providers count requests per minute, so a refused rate needs longer pauses:
+#: together more than a minute, or a limit met at its start outlasts them all.
+RATE_LIMIT_BACKOFF = (8.0, 25.0, 30.0)
 #: A rejected request is repaired and retried exactly once.
 MAX_REPAIR_RETRIES = 1
 #: Hard ceiling on capability attempts for one turn.

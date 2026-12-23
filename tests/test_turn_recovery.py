@@ -195,8 +195,11 @@ class ClassificationTests(unittest.TestCase):
         for text in ("HTTP 429", "Too Many Requests", "The model service is busy. Wait a moment and try again."):
             self.assertTrue(recovery.is_rate_limited(text=text), text)
         self.assertFalse(recovery.is_rate_limited(text="connection reset"))
-        self.assertGreaterEqual(sum(real_backoff_delay(n, rate_limited=True) for n in (0, 1)), 30)
-        self.assertLess(sum(real_backoff_delay(n) for n in (0, 1)), 5)
+        waits = range(recovery.MAX_TRANSIENT_RETRIES)
+        # A limit per minute is over before the last attempt, also when it was met at its start.
+        self.assertGreaterEqual(sum(real_backoff_delay(n, rate_limited=True) for n in waits), 60)
+        # A network that comes back after sleep, or a service that was overloaded for a moment.
+        self.assertTrue(12 <= sum(real_backoff_delay(n) for n in waits) <= 20)
 
     def test_recovery_plan_is_bounded(self):
         budget = recovery.RecoveryBudget()
@@ -209,7 +212,7 @@ class ClassificationTests(unittest.TestCase):
                 break
             seen.append(plan.reason)
             recovery.consume(budget, plan)
-        self.assertEqual(seen, ["transient", "transient"])
+        self.assertEqual(seen, ["transient"] * 3)
         self.assertIsNone(
             recovery.plan_recovery(
                 recovery.TRANSIENT,
@@ -417,7 +420,7 @@ class OrchestratorRecoveryTests(unittest.IsolatedAsyncioTestCase):
     async def test_transient_retries_are_bounded_then_calm_and_retryable(self):
         capability = _Capability(_raise(ConnectionError("Bearer sk-secretvalue123456 reset")))
         _, events = await self._run(capability, language="zh")
-        self.assertEqual(capability.calls, 3)
+        self.assertEqual(capability.calls, 4)
         errors = self._of(events, "error")
         self.assertEqual(len(errors), 1)
         self.assertTrue(recovery.is_learner_safe(errors[0].content))
@@ -681,7 +684,7 @@ class OrchestratorRecoveryTests(unittest.IsolatedAsyncioTestCase):
     async def test_clean_failure_keeps_auto_retry_unset(self):
         capability = _Capability(_raise(ConnectionError("reset")))
         _, events = await self._run(capability)
-        self.assertEqual(capability.calls, 3)
+        self.assertEqual(capability.calls, 4)
         done = self._of(events, "done")[-1]
         self.assertNotIn("auto_retry", done.metadata)
         self.assertNotIn("auto_retry", self._of(events, "error")[-1].metadata)

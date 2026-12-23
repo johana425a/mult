@@ -319,7 +319,7 @@ async def test_a_failure_that_lasts_is_not_waited_for_twice(no_waiting):
     with pytest.raises(ProviderError) as failure:
         await quiz_pipeline()._run_labeled_step(client=Model(ProviderError(500)), messages=[], tool_schemas=None, protocol=quiz._PROTOCOL_PLAN,
                                                 stream=StreamBus(), stage='planning', iter_meta={})
-    assert failure.value.retries_spent and len(no_waiting) == 2
+    assert failure.value.retries_spent and len(no_waiting) == 3
 
 
 async def test_text_that_was_shown_is_never_written_twice(no_waiting):
