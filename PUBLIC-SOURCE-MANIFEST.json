@@ -172,9 +172,9 @@
     },
     {
       "path": "PROJECT-LOG.md",
-      "bytes": 57088,
-      "sha256": "b6d6b001e636a0e4be234c7ab999b02ab05f5f210f2eaac591318ab8d8c55912",
-      "git_blob_sha": "895c99ef8ed6c018ac995ed6e21e22a834ba38fc"
+      "bytes": 56994,
+      "sha256": "d4690648861d61f5e31f82d2137d19b48ac36c122ee2cf790f3d74b668592405",
+      "git_blob_sha": "f29f078a9a5e8c599587e74183b2226795f0febe"
     },
     {
       "path": "README.md",
@@ -190,9 +190,9 @@
     },
     {
       "path": "RELEASE.md",
-      "bytes": 58162,
-      "sha256": "cd5fdc62ad243c6c3fafc20128b691f6cafbeb68e2a55b6d8ea1b5e528f31eb0",
-      "git_blob_sha": "928fa0180c19db1ac5e2fc19909474cbfe6179ba"
+      "bytes": 58886,
+      "sha256": "76632ba8dd628a9df7b82dbb82d7b09342793183ce5ff996fb6303773daba80c",
+      "git_blob_sha": "12a6818c7552a0abef355d4b270e62ea0fdcd781"
     },
     {
       "path": "Setup-DeepSteam-Portable.ps1",
@@ -1270,9 +1270,9 @@
     },
     {
       "path": "docs/project-status.md",
-      "bytes": 23062,
-      "sha256": "8a146d4c975cc244f3f16a1b13bb25a6936fb06b583fea24cab33ca0e703b2ca",
-      "git_blob_sha": "8a9bb97d3024809222fd48e0a6cf7ba2abf7495c"
+      "bytes": 23088,
+      "sha256": "7eed41b3a8ab0456078d2f30d634fc65e5dfa2429787e43c52efd88c6064df5f",
+      "git_blob_sha": "6bc62f7c9b0f78ee47a923a2af180f978e65afe4"
     },
     {
       "path": "docs/release-gate.md",
@@ -1342,9 +1342,9 @@
     },
     {
       "path": "docs/validation.md",
-      "bytes": 30569,
-      "sha256": "3b828972093c2370839649c6dee68ccfbffe54448e0465a52691bbf38008b29b",
-      "git_blob_sha": "7a32d3c0b0bd98a81cd51e3ef5b69be8203b7f79"
+      "bytes": 30599,
+      "sha256": "2efcf44b67dd63b8eeb354ea60a982470fb24b1fe7c288c5f3018434db060088",
+      "git_blob_sha": "f1b8e2628fbb0da9730c285094f9a9f67c896adc"
     },
     {
       "path": "installer/DOCUMENT-RELEASE.md",
