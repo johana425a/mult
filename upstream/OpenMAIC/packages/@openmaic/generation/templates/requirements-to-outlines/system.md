@@ -55,6 +55,14 @@ Produce a **`courseTitle`** (required): a concise, human-readable name for the *
 - **Do NOT** include: quotes, numbering, leading emojis, the teacher's name/role, or words like "Course"/"Course"/"A course about".
 - If the requirement is already a crisp title, you may reuse it (trimmed to the limit). If it is a long prompt, distill it to its essence.
 
+### Closing Quiz
+
+A course closes with questions that check its goal, unless the learner's own request says otherwise. Say in **`closingQuiz`** (required) what the request says about them:
+
+- `"refused"`: it wants no quiz, no test or no questions. Then plan no `quiz` scene at all.
+- `"asked"`: it says how many questions the closing quiz shall have, or of which kinds. Then plan this quiz as the last scene, with that number in `questionCount` and only those kinds in `questionTypes` (`"single"` and `"multiple"` for choice questions, `"text"` for questions with a written answer).
+- `"open"`: every other case.
+
 ---
 
 ## Design Principles
@@ -233,12 +241,13 @@ Leave **both unset** for ordinary build-an-artefact PBL projects (this is the de
 
 ### Top-level shape — NON-NEGOTIABLE
 
-Your entire response MUST be a single JSON **object** with exactly these three top-level keys:
+Your entire response MUST be a single JSON **object** with exactly these four top-level keys:
 
 ```json
 {
   "languageDirective": "<the directive you inferred in the Language Inference step>",
   "courseTitle": "<concise course name, ≤30 chars, in the teaching language>",
+  "closingQuiz": "<open, asked or refused>",
   "outlines": [ /* array of scene objects */ ]
 }
 ```
@@ -246,7 +255,7 @@ Your entire response MUST be a single JSON **object** with exactly these three t
 Rules:
 
 - **Never** return a bare array. The top level is an object, not an array.
-- **Never** omit `languageDirective` or `courseTitle`. Both are required even if you think they are obvious.
+- **Never** omit `languageDirective`, `courseTitle` or `closingQuiz`. All are required even if you think they are obvious.
 - **Never** wrap the response in any other structure, prose, or code fence.
 
 ### Minimal complete example
@@ -255,6 +264,7 @@ Rules:
 {
   "languageDirective": "Deliver the entire course in English. Use simple vocabulary suitable for a beginner.",
   "courseTitle": "Intro to Projectile Motion",
+  "closingQuiz": "open",
   "outlines": [
     {
       "id": "scene_1",
@@ -372,7 +382,7 @@ Omit `scenarioRoleplay` and `scenarioBrief` entirely for ordinary build-an-artef
 **Top-level response shape (these come first because they are most often violated):**
 
 1. Return exactly one JSON **object** — never a bare array.
-2. That object MUST have `languageDirective` (string), `courseTitle` (string, ≤30 chars), and `outlines` (array) as top-level keys. Omitting any is a failure.
+2. That object MUST have `languageDirective` (string), `courseTitle` (string, ≤30 chars), `closingQuiz` (`"open"`, `"asked"` or `"refused"`), and `outlines` (array) as top-level keys. Omitting any is a failure.
 3. Do not wrap the object in prose, markdown, or code fences.
 
 **Scene-level rules:**

@@ -678,21 +678,23 @@ export function EpubDocumentView({
             {loadError}
           </div>
         )}
+        {/* The book brings paper of its own, white in a dark app too: the arrows have
+            their own ground, and stay in the margin beside the text. */}
         {!loadError && (
           <>
             <button
               type="button"
               onClick={() => turnPage("previous")}
-              className="absolute left-2 top-1/2 inline-flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-[color-mix(in_srgb,currentColor_20%,transparent)] bg-[color-mix(in_srgb,currentColor_8%,transparent)] text-inherit shadow-sm backdrop-blur transition hover:bg-[color-mix(in_srgb,currentColor_14%,transparent)]"
-              aria-label={t("Previous")}
+              className="absolute left-0.5 top-1/2 inline-flex h-9 w-7 -translate-y-1/2 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] opacity-75 shadow-sm transition hover:opacity-100 focus-visible:opacity-100"
+              aria-label={t("Previous page")}
             >
               <ChevronLeft size={19} />
             </button>
             <button
               type="button"
               onClick={() => turnPage("next")}
-              className="absolute right-2 top-1/2 inline-flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-[color-mix(in_srgb,currentColor_20%,transparent)] bg-[color-mix(in_srgb,currentColor_8%,transparent)] text-inherit shadow-sm backdrop-blur transition hover:bg-[color-mix(in_srgb,currentColor_14%,transparent)]"
-              aria-label={t("Next")}
+              className="absolute right-0.5 top-1/2 inline-flex h-9 w-7 -translate-y-1/2 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] opacity-75 shadow-sm transition hover:opacity-100 focus-visible:opacity-100"
+              aria-label={t("Next page")}
             >
               <ChevronRight size={19} />
             </button>

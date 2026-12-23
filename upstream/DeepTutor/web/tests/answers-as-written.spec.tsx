@@ -1,7 +1,12 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+
 import { render, screen, waitFor } from "@testing-library/react";
 import { expect, it } from "vitest";
 
+import RichInlineMarkdown from "@/components/common/RichInlineMarkdown";
 import RichMarkdownRenderer from "@/components/common/RichMarkdownRenderer";
+import SimpleMarkdownRenderer from "@/components/common/SimpleMarkdownRenderer";
 import { initI18n } from "@/i18n/init";
 import { processMarkdownContent } from "@/lib/latex";
 import { normalizeMarkdownForDisplay, repairChineseEmphasis } from "@/lib/markdown-display";
@@ -70,6 +75,16 @@ it.each([
   await waitFor(() => expect(words(container.textContent ?? "")).toBe(words(content)));
 });
 
+it.each([
+  ["block", SimpleMarkdownRenderer],
+  ["rich block", RichMarkdownRenderer],
+  ["inline", RichInlineMarkdown],
+] as const)("shows two ranges as ranges and crosses out only between two tildes: %s", (_name, Renderer) => {
+  const { container } = render(<Renderer content="最适温度 37~42 ℃，pH 5~9，~~不是 3~5~~。" />);
+  expect(container.textContent?.trim()).toBe("最适温度 37~42 ℃，pH 5~9，不是 3~5。");
+  expect([...container.querySelectorAll("del")].map((part) => part.textContent)).toEqual(["不是 3~5"]);
+});
+
 it("takes a list of numbers in code for a citation only where references are listed", () => {
   expect(shown("`[1, 2, 3]` is a list.")).toBe("`[1, 2, 3]` is a list.");
   expect(shown("Shown before `[1]`.\n\n## References\n\n1. A")).toContain('[1](#references "citation")');
@@ -128,4 +143,10 @@ it("names a picture on this computer instead of showing a broken image", () => {
   const { container } = render(<RichMarkdownRenderer content="![the chart](out/chart.png)" />);
   expect(container.querySelector("img")).toBeNull();
   expect(screen.getByRole("button", { name: "the chart" })).toBeTruthy();
+});
+
+it("moves a raised or lowered sign once", () => {
+  // The reset moves it with `top`; together with `vertical-align` the "⁻⁶" of "10⁻⁶" flew off.
+  const css = readFileSync(path.resolve(process.cwd(), "app/globals.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  expect(/\.prose sub,\s*\.prose sup\s*\{[^}]*\}/.exec(css)?.[0]).toContain("position: static;");
 });

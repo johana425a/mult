@@ -7,9 +7,11 @@ import DataMigrationSettingsSection from "@/features/settings/sections/DataMigra
 import WorkspaceSettingsSection from "@/features/settings/sections/WorkspaceSettingsSection";
 import { SettingsProvider, defaultCatalog, useSettings } from "@/features/settings/store/SettingsStore";
 import { initI18n } from "@/i18n/init";
+import { importCoWriterDocx } from "@/lib/co-writer-api";
 import { tellFailure } from "@/lib/done-or-told";
 import { calmActionError, settingsErrorText } from "@/lib/learner-copy";
 import { calmToast } from "@/lib/learner-failure";
+import { fetchMasteryTopics } from "@/lib/learning-api";
 import { type Notification, subscribeNotifications } from "@/lib/notifications";
 import refusedRequestRows from "./fixtures/refused-requests.json";
 
@@ -73,6 +75,23 @@ describe("a refusal", () => {
     stop();
     const drawn = calmToast(shown[0].message, shown[0].tone, "zh");
     expect(drawn.message).toBe("那个文件夹里已经有叫“chapter_1_notes.pdf”的文件了。");
+  });
+
+  // tests/test_word_drafts.py makes the import say these sentences.
+  it.each([
+    [importCoWriterDocx, "坏.docx is not a valid Word document. Please open it in Word and save it as a new .docx file.",
+      "“坏.docx”不是 Word 文档，或者已经损坏。请在 Word 里打开它，另存为新的 .docx，再导入。"],
+    [importCoWriterDocx, "长.docx exceeds the Co-Writer character limit (600,000 characters).",
+      "“长.docx”太长，一份草稿最多放 600,000 个字符。请在 Word 里分成几份，再一份一份导入。"],
+    [() => fetchMasteryTopics(), "Active learning turn could not be stopped before changing this path",
+      "导师还在回答，没能停下来，所以没有改动这个学习目标。请稍等一会儿再试。"],
+  ])("is found behind what the page puts in front of it (%#)", async (ask, detail, chinese) => {
+    vi.stubGlobal("fetch", () => answer({ detail }, 409));
+    const refused = await ask(new File(["x"], "坏.docx")).then(() => null, (error: unknown) => error);
+    expect(calmActionError(refused)).toBe(chinese);
+    vi.stubGlobal("fetch", () => answer({ detail: "list index out of range" }, 500));
+    const failed = await ask(new File(["x"], "坏.docx")).then(() => null, (error: unknown) => error);
+    expect(calmActionError(failed)).toMatch(/^[^A-Za-z]+$/);
   });
 
   it("stays the calm line when the service gave no reason a learner could use", () => {

@@ -116,7 +116,7 @@ test("faithfully renders EPUB resources, navigates, and restores its CFI", async
 
   const turnForward =
     testInfo.project.name === "epub-reader-webkit"
-      ? () => page.getByRole("button", { name: "Next", exact: true }).click()
+      ? () => page.getByRole("button", { name: "Next page", exact: true }).click()
       : async () => {
           await readerFrame.locator("body").click();
           await page.keyboard.press("ArrowRight");

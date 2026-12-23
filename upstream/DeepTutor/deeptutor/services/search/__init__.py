@@ -249,8 +249,11 @@ def web_search(
 
     result = response.to_dict()
     if output_dir:
-        output_path = _save_results(result, output_dir, provider_name)
-        result["result_file"] = output_path
+        # The file is a copy for later. What was found answers the question without it.
+        try:
+            result["result_file"] = _save_results(result, output_dir, provider_name)
+        except OSError as exc:
+            _logger.warning("The results of a web search could not be kept in a file: %s", exc)
     if verbose:
         _logger.info(f"Query: {query}")
         answer = result.get("answer", "")

@@ -31,6 +31,7 @@ from typing import Any
 
 from deeptutor.services.cli_apps.models import APP_ID_RE, AppRuntime, InstallKind
 from deeptutor.services.cli_apps.paths import ensure_root, state_path
+from deeptutor.services.file_io import _atomic_replace, read_text
 
 logger = logging.getLogger(__name__)
 
@@ -102,7 +103,7 @@ def load_installed() -> dict[str, InstalledApp]:
     if not path.exists():
         return {}
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload = json.loads(read_text(path))
     except (OSError, json.JSONDecodeError):
         logger.warning("CLI app state at %s is unreadable; treating as empty", path)
         return {}
@@ -168,7 +169,7 @@ def disabled_apps(owner_id: str) -> set[str]:
     if not path.exists():
         return set()
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload = json.loads(read_text(path))
     except (OSError, json.JSONDecodeError):
         return set()
     values = payload.get("disabled") if isinstance(payload, dict) else None
@@ -201,7 +202,7 @@ def _write_json(path: Path, payload: dict[str, Any]) -> None:
             handle.write(json.dumps(payload, ensure_ascii=False, indent=2))
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(tmp, path)
+        _atomic_replace(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
 

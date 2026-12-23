@@ -22,6 +22,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, field_validator
 
 from deeptutor.multi_user.paths import get_admin_path_service
+from deeptutor.services.file_io import _atomic_replace, read_text
 
 _SERVER_NAME_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
 
@@ -123,7 +124,7 @@ def load_mcp_config() -> MCPConfig:
     if not path.exists():
         return MCPConfig()
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(read_text(path))
     except (OSError, json.JSONDecodeError):
         return MCPConfig()
     try:
@@ -148,7 +149,7 @@ def save_mcp_config(config: MCPConfig) -> None:
             handle.write(payload)
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(tmp, path)
+        _atomic_replace(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
 

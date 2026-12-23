@@ -33,6 +33,16 @@ test('post upload body, range and application Origin/Referer reach only their ex
   assert.equal(await response.text(), 'nge');
 });
 
+test('a part of a film says how long it is, so that the player can jump inside it', async () => {
+  const ask = (status, headers) => forwardRequest(new Request('deepsteam://app/api/reading/materials/a/raw', { headers: { Range: 'bytes=0-' } }),
+    async () => new Response('0123456789', { status, headers }));
+  const part = await ask(206, { 'content-type': 'video/mp4', 'accept-ranges': 'bytes', 'content-range': 'bytes 0-9/10' });
+  assert.equal(part.headers.get('content-length'), '10');
+  assert.equal(await part.text(), '0123456789');
+  // The body of any other answer may have been unpacked on the way: its old length would be wrong.
+  assert.equal((await ask(200, { 'content-length': '4', 'content-encoding': 'gzip' })).headers.get('content-length'), null);
+});
+
 test('untrusted Origin and referrer never reach a service', async () => {
   for (const headers of [{ Origin: 'https://evil.test' }, { Origin: 'null' }, { Origin: 'deepsteam://app/extra' }, { Referer: 'https://evil.test/' }]) {
     const response = await forwardRequest(new Request('deepsteam://portal/api/test', { headers }), () => { throw new Error('must not run'); });
