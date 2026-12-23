@@ -86,10 +86,12 @@ def tasks(names):
     worst = 0
     for name in names or TASKS:
         script, arguments, limit = TASKS[name]
+        limit *= float(os.environ.get('SLOWER', 1))
         started = time.time()
         print(f"\n######## {name}: {script} {' '.join(arguments)}", flush=True)
         try:
-            done = subprocess.run(python(str(HERE / script), *arguments), cwd=OUT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            done = subprocess.run(python(str(HERE / script), *arguments), cwd=OUT, env={**os.environ, 'PYTHONUNBUFFERED': '1'},
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                   timeout=limit)
             said, code = done.stdout, done.returncode
         except subprocess.TimeoutExpired as late:

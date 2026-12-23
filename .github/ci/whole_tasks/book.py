@@ -1,6 +1,6 @@
 """A whole book with the simulated model: create, confirm, compile, change, export."""
 import json, sys, time
-from drive import http
+from drive import http, SLOWER
 from chat import control, seen
 W="ws_270fa4f1ffff5cfd938eb090972a208c"
 J=lambda x,n=600: json.dumps(x,ensure_ascii=False)[:n]
@@ -13,7 +13,7 @@ def book(id): return http("GET",f"/api/books/{id}")
 def rev(id): return book(id)["book"]["revision"]
 def compiled(id, limit=100):
     t=time.time()
-    while time.time()-t<limit:
+    while time.time()-t<limit*SLOWER:
         b=book(id); st=[p["status"] for p in b["pages"]]
         if b["pages"] and all(s in("ready","error","partial") for s in st): break
         time.sleep(1)

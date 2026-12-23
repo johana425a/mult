@@ -1,13 +1,13 @@
 """Import every kind of reading material and read it back."""
 import io, json, sys, time, uuid, urllib.request, urllib.error, zipfile
 import files as F
-from drive import http, API
+from drive import http, API, SLOWER
 def upload(name, data, reuse=True):
     b=uuid.uuid4().hex
     body=(f'--{b}\r\nContent-Disposition: form-data; name="file"; filename="{name}"\r\nContent-Type: application/octet-stream\r\n\r\n').encode()+data+f"\r\n--{b}--\r\n".encode()
     req=urllib.request.Request(API+f"/api/reading/materials?reuse={'true' if reuse else 'false'}",data=body,headers={"Content-Type":f"multipart/form-data; boundary={b}"})
     try:
-        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req,timeout=60) as r: return json.loads(r.read())
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req,timeout=60*SLOWER) as r: return json.loads(r.read())
     except urllib.error.HTTPError as e: return {"HTTP":e.code,"body":e.read().decode()[:400]}
 def epub():
     b=io.BytesIO()

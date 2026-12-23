@@ -19,6 +19,7 @@ with open(old, 'rb') as source, open(payload, 'wb') as target:
     while size:
         block = source.read(min(size, 8 << 20)); target.write(block); size -= len(block)
 MANIFEST = 'installer/payload-manifest.json'
+MADE_BY_THE_BUILD = {MANIFEST, 'installer/junctions.json', 'installer/uninstall-manifest.json'}
 with zipfile.ZipFile(payload, 'a', zipfile.ZIP_DEFLATED, allowZip64=True) as package:
     names = set(package.namelist())
     manifest = json.loads(package.read(MANIFEST))
@@ -26,7 +27,8 @@ with zipfile.ZipFile(payload, 'a', zipfile.ZIP_DEFLATED, allowZip64=True) as pac
     changed = {}
     for file in [f for folder in ('scripts', 'portal', 'installer') for f in (ROOT / folder).rglob('*') if f.is_file()]:
         name, data = file.relative_to(ROOT).as_posix(), file.read_bytes().replace(b'\r\n', b'\n')
-        if name in names and name != MANIFEST and package.read(name).replace(b'\r\n', b'\n') != data or name == 'scripts/patient_files.cjs':
+        if name in MADE_BY_THE_BUILD: continue
+        if name in names and package.read(name).replace(b'\r\n', b'\n') != data or name == 'scripts/patient_files.cjs':
             changed[name] = data
     def put(name, data):
         for info in [info for info in package.filelist if info.filename == name]:

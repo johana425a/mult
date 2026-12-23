@@ -1,7 +1,7 @@
 """Knowledge bases end to end: create, wait, list, ask, add, reindex, delete, with faults."""
 import asyncio, io, json, sys, time, uuid, urllib.request, urllib.parse
 import files as F
-from drive import turn, http, API
+from drive import turn, http, API, SLOWER
 from chat import control, seen
 op=urllib.request.build_opener(urllib.request.ProxyHandler({}))
 def post(path, fields, files):
@@ -9,12 +9,12 @@ def post(path, fields, files):
     for k,v in fields.items(): out+=f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
     for n,d in files: out+=f'--{b}\r\nContent-Disposition: form-data; name="files"; filename="{n}"\r\nContent-Type: application/octet-stream\r\n\r\n'.encode()+d+b"\r\n"
     out+=f"--{b}--\r\n".encode()
-    try: return json.loads(op.open(urllib.request.Request(API+path,data=out,headers={"Content-Type":f"multipart/form-data; boundary={b}"}),timeout=60).read())
+    try: return json.loads(op.open(urllib.request.Request(API+path,data=out,headers={"Content-Type":f"multipart/form-data; boundary={b}"}),timeout=60*SLOWER).read())
     except urllib.error.HTTPError as e: return {"HTTP":e.code,"body":e.read().decode()[:600]}
 q=urllib.parse.quote
 def wait(name, limit=60):
     t=time.time(); last=None
-    while time.time()-t<limit:
+    while time.time()-t<limit*SLOWER:
         p=http("GET",f"/api/knowledge-bases/{q(name)}/progress"); s=json.dumps(p,ensure_ascii=False)
         if s!=last: last=s
         st=str(p.get("status") or p.get("stage") or "")

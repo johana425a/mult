@@ -1,11 +1,12 @@
-import asyncio, json, sys, time, urllib.request
+import asyncio, json, os, sys, time, urllib.request
 import websockets
 API="http://127.0.0.1:8011"
+SLOWER=float(os.environ.get("SLOWER", 1))
 def http(method, path, body=None):
     req=urllib.request.Request(API+path, method=method, data=json.dumps(body).encode() if body is not None else None, headers={"Content-Type":"application/json"})
     op=urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
-        with op.open(req, timeout=110) as r: return json.loads(r.read() or b"null")
+        with op.open(req, timeout=110*SLOWER) as r: return json.loads(r.read() or b"null")
     except urllib.error.HTTPError as e:
         return {"HTTP": e.code, "body": e.read().decode()[:400]}
 async def turn(content, session=None, **kw):
@@ -14,8 +15,8 @@ async def turn(content, session=None, **kw):
     out={"events":[], "text":"", "cards":[], "tools":[], "errors":[], "session":session, "progress":[]}
     async with websockets.connect("ws://127.0.0.1:8011/ws"+(("?dt_workspace="+kw["workspace_id"]) if kw.get("workspace_id") else ""), max_size=None, proxy=None) as ws:
         await ws.send(json.dumps(msg)); t0=time.time()
-        while time.time()-t0<60:
-            try: ev=json.loads(await asyncio.wait_for(ws.recv(), 30))
+        while time.time()-t0<60*SLOWER:
+            try: ev=json.loads(await asyncio.wait_for(ws.recv(), 30*SLOWER))
             except asyncio.TimeoutError: out["errors"].append("TIMEOUT"); break
             out["events"].append(ev); ty=ev.get("type"); md=ev.get("metadata") or {}
             if ev.get("session_id"): out["session"]=ev["session_id"]
