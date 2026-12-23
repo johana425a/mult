@@ -36,6 +36,14 @@ function Service([string]$Name) {
 }
 function Tasks([string[]]$Arguments) { & $python -X utf8 -B $run $root @Arguments }
 
+function Fixes {
+    foreach ($name in @('scripts\sitecustomize.py', 'scripts\harness_runtime.py')) { Copy-Item (Join-Path $source $name) (Join-Path $root $name) -Force }
+    foreach ($name in @('services\search\__init__.py', 'capabilities\audio_overview\pipeline.py', 'capabilities\audio_overview\capability.py')) {
+        Copy-Item (Join-Path $source "upstream\DeepTutor\deeptutor\$name") (Join-Path $root "runtime\deeptutor-packages\deeptutor\$name") -Force
+    }
+}
+# In a folder of one's own the installation of this package ends before its last step.
+if ($Folder) { Fixes; $Before = '' }
 Service 'Start-DeepSteam.ps1'
 if ($script:Service -ne 0) { exit 1 }
 Tasks connect
@@ -47,10 +55,7 @@ if ($Before) {
     Tasks log, $since
 }
 Service 'Stop-DeepSteam.ps1'
-foreach ($name in @('scripts\sitecustomize.py')) { Copy-Item (Join-Path $source $name) (Join-Path $root $name) -Force }
-foreach ($name in @('services\search\__init__.py', 'capabilities\audio_overview\pipeline.py', 'capabilities\audio_overview\capability.py')) {
-    Copy-Item (Join-Path $source "upstream\DeepTutor\deeptutor\$name") (Join-Path $root "runtime\deeptutor-packages\deeptutor\$name") -Force
-}
+Fixes
 Service 'Start-DeepSteam.ps1'
 if ($script:Service -ne 0) { exit 1 }
 $since = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss')
