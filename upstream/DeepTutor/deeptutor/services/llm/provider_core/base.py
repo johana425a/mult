@@ -11,9 +11,9 @@ from dataclasses import dataclass, field
 import inspect
 import json
 import re
-import time
 from typing import Any
 
+from integration import awake
 from loguru import logger
 
 _waiting: ContextVar[Callable[[dict[str, Any]], None] | None] = ContextVar(
@@ -104,7 +104,8 @@ FIRST_OUTPUT_TIMEOUT_S = 660
 #: Within a piece of output, a silence this long means that the connection is dead.
 STREAM_IDLE_TIMEOUT_S = 90
 #: A failure that took longer than this is not repeated here: the learner has
-#: already waited, and the turn decides what happens next.
+#: already waited, and the turn decides what happens next. Nobody waits before
+#: a closed lid: only the time awake counts.
 RETRY_WINDOW_S = 120
 
 
@@ -486,7 +487,7 @@ class LLMProvider(ABC):
             )
 
         delays = self._normalize_retry_delays(retry_delays)
-        started = time.monotonic()
+        started = awake.seconds()
         attempt = 0
         # Once a delta reached the caller, resending the request would show
         # the learner the same text twice. Track delivery per call.
@@ -602,7 +603,7 @@ class LLMProvider(ABC):
                     return retry_response
                 return response
 
-            waited = time.monotonic() - started
+            waited = awake.seconds() - started
             if attempt > len(delays) or waited > RETRY_WINDOW_S:
                 return response
 

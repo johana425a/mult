@@ -3,6 +3,7 @@ import { readFile, mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
+import { awake } from './awake.mjs';
 import { createHost, COMMIT, deepSeekConnection } from './host.mjs';
 import { requestCredential } from './credentials.mjs';
 import { convertRequest, failureInfo, openAiResponse } from './protocol.mjs';
@@ -34,14 +35,16 @@ const routes = new Map(); const controllers = new Set(); const loginOperations =
 const same = (left, right) => typeof left === 'string' && Buffer.byteLength(left) === Buffer.byteLength(right) && timingSafeEqual(Buffer.from(left), Buffer.from(right));
 const bearer = req => String(req.headers.authorization ?? '').replace(/^Bearer /, '');
 async function rpc(path, body, signal) {
-  const timeout = AbortSignal.timeout(path.includes('surface-tools') ? 86400000 : path.endsWith('/web-search') ? 100000 : 30000);
-  const response = await fetch(portal + path, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify(body), signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
-  if (!response.ok) {
-    const body = await response.json().catch(() => ({}));
-    const detail = body.error ?? body.detail ?? {};
-    throw Object.assign(new Error(typeof detail === 'string' ? detail : detail.message ?? `Application service returned HTTP ${response.status}`), {code: detail.code ?? body.code ?? 'PORTAL_OPERATION_FAILED', status: response.status});
-  }
-  return response.json();
+  const limit = awake.limit(path.includes('surface-tools') ? 86400000 : path.endsWith('/web-search') ? 100000 : 30000);
+  try {
+    const response = await fetch(portal + path, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify(body), signal: signal ? AbortSignal.any([signal, limit.signal]) : limit.signal });
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}));
+      const detail = body.error ?? body.detail ?? {};
+      throw Object.assign(new Error(typeof detail === 'string' ? detail : detail.message ?? `Application service returned HTTP ${response.status}`), {code: detail.code ?? body.code ?? 'PORTAL_OPERATION_FAILED', status: response.status});
+    }
+    return await response.json();
+  } finally { limit.done(); }
 }
 const MODEL_PATH = '/model/v1';
 /** One count of the requests to every model connection, whoever asks (ADR 0104). */

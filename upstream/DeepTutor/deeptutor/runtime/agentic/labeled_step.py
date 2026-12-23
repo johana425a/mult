@@ -37,7 +37,6 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 import logging
 import re
-import time
 from typing import Any
 
 from deeptutor.core.trace import merge_trace_metadata
@@ -60,6 +59,7 @@ from deeptutor.services.llm.request_compat import (
     is_stream_options_unsupported,
     is_tool_schema_unsupported,
 )
+from integration import awake
 
 logger = logging.getLogger(__name__)
 
@@ -149,13 +149,13 @@ async def run_labeled_step(*, stream: StreamBus, **call: Any) -> LabeledStepResu
     short wait, as long as none of its text has reached the answer.
     """
     budget = turn_recovery.RecoveryBudget()
-    started = time.monotonic()
+    started = awake.seconds()
     while True:
         shown: list[bool] = []
         try:
             return await _labeled_call(stream=stream, shown=shown, **call)
         except Exception as exc:
-            waited = time.monotonic() - started
+            waited = awake.seconds() - started
             if shown or waited > _REPEAT_WINDOW_S or not await turn_recovery.wait_to_repeat_call(exc, budget):
                 raise
             logger.warning("Model call failed before its answer; repeating it: %s", exc)

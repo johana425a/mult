@@ -17,6 +17,7 @@ from deeptutor.services.config.provider_runtime import EMBEDDING_PROVIDERS
 from deeptutor.services.embedding import EmbeddingConfig, get_embedding_client, get_embedding_config
 from deeptutor.services.embedding.config import scoped_embedding_config
 from deeptutor.services.embedding.validation import validate_embedding_batch
+from integration import awake
 
 from .config import chunk_geometry
 
@@ -127,7 +128,7 @@ class CustomEmbedding(BaseEmbedding):
 
     def _run_in_new_loop(self, coro):
         """Run an async coroutine from sync context using a fresh event loop."""
-        loop = asyncio.new_event_loop()
+        loop = awake.AwakeLoop()
         try:
             return loop.run_until_complete(coro)
         finally:

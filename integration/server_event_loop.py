@@ -1,9 +1,12 @@
-"""Windows server loop that survives a peer resetting an unfinished accept.
+"""The event loop of the servers.
 
 DeepSteam 2026-10-18: keep Proactor subprocess/pipe support. CPython's
 default accept failure path closes the listening socket on WinError 64,
 leaving a live process that can no longer answer local requests. Only that
 peer disconnect is retried; cancellation and other OS failures propagate.
+
+Its clock stands still while the computer sleeps (``integration/awake.py``):
+no limit of asyncio runs out because the lid was closed.
 """
 from __future__ import annotations
 
@@ -12,6 +15,8 @@ import logging
 import socket
 import struct
 import sys
+
+from integration import awake
 
 LOG = logging.getLogger(__name__)
 
@@ -61,6 +66,4 @@ if sys.platform == "win32":
 
 def server_loop_factory():
     """Uvicorn custom factory; no global policy or bundled library mutation."""
-    if sys.platform == "win32":
-        return asyncio.ProactorEventLoop(ServerProactor())
-    return asyncio.new_event_loop()
+    return awake.AwakeLoop(ServerProactor()) if sys.platform == "win32" else awake.AwakeLoop()

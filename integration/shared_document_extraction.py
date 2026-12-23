@@ -11,10 +11,9 @@ import io
 import json
 from pathlib import Path
 import subprocess
-import time
 from typing import Any, Callable
 
-from integration import document_reader_call as reader_call
+from integration import awake, document_reader_call as reader_call
 
 ROOT = Path(__file__).resolve().parents[1]
 SUPPORTED_FORMATS = frozenset({'.pdf', '.docx', '.pptx', '.xlsx', '.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.tif', '.tiff'})
@@ -67,13 +66,13 @@ def _request(source: Path, payload: dict[str, Any], timeout: float, *, cancelled
     if command is None:
         raise SharedDocumentError('The local document reader is incomplete. Repair the installation; no parsing API is required.',
                                   'document_runtime_unavailable')
-    deadline = time.monotonic() + timeout
+    deadline = awake.seconds() + timeout
     request = {'root': str(source.parent), 'path': source.name, **payload}
     interruptions = 0
     while True:
         if cancelled and cancelled():
             raise SharedDocumentError('Reading stopped. The original file is retained.', 'document_cancelled')
-        remaining = deadline - time.monotonic()
+        remaining = deadline - awake.seconds()
         if remaining <= 0:
             raise SharedDocumentError('The document is still being prepared. The reading task is retained; read again to resume.',
                                       'document_timeout')
@@ -131,7 +130,7 @@ previews; a visible note records previews omitted by the existing media budget.
 
 
 def _extract(source: Path, *, include_assets: bool, on_output, cancelled=None) -> dict[str, Any]:
-    started = time.monotonic()
+    started = awake.seconds()
     calls = 0
     digest = None
     document = None
@@ -146,7 +145,7 @@ def _extract(source: Path, *, include_assets: bool, on_output, cancelled=None) -
 
     def request(payload):
         nonlocal calls, digest, document, reading_policy
-        remaining = MAX_SECONDS - (time.monotonic() - started)
+        remaining = MAX_SECONDS - (awake.seconds() - started)
         calls += 1
         if calls > MAX_CALLS or remaining <= 0:
             raise SharedDocumentError('Reading reached the local time or pagination limit. Import is incomplete; split the document and retry.')

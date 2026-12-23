@@ -2,6 +2,7 @@
 import { spawn } from 'node:child_process';
 import { opendir, lstat } from 'node:fs/promises';
 import { isAbsolute, join, relative, extname, dirname } from 'node:path';
+import { awake } from './awake.mjs';
 
 const failure = (code, message) => ({ ok: false, status: 'error', error: { code, message } });
 const omitted = new Set(['.git', 'node_modules', '.deeptutor', '__pycache__', '.dsh', '.codex', '.ssh']);
@@ -20,13 +21,13 @@ export function runReaderProcess(python, argv, payload, signal, timeoutMs = 9000
   if (!isAbsolute(python ?? '')) return Promise.resolve(failure('document_runtime_unavailable', 'The packaged document reader is unavailable.'));
   if (signal?.aborted) return Promise.resolve(failure('document_cancelled', 'Document was not read.'));
   return new Promise(resolveResult => {
-    let settled = false; const chunks = []; let bytes = 0; let timer; let child; let stopped;
-    const finish = value => { if (settled) return; settled = true; clearTimeout(timer); signal?.removeEventListener('abort', abort); resolveResult(value); };
+    let settled = false; const chunks = []; let bytes = 0; let late = () => {}; let child; let stopped;
+    const finish = value => { if (settled) return; settled = true; late(); signal?.removeEventListener('abort', abort); resolveResult(value); };
     const stop = (code, message) => { if (stopped) return; stopped = failure(code, message); child.kill(); };
     const abort = () => stop('document_cancelled', 'Document reading was cancelled.');
     try { child = spawn(python, ['-I', '-B', ...argv], { windowsHide: true, env: environment(), stdio: ['pipe', 'pipe', 'pipe'] }); }
     catch { finish(failure('document_runtime_unavailable', 'The packaged document reader is unavailable.')); return; }
-    timer = setTimeout(() => stop('document_timeout', 'Document reading timed out; request fewer pages.'), timeoutMs);
+    late = awake.after(timeoutMs, () => stop('document_timeout', 'Document reading timed out; request fewer pages.'));
     signal?.addEventListener('abort', abort, { once: true });
     child.stderr.resume();
     child.stdout.on('data', data => {

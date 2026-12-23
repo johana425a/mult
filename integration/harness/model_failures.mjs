@@ -4,6 +4,7 @@
  * serves the connections that the backend calls. Both run the same examples:
  * tests/fixtures/model_failures.json.
  */
+import { awake } from './awake.mjs';
 
 /** What a provider or the network answered: `status` when there was one, `text` as it was sent. */
 export class ProviderError extends Error {
@@ -198,11 +199,11 @@ export function libraryFailure(failure) {
 
 /** The longest wait that a provider may ask for before a retry here. */
 const LONGEST_WAIT_S = 20;
-/** After a failure that took longer the learner has already waited: the turn decides. */
+/** After a failure that took longer the learner has already waited: the turn decides. Nobody waits before a closed lid. */
 const RETRY_WINDOW_MS = 120_000;
 
 /** Repeat `call(delivered)` after a failure that passes, but never once a part of the answer has arrived. */
-export async function withRecovery(call, { signal, delays = [600, 1400], sleep = pause, now = Date.now } = {}) {
+export async function withRecovery(call, { signal, delays = [600, 1400], sleep = pause, now = awake.now } = {}) {
   const started = now(), delivered = { any: false };
   for (let attempt = 0; ; attempt += 1) {
     try { return await call(delivered); }

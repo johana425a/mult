@@ -15,8 +15,8 @@ import time
 
 import pytest
 
+from integration import awake, host_transport, model_connection
 from integration import background_work as bg
-from integration import host_transport, model_connection
 from tests.test_host_transport import NODE, ROOT, TOKEN, provider  # noqa: F401
 
 pytestmark = pytest.mark.skipif(not NODE or not (ROOT / 'integration/harness/node_modules/undici').is_dir(),
@@ -137,6 +137,23 @@ def test_work_is_done_beside_the_conversation_in_the_scope_it_names(host):
     seen = run(work())
     assert seen['result'] == ['au1', 'bu1', 'cu1'] and seen['progress']['done'] == 3
     assert threads == {'deepsteam-work-book'} and scopes == ['u1'] and max(most) == 2
+
+
+def test_a_closed_lid_ends_no_wait_of_a_step(host, monkeypatch):
+    ahead = [0.0]
+    monkeypatch.setattr(awake, 'seconds', awake.AwakeClock(lambda: time.monotonic() + ahead[0]).seconds)
+
+    async def step(step, _work):
+        async def answer():
+            ahead[0] += 3600  # Nobody looked at a clock for an hour.
+            await asyncio.sleep(0.2)
+            return step['key']
+        return await asyncio.wait_for(answer(), 60)
+    three(step)
+
+    async def work():
+        return await until((await ask())['id'], 'done')
+    assert run(work())['result'] == ['a', 'b', 'c']
 
 
 def test_a_killed_host_costs_no_step(host):

@@ -33,6 +33,8 @@ RUNTIME_SOURCE_FILES += ("model_connections.mjs", "model_requests.mjs", "model_a
 RUNTIME_SOURCE_FILES += ("model_failures.mjs", "model_limits.mjs", "kept_thoughts.mjs")
 # The Host reports each model call to the one usage record (ADR 0101).
 RUNTIME_SOURCE_FILES += ("model_calls.mjs",)
+# ADR-0036: limits that count only the time in which the computer was awake.
+RUNTIME_SOURCE_FILES += ("awake.mjs",)
 # ADR-0100: requests that the backend has built, on their way through the Host.
 RUNTIME_SOURCE_FILES += ("model_relay.mjs", "model_seats.mjs")
 # ADR-0104: the seats of every model connection (model_seats.mjs) and the one ledger for

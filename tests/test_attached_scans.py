@@ -81,12 +81,12 @@ class Attachments(Files):
     def time_is_up(self, *, after: int):
         """The wait is over when *after* pages are there, however slow this computer is."""
 
-        def monotonic() -> float:
+        def seconds() -> float:
             read = [row.units_read for *_, row in self.events if row]
             return 1000.0 if read and max(read) >= after else 0.0
 
-        clock = SimpleNamespace(monotonic=monotonic)
-        return mock.patch.multiple(attachment_reading, time=clock, _ASK_SECONDS=0.01)
+        clock = SimpleNamespace(seconds=seconds)
+        return mock.patch.multiple(attachment_reading, awake=clock, _ASK_SECONDS=0.01)
 
     def pages(self, text: str) -> list[int]:
         lines = text.splitlines()

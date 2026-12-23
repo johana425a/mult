@@ -18,6 +18,7 @@
 - **別のモデルを選んでも同じ失敗が続く。** 失敗した回答の「再生成」は、選び直したモデルではなく、失敗したモデルをもう一度使いました。
 - **質問カードで行き止まりになる。** AI が利用者に質問している間は「停止」がなく、入力欄で Enter を押しても答えを送れませんでした。読み込み直すと「完了」と表示し、停止した後の古いカードには答えを入力できました。
 - **パソコンのスリープで回答が止まる。** 回答の途中で 30 秒より長くスリープすると、バックエンドは実行中の回答を失われたものとして終了しました。その通知には時刻がなく、画面が受け付けなかったため、「処理中」の表示が終わりませんでした。
+- **スリープの時間を待ち時間に数える。** Windows の時計はどれも、ふたを閉じている間も進みます。12 分半閉じてから開くと、出題、作図、長く考えてから答える質問は、すべての待ち時間を一度に使い切って失敗し、レポートは調査の一部を失いました。モデルがまだ何も書いていない場合は、反対に、切れた接続の前で最長 11 分待ちました。
 - **バックエンドの異常終了で、書きかけの回答を失う。** 回答の記録は、回答が終わるまでメモリにしかありませんでした。途中でバックエンドが終了すると、再起動した後も「処理中」の表示が終わらず、読み込み直すと、読めていた文章がすべて消えました。
 
 ## 決定
@@ -32,6 +33,8 @@
 | 失敗の分類、待ち時間、再試行の回数、利用者への説明 | `deeptutor/services/llm/turn_recovery.py`。画面の文言は `web/lib/learner-failure.ts` |
 | 質問に付けたファイルの保存と読み取り | `deeptutor/services/session/turns/executor.py`。保存先の URL を中身に変える処理は `deeptutor/services/storage/attachment_store.py` |
 | モデルの無応答を判断する時間 | `deeptutor/services/llm/provider_core/base.py` |
+| 起きていた時間だけを数える時計 | Host は `integration/harness/awake.mjs`、バックエンドは `integration/awake.py` |
+| スリープの前からある接続の終了と、ネットワークが戻るまでの待機 | `integration/harness/model_network.mjs`。Host のライブラリーが送る依頼にも使います |
 | 実行中の回答の担当者が動いているかの判断 | `deeptutor/runtime/coordination/memory.py` |
 | 担当者を失った回答の終了（文章の保存、状態の変更、画面への通知） | `deeptutor/runtime/coordination/recovery.py` の `end_lost_turn` |
 | 実行中の回答の途中保存 | `deeptutor/services/session/turns/lifecycle.py` |
@@ -72,6 +75,14 @@
 - 前回のプロセスが最後の保存の後に何を実行したかは分からないため、この場合は自動で再試行しません。
 - 失われた回答は、どの経路でも同じ関数で終了します。
 
+### スリープ
+
+- 待ち時間の上限は、コンピューターが起きていた時間だけで数えます。5 秒ごとに時計を見て、20 秒より長く誰も見ていなければ、その間は眠っていたものとして除きます。モデルの無応答、再試行してよい時間、文書の読み取り、索引の作成、履歴の整理、許可カード、バックエンドの asyncio の待ち時間は、すべてこの時計を使います。待ち時間の上限に `setTimeout`、`AbortSignal.timeout`、`time.monotonic` を直接使いません。スレッドで asyncio を動かす場合は `awake.run` を使います。
+- スリープの前からある接続は、ほとんどの場合切れています。同じコンピューターで動くプロキシは自分の側を開いたままにするため、誰もそのことを知らせません。目覚めてから 30 秒、5 分より長いスリープの後は 5 秒、何も届かない接続は切り、通常の再試行に入ります。短いスリープでは、モデルがまだ考えている場合があります。長いスリープでは、考え終わった答えがすでに届いているはずです。新しい依頼には、スリープの前からある接続を使いません。
+- DeepSeek のアカウントと API キーの接続、そのサインイン、Web 検索は、Host のライブラリーが Node の `fetch` で送ります。`model_network.mjs` が `fetch` の送り先をまとめて引き受けるため、同じ扱いになります。
+- ネットワークは、アプリより数秒遅れて戻ります。目覚めてから 1 分の間は、接続できなかった依頼を 1 秒ごとにやり直します。依頼はまだ送られていないため、費用が二重にかかることはありません。
+- 同じコンピューターで動くモデル（Ollama、LM Studio）は一緒に眠り、続きから答えます。その接続は切らず、つながらない場合もやり直しません。
+
 ### AI からの質問
 
 - 答えを待つ間は「回答を待っています」と表示します。カードで答えるか、入力欄に書いて送れます。何も書いていない場合は、同じボタンで停止できます。読み込み直した後も同じです。
@@ -101,14 +112,15 @@
 - PocketBase を使う構成では、再生成の前に元の回答を削除する以前の動作が残ります。
 - バックエンドが異常終了すると、最後の約 1 秒に書かれた文章は残りません。
 - 上限を申告せず、65,536 トークンより小さいモデルでは、最初の拒否まで要約が始まりません。拒否の文面に上限がない場合は、大きさを探るための拒否が数回続きます。
+- AI が実行するコマンドの時間の上限は、スリープの時間も数えます。DeepSeek のアカウントと API キーの接続では、ライブラリーが無応答を 5 分で判断し、その時間にスリープも数えます。上限を過ぎた場合は、目覚めた直後に通常の再試行に入ります。
 - 要約はおよそ 3 回までに収めるため、非常に長い履歴を小さいモデルへ引き継ぐと、長いメッセージの中央は要約に反映されません。元の記録と、利用者の文章の写しは残ります。
 
 ## 確認
 
-`integration/harness` で `node --test test/compaction.test.mjs`、リポジトリのルートで次を実行します。
+`integration/harness` で `node --test test/compaction.test.mjs test/awake.test.mjs`、リポジトリのルートで次を実行します。
 
 ```powershell
-python -m pytest tests/test_turn_recovery.py tests/test_history_preview.py tests/test_unified_model_runtime.py tests/test_harness_turn_journeys.py tests/test_user_journeys_backend.py tests/test_threeway_retry_access.py tests/test_stored_attachments.py
+python -m pytest tests/test_turn_recovery.py tests/test_closed_lid.py tests/test_history_preview.py tests/test_unified_model_runtime.py tests/test_harness_turn_journeys.py tests/test_user_journeys_backend.py tests/test_threeway_retry_access.py tests/test_stored_attachments.py
 node --test tests/learner-failure.test.mjs
 ```
 

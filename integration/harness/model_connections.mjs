@@ -7,6 +7,7 @@
  * way back is one setting. Plans hold keys: they stay in memory.
  */
 import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { awake } from './awake.mjs';
 import { DECLINED, failureDetails, ProviderError, withRecovery } from './model_failures.mjs';
 import { AnswerReader, readChat, readResponses } from './model_answers.mjs';
 import { KeptThoughts, countOn } from './kept_thoughts.mjs';
@@ -78,7 +79,7 @@ export class ModelConnections {
   /** Keep the plan of one execution. */
   open(id, guard, plan) {
     if (plan?.version !== PLAN_VERSION) throw Object.assign(new Error('Unknown model connection plan'), { code: 'MODEL_CONNECTION_INVALID' });
-    const now = Date.now();
+    const now = awake.now();  // An execution goes on after a weekend with the lid closed.
     for (const [key, item] of this.#open) if (now - item.created > LIFETIME_MS) this.#open.delete(key);
     while (this.#open.size >= MOST_OPEN) this.#open.delete(this.#open.keys().next().value);
     this.#open.set(id, { plan, guard, created: now });

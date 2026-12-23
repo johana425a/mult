@@ -7,6 +7,7 @@
  * and repairs them (integration/model_text_protocols.py).
  */
 import { randomBytes } from 'node:crypto';
+import { awake } from './awake.mjs';
 import { ProviderError } from './model_failures.mjs';
 
 /** Silence before the model has begun a piece of output: it may think for minutes. */
@@ -49,11 +50,11 @@ async function* untilSilent(events, isOutput, { first = FIRST_OUTPUT_MS, idle = 
   let limit = first;
   try {
     while (true) {
-      let timer;
+      let heard;
       const silence = new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new ProviderError('stream stalled', { network: true })), limit);
+        heard = awake.after(limit, () => reject(new ProviderError('stream stalled', { network: true })));
       });
-      const item = await Promise.race([events.next(), silence]).finally(() => clearTimeout(timer));
+      const item = await Promise.race([events.next(), silence]).finally(() => heard());
       if (item.done) return;
       limit = isOutput(item.value) ? idle : first;
       yield item.value;

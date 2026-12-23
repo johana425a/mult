@@ -8,7 +8,6 @@ from contextvars import copy_context
 import logging
 from pathlib import Path
 import threading
-import time
 import traceback
 from typing import Any, Callable, Dict, List, Optional
 
@@ -26,6 +25,7 @@ from deeptutor.services.rag.index_versioning import (
 from deeptutor.services.rag.kb_paths import resolve_kb_dir
 from deeptutor.services.rag.provider_binding import load_kb_config_entry
 from deeptutor.services.rag.visual_assets import VisualAssetStore
+from integration import awake
 
 from . import source_changes, storage
 from .config import default_top_k, should_show_progress
@@ -113,12 +113,12 @@ async def _run_with_stall_guard(
     worker_marker = _claim_index_worker(worker_key)
     progress_live = threading.Event()
     progress_live.set()
-    last_progress = {"at": time.monotonic()}
+    last_progress = {"at": awake.seconds()}
 
     def _heartbeat(*args: Any, **kwargs: Any) -> None:
         if not progress_live.is_set():
             return
-        last_progress["at"] = time.monotonic()
+        last_progress["at"] = awake.seconds()
         if progress_callback is not None:
             progress_callback(*args, **kwargs)
 
@@ -147,7 +147,7 @@ async def _run_with_stall_guard(
             done, _ = await asyncio.wait({future}, timeout=_INDEX_STALL_POLL_SECONDS)
             if done:
                 return future.result()
-            stalled_for = time.monotonic() - last_progress["at"]
+            stalled_for = awake.seconds() - last_progress["at"]
             if stalled_for > stall_timeout:
                 raise IndexingStallError(
                     f"Indexing made no progress for {stalled_for:.0f}s while "

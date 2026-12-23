@@ -33,9 +33,10 @@ import logging
 import os
 from pathlib import Path
 import threading
-import time
 from typing import Any
 import uuid
+
+from integration import awake
 
 logger = logging.getLogger(__name__)
 
@@ -83,7 +84,7 @@ class _Reading:
 
     #: How long earlier readings took for the part that this one goes on from.
     before: float = 0.0
-    began: float = field(default_factory=time.monotonic)
+    began: float = field(default_factory=awake.seconds)
     ended: float | None = None
     document: Document | None = None
     #: Somebody needs the text. Without that the document is only looked at.
@@ -103,14 +104,14 @@ class _Reading:
 
     def seconds(self) -> float:
         """How long it took to read what is there."""
-        return time.monotonic() - self.began + (self.before if self.document else 0.0)
+        return awake.seconds() - self.began + (self.before if self.document else 0.0)
 
     def counts(self) -> bool:
         """Whether another message joins it instead of beginning again."""
         if self.ended is None:
             return True
         slow = self.ended - self.began > _SLOW_SECONDS
-        return slow and time.monotonic() - self.ended < _RETRY_SECONDS
+        return slow and awake.seconds() - self.ended < _RETRY_SECONDS
 
 
 @dataclass(frozen=True)
@@ -201,12 +202,12 @@ async def progress_of(
         reading = _readings.get(place)
         running = reading is not None and reading.ended is None
         failed = reading if reading and reading.ended and reading.error else None
-    if failed and time.monotonic() - failed.ended < _FAILED_SECONDS:
+    if failed and awake.seconds() - failed.ended < _FAILED_SECONDS:
         return _progress("failed", failed.document, str(failed.error))
     if current and not whole and not running and _takes_long(kept):
         return _progress("waiting", kept)
     reading = _begin(metadata, kept, read, there=kept if current else None, wanted=whole)
-    while reading.ended is None and time.monotonic() - reading.began < wait:
+    while reading.ended is None and awake.seconds() - reading.began < wait:
         await asyncio.sleep(_POLL_SECONDS)
     if reading.error:
         return _progress("failed", reading.document, str(reading.error))
@@ -320,7 +321,7 @@ def _have_it_read(metadata: dict[str, Any], reading: _Reading) -> None:
     """In a thread: what takes a while as work of the ledger, or here while there is none."""
     place = _place(metadata)
     try:
-        asyncio.run(read_a_while(metadata, reading, FIRST_SECONDS))
+        awake.run(read_a_while(metadata, reading, FIRST_SECONDS))
         if reading.ended is None:
             _have_the_rest_read(metadata, reading)
     except Exception as error:  # Its own failure is noted already, and says more.
@@ -335,11 +336,11 @@ def _have_the_rest_read(metadata: dict[str, Any], reading: _Reading) -> None:
     try:
         # An earlier request may have been about to end when this one joined it.
         while reading.ended is None:
-            asyncio.run(
+            awake.run(
                 document_work.have_read(_place(metadata).stem, metadata, whole=reading.wanted)
             )
     except document_work.HostAway:
-        asyncio.run(read_a_while(metadata, reading, float("inf")))
+        awake.run(read_a_while(metadata, reading, float("inf")))
 
 
 def _note_that_it_is_wanted(metadata: dict[str, Any], reading: _Reading) -> None:
@@ -376,7 +377,7 @@ async def read_a_while(metadata: dict[str, Any], reading: _Reading, seconds: flo
             raise reading.error
         if reading.ended is not None:
             return True
-        return await _read_a_while(_place(metadata), reading, time.monotonic() + seconds)
+        return await _read_a_while(_place(metadata), reading, awake.seconds() + seconds)
     finally:
         reading.busy.release()
 
@@ -387,7 +388,7 @@ async def _read_a_while(place: Path, reading: _Reading, ends: float) -> bool:
         # The loop that had begun it has ended, and the reading with it.
         reading.loop = asyncio.get_running_loop()
         reading.source = aiter(reading.read(reading.document or reading.kept))
-    saved = time.monotonic()
+    saved = awake.seconds()
     try:
         while (document := await anext(reading.source, None)) is not None:
             before = reading.document
@@ -396,7 +397,7 @@ async def _read_a_while(place: Path, reading: _Reading, ends: float) -> bool:
                     continue  # The text as it was serves until the new one is whole.
             reading.document = document = {**document, "seconds": reading.seconds()}
             looked = not (document["complete"] or reading.wanted) and _takes_long(document)
-            now = time.monotonic()
+            now = awake.seconds()
             pause = now > ends and not document["complete"]
             if document["complete"] or looked or pause or now - saved > _SAVE_SECONDS:
                 _keep(place, document)
@@ -419,7 +420,7 @@ async def _read_a_while(place: Path, reading: _Reading, ends: float) -> bool:
 def _over(place: Path, reading: _Reading) -> None:
     with _guard:
         if reading.ended is None:
-            reading.ended = time.monotonic()
+            reading.ended = awake.seconds()
         if reading.error is None and _readings.get(place) is reading:
             del _readings[place]
 
@@ -429,7 +430,7 @@ def _let_go(place: Path, reading: _Reading) -> bool:
     with _guard:
         if reading.wanted:
             return False
-        reading.ended = time.monotonic()
+        reading.ended = awake.seconds()
         del _readings[place]
         return True
 

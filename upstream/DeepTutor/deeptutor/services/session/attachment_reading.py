@@ -16,7 +16,6 @@ from dataclasses import dataclass
 from functools import lru_cache, partial
 import logging
 from pathlib import Path
-import time
 from typing import Any
 
 from deeptutor.learning.models import TopicSource
@@ -42,6 +41,7 @@ from deeptutor.utils.document_extractor import (
     within_quota,
 )
 from deeptutor.utils.extracted_text import CUT, own_text, with_pictures
+from integration import awake
 
 logger = logging.getLogger(__name__)
 
@@ -184,7 +184,7 @@ async def wait_for(
     """
     if not asked:
         return {}
-    began = time.monotonic()
+    began = awake.seconds()
     rows: dict[str, Progress] = {}
     _waiting[session_id] = False
     try:
@@ -194,7 +194,7 @@ async def wait_for(
                 if tell and row != rows.get(key):
                     tell(key, row)
                 rows[key] = row
-            spent = time.monotonic() - began
+            spent = awake.seconds() - began
             if _waiting[session_id] or not _is_worth_waiting(now, spent, last_page, first_pages_do):
                 return rows
             await asyncio.sleep(_ASK_SECONDS)

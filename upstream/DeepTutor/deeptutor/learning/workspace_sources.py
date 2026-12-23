@@ -25,13 +25,13 @@ import logging
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
 import threading
-import time
 from types import ModuleType
 from typing import Any
 
 from deeptutor.learning import knowledge_documents, reading_documents, whole_documents
 from deeptutor.learning.models import TopicSource, TopicSourceKind
 from deeptutor.services.workspace.context import current_workspace_id
+from integration import awake
 
 logger = logging.getLogger(__name__)
 
@@ -791,7 +791,7 @@ async def _read_on(
         pace.go_on_from(kept)
     while True:
         pictures = pace.pictures()
-        began = time.monotonic()
+        began = awake.seconds()
         async with _in_turn(metadata, pictures, number):
             await text.ask(
                 min(text.room, _REQUEST_CHARS),
@@ -799,7 +799,7 @@ async def _read_on(
                 max_recognized=pictures,
                 **position,
             )
-        elapsed = time.monotonic() - began
+        elapsed = awake.seconds() - began
         taken, follow = text.take(), {"cursor": text.answer.get("next_cursor")}
         pace.learn(text.answer, taken, read=len(text.units), elapsed=elapsed)
         # A request that brought nothing is repeated only if more may be recognized.
@@ -838,7 +838,7 @@ async def read_pages(
             if page - last > near or page - first >= _REQUEST_UNITS:
                 break
             last = page
-        began = time.monotonic()
+        began = awake.seconds()
         async with _in_turn({}, pictures):
             answer = await text.ask(
                 _REQUEST_CHARS,
@@ -852,7 +852,7 @@ async def read_pages(
             # One that did not fit in begins the next request.
             if page and (page == first or not row.get("truncated_unit")):
                 found[page] = str(row.get("text") or "").strip()
-        pace.learn(answer, len(found), read=last, elapsed=time.monotonic() - began)
+        pace.learn(answer, len(found), read=last, elapsed=awake.seconds() - began)
         if first not in found and pace.pictures() == pictures:
             raise ValueError("workspace_document_no_readable_text")
         yield found, pace.known()

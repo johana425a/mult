@@ -27,6 +27,7 @@ import uuid
 
 import httpx
 
+from integration import awake
 from integration.host_transport import _host_token, host_address, model_work
 from integration.model_connection import host_models_enabled
 
@@ -264,7 +265,7 @@ def start_runner() -> None:
     global _thread
     with _guard:
         if _thread is None or not _thread.is_alive():
-            _thread = threading.Thread(target=lambda: asyncio.run(_take_work()),
+            _thread = threading.Thread(target=lambda: awake.run(_take_work()),
                                        name='deepsteam-background-work', daemon=True)
             _thread.start()
 
@@ -284,7 +285,7 @@ async def _take_work() -> None:
             continue
         if grant:
             work = Work(**{name: grant[name] for name in ('id', 'key', 'kind', 'workspace', 'input', 'context', 'number', 'priority')})
-            threading.Thread(target=contextvars.Context().run, args=(asyncio.run, _do(work, _kinds[work.kind])),
+            threading.Thread(target=contextvars.Context().run, args=(awake.run, _do(work, _kinds[work.kind])),
                              name='deepsteam-work-' + work.kind, daemon=True).start()
 
 

@@ -3,8 +3,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-import time
 import uuid
+
+from integration import awake
 
 log = logging.getLogger(__name__)
 
@@ -165,7 +166,7 @@ async def invoke_with_recovery(call,*,on_content=None,on_reasoning=None,delays=(
     are never executed here. Provider-level retries must be disabled by caller.
     """
     from deeptutor.services.llm.provider_core.base import RETRY_WINDOW_S
-    delivered=False;trace=uuid.uuid4().hex[:16];started=time.monotonic()
+    delivered=False;trace=uuid.uuid4().hex[:16];started=awake.seconds()
     async def content(value):
         nonlocal delivered
         if value:delivered=True
@@ -187,7 +188,7 @@ async def invoke_with_recovery(call,*,on_content=None,on_reasoning=None,delays=(
             # No request text, endpoints, credentials or raw provider payloads.
             log.warning('Model failure trace=%s code=%s status=%s attempt=%s partial=%s',trace,details['code'],details['status'],attempt+1,delivered)
             if (details['retryable'] and not delivered and attempt<len(delays)
-                    and time.monotonic()-started<=RETRY_WINDOW_S):
+                    and awake.seconds()-started<=RETRY_WINDOW_S):
                 hint=details.get('retry_after_ms',0)/1000
                 if hint<=MAX_RETRY_AFTER_SECONDS:
                     # Honour the provider's Retry-After (429/503) when it is

@@ -32,7 +32,7 @@ import uuid
 
 from scripts.storage_paths import StoragePaths, assert_plain_path, select_storage
 from scripts import workspace_document_reader as reader
-from integration import document_reading_policy
+from integration import awake, document_reading_policy
 
 ROOT = Path(__file__).resolve().parents[1]
 TERMINAL = {'ready', 'partial', 'empty', 'needs_ocr', 'failed', 'cancelled'}
@@ -648,9 +648,9 @@ class DocumentJobs:
             guard = _child_guard(process)
             try:
                 process.stdin.write(_dump(payload).encode('utf-8')); process.stdin.close()
-                deadline = time.monotonic() + timeout
+                deadline = awake.seconds() + timeout
                 while process.poll() is None:
-                    if self.cancelled(job_id) or time.monotonic() >= deadline:
+                    if self.cancelled(job_id) or awake.seconds() >= deadline:
                         cancelled = self.cancelled(job_id)
                         _kill_tree(process)
                         return failure('document_cancelled' if cancelled else 'document_timeout',
@@ -958,7 +958,7 @@ class DocumentJobs:
                     time.sleep(.5)
                     continue
                 cold = session is None or not session.alive()
-                started = time.monotonic()
+                started = awake.seconds()
                 try:
                     if cold:
                         if session is not None:
@@ -975,7 +975,7 @@ class DocumentJobs:
                 if session is not None and not session.alive():
                     session.close()
                     session = None
-                self._finish_parse(row, value, time.monotonic() - started, cold)
+                self._finish_parse(row, value, awake.seconds() - started, cold)
                 idle_since = time.monotonic()
         finally:
             if session is not None:
@@ -1628,7 +1628,7 @@ class MinerUSession:
         except (OSError, ValueError):
             self.close(kill=True)
             return failure('parse_failed', 'The local MinerU worker stopped. Read again to retry. No remote service was used.', retryable=True)
-        deadline = time.monotonic() + timeout
+        deadline = awake.seconds() + timeout
         checked, reported = 0.0, None
         while True:
             try:
@@ -1647,7 +1647,7 @@ class MinerUSession:
                 if isinstance(value, dict) and value.get('request_id') == request_id:
                     return mineru_failure(value)
                 continue  # A stale reply from an earlier, abandoned request.
-            now = time.monotonic()
+            now = awake.seconds()
             if progress is not None:
                 with self.lock:
                     stage = self.stages.get(request_id)

@@ -29,6 +29,7 @@ import BasicCompaction from '@deepseek-ai/dsh-compaction-basic';
 import { toolPairingBalancedBefore } from '@deepseek-ai/dsh-compaction';
 import { PRUNE_MARKER } from '@deepseek-ai/dsh-compaction-tool-result-pruner';
 import { CONTEXT_WINDOW_EXCEEDED_CODE, freezeMessage } from '@deepseek-ai/dsh-llm';
+import { awake } from './awake.mjs';
 import { shareSent, withoutSuperseded } from './superseded_context.mjs';
 
 const THRESHOLD_RATIO = 0.8;
@@ -345,11 +346,12 @@ export function sessionCompaction({ routeFor, outputTokens, userText }) {
         input = { ...input, messages: input.messages.toSpliced(at, 0, agent.session.deriveEventMessage(question)) };
       }
       if (state?.region > state?.readable) input = { ...input, messages: shortenMessages(input.messages, state.readable / state.region) };
-      const limit = AbortSignal.timeout(SUMMARY_TIMEOUT_MS);
+      const limit = awake.limit(SUMMARY_TIMEOUT_MS);
       const view = !route ? this : Object.create(this, { config: { value: { ...this.config,
         summarizationProvider: route.provider, summarizationModel: route.model,
         ...(state ? { maxTokens: state.budget.summary } : {}) } } });
-      const result = await super.summarize.call(view, input, agent, signal ? AbortSignal.any([signal, limit]) : limit);
+      const result = await super.summarize.call(view, input, agent, signal ? AbortSignal.any([signal, limit.signal]) : limit.signal)
+        .finally(limit.done);
       return { ...result, summary: [...result.summary, ...appended] };
     }
 
