@@ -81,6 +81,15 @@ function ChartJsRenderer({ config }: { config: string }) {
 
         if (cancelled) return;
 
+        // DeepSteam: the library writes in a middle grey and draws its grid in a
+        // faint black, which a dark theme swallows. Colours in the config win.
+        const theme = getComputedStyle(canvasRef.current);
+        const { defaults } = Chart;
+        defaults.color =
+          theme.getPropertyValue("--muted-foreground").trim() || defaults.color;
+        defaults.borderColor =
+          theme.getPropertyValue("--border").trim() || defaults.borderColor;
+
         chartRef.current = new Chart(canvasRef.current, parsedConfig);
         setError(null);
       } catch (err) {

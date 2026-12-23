@@ -75,6 +75,28 @@
   fill: var(--muted-foreground);
 }
 
+/* DeepSteam: a model also puts the role on the group around its texts. The numbers
+   on the axes of a chart were black then, and could not be read on a dark theme. A
+   text without any role takes the colour of the theme as well.
+
+   :where() has no weight, so a colour group, the text's own role and the drawing's
+   own <style> win. An attribute has none either: :not() leaves those colours. */
+:where(.dt-svg-root text:not([fill], [fill]:not([fill="none"]) *)) {
+  fill: var(--foreground);
+}
+:where(.dt-svg-root g:is(.t, .th):not([font-size])) {
+  font-size: 14px;
+}
+:where(.dt-svg-root g.th:not([font-weight])) {
+  font-weight: 500;
+}
+:where(.dt-svg-root g.ts:not([font-size])) {
+  font-size: 12px;
+}
+:where(.dt-svg-root g.ts text:not([fill])) {
+  fill: var(--muted-foreground);
+}
+
 /* Neutral container + connectors */
 .dt-svg-root .box {
   fill: var(--secondary);
