@@ -7336,9 +7336,9 @@
     },
     {
       "path": "tests/harness_closed_app_smoke.py",
-      "bytes": 10276,
-      "sha256": "9602e7ef621889711ed90981a559dee077721a648533d59c039dd81994926664",
-      "git_blob_sha": "39d743a86ad0a20b7ba792abf5287608ab46074e"
+      "bytes": 10466,
+      "sha256": "f8589594d650d99436b68da263e22625307ed3f0e91e2f3836a02cc74ab38cee",
+      "git_blob_sha": "facfbc865f08ac65bed36f95a118733b099a7e71"
     },
     {
       "path": "tests/harness_direct_models_smoke.py",

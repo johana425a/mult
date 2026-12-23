@@ -143,7 +143,7 @@ def book(folder, _workspace):
     return ask, told
 
 
-def library(_folder, _workspace):
+def library(_folder, _workspace, url=None):
     """A knowledge base is made, and files are added while that is still going on. Closed while the second lot is embedded."""
     import io
 
@@ -156,7 +156,7 @@ def library(_folder, _workspace):
 
     def prepare(catalog):
         catalog['services']['embedding'].update(active_profile_id='fixture', active_model_id='fixture', profiles=[{
-            'id': 'fixture', 'binding': 'custom', 'name': 'Fixture', 'api_key': 'sk-embedding', 'base_url': sys.argv[2] + '/v1/embeddings',
+            'id': 'fixture', 'binding': 'custom', 'name': 'Fixture', 'api_key': 'sk-embedding', 'base_url': (url or sys.argv[2]) + '/v1/embeddings',
             'models': [{'id': 'fixture', 'model': 'fixture-embedding', 'name': 'Fixture', 'dimension': '4'}]}])
 
     def files(letter, count):
@@ -200,9 +200,11 @@ def memory(_folder, _workspace):
         await start('dedup')
 
     async def told():
-        left = await runs.get_run_manager().list_for()
+        async with asyncio.timeout(20):  # A run hears a moment after the ledger that it has ended.
+            while left := [run for run in await runs.get_run_manager().list_for() if run.active]:
+                await asyncio.sleep(0.05)
         entries = parse(paths.l2_file('notebook').read_text('utf-8')).all_entries()
-        return {'entries': [entry.text.split()[0] for entry in entries], 'left': [run.mode for run in left if run.active]}
+        return {'entries': [entry.text.split()[0] for entry in entries], 'left': [run.mode for run in left]}
     return ask, told
 
 
