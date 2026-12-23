@@ -22,6 +22,7 @@ from deeptutor.reading.models import Annotation
 from deeptutor.reading.store import ReadingStore
 from deeptutor.services import file_io
 from deeptutor.services.cli_apps import state as cli_apps
+from deeptutor.services.codex_auth.storage import CodexCredentialStore
 from deeptutor.services.config.model_catalog import ModelCatalogService
 from deeptutor.services.config.settings_draft import SettingsDraftService
 from deeptutor.services.courses import CourseService
@@ -31,9 +32,14 @@ from deeptutor.services.mcp import secrets as mcp_secrets
 from deeptutor.services.mcp import user_config as own_servers
 from deeptutor.services.memory.consolidator import meta as memory_meta
 from deeptutor.services.memory.snapshot import store as memory_state
+from deeptutor.services.notebook.service import NotebookManager, RecordType
+from deeptutor.services.partner_groups import store as group_store
+from deeptutor.services.partner_groups.models import PartnerGroupConfig
+from deeptutor.services.partners import drafts as partner_drafts
 from deeptutor.services.partners import links
 from deeptutor.services.path_service import PathService
 from deeptutor.services.settings import interface_settings
+from deeptutor.services.storage.file_library import FileLibraryStore
 from deeptutor.visualizers.store import VisualizerStore
 
 
@@ -235,6 +241,52 @@ def test_what_the_memory_has_seen_is_not_read_and_paid_for_again(tmp_path, held,
     memory_state.save_state('chat', fingerprints={'one': 'a'}, labels={}, last_refresh='2026-12-23')
     with held(tmp_path / 'chat.state.json'):
         assert memory_state.load_state('chat')['fingerprints'] == {'one': 'a'}
+
+
+def test_a_notebook_stays_readable(tmp_path, held):
+    notebooks = NotebookManager(str(tmp_path / 'notebooks'))
+    first = notebooks.create_notebook('错题')['id']
+    with held(notebooks.index_file):
+        notebooks.create_notebook('摘录')
+    assert sorted(row['name'] for row in notebooks.list_notebooks()) == ['摘录', '错题']
+    with held(notebooks._get_notebook_file(first)):
+        notebooks.add_record([first], RecordType.CHAT, title='酶', user_query='Km?', output='Km rises.')
+    assert [row['title'] for row in notebooks.get_records(first)] == ['酶']
+
+
+def test_a_sign_in_and_a_library_file_stay(tmp_path, held):
+    signed_in = CodexCredentialStore(tmp_path / 'account')
+    signed_in.save_catalog_cache({'models': ['one']})
+    cache = signed_in.catalog_cache_path
+    with held(cache):
+        assert signed_in.load_catalog_cache()['models'] == ['one']
+    with held(cache, replacing=True):
+        signed_in.save_catalog_cache({'models': ['two']})
+    assert signed_in.load_catalog_cache()['models'] == ['two']
+    library = FileLibraryStore(tmp_path / 'library.db', tmp_path / 'files')
+    with held(tmp_path / 'files' / 'lecture.pdf', replacing=True):
+        library._write_file('lecture.pdf', b'%PDF')
+    assert (tmp_path / 'files' / 'lecture.pdf').read_bytes() == b'%PDF'
+
+
+def test_a_group_of_partners_and_a_partner_in_the_making_stay(paths, held, monkeypatch):
+    for module in (group_store, partner_drafts):
+        monkeypatch.setattr(module, 'get_current_path_service', lambda: paths)
+    groups, drafts = group_store.PartnerGroupStore(), partner_drafts.PartnerDraftStore()
+    draft = drafts.create({'name': '导师', 'soul': 'patient'})
+    file = drafts._path(draft.draft_id)
+    with held(file):
+        assert drafts.get(draft.draft_id).name == '导师'
+    with held(file, replacing=True):
+        drafts.mark_created(draft, 'tutor')
+    assert drafts.get(draft.draft_id).status == 'created'
+    group = PartnerGroupConfig(group_id='a' * 32, owner_id=draft.owner_id, name='小组', member_ids=['tutor', 'critic'])
+    groups.save(group)
+    file = groups.group_dir(group.group_id) / 'config.json'
+    with held(file):
+        assert [row.name for row in groups.list()] == ['小组']
+    with held(file, replacing=True):
+        groups.save(group)
 
 
 def test_the_spending_limit_holds_at_that_moment_too(tmp_path, held):

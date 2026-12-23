@@ -12,7 +12,7 @@ import threading
 from typing import Any
 from uuid import uuid4
 
-from deeptutor.services.file_io import atomic_write_text
+from deeptutor.services.file_io import _atomic_replace, atomic_write_text
 from deeptutor.utils.secret_files import write_secret_text
 
 from .book_permission import (
@@ -445,7 +445,7 @@ def save_avatar_file(user_id: str, data: bytes, ext: str) -> Path:
     target = directory / f"{user_id}.{ext}"
     tmp = directory / f"{user_id}.{ext}.tmp"
     tmp.write_bytes(data)
-    tmp.replace(target)
+    _atomic_replace(tmp, target)
     # A re-upload may change the extension; drop stale siblings.
     for other in AVATAR_EXTENSIONS:
         if other != ext:

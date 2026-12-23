@@ -23,7 +23,7 @@ import json
 import logging
 from typing import Any
 
-from deeptutor.services.file_io import atomic_write_text
+from deeptutor.services.file_io import atomic_write_text, read_text
 from deeptutor.services.path_service import get_path_service
 
 logger = logging.getLogger(__name__)
@@ -193,7 +193,7 @@ def load_subagent_settings() -> SubagentSettings:
     if not path.exists():
         return SubagentSettings()
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = json.loads(read_text(path))
     except Exception:
         logger.warning("failed to read %s; using defaults", path, exc_info=True)
         return SubagentSettings()

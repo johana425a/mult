@@ -21,7 +21,7 @@ from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 import httpx
 
 from deeptutor.multi_user.paths import get_admin_path_service, get_current_path_service
-from deeptutor.services.file_io import atomic_write_json
+from deeptutor.services.file_io import atomic_write_json, read_text
 
 ProviderName = Literal["youtube", "invidious"]
 MAX_TRANSCRIPT_CUES = 20_000
@@ -178,7 +178,7 @@ def load_video_learning_settings() -> dict[str, Any]:
     if not path.exists():
         return json.loads(json.dumps(DEFAULT_VIDEO_LEARNING_SETTINGS))
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload = json.loads(read_text(path))
         return normalize_video_learning_settings(payload)
     except (OSError, json.JSONDecodeError, TimedMediaError):
         return json.loads(json.dumps(DEFAULT_VIDEO_LEARNING_SETTINGS))
@@ -321,7 +321,7 @@ class TimedMediaStore:
 
     def _load(self, material_id: str) -> dict[str, Any]:
         try:
-            payload = json.loads(self._path(material_id).read_text(encoding="utf-8"))
+            payload = json.loads(read_text(self._path(material_id)))
         except (FileNotFoundError, OSError, json.JSONDecodeError) as exc:
             raise TimedMediaNotFound("Timed media material was not found.") from exc
         if not isinstance(payload, dict) or payload.get("type") != "timed_media":

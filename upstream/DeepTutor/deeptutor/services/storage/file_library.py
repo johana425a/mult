@@ -26,7 +26,6 @@ import asyncio
 from contextlib import contextmanager
 import hashlib
 import logging
-import os
 from pathlib import Path
 import sqlite3
 import threading
@@ -34,6 +33,7 @@ import time
 from typing import Any, Iterator
 import uuid
 
+from deeptutor.services.file_io import _atomic_replace
 from deeptutor.services.path_service import get_path_service
 
 logger = logging.getLogger(__name__)
@@ -186,7 +186,7 @@ class FileLibraryStore:
         try:
             with tmp.open("wb") as fh:
                 fh.write(data)
-            os.replace(tmp, target)
+            _atomic_replace(tmp, target)
         finally:
             if tmp.exists():
                 try:

@@ -18,6 +18,7 @@ import time
 from typing import Any
 
 from deeptutor.multi_user.paths import owner_secrets_dir
+from deeptutor.services.file_io import _atomic_replace, read_text
 
 _SECRETS_SUBDIR = ("private", "video-learning-invidious")
 
@@ -60,7 +61,7 @@ def flow_path(owner_id: str, state: str) -> Path:
 
 def read_json(path: Path) -> dict[str, Any]:
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload = json.loads(read_text(path))
     except (OSError, UnicodeError, json.JSONDecodeError):
         return {}
     return payload if isinstance(payload, dict) else {}
@@ -78,7 +79,7 @@ def write_private_json(path: Path, payload: dict[str, Any]) -> None:
             handle.write(json.dumps(payload, ensure_ascii=False, indent=2))
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(temporary, path)
+        _atomic_replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
 

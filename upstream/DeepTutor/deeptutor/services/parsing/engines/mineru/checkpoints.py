@@ -15,6 +15,8 @@ import os
 from pathlib import Path
 import tempfile
 
+from deeptutor.services.file_io import _atomic_replace, read_text
+
 from .config import MinerUConfig
 
 _VERSION = "slices-v1"
@@ -57,7 +59,7 @@ class SliceCheckpoint:
         try:
             if self.pointer.is_symlink() or self.directory.is_symlink():
                 return None
-            info = json.loads(self.pointer.read_text(encoding="utf-8"))
+            info = json.loads(read_text(self.pointer))
             digest = info["sha256"]
             if (
                 not isinstance(digest, str)
@@ -92,7 +94,7 @@ class SliceCheckpoint:
                 handle.write(data)
                 handle.flush()
                 os.fsync(handle.fileno())
-            os.replace(temporary, target)
+            _atomic_replace(temporary, target)
         finally:
             if temporary is not None:
                 temporary.unlink(missing_ok=True)

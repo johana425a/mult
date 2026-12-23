@@ -58,7 +58,7 @@ from typing import Any
 
 import yaml
 
-from deeptutor.services.file_io import atomic_write_text
+from deeptutor.services.file_io import atomic_write_text, read_text
 from deeptutor.services.path_service import get_path_service
 
 _FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n?", re.DOTALL)
@@ -293,7 +293,7 @@ class SkillService:
         if not path.exists():
             return []
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            data = json.loads(read_text(path))
         except (OSError, json.JSONDecodeError):
             return []
         raw = data.get("tags") if isinstance(data, dict) else None
@@ -814,7 +814,7 @@ class SkillService:
         if not path.exists():
             return {}
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            data = json.loads(read_text(path))
         except (OSError, json.JSONDecodeError):
             return {}
         if not isinstance(data, dict):
