@@ -61,8 +61,9 @@ def check(new_root: Path, expected: dict, before: dict) -> dict:
     journal = json.loads(journal_path.read_text(encoding="utf-8")) if journal_path.is_file() else {}
     record("journal finished", journal.get("state") == "done", {k: journal.get(k) for k in ("state", "reason")} |
            {"items": {k: v.get("state") for k, v in (journal.get("items") or {}).items()}})
-    record("source is the older install", (journal.get("source") or {}).get("version", "").startswith("2026.10.19"),
-           (journal.get("source") or {}).get("version"))
+    source = journal.get("source") or {}
+    record("source is the older install", source.get("version") == expected["version"] and
+           Path(source.get("program_root", "")) == Path(expected["old_root"]), source)
 
     learning = state / "data" / "learning.sqlite3"
     db = sqlite3.connect(learning)
