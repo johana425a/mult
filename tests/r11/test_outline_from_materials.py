@@ -342,8 +342,8 @@ class WhatIsNotThere(OutlineCase):
             told.append((read, count, recognizing))
 
         # Seven of its twenty seconds are over at every look.
-        clock = SimpleNamespace(monotonic=itertools.count(0, 7).__next__)
-        with patch.object(outline_materials, "time", clock), \
+        clock = SimpleNamespace(seconds=itertools.count(0, 7).__next__)
+        with patch.object(outline_materials, "awake", clock), \
                 patch.object(outline_materials, "_LOOK_AGAIN_SECONDS", 0):
             notes = await hand_out(PATH, language="zh", tell=tell, seconds=20)
         self.assertEqual(told[0], (20, 90, True))

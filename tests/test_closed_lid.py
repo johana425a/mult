@@ -13,7 +13,9 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "upstream" / "DeepTutor"), str(ROOT)]
 
-from integration import awake, document_jobs, model_failures  # noqa: E402
+from deeptutor.book import source_files  # noqa: E402
+from deeptutor.learning import material_notes, outline_materials  # noqa: E402
+from integration import awake, document_jobs, model_failures, native_formula_review  # noqa: E402
 from integration.server_event_loop import server_loop_factory  # noqa: E402
 
 HOUR = 3600.0
@@ -22,10 +24,12 @@ HOUR = 3600.0
 class Lid:
     """While it is closed every clock goes on, and nobody looks at one."""
 
-    def __init__(self) -> None:
-        self.ahead = 0.0
-        self.clock = awake.AwakeClock(lambda: time.monotonic() + self.ahead)
-        self.clock.seconds()
+    def __init__(self, monkeypatch) -> None:
+        self.ahead, monotonic = 0.0, time.monotonic
+        monkeypatch.setattr(time, "monotonic", lambda: monotonic() + self.ahead)
+        clock = awake.AwakeClock(lambda: monotonic() + self.ahead)
+        monkeypatch.setattr(awake, "seconds", clock.seconds)
+        clock.seconds()
 
     def close(self) -> None:
         self.ahead += HOUR
@@ -33,9 +37,7 @@ class Lid:
 
 @pytest.fixture
 def lid(monkeypatch):
-    lid = Lid()
-    monkeypatch.setattr(awake, "seconds", lid.clock.seconds)
-    return lid
+    return Lid(monkeypatch)
 
 
 def test_only_the_time_awake_counts():
@@ -155,3 +157,52 @@ def test_a_long_scan_is_read_on(lid, tmp_path):
     jobs.storage = SimpleNamespace(prepare=lambda folder: folder.mkdir())
     jobs.cancelled = lambda _job: threading.Timer(0, lid.close).start() if not lid.ahead else None
     assert jobs._run_child("job", sys.executable, helper, {}, 60) == {"ok": True}
+
+
+def test_an_outline_waits_for_the_notes_on_every_page(lid):
+    async def page():
+        lid.close()
+        await asyncio.sleep(0.05)
+        return []
+
+    async def plan():
+        reading = material_notes.Reading([], [], [], language="zh", room=1000)
+        reading._tasks[0] = asyncio.create_task(page())
+        return await reading.wait(240)
+
+    assert awake.run(plan())
+
+
+def test_an_outline_waits_for_a_scan_that_is_being_recognized(lid, monkeypatch):
+    waited = []
+
+    async def wait(seconds, _tell):
+        waited.append(seconds)
+
+    async def read(_materials, _language):
+        lid.close()
+        return SimpleNamespace(wait=wait)
+
+    monkeypatch.setattr(outline_materials, "materials_of", lambda *_, **__: SimpleNamespace(materials=[]))
+    monkeypatch.setattr(outline_materials, "_readable", lambda _found: [])
+    monkeypatch.setattr(outline_materials, "_read", read)
+    assert awake.run(outline_materials.hand_out("goal", language="zh")) is None
+    assert waited[0] > outline_materials.WAIT_SECONDS - 60
+
+
+def test_a_book_waits_for_its_files(lid, monkeypatch):
+    states = iter(["reading", "ready"])
+
+    async def progress(_source, whole):
+        lid.close()
+        return SimpleNamespace(state=next(states), units_read=1, unit_count=2)
+
+    monkeypatch.setattr(source_files, "reading_progress", progress)
+    awake.run(source_files._read_to_the_end([SimpleNamespace(label="a.pdf")], beside=[], seconds=90))
+
+
+def test_the_check_of_formulas_keeps_its_time(lid):
+    budget = native_formula_review._Budget()
+    before = budget.remaining()
+    lid.close()
+    assert before - budget.remaining() < 60

@@ -32,7 +32,6 @@ import os
 from pathlib import Path
 import re
 import sys
-import time
 from typing import Any
 import weakref
 
@@ -43,7 +42,7 @@ from deeptutor.learning.models import SourcePlace
 from deeptutor.services import background_work
 from deeptutor.services.llm.metrics import TurnUsage, current_usage
 from deeptutor.utils.passages import tokens_in
-from integration import background_work as ledger
+from integration import awake, background_work as ledger
 
 logger = logging.getLogger(__name__)
 
@@ -731,9 +730,9 @@ class Reading:
         A learner who stops the turn does not want the rest to be read either:
         then the parts that no request has gone out for are left.
         """
-        ends, told = time.monotonic() + seconds, None
+        ends, told = awake.seconds() + seconds, None
         try:
-            while not self.complete and (left := ends - time.monotonic()) > 0:
+            while not self.complete and (left := ends - awake.seconds()) > 0:
                 if tell and self.pages != told:
                     told = self.pages
                     await tell(*told)

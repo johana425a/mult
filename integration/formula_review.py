@@ -15,9 +15,9 @@ import os
 from pathlib import Path
 import re
 import subprocess
-import time
 import uuid
 
+from integration import awake
 from scripts.storage_paths import assert_plain_path, select_storage
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -154,7 +154,7 @@ async def review_snapshot(snapshot, provider, *, model_snapshot=None, cache_root
 The budget limits extra processing, never imported book size or retained pages.
 Unprocessed, disputed, timed-out and missing regions remain source-only.
 """
-    started = time.monotonic()
+    started = awake.seconds()
     deadline = started + min(TOTAL_SECONDS, max(.05, budget_seconds))
     result = deepcopy(snapshot)
     # Regeneration may receive an already-reviewed snapshot. Remove only our
@@ -190,7 +190,7 @@ Unprocessed, disputed, timed-out and missing regions remain source-only.
             def source_digest():
                 with candidate.open('rb') as stream:
                     return hashlib.file_digest(stream, 'sha256').hexdigest()
-            digest = await asyncio.wait_for(asyncio.to_thread(source_digest), max(.01, deadline - time.monotonic()))
+            digest = await asyncio.wait_for(asyncio.to_thread(source_digest), max(.01, deadline - awake.seconds()))
             if digest != (snapshot.get('document') or {}).get('sha256'):
                 raise ValueError('The original formula document changed')
             source_pdf = candidate
@@ -205,7 +205,7 @@ Unprocessed, disputed, timed-out and missing regions remain source-only.
         # A previous timeout/error is not a permanent negative cache.
         if report.get('complete') is True and report.get('version') == VERSION:
             report['cache_hit'] = True
-            report['elapsed_seconds'] = round(time.monotonic() - started, 3)
+            report['elapsed_seconds'] = round(awake.seconds() - started, 3)
             return attach_review(result, report, directory)
     report = {'version': VERSION, 'model': model_identity, 'cache_hit': False, 'calls': [],
               'complete': False, 'accuracy_verified_by_human': False, 'budget_seconds': min(TOTAL_SECONDS, budget_seconds),
@@ -227,9 +227,9 @@ Unprocessed, disputed, timed-out and missing regions remain source-only.
     try:
         prior = json.loads(local.read_text('utf-8')) if local.is_file() else {}
         if not prior.get('completed'):
-            async with asyncio.timeout(max(.01, deadline - time.monotonic())):
+            async with asyncio.timeout(max(.01, deadline - awake.seconds())):
                 async with _local_lane:
-                    await _local(pages, directory, min(LOCAL_SECONDS, max(.01, deadline - time.monotonic())), source_pdf)
+                    await _local(pages, directory, min(LOCAL_SECONDS, max(.01, deadline - awake.seconds())), source_pdf)
     except asyncio.CancelledError:
         raise
     except Exception as exc:
@@ -249,7 +249,7 @@ Unprocessed, disputed, timed-out and missing regions remain source-only.
     semaphore = asyncio.Semaphore(2)
     async def recognize(batch, pass_number):
         async with semaphore:
-            remaining = deadline - time.monotonic()
+            remaining = deadline - awake.seconds()
             if remaining < 1:
                 return {}
             content = [{'type': 'text', 'text': PROMPT + ('\nThis is an independent second reading. Inspect the pixels again.' if pass_number == 2 else '')}]
@@ -258,7 +258,7 @@ Unprocessed, disputed, timed-out and missing regions remain source-only.
                 path.relative_to(directory)
                 content.extend([{'type': 'text', 'text': 'Formula id: ' + item['id'] + '\nSource locator: ' + json.dumps(item.get('locator'))},
                     {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,' + base64.b64encode(path.read_bytes()).decode(), 'detail': 'high'}}])
-            begin = time.monotonic()
+            begin = awake.seconds()
             row = {'pass': pass_number, 'ids': [item['id'] for item in batch]}
             try:
                 timeout = min(CALL_SECONDS, remaining)
@@ -275,7 +275,7 @@ Unprocessed, disputed, timed-out and missing regions remain source-only.
                 row['status'] = type(exc).__name__
                 return {}
             finally:
-                row['elapsed_seconds'] = round(time.monotonic() - begin, 3)
+                row['elapsed_seconds'] = round(awake.seconds() - begin, 3)
                 report['calls'].append(row)
     batches = [candidates_to_read[i:i + BATCH_SIZE] for i in range(0, len(candidates_to_read), BATCH_SIZE)]
     first = {}
@@ -307,7 +307,7 @@ Unprocessed, disputed, timed-out and missing regions remain source-only.
                         reason='two_visual_reads_agree; local_difference_may_be_formatting_not_an_error')
         else:
             item['reason'] = 'visual_disagreement_or_deadline'
-    report['elapsed_seconds'] = round(time.monotonic() - started, 3)
+    report['elapsed_seconds'] = round(awake.seconds() - started, 3)
     report['complete'] = (not report['unscanned_images'] and local_data.get('completed') is True
                           and all(item['id'] in first for item in candidates)
                           and all(item['id'] in second for item in confirm))

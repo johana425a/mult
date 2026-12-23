@@ -17,7 +17,6 @@ import asyncio
 from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, field
 import hashlib
-import time
 from typing import Any
 
 from deeptutor.learning.knowledge_documents import Files, files_of
@@ -27,6 +26,7 @@ from deeptutor.learning.workspace_sources import (
     ground_workspace_source,
     reading_progress,
 )
+from integration import awake
 
 from .models import BookInputs, ReadBase, is_from_base
 
@@ -207,7 +207,7 @@ async def _read_to_the_end(
     scanned textbook. What has been read is kept for the next try. Nobody has
     chosen those that are *beside* these: of them the book takes what is there.
     """
-    until = time.monotonic() + seconds
+    until = awake.seconds() + seconds
     while files or beside:
         rows = await asyncio.gather(
             *(reading_progress(source, whole=True) for source in (*files, *beside))
@@ -219,7 +219,7 @@ async def _read_to_the_end(
         ]
         if not unread:
             return
-        if time.monotonic() > until:
+        if awake.seconds() > until:
             source, row = unread[0]
             if not any(source is file for file in files):
                 return

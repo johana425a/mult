@@ -16,7 +16,6 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass
-import time
 
 from deeptutor.learning.document_pieces import headings_in
 from deeptutor.learning.material_notes import (
@@ -29,6 +28,7 @@ from deeptutor.learning.material_notes import (
 )
 from deeptutor.learning.models import LearningModule, SourcePlace
 from deeptutor.learning.topic_materials import TopicMaterial, TopicMaterials, materials_of
+from integration import awake
 
 #: How long the tutor waits for the notes. What is not there by then is left out,
 #: and the learner hears of it.
@@ -81,14 +81,14 @@ async def hand_out(
     path_id: str, *, language: str, tell: Tell | None = None, seconds: float = WAIT_SECONDS
 ) -> Handout | None:
     """The notes on every page, or None for a goal without a material that has a text."""
-    ends = time.monotonic() + seconds
+    ends = awake.seconds() + seconds
     while True:
         found = await asyncio.to_thread(materials_of, path_id, wait=0.0)
         materials = _readable(found)
         # Full parts of a scan are read while its next pages are recognized.
         reading = await _read(materials, language)
         growing = [row for row in found.materials if row.growing]
-        left = ends - time.monotonic()
+        left = ends - awake.seconds()
         if not growing or left < seconds * (1 - _RECOGNIZING_SHARE):
             break
         if tell:

@@ -12,10 +12,9 @@ from dataclasses import dataclass
 import asyncio
 import hashlib
 import json
-import time
 
 from integration.formula_review import TOTAL_SECONDS, review_snapshot, teaching_notes
-from integration import formula_review as formula_core
+from integration import awake, formula_review as formula_core
 
 
 def _page_cache_path(image, manifest, model):
@@ -34,12 +33,12 @@ def _page_cache_path(image, manifest, model):
 
 
 def _cached_page(image, manifest, model):
-    started = time.monotonic()
+    started = awake.seconds()
     try:
         value = json.loads(_page_cache_path(image, manifest, model).read_text('utf-8'))
         if value.get('complete') is True and value.get('version') == formula_core.VERSION:
             value.update(cache_hit=True, cache_scope='original_page',
-                         elapsed_seconds=round(time.monotonic() - started, 3), calls=[])
+                         elapsed_seconds=round(awake.seconds() - started, 3), calls=[])
             return value
     except (OSError, ValueError, TypeError):
         pass
@@ -75,8 +74,8 @@ class _Budget:
 
     def remaining(self):
         if self.started is None:
-            self.started = time.monotonic()
-        return max(0, TOTAL_SECONDS - (time.monotonic() - self.started))
+            self.started = awake.seconds()
+        return max(0, TOTAL_SECONDS - (awake.seconds() - self.started))
 
 
 _budget = ContextVar('deepsteam_formula_turn_budget', default=None)
@@ -132,7 +131,7 @@ async def review_native_visuals(content, manifest, *, source_text=''):
 
     budget = _budget.get() or _Budget()
     remaining = budget.remaining()
-    started = time.monotonic()
+    started = awake.seconds()
     try:
         reviewed = await review_snapshot(snapshot, {}, model_snapshot={'resolved_model': model},
                                          call_model=invoke, budget_seconds=remaining)
@@ -144,7 +143,7 @@ async def review_native_visuals(content, manifest, *, source_text=''):
             'mark unclear formulas unverified, and do not guess or base a quiz answer on them.'}], {
             'status': 'partial_source_preserved', 'reason': type(error).__name__,
             'all_original_images_retained': True,
-            'elapsed_seconds': round(time.monotonic() - started, 3)}
+            'elapsed_seconds': round(awake.seconds() - started, 3)}
     report = reviewed['formula_review']
     # The native tool dispatcher has a per-batch image budget. Appending every
     # detected crop made it reject the whole message, including the source page.
