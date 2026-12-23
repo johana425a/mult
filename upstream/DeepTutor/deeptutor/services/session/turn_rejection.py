@@ -151,6 +151,7 @@ def _reason_of(exc: BaseException, action: str) -> str:
         or "belongs to another workspace" in text
         or "no longer in the saved reading workspace" in text
         or "restore this workspace" in text
+        or "no longer registered" in text
     ):
         return "conversation_unavailable"
     if "workspace folder does not exist" in text or "workspace folder is not readable" in text:

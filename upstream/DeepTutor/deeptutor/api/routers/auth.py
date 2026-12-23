@@ -501,8 +501,18 @@ def _install_request_workspace(request) -> None:
         management = path.startswith(
             ("/api/settings", "/api/auth", "/api/multi-user", "/api/task-board")
         )
+        # The list of all conversations belongs to the account. It must not
+        # vanish with the folder of the workspace that the page stands in.
+        account_list = (
+            path in {"/api/sessions", "/api/sessions/search"}
+            and params.get("all_workspaces") == "true"
+        )
         selected = install_workspace_scope(
-            None if management or catalog_management else header if header is not None else query
+            None
+            if management or catalog_management or account_list
+            else header
+            if header is not None
+            else query
         )
         if skill_workspace:
             from deeptutor.services.workspace import get_content_workspace_service
@@ -549,7 +559,18 @@ class _WsAuthFailed:
 ws_auth_failed: _WsAuthFailed = _WsAuthFailed()
 
 
-async def ws_require_auth(ws: WebSocket) -> _CtxToken | _WsAuthFailed:
+def enter_workspace(ws: WebSocket) -> Exception | None:
+    """Enter the workspace that the address of *ws* names, or tell why that fails."""
+    try:
+        _install_request_workspace(ws)
+    except HTTPException as exc:
+        return exc.__cause__ if isinstance(exc.__cause__, Exception) else exc
+    return None
+
+
+async def ws_require_auth(
+    ws: WebSocket, *, in_workspace: bool = True
+) -> _CtxToken | _WsAuthFailed:
     """Authenticate a WebSocket connection and set the user ContextVar.
 
     Must be called **before** ``ws.accept()`` so the server can reject
@@ -569,6 +590,9 @@ async def ws_require_auth(ws: WebSocket) -> _CtxToken | _WsAuthFailed:
             ...
         finally:
             reset_current_user(user_token)
+
+    A route that can tell the learner why a workspace is out of reach passes
+    ``in_workspace=False`` and calls :func:`enter_workspace` itself.
     """
     payload = None
     if AUTH_ENABLED:
@@ -578,9 +602,7 @@ async def ws_require_auth(ws: WebSocket) -> _CtxToken | _WsAuthFailed:
             await ws.close(code=4001)
             return ws_auth_failed
     user_token = _install_current_user(payload)
-    try:
-        _install_request_workspace(ws)
-    except HTTPException:
+    if in_workspace and enter_workspace(ws) is not None:
         reset_current_user(user_token)
         await ws.close(code=4004)
         return ws_auth_failed
