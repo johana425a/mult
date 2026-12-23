@@ -1,5 +1,6 @@
 """One run of the backend with the real Host, for tests/test_work_after_a_restart.py."""
 import asyncio
+import faulthandler
 import json
 from pathlib import Path
 import sys
@@ -33,8 +34,9 @@ async def run(host, first, ask, told):
         activate_llm_selection({'profile_id': 'fixture', 'model_id': 'fixture'})
         await ask()
         await asyncio.sleep(100)
+    faulthandler.dump_traceback_later(110)  # The test waits 120 seconds.
     while not (work := await listed()) or any(row['state'] != 'done' for row in work):
-        assert not any(row['state'] == 'failed' for row in work), work
+        assert not any(row['state'] in ('failed', 'partial', 'stopped') for row in work), work
         await asyncio.sleep(0.1)
     set_current_user(local_admin_user())
     print(json.dumps({'titles': [row['title'] for row in work], **await told()}), flush=True)
