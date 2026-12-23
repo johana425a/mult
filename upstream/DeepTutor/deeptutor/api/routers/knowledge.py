@@ -2015,7 +2015,8 @@ async def set_rag_active_model(payload: ActiveModelUpdate):
 @router.get("/knowledge-bases/supported-file-types", response_model=SupportedFileTypesInfo)
 async def get_supported_file_types():
     """Return the current upload policy so the web client stays in sync."""
-    accepted = _accepted_extensions(DEFAULT_PROVIDER)
+    # The first time, this loads every reader of documents to ask it for its formats.
+    accepted = await asyncio.to_thread(_accepted_extensions, DEFAULT_PROVIDER)
     allow_any_extension = not accepted
     extensions = sorted(_with_archives(accepted))
     accept_items = (
@@ -3469,7 +3470,7 @@ async def upload_files(
                 kb_name, kb_base_dir, kb_provider, image_analysis
             )
         _enforce_provider_formats(kb_provider, files)
-        documents = _accepted_extensions(kb_provider)
+        documents = await asyncio.to_thread(_accepted_extensions, kb_provider)
         _validate_upload_batch(files, _with_archives(documents), rel_paths=rel_paths)
         batch = await _save_uploaded_files_off_loop(
             files,
@@ -3706,7 +3707,7 @@ async def _create_knowledge_base_owned(
                     ),
                 )
         _enforce_provider_formats(rag_provider, files)
-        documents = _accepted_extensions(rag_provider)
+        documents = await asyncio.to_thread(_accepted_extensions, rag_provider)
         _validate_upload_batch(files, _with_archives(documents), rel_paths=rel_paths)
         # The files first. A base that is in the list although its files were
         # refused can neither be used nor made again.

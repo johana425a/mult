@@ -175,7 +175,8 @@ async def text_of(
     document = reading.document
     if document is None or not (document["units"] or document["complete"]):
         raise reading.error or ValueError(STILL_READING)
-    return {**_handed_out(document), "stopped": reading.error is not None}
+    stopped = reading.error is not None or document.get("stopped", False)
+    return {**_handed_out(document), "stopped": stopped}
 
 
 async def progress_of(
@@ -520,10 +521,13 @@ def _write(file: Path, text: str) -> None:
 
 def _make_room(newest: Path) -> None:
     room, gone = _KEPT_BYTES, False
+    with _guard:
+        # A reading that waits for its turn goes on from its file after a restart.
+        needed = {newest, *(place for place, one in _readings.items() if one.ended is None)}
     files = [(file, file.stat()) for file in newest.parent.glob("*.json")]
-    for file, stat in sorted(files, key=lambda row: (row[0] != newest, -row[1].st_mtime)):
+    for file, stat in sorted(files, key=lambda row: (row[0] not in needed, -row[1].st_mtime)):
         room -= stat.st_size
-        if room < 0 and file != newest:
+        if room < 0 and file not in needed:
             file.unlink(missing_ok=True)
             gone = True
     for file in newest.parent.glob(f"*{_SAME}") if gone else ():

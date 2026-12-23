@@ -52,6 +52,9 @@ it('says what a file costs, how far it is, and why it cannot be used', () => {
   expect(said({ state: 'failed', error: 'workspace_document_gone' })).toMatch(/cannot be found/)
   expect(said({ state: 'failed', error: 'Traceback (most recent call last)' })).toMatch(/could not be read just now/)
   expect(said({ state: 'failed', ...scan })).toBe('Only the first 36 of 300 pages could be read.')
+  // Its reading ended before the document did (issue 62).
+  expect(said({ units_read: 40, unit_count: 120 })).toBe('Only the first 40 of 120 pages could be read.')
+  expect(said({ units_read: 120, unit_count: 120 })).toBeUndefined()
   // It is no file that has to be taken out: a search still finds something in it.
   expect(said({ state: 'failed', ...base, error: 'workspace_document_locked' })).toMatch(/^None of its documents/)
   expect(isUnusable(row({ state: 'failed', ...base }))).toBe(false)

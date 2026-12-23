@@ -309,6 +309,18 @@ test('rule 3: a local model with one seat still does background work, and gives 
   await h.ledger.close();
 });
 
+test('rule 3: a connection in the cloud with one seat works while nobody asks, and cuts nothing that is paid for', async () => {
+  // Issue 60: one seat, and one is always kept free. That must not leave none.
+  const h = await host({ describe: () => ({ limit: 1 }), model: { ms: 60 } });
+  defineBook(h.ledger, { count: 3 });
+  const { id } = await h.ledger.request(book('a'));
+  await until(() => h.model.open === 1);
+  assert.equal((await h.model.send({ chat: 1 }, { priority: 'now', connection: 'cloud' })).complete, true);
+  const done = await h.reaches(id, 'done', 3000);
+  assert.deepEqual([h.model.cut ?? 0, done.missing, done.model_calls], [0, [], { asked: 3, answered: 3 }]);
+  await h.ledger.close();
+});
+
 test('rule 3: between two steps of a chat the local model is not given to a long request', async () => {
   const seats = createSeats({ describe: () => ({ local: true }), quietMs: 40 }), alive = setInterval(() => {}, 1000);
   const now = await seats.acquire('c');
@@ -539,7 +551,10 @@ test('work that runs every day does not keep the files of every day', async () =
   defineWork(h.ledger, 'daily', { steps: ({ input }) => [{ key: 'day-' + input.day }], product: ({ input, result }) => result('day-' + input.day), run: async (one, { ask }) => (await ask('q', { one: one.key }, { connection: 'cloud' })).text });
   let id;
   for (let day = 1; day < 6; day++) { ({ id } = await h.ledger.request({ workspace: 'home', key: 'daily', kind: 'daily', input: { day }, occurrence: day, wanted_by: 'x' })); await until(() => h.state(id) === 'done' && h.ledger.get(id).round === day); await h.ledger.settled(id); }
-  assert.equal((await readdir(join(h.directory, id))).length, 3);
+  // Windows lists a removed file for as long as a virus scanner still has it open.
+  let names;
+  for (let n = 0; n < 100 && (names = (await readdir(join(h.directory, id))).sort()).length > 3; n++) await delay(50);
+  assert.deepEqual(names.map(name => name.split('-')[0]), ['answer', 'step', 'work.json']);
   assert.deepEqual(h.ledger.get(id).model_calls, { asked: 1, answered: 1 });
   await h.ledger.close();
 });

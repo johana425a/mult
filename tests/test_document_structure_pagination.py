@@ -72,6 +72,7 @@ class StructurePaginationTests(unittest.TestCase):
         # stub, while _execute's cursor adaptation and located_window are real.
         broker = object.__new__(jobs.DocumentJobs)
         broker.python = Path('D:/synthetic-python-never-launched.exe')
+        broker.recognized = Path('D:/synthetic-folder-never-opened')
         # Local MinerU is opt-in; without a state directory the broker reports
         # the disabled default, so this structured read opts in explicitly.
         self.assertFalse(broker.get_policy()['local_mineru_enabled'])

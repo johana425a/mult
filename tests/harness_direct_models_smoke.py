@@ -6,7 +6,7 @@ as before and over the Host (ADR 0100): a chat with a file, a feature that asks
 the model itself, and Stop. The provider must see the same requests.
 """
 import asyncio
-from contextlib import suppress
+from contextlib import asynccontextmanager, suppress
 import json
 import os
 from pathlib import Path
@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 
 # The bundled Python knows neither the folder of a script nor PYTHONPATH.
 sys.path[:0] = [str(Path(__file__).resolve().parent)]
@@ -152,7 +153,9 @@ def begin_host(folder, number, portal):
                                 stdout=output, stderr=output, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
 
 
-async def exercise(folder, direct):
+@asynccontextmanager
+async def chain(folder, direct, provider):
+    """The whole app without its page: the real backend, the portal and the Host, and *provider* as its model."""
     import httpx
     import websockets
     dt, workspace = settle(folder, direct)
@@ -169,7 +172,6 @@ async def exercise(folder, direct):
     import portal.app as gateway
     gateway.harness_bridge().transport.dt_url = f'http://127.0.0.1:{native}'
     install_routes(app)
-    provider = Provider()
     provider.file = str(dt.CONTENT / 'fixture.txt')
     without_host = []
     leave = host_transport.HostWay._without_host
@@ -193,7 +195,6 @@ async def exercise(folder, direct):
 
     choose_model(f'http://127.0.0.1:{model}/v1')
     node, log = begin_host(folder, host, harness_execution.PORTAL), folder / 'host.log'
-    result = {}
     try:
         async with httpx.AsyncClient(trust_env=False) as client, asyncio.timeout(60):
             while True:
@@ -206,44 +207,59 @@ async def exercise(folder, direct):
         async with serve(provider, model), serve(backend, native), serve(gateway.app, portal):
             async with websockets.connect(f'ws://127.0.0.1:{native}/ws?dt_workspace={workspace}', proxy=None,
                                           max_size=8 * 1024 * 1024, ping_timeout=60) as ws:
-                async def turn(text, stop=False):
-                    before = len(provider.asked)
-                    await ws.send(json.dumps({'protocol_version': '2.0', 'type': 'start_turn', 'capability': 'chat', 'workspace_id': workspace,
-                        'content': text, 'language': 'en', 'tools': [], 'llm_selection': {'profile_id': 'fixture', 'model_id': 'fixture'}}))
-                    answer, stopping = '', False
-                    async with asyncio.timeout(60):
-                        while True:
-                            event = json.loads(await ws.recv())
-                            if event['type'] in ('protocol_error', 'error') and not stop:
-                                raise AssertionError(str(event)[:600] + log.read_text('utf8')[-1500:])
-                            if event['type'] == 'content':
-                                answer += event.get('content') or ''
-                                if stop and not stopping:
-                                    await ws.send(json.dumps({'protocol_version': '2.0', 'type': 'cancel_turn', 'turn_id': event['turn_id'], 'command_id': 'stop'}))
-                                    stopping = True
-                            if event['type'] == 'done':
-                                return answer, event['metadata'], [shape(item) for item in provider.asked[before:]]
-                answer, meta, asked = await turn('Please read the file fixture.txt')
-                assert meta['status'] == 'completed' and answer.count('The file says 细胞膜.') == 1, (answer, meta)
-                result['chat'], result['usage'] = asked, (meta.get('usage_summary') or {}).get('total_tokens')
-                _, meta, _ = await turn('This answer never ends', stop=True)
-                assert meta['status'] == 'cancelled', meta
-                await asyncio.wait_for(provider.stopped.wait(), 10)
-            from deeptutor.services.llm import complete
-            before = len(provider.asked)
-            assert await complete('翻译：cell membrane', system_prompt='Translate.', max_retries=0) == '细胞膜'
-            result['feature'] = [shape(item) for item in provider.asked[before:]]
-            assert without_host == [], without_host
-            if direct:
-                assert await listed_work() == {'said': '细胞膜'}
-            # Two requests of the first chat and the stopped one, then the feature's and the listed work's.
-            assert way == ({'backend': 0, 'relayed': 2} if direct else {'backend': 3, 'relayed': 0}), way
+                async def ask(text, **more):
+                    await ws.send(json.dumps({'protocol_version': '2.0', 'type': 'start_turn', 'capability': 'chat', 'workspace_id': workspace, 'content': text,
+                        'language': 'en', 'tools': [], 'llm_selection': {'profile_id': 'fixture', 'model_id': 'fixture'}, **more}))
+
+                async def stop(turn_id):
+                    await ws.send(json.dumps({'protocol_version': '2.0', 'type': 'cancel_turn', 'turn_id': turn_id, 'command_id': 'stop'}))
+
+                async def hear():
+                    return json.loads(await ws.recv())
+                yield SimpleNamespace(ask=ask, stop=stop, hear=hear, workspace=workspace, url=f'http://127.0.0.1:{model}',
+                                      log=lambda: log.read_text('utf8', 'replace'), way=way, without_host=without_host)
         assert KEY not in log.read_text('utf8', 'replace')
-        return result
     finally:
         if node.poll() is None:
             node.terminate()
             node.wait(10)
+
+
+async def exercise(folder, direct):
+    provider, result = Provider(), {}
+    async with chain(folder, direct, provider) as app:
+        async def turn(text, stop=False):
+            before = len(provider.asked)
+            await app.ask(text)
+            answer, stopping = '', False
+            async with asyncio.timeout(60):
+                while True:
+                    event = await app.hear()
+                    if event['type'] in ('protocol_error', 'error') and not stop:
+                        raise AssertionError(str(event)[:600] + app.log()[-1500:])
+                    if event['type'] == 'content':
+                        answer += event.get('content') or ''
+                        if stop and not stopping:
+                            await app.stop(event['turn_id'])
+                            stopping = True
+                    if event['type'] == 'done':
+                        return answer, event['metadata'], [shape(item) for item in provider.asked[before:]]
+        answer, meta, asked = await turn('Please read the file fixture.txt')
+        assert meta['status'] == 'completed' and answer.count('The file says 细胞膜.') == 1, (answer, meta)
+        result['chat'], result['usage'] = asked, (meta.get('usage_summary') or {}).get('total_tokens')
+        _, meta, _ = await turn('This answer never ends', stop=True)
+        assert meta['status'] == 'cancelled', meta
+        await asyncio.wait_for(provider.stopped.wait(), 10)
+        from deeptutor.services.llm import complete
+        before = len(provider.asked)
+        assert await complete('翻译：cell membrane', system_prompt='Translate.', max_retries=0) == '细胞膜'
+        result['feature'] = [shape(item) for item in provider.asked[before:]]
+        assert app.without_host == [], app.without_host
+        if direct:
+            assert await listed_work() == {'said': '细胞膜'}
+        # Two requests of the first chat and the stopped one, then the feature's and the listed work's.
+        assert app.way == ({'backend': 0, 'relayed': 2} if direct else {'backend': 3, 'relayed': 0}), app.way
+    return result
 
 
 if __name__ == '__main__':

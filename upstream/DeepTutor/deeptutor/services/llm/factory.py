@@ -24,7 +24,12 @@ from .config import LLMConfig, get_llm_config
 from .error_mapping import map_error
 from .multimodal import prepare_multimodal_messages
 from .provider_core.base import LLMProvider
-from .provider_factory import borrow_runtime_provider, build_isolated_provider, get_runtime_provider
+from .provider_factory import (
+    borrow_runtime_provider,
+    build_isolated_provider,
+    get_runtime_provider,
+    load_library,
+)
 from .types import StreamOutcome
 from .utils import is_local_llm_server
 
@@ -384,6 +389,7 @@ async def _complete_with_resolved_config(
     image_fallback_enabled = False
 
     try:
+        await load_library(config)
         scope = contextlib.nullcontext(provider) if provider is not None else borrow_runtime_provider(config)
         with scope as client:
             response = await client.chat_with_retry(
@@ -496,6 +502,7 @@ async def complete_with_config(
         base_url=config.effective_url or config.base_url,
         fallback=config.provider_name or config.binding,
     )
+    await load_library(config)
     provider = build_isolated_provider(config)
     try:
         return await _complete_with_resolved_config(
@@ -621,6 +628,7 @@ async def stream(
     async def _runner() -> None:
         nonlocal saw_output, in_think_block
         try:
+            await load_library(config)
             with borrow_runtime_provider(config) as provider:
                 response = await provider.chat_stream_with_retry(
                     messages=request_messages,

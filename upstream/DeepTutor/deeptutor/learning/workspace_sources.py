@@ -799,6 +799,9 @@ async def _read_on(
             looks = {**looks, "file": None}  # It was changed meanwhile, or is being changed.
         so_far = {**text.document(), "complete": complete, "looks": looks}
         so_far["content"] = text.sha256 + form if form else ""
+        if complete and follow["cursor"]:
+            # It ends here, but the document does not. Nobody may take this for all of it.
+            so_far |= {"units_read": len(text.units), "stopped": True}
         if complete:
             yield so_far
             return
