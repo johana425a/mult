@@ -55,6 +55,7 @@ import {
 } from "@/lib/learning-api";
 import { notify } from "@/lib/notifications";
 import { copyText } from "@/lib/clipboard";
+import { knowledgeBaseKey } from "@/lib/knowledge-helpers";
 import { readSnapshotQuestion } from "@/lib/mastery-question";
 import { buildChatOutline, scrollToChatTurn } from "@/lib/chat-outline";
 import { buildConversationNotebookSave } from "@/lib/conversation-notebook-save";
@@ -1062,7 +1063,7 @@ export function MasteryStudy({
                           releaseMessageTrace(state.sessionId, messageId);
                         }
                       }}
-                      availableKbNames={new Set(knowledgeBases)}
+                      availableKbNames={new Set(knowledgeBases.map(knowledgeBaseKey))}
                       kbDisplayNames={kbDisplayNames}
                       showModeBadge={false}
                     />

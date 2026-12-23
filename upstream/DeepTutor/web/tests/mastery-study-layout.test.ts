@@ -79,6 +79,6 @@ test("a changed mode and a goal without an outline both say how to go on", () =>
   const study = source("components/space/learning/MasteryStudy.tsx");
 
   assert.match(study, /modeOpenedAt === state\.messages\.length && !state\.isStreaming \?/);
-  assert.match(study, /needsOutline \? \(\s+<button[\s\S]{0,80}onClick=\{\(\) => changeMode\("outline"\)\}/);
+  assert.match(study, /needsOutline \? \(\s+<button[\s\S]{0,80}onClick=\{\(\) =>\s+changeMode\(\s+"outline"/);
   assert.match(source("components/space/learning/StudyOutline.tsx"), /total === 0 \? \(\s+<p/);
 });

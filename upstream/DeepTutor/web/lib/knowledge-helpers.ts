@@ -685,3 +685,30 @@ export function knowledgeBaseName(ref: string): string {
 export function knowledgeBaseRef(kb: { id?: string; name: string; assigned?: boolean }): string {
   return kb.assigned && kb.id ? kb.id : kb.id?.startsWith('account:kb:') || kb.id?.startsWith('workspace:') ? kb.id : kb.name;
 }
+
+/**
+ * What two references are compared by. A library of the account is saved as its
+ * bare name or as `account:kb:<name>`, depending on the page that saved it.
+ * The saved reference keeps its spelling, because access goes by it.
+ */
+export function knowledgeBaseKey(ref: string): string {
+  return ref.startsWith('workspace:') ? ref : knowledgeBaseName(ref);
+}
+
+/** The selection after a click on *ref*. */
+export function toggleKnowledgeBase(
+  selected: string[],
+  ref: string,
+  library: KnowledgeBase[],
+): string[] {
+  const others = selected.filter((saved) => knowledgeBaseKey(saved) !== knowledgeBaseKey(ref));
+  if (others.length < selected.length) return others;
+  // The local PageIndex engine answers from one index at a time.
+  const local = new Set(
+    library
+      .filter((kb) => (kb.metadata?.rag_provider || kb.statistics?.rag_provider) === 'pageindex-oss')
+      .map((kb) => knowledgeBaseKey(knowledgeBaseRef(kb))),
+  );
+  if (!local.has(knowledgeBaseKey(ref))) return [...selected, ref];
+  return [...selected.filter((saved) => !local.has(knowledgeBaseKey(saved))), ref];
+}

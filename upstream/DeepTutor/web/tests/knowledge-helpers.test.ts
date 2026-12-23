@@ -8,6 +8,7 @@ import {
   kbCanReindex,
   kbDetailSections,
   kbProvider,
+  knowledgeBaseKey,
   knowledgeBaseName,
   leftByAProgram,
   providerConnectionStatus,
@@ -294,6 +295,13 @@ test("a library that is not in the list at hand is named, not shown as a referen
   assert.equal(knowledgeBaseName("workspace:ws_1a2b:kb:Notes: part 2"), "Notes: part 2");
   assert.equal(knowledgeBaseName("admin:kb:Shared"), "Shared");
   assert.equal(knowledgeBaseName("Plain name"), "Plain name");
+});
+
+test("a library is the same one however a page saved it, but not in another workspace", () => {
+  const keys = ["生化", "account:kb:生化", "user:kb:生化", "admin:kb:生化"].map(knowledgeBaseKey);
+  assert.equal(new Set(keys).size, 1);
+  assert.notEqual(knowledgeBaseKey("workspace:cw_1:kb:生化"), keys[0]);
+  assert.notEqual(knowledgeBaseKey("workspace:cw_1:kb:生化"), knowledgeBaseKey("workspace:cw_2:kb:生化"));
 });
 
 test("the service's own places are translated, a workspace keeps the name it was given", () => {
