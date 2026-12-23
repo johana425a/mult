@@ -191,6 +191,20 @@ def test_the_ledger_hears_of_a_failure(shelf):
     run(story)
 
 
+def test_a_base_whose_work_the_ledger_refuses_does_not_stay_busy(shelf, monkeypatch):
+    async def full(*_a, **_k):
+        raise bg.WorkRefused('WORK_NOT_SAVED', 'The disk is full')
+    monkeypatch.setattr(library_work, 'order', full)
+
+    async def story():
+        with pytest.raises(Exception, match='The disk is full'):
+            await shelf.upload('a.md')
+    run(story)
+    assert shelf.log == [] and shelf.progress()['stage'] == 'error'
+    entry = json.loads((shelf.base / 'kb_config.json').read_text('utf-8'))['knowledge_bases']['生化']
+    assert entry['status'] == 'error'
+
+
 def test_without_a_ledger_it_is_done_as_before(shelf, monkeypatch):
     async def away(*_a, **_k):
         raise bg.HostAway('test')

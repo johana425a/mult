@@ -69,6 +69,8 @@ const withoutStatus = request => ({ ...request, input: request.input.map(item =>
 export class ModelConnections {
   #seatOf = new WeakMap(); #open = new Map(); #keys = new Map(); #limits = new RequestLimits(); #thoughts = new KeptThoughts();
   #noFormat = new Set(); #noNamedTool = new Set(); #noStatus = new Set(); #responses = new Map();
+  /** Whether a model's service marks the end of its answers. */
+  #marksEnd = new Map();
 
   /** `readCalls` asks the backend, the one place that reads and repairs tool calls. */
   constructor({ readCalls, post = postJson, limits, retry, seats = modelSeats() } = {}) { Object.assign(this, { readCalls, post, times: limits, retry, seats }); }
@@ -154,10 +156,10 @@ export class ModelConnections {
     const model = `${plan.base_url}\n${shape.model}`;
     const wanted = body.max_completion_tokens ?? body.max_tokens ?? WANTED_TOKENS;
     const longest = Math.min(wanted, plan.longest_answer ?? Infinity);
-    const stalled = new AbortController();
-    const both = signal ? AbortSignal.any([signal, stalled.signal]) : stalled.signal;
     const read = shape.protocol === 'responses' ? readResponses : readChat;
     while (true) {
+      const stalled = new AbortController();
+      const both = signal ? AbortSignal.any([signal, stalled.signal]) : stalled.signal;
       const asked = { ...body, ...(this.#noFormat.has(model) ? { response_format: undefined } : {}),
         ...(this.#noNamedTool.has(model) && typeof body.tool_choice === 'object' ? { tool_choice: 'required' } : {}) };
       const { path, extras, request } = providerRequest(shape, asked, longest, kept);
@@ -166,7 +168,8 @@ export class ModelConnections {
         const response = await this.#limits.send(plan.base_url, ready, extras, sent => this.#post(plan, path, sent, both));
         const seat = this.#seatOf.get(response);
         try {
-          const answer = await read(response, out, { ...this.times, abort: () => stalled.abort() });
+          const { ended, ...answer } = await read(response, out, { ...this.times, abort: () => stalled.abort() });
+          if (this.#brokeOff(model, ended)) throw new ProviderError('The stream ended before the answer was complete', { network: true });
           seat.release('answered');
           return answer;
         } catch (error) { seat.release(signal?.aborted ? undefined : error); throw error; }
@@ -179,6 +182,14 @@ export class ModelConnections {
         else throw error;
       }
     }
+  }
+
+  /** A relay that loses its provider closes the stream in good order, and half an answer looked like a whole one.
+   * A service that never marks an end is believed from its second answer on. */
+  #brokeOff(model, ended) {
+    const marks = this.#marksEnd.get(model);
+    if (ended || marks === undefined) this.#marksEnd.set(model, ended);
+    return !ended && marks !== false;
   }
 
   async #post(plan, path, body, signal) {

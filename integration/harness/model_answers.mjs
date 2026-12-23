@@ -1,7 +1,8 @@
 /** Read what a provider streams back into one form (ADR 0100).
  *
  * `readChat` and `readResponses` pass text on as it arrives and return
- * `{ calls: [{ id, name, arguments, extra }], finish, usage, items }`.
+ * `{ calls: [{ id, name, arguments, extra }], finish, ended, usage, items }`.
+ * `ended` tells whether the service said that this was the end.
  * Tool arguments stay the text that the model wrote; only the backend reads
  * and repairs them (integration/model_text_protocols.py).
  */
@@ -12,6 +13,9 @@ import { ProviderError } from './model_failures.mjs';
 export const FIRST_OUTPUT_MS = 660_000;
 /** Within a piece of output, a silence this long means that the connection is dead. */
 export const IDLE_MS = 90_000;
+
+/** The service's own word that nothing follows. */
+const END = {};
 
 async function* textOf(body) {
   const decoder = new TextDecoder();
@@ -33,11 +37,11 @@ async function* eventsOf(body) {
     rest = lines.pop();
     for (const line of lines) {
       if (line.startsWith('data:')) data.push(line.slice(5));
-      else if (!line) { const value = event(); if (value === null) return; if (value) yield value; }
+      else if (!line) { const value = event(); if (value === null) { yield END; return; } if (value) yield value; }
     }
   }
   if (rest.startsWith('data:')) data.push(rest.slice(5));
-  const last = event(); if (last) yield last;
+  const last = event(); if (last !== undefined) yield last ?? END;
 }
 
 /** The events of a stream. One that stalls ends as an interrupted connection. */
@@ -145,22 +149,29 @@ async function* chatEvents(response) {
   if (!/\bjson\b/i.test(response.headers.get('content-type') ?? '')) { yield* eventsOf(response.body); return; }
   const answer = await response.json();
   yield { ...answer, choices: answer.choices?.map(choice => ({ ...choice, delta: choice.delta ?? choice.message })) };
+  yield END;
 }
 
 const failed = error => new ProviderError(typeof error === 'string' ? error : error.message || JSON.stringify(error),
   { status: [error.status, error.code].map(Number).find(value => value >= 400 && value <= 599) ?? null });
 
+/** The agent takes any other word for a failure, and TGI, Gemini and relays in front of Claude have their own. */
+const REASONS = { stop: 'stop', end: 'stop', end_turn: 'stop', stop_sequence: 'stop', eos: 'stop', eos_token: 'stop', completed: 'stop',
+  max_tokens: 'length', tool_use: 'tool_calls' };
+const reasonOf = word => REASONS[String(word).toLowerCase()] ?? word;
+
 export async function readChat(response, out, limits) {
   const slots = new Map(), content = new WholePieces(out.content), reasoning = new WholePieces(out.reasoning);
-  let finish = 'stop', usage = null;
+  let finish = 'stop', ended = false, usage = null;
   const hasOutput = event => { const delta = event.choices?.[0]?.delta; return Boolean(delta && (delta.content || delta.reasoning_content || delta.reasoning || delta.tool_calls)); };
   for await (const event of untilSilent(chatEvents(response), hasOutput, limits)) {
+    if (event === END) { ended = true; continue; }
     if (event.error) throw failed(event.error);
     // A relay that repeats an empty count with every piece must not wipe the real one.
     usage = usageOf(event.usage) ?? usage;
     const choice = event.choices?.[0];
     if (!choice) continue;
-    if (choice.finish_reason) finish = choice.finish_reason;
+    if (choice.finish_reason) { finish = reasonOf(choice.finish_reason); ended = true; }
     const delta = choice.delta ?? {};
     const thought = delta.reasoning_content || delta.reasoning, text = partsText(delta.content);
     if (typeof thought === 'string') reasoning.add(thought);
@@ -169,7 +180,7 @@ export async function readChat(response, out, limits) {
   }
   reasoning.end(); content.end();
   const calls = [...slots].sort(([a], [b]) => a - b).map(([, { index, ...call }]) => ({ ...call, id: call.id || shortId() }));
-  return { calls, finish, usage, items: [] };
+  return { calls, finish, ended, usage, items: [] };
 }
 
 const shortId = () => randomBytes(5).toString('hex').slice(0, 9);
@@ -220,7 +231,7 @@ export async function readResponses(response, out, limits) {
   // Without its last event the answer may be cut anywhere.
   if (!finish) throw new ProviderError('The stream ended before the answer was complete', { network: true });
   if (finish === 'error') throw new ProviderError('Response failed');
-  return { calls, finish, usage, items };
+  return { calls, finish, ended: true, usage, items };
 }
 
 const THINK_OPEN = /^<\s*think(?:ing)?\b[^>]*>/i, THINK_CLOSE = /<\s*\/\s*think(?:ing)?\s*>/i;

@@ -37,6 +37,7 @@ from deeptutor.services.llm.provider_core.base import (
     LLMProvider,
     LLMResponse,
     ToolCallRequest,
+    check_end,
     is_delta_event,
     until_silent,
 )
@@ -1288,6 +1289,11 @@ class OpenAICompatProvider(LLMProvider):
                                     buffered["name"],
                                     buffered["arguments"],
                                 )
+            check_end(
+                self._effective_base or "",
+                str(request_kwargs.get("model")),
+                any(chunk.choices and chunk.choices[0].finish_reason for chunk in chunks),
+            )
             return self._parse_chunks(chunks)
         except asyncio.TimeoutError:
             return LLMResponse(

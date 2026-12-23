@@ -290,6 +290,12 @@ async def _begin(
         await library_work.order(operation, run, **order)
     except library_work.HostAway:
         background_tasks.add_task(function, *arguments, **named)
+    except Exception:
+        # Nobody will do it, with a full disk for example. The page already says that it is being done.
+        tracker = ProgressTracker(order["kb_name"], Path(order["base_dir"]))
+        tracker.task_id = order["task_id"]
+        _tell_interrupted(tracker, order["task_id"])
+        raise
 
 
 def _ended_well(task_id: str) -> None:
