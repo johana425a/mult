@@ -85,9 +85,9 @@ export function ActivityOrb({
   box?: number;
   tone?: OrbTone;
   /**
-   * For an orb that has faded out but stays mounted. The browser goes on
-   * drawing a canvas that is transparent, so without this every resting row
-   * of a list costs as much as a running one.
+   * For work that is over. The browser goes on drawing a canvas even when it
+   * has faded out, so without this every resting row of a list and every
+   * finished answer costs as much as a running one.
    */
   paused?: boolean;
   className?: string;
