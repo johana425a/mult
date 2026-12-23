@@ -57,7 +57,7 @@ import { ProviderList } from './provider-list';
 import { PINNED_PROVIDER_ID } from './provider-links';
 import { ProviderConfigPanel } from './provider-config-panel';
 import { PDFSettings } from './pdf-settings';
-import { PDF_PROVIDERS, selectablePdfProviders } from '@/lib/pdf/constants';
+import { documentReaderName, PDF_PROVIDERS, selectablePdfProviders } from '@/lib/pdf/constants';
 import type { PDFProviderId } from '@/lib/pdf/types';
 import { ImageSettings } from './image-settings';
 import { IMAGE_PROVIDERS } from '@/lib/media/image-providers';
@@ -728,7 +728,7 @@ export function SettingsDialog({ open, onOpenChange, initialSection }: SettingsD
         if (!p) return null;
         id = selectedPdfProviderId;
         icon = p.icon;
-        name = p.name;
+        name = documentReaderName(p.id, t);
         configured = configuredOf(pdfProvidersConfig[selectedPdfProviderId], p.requiresApiKey);
         enabledFlag = pdfProvidersConfig[selectedPdfProviderId]?.enabled !== false;
         setProviderEnabled = (checked) =>
@@ -1047,7 +1047,7 @@ export function SettingsDialog({ open, onOpenChange, initialSection }: SettingsD
                       )}
                       {serviceTab === 'pdf' && (
                         <ProviderListColumn
-                          providers={selectablePdfProviders()}
+                          providers={selectablePdfProviders().map((provider) => ({ ...provider, name: documentReaderName(provider.id, t) }))}
                           configs={pdfProvidersConfig}
                           selectedId={selectedPdfProviderId}
                           onSelect={setSelectedPdfProviderId}

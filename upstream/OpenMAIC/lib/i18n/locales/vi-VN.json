@@ -2189,7 +2189,8 @@
     "enableNarration": "Bật lời dẫn trên máy này",
     "mediaHint": "Có thể chọn riêng dịch vụ tạo hình ảnh và video trong phần cài đặt.",
     "madeWithAi": "Được tạo với sự hỗ trợ của AI · Công cụ chính: Codex",
-    "localDocuments": "Tài liệu được đọc trên máy này, không cần API phân tích. Trang quét dùng OCR có sẵn. Hãy đối chiếu biểu đồ, công thức và bố cục phức tạp với bản gốc. Ghi chú đọc được lưu cùng kết quả."
+    "localDocuments": "Tài liệu được đọc trên máy này, không cần API phân tích. Trang quét dùng OCR có sẵn. Hãy đối chiếu biểu đồ, công thức và bố cục phức tạp với bản gốc. Ghi chú đọc được lưu cùng kết quả.",
+    "localReader": "Trình đọc DeepSteam"
   },
   "playerControls": {
     "toggleSidebar": "Hiện hoặc ẩn danh sách trang",

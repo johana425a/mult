@@ -2,16 +2,17 @@ import { DOCUMENT_MIME_TYPES } from '../mime';
 import type { DocumentExtractorProvider } from '../types';
 import { getDocumentExtractorManifestEntry } from './manifest';
 
-function textDecoderForBuffer(buffer: Buffer): TextDecoder {
-  if (buffer.length >= 2) {
-    if (buffer[0] === 0xff && buffer[1] === 0xfe) return new TextDecoder('utf-16le');
-    if (buffer[0] === 0xfe && buffer[1] === 0xff) return new TextDecoder('utf-16be');
+/** In the order the workspace reads text files: UTF-16 with its mark, UTF-8, and what Chinese programs without Unicode write. */
+function decodeText(buffer: Buffer): string {
+  const mark = buffer.length >= 2 ? buffer.readUInt16BE(0) : 0;
+  for (const encoding of [mark === 0xfffe ? 'utf-16le' : mark === 0xfeff ? 'utf-16be' : 'utf-8', 'gb18030']) {
+    try {
+      return new TextDecoder(encoding, { fatal: true }).decode(buffer);
+    } catch {
+      // Not written in this encoding.
+    }
   }
-  if (buffer.length >= 3 && buffer[0] === 0xef && buffer[1] === 0xbb && buffer[2] === 0xbf) {
-    return new TextDecoder('utf-8');
-  }
-
-  return new TextDecoder('utf-8');
+  return new TextDecoder('utf-8').decode(buffer);
 }
 
 export const textDocumentExtractorProvider: DocumentExtractorProvider = {
@@ -20,7 +21,7 @@ export const textDocumentExtractorProvider: DocumentExtractorProvider = {
   // here. The 'plain-text' entry is static and pinned by the registry sync test.
   ...getDocumentExtractorManifestEntry('plain-text')!,
   async extract(input) {
-    const text = textDecoderForBuffer(input.buffer).decode(input.buffer);
+    const text = decodeText(input.buffer);
     const isMarkdown =
       input.mimeType === DOCUMENT_MIME_TYPES.markdown || input.mimeType === 'text/x-markdown';
     return {

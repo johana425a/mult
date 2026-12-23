@@ -2189,7 +2189,8 @@
     "enableNarration": "Turn on narration on this computer",
     "mediaHint": "Image and video generation can be chosen separately in the settings.",
     "madeWithAi": "Made with the help of AI · Main tool: Codex",
-    "localDocuments": "Documents are read on this computer; no parsing API is needed. Scanned pages use the built-in OCR. Check charts, formulas and complex layouts against the original. Reading notes are kept with the result."
+    "localDocuments": "Documents are read on this computer; no parsing API is needed. Scanned pages use the built-in OCR. Check charts, formulas and complex layouts against the original. Reading notes are kept with the result.",
+    "localReader": "DeepSteam reader"
   },
   "playerControls": {
     "toggleSidebar": "Show or hide the page list",

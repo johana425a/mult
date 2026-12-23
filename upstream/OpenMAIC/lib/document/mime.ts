@@ -152,9 +152,9 @@ for (const f of DOCUMENT_FORMATS) {
 
 const M = DOCUMENT_MIME_TYPES;
 
-/** Formats parsed by the bundled DeepSteam document reader. */
+/** Formats parsed by the bundled DeepSteam document reader. Text files go to `plain-text`, which every page offers beside it. */
 export const DEEPSTEAM_LOCAL_MIMES: readonly string[] = [
-  M.pdf, M.docx, M.pptx, M.xlsx, M.txt, M.markdown, M.csv,
+  M.pdf, M.docx, M.pptx, M.xlsx,
   M.png, M.jpeg, M.webp, M.gif, M.bmp,
 ];
 
@@ -179,7 +179,7 @@ export const MINERU_CLOUD_MIMES: readonly string[] = [
 ];
 
 /** Local text extractor — no external dependency. */
-export const PLAIN_TEXT_MIMES: readonly string[] = [M.txt, M.markdown, 'text/x-markdown'];
+export const PLAIN_TEXT_MIMES: readonly string[] = [M.txt, M.markdown, 'text/x-markdown', M.csv];
 
 /**
  * AliDocMind (LLM version) image formats per the official contract:

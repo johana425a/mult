@@ -2189,7 +2189,8 @@
     "enableNarration": "Ativar a narração deste computador",
     "mediaHint": "A geração de imagens e vídeos é escolhida separadamente nas configurações.",
     "madeWithAi": "Feito com ajuda de IA · Ferramenta principal: Codex",
-    "localDocuments": "Os documentos são lidos neste computador, sem API de análise. Páginas digitalizadas usam o OCR incluído. Compare gráficos, fórmulas e layouts complexos com o original. As notas de leitura ficam com o resultado."
+    "localDocuments": "Os documentos são lidos neste computador, sem API de análise. Páginas digitalizadas usam o OCR incluído. Compare gráficos, fórmulas e layouts complexos com o original. As notas de leitura ficam com o resultado.",
+    "localReader": "Leitor do DeepSteam"
   },
   "playerControls": {
     "toggleSidebar": "Mostrar ou ocultar a lista de páginas",
