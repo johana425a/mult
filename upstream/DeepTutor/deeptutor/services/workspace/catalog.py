@@ -214,6 +214,7 @@ class WorkspaceCatalogMixin:
                 "INSERT INTO workspaces VALUES (?, ?)",
                 (row["workspace_id"], json.dumps(row, ensure_ascii=False)),
             )
+            self._forget_former_place(conn, Path(row["path"]))
         return row
 
     def _registered_binding(self, row: dict[str, Any]) -> WorkspaceBinding:
@@ -425,7 +426,10 @@ class WorkspaceCatalogMixin:
         self._assert_allowed_root(root)
         if path:
             moved = self._retired_paths().get(root)
-            if moved and Path(moved["path"]).is_dir():
+            # The app leaves a copy behind when it moves a workspace. A folder
+            # that the learner moved leaves nothing: another may take its place.
+            vacated = moved and str(root) in moved.get("vacated_paths", [])
+            if moved and not vacated and Path(moved["path"]).is_dir():
                 raise WorkspaceError("This workspace moved. Open its new location to continue.")
             if not root.is_dir():
                 raise WorkspaceError("The selected workspace folder does not exist.")
@@ -490,8 +494,24 @@ class WorkspaceCatalogMixin:
             row.update(
                 path=str(root),
                 follows_root=False,
-                previous_paths=[*(p for p in row.get("previous_paths", []) if p != str(root)), before],
+                previous_paths=[*row.get("previous_paths", []), before],
+                vacated_paths=[*row.get("vacated_paths", []), before],
             )
+            conn.execute(
+                "UPDATE workspaces SET payload = ? WHERE id = ?",
+                (json.dumps(row, ensure_ascii=False), workspace_id),
+            )
+            self._forget_former_place(conn, root)
+
+    @staticmethod
+    def _forget_former_place(conn: sqlite3.Connection, root: Path) -> None:
+        """A workspace lies at *root* now, so the place no longer stands for an earlier one."""
+        for workspace_id, payload in conn.execute("SELECT id, payload FROM workspaces").fetchall():
+            row = json.loads(payload)
+            if str(root) not in row.get("previous_paths", []):
+                continue
+            for key in ("previous_paths", "vacated_paths"):
+                row[key] = [path for path in row.get(key, []) if path != str(root)]
             conn.execute(
                 "UPDATE workspaces SET payload = ? WHERE id = ?",
                 (json.dumps(row, ensure_ascii=False), workspace_id),

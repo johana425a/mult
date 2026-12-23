@@ -36,6 +36,7 @@ from deeptutor.core.assessment import (
     ASSESSMENT_TYPES,
     QUESTION_ORIGIN_TYPES,
 )
+from deeptutor.services.file_io import file_identity
 from deeptutor.services.path_service import get_path_service
 from deeptutor.services.practice.answers import (
     entry_options,
@@ -364,6 +365,9 @@ class QuestionBankQuery:
 class SQLiteSessionStore:
     """Persist unified chat sessions and messages in a SQLite database."""
 
+    _ready_file: tuple[int, int] | None = None
+    _owner = ""
+
     def __init__(self, db_path: Path | None = None) -> None:
         path_service = get_path_service()
         self.db_path = db_path or path_service.get_chat_history_db()
@@ -373,9 +377,25 @@ class SQLiteSessionStore:
             WeakKeyDictionary()
         )
         self._locks_guard = threading.Lock()
+        self.make_ready()
+
+    def make_ready(self) -> None:
+        """Prepare the file that lies at the path of this store.
+
+        Another folder may take the place of the first one while the app runs,
+        such as a drive that is plugged in under the same letter. Its file has
+        no tables yet, or older ones, and its conversations name their own
+        workspace.
+        """
+        found = file_identity(self.db_path)
+        if found is not None and found == self._ready_file:
+            return
+        ensure_private_directory(self.db_path.parent)
         with _migration_lock(self.db_path):
             self._initialize()
         ensure_private_file(self.db_path)
+        self._ready_file = file_identity(self.db_path)
+        self._owner = ""
 
     def _migrate_legacy_db(self, path_service) -> None:
         """Move the legacy ``data/chat_history.db`` into ``data/user/`` once."""
@@ -679,27 +699,29 @@ class SQLiteSessionStore:
             migrated += 1
         return migrated
 
-    def adopt_conversations(self, workspace_id: str) -> int:
+    def adopt_conversations(self, workspace_id: str) -> None:
         """Conversations belong to the workspace in whose folder they lie.
 
         A copied folder still names the workspace of the original. Every new
         question in such a conversation was refused.
         """
+        if self._owner == workspace_id:
+            return
         foreign = (
             "json_valid(preferences_json) "
             "AND json_type(preferences_json, '$.workspace_id') IS NOT NULL "
             "AND json_extract(preferences_json, '$.workspace_id') IS NOT ?"
         )
         with self._connect() as conn:
-            if not conn.execute(
+            if conn.execute(
                 f"SELECT 1 FROM sessions WHERE {foreign} LIMIT 1", (workspace_id,)
             ).fetchone():
-                return 0
-            return conn.execute(
-                "UPDATE sessions SET preferences_json = "
-                f"json_set(preferences_json, '$.workspace_id', ?) WHERE {foreign}",
-                (workspace_id, workspace_id),
-            ).rowcount
+                conn.execute(
+                    "UPDATE sessions SET preferences_json = "
+                    f"json_set(preferences_json, '$.workspace_id', ?) WHERE {foreign}",
+                    (workspace_id, workspace_id),
+                )
+        self._owner = workspace_id
 
     def _migrate_workspace_preferences_sync(self) -> int:
         """Run the idempotent data migration under the cross-process lock."""
@@ -5150,26 +5172,28 @@ class SQLiteSessionStore:
 
 
 _instances: dict[str, SQLiteSessionStore] = {}
-_adopted: set[tuple[str, str]] = set()
+
+
+def _store_at(db_path: Path) -> SQLiteSessionStore:
+    store = _instances.get(str(db_path))
+    if store is None:
+        store = _instances[str(db_path)] = SQLiteSessionStore(db_path=db_path)
+    store.make_ready()
+    return store
 
 
 def get_sqlite_session_store() -> SQLiteSessionStore:
     from deeptutor.services.workspace.context import get_workspace_scope
 
-    db_path = get_path_service().get_chat_history_db().resolve()
-    key = str(db_path)
-    if key not in _instances:
-        _instances[key] = SQLiteSessionStore(db_path=db_path)
+    store = _store_at(get_path_service().get_chat_history_db().resolve())
     scope = get_workspace_scope()
     if (
         scope is not None
         and scope.workspace_id
-        and (key, scope.workspace_id) not in _adopted
-        and db_path.is_relative_to(scope.content_root)
+        and store.db_path.is_relative_to(scope.content_root)
     ):
-        _instances[key].adopt_conversations(scope.workspace_id)
-        _adopted.add((key, scope.workspace_id))
-    return _instances[key]
+        store.adopt_conversations(scope.workspace_id)
+    return store
 
 
 def get_sqlite_session_store_for(path_service: Any) -> SQLiteSessionStore:
@@ -5179,11 +5203,7 @@ def get_sqlite_session_store_for(path_service: Any) -> SQLiteSessionStore:
     bank entries into the learner-facing bank; the target scope's path service
     resolves its chat-history db, and instances stay cached per resolved path.
     """
-    db_path = path_service.get_chat_history_db().resolve()
-    key = str(db_path)
-    if key not in _instances:
-        _instances[key] = SQLiteSessionStore(db_path=db_path)
-    return _instances[key]
+    return _store_at(path_service.get_chat_history_db().resolve())
 
 
 __all__ = [

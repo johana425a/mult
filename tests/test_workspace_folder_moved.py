@@ -10,8 +10,11 @@ sys.path[:0] = [str(ROOT), str(ROOT / "upstream/DeepTutor")]
 
 from deeptutor.multi_user import grants, paths  # noqa: E402
 from deeptutor.multi_user.context import reset_current_user, set_current_user  # noqa: E402
+from deeptutor.learning.storage import LearningStore  # noqa: E402
+from deeptutor.services.notebook.service import get_notebook_manager  # noqa: E402
 from deeptutor.services.session import get_session_store, sqlite_store  # noqa: E402
 from deeptutor.services.session.turn_rejection import describe_rejection  # noqa: E402
+from deeptutor.services.storage.file_library import get_file_library_store  # noqa: E402
 from deeptutor.services.workspace import ContentWorkspaceService, WorkspaceError  # noqa: E402
 from deeptutor.services.workspace import service as workspace_service  # noqa: E402
 from deeptutor.services.workspace.context import workspace_context  # noqa: E402
@@ -29,7 +32,6 @@ def installation(data, monkeypatch):
     monkeypatch.setattr(paths, "_ADMIN_SCOPE_CACHE", None)
     monkeypatch.setattr(grants, "GRANTS_DIR", data / "system/grants")
     monkeypatch.setattr(sqlite_store, "_instances", {})
-    monkeypatch.setattr(sqlite_store, "_adopted", set())
     monkeypatch.setattr(workspace_service, "_READY_ROOTS", {})
     return ContentWorkspaceService()
 
@@ -55,8 +57,9 @@ def owner(workspace, session):
         return get_session_store()._get_session_sync(session)["preferences"]["workspace_id"]
 
 
-def rows(service):
-    return {row["workspace_id"]: row for row in service.list_workspaces() if row["kind"] == "workspace"}
+def rows(service, folder):
+    return {row["workspace_id"]: row for row in service.list_workspaces(include_previous_paths=True)
+            if row["kind"] == "workspace" and Path(row["path"]).parent == folder}
 
 
 def test_a_folder_with_a_new_place_is_the_same_workspace(service, tmp_path):
@@ -65,13 +68,13 @@ def test_a_folder_with_a_new_place_is_the_same_workspace(service, tmp_path):
     opened = service.create_workspace("F", str(tmp_path / "F"), resources=None)
     # The name of the folder does not replace the name that the learner chose.
     assert (opened["workspace_id"], opened["display_name"], opened["status"]) == (workspace, "生化", "ready")
-    assert owner(workspace, session) == workspace and len(rows(service)) == 1
+    assert owner(workspace, session) == workspace and len(rows(service, tmp_path)) == 1
 
     # The drive has its first letter again.
     (tmp_path / "F").rename(tmp_path / "E")
     opened = service.create_workspace("期末", str(tmp_path / "E"))
     assert (opened["workspace_id"], opened["display_name"]) == (workspace, "期末")
-    assert Path(rows(service)[workspace]["path"]) == tmp_path / "E"
+    assert Path(rows(service, tmp_path)[workspace]["path"]) == tmp_path / "E"
 
 
 def test_a_name_taken_from_the_folder_follows_the_folder(service, tmp_path):
@@ -90,8 +93,37 @@ def test_a_copy_is_a_workspace_of_its_own_with_its_conversations(service, tmp_pa
     workspace, session = study(service, tmp_path / "E")
     shutil.copytree(tmp_path / "E", tmp_path / "copy")
     copy = service.create_workspace("副本", str(tmp_path / "copy"))["workspace_id"]
-    assert copy != workspace and len(rows(service)) == 2
+    assert copy != workspace and len(rows(service, tmp_path)) == 2
     assert (owner(copy, session), owner(workspace, session)) == (copy, workspace)
+
+
+@pytest.mark.parametrize("arrival", ["another", "copy"])
+def test_the_place_that_a_folder_left_is_free_for_another(service, tmp_path, arrival):
+    workspace, session = study(service, tmp_path / "E")
+    with workspace_context(workspace):
+        assert get_notebook_manager() and get_file_library_store() and LearningStore()
+    (tmp_path / "E").rename(tmp_path / "F")
+    service.create_workspace("F", str(tmp_path / "F"))
+    # The drive letter now belongs to another drive.
+    (tmp_path / "E").mkdir() if arrival == "another" else shutil.copytree(tmp_path / "F", tmp_path / "E")
+    second = service.create_workspace("E", str(tmp_path / "E"))
+    assert second["workspace_id"] != workspace and second["status"] == "ready"
+    first = rows(service, tmp_path)[workspace]
+    assert first["path"] == str(tmp_path / "F") and first["previous_paths"] == []
+    assert owner(workspace, session) == workspace
+
+    # The app still knows the files that the first folder had here.
+    with workspace_context(second["workspace_id"]):
+        assert get_session_store()._create_session_sync("糖")["id"]
+        get_notebook_manager().create_notebook("错题")
+        LearningStore().load("酶")
+        with get_file_library_store()._connect() as library:
+            library.execute("SELECT count(*) FROM library_files")
+
+    # The drives change their letters, and nobody tells the app.
+    (tmp_path / "E").rename(tmp_path / "G")
+    (tmp_path / "F").rename(tmp_path / "E")
+    assert owner(second["workspace_id"], session) == second["workspace_id"]
 
 
 def test_a_folder_from_another_computer_keeps_its_workspace(service, tmp_path, monkeypatch):
