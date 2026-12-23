@@ -168,6 +168,51 @@ def test_a_chatgpt_sign_in_is_sealed_and_an_earlier_one_goes_on(account, tmp_pat
     assert KEY not in store.credentials_path.read_text(encoding="utf-8")
 
 
+def test_the_move_from_an_earlier_version_seals_only_what_somebody_opens_again(account, tmp_path):
+    """Every document of SEALED_DOCUMENTS, sealed as the move does it, gives its key to its reader."""
+    settings = RuntimeSettingsService(tmp_path, process_env={})
+    sign_in = CodexCredentials(1, KEY, KEY + "-r", KEY + "-i", "account", 9_999_999_999, 0)
+    documents = {
+        "model_catalog.json": (
+            catalog_with(KEY),
+            lambda path: keys_of(ModelCatalogService(path).load())[0],
+        ),
+        "settings_draft.json": (
+            {"catalog": catalog_with(KEY)},
+            lambda path: keys_of(SettingsDraftService(path).load()["catalog"])[0],
+        ),
+        "mineru.json": ({"mode": "cloud", "api_token": KEY}, lambda _: settings.load_mineru()["api_token"]),
+        "document_parsing.json": (
+            {"engine": "mineru", "engines": {"mineru": {"api_token": KEY}}},
+            lambda _: settings.load_mineru()["api_token"],
+        ),
+        "integrations.json": (
+            {"pocketbase_admin_password": KEY},
+            lambda _: settings.load_integrations()["pocketbase_admin_password"],
+        ),
+        "pageindex.json": ({"api_key": KEY}, lambda _: settings.load_pageindex()["api_key"]),
+        "ima.json": ({"client_id": "c", "api_key": KEY}, lambda _: settings.load_ima()["api_key"]),
+        "lightrag_server.json": (
+            {"base_url": "http://127.0.0.1:9621", "api_key": KEY},
+            lambda _: settings.load_lightrag_server()["api_key"],
+        ),
+    }
+    for name, (document, key) in documents.items():
+        path = tmp_path / name
+        path.write_text(json.dumps(secret_files.seal(document)), encoding="utf-8")
+        assert KEY not in path.read_text(encoding="utf-8"), name
+        assert key(path) == KEY, name
+        for file in tmp_path.glob("*.json"):
+            file.unlink()
+
+    store = CodexCredentialStore(tmp_path)
+    generation = store.commit_credentials(sign_in, 0).generation
+    moved = secret_files.seal({**sign_in.to_dict(), "generation": generation})
+    store.credentials_path.write_text(json.dumps(moved), encoding="utf-8")
+    assert store.load_credentials().access_token == KEY
+    assert secret_files.SEALED_DOCUMENTS == {*documents, store.credentials_path.name}
+
+
 @pytest.mark.skipif(os.name == "nt", reason="Windows seals")
 def test_without_windows_the_files_stay_as_they_were(tmp_path):
     path = tmp_path / "model_catalog.json"

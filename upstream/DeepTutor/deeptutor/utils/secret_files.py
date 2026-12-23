@@ -24,6 +24,20 @@ _KEY_NAME = re.compile(
 # The ending that the portal's settings use, and that the move from an earlier
 # installation carries over.
 _SEALED = "_protected"
+# The settings documents whose readers open sealed values. The move from an
+# earlier installation seals the keys in these; it leaves behind the keys of
+# every other document, because nothing there could open them.
+SEALED_DOCUMENTS = frozenset({
+    "credentials.v1.json",  # the ChatGPT sign-in
+    "document_parsing.json",
+    "ima.json",
+    "integrations.json",
+    "lightrag_server.json",
+    "mineru.json",  # the earlier name of document_parsing.json
+    "model_catalog.json",
+    "pageindex.json",
+    "settings_draft.json",
+})
 
 
 def ensure_private_directory(path: Path) -> Path:

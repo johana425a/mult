@@ -25,10 +25,12 @@ Rules this module keeps:
   desktop says so and does not start the services. A file that stays locked is
   treated as unreadable after a few tries, so that the app always opens.
 * Only one move runs at a time, also after the desktop itself was killed.
-* Plain-text credentials (API keys and tokens in settings files) are not
-  copied; the learner enters them again. Values protected by Windows DPAPI for
-  this Windows account are copied as they are, after checking that this
-  account can open them; values it cannot open are dropped.
+* No key arrives as plain text. The keys in the settings that this version
+  seals for the Windows account (ADR 0091) are sealed on the way. Other
+  plain-text credentials, such as tokens for MCP servers, are not copied; the
+  learner enters them again. Values that DPAPI already protects are copied as
+  they are, after checking that this account can open them; values it cannot
+  open are dropped.
 * Per-installation process files, locks and tokens are never copied.
 
 Two phases share one journal (``data/.previous-install/journal.json``):
@@ -513,6 +515,18 @@ class PathMap:
         return None
 
 
+def seal_keys(name: str, value):
+    """The document as this version stores it: its keys sealed for the Windows account."""
+    for folder in (ROOT, ROOT / "upstream" / "DeepTutor"):
+        if str(folder) not in sys.path:
+            sys.path.insert(0, str(folder))
+    try:
+        from deeptutor.utils.secret_files import SEALED_DOCUMENTS, seal
+        return seal(value) if name in SEALED_DOCUMENTS else value
+    except Exception:  # noqa: BLE001
+        return value  # What stays readable here is left behind like any other plain key.
+
+
 def strip_secrets(value, found: list, trail: str = ""):
     """Blank plain-text credentials; DPAPI-protected and reference values stay."""
     if isinstance(value, dict):
@@ -823,7 +837,7 @@ def check_portal_credentials(db, tables: list[str], credentials: dict) -> None:
             credentials.setdefault("reenter", []).append("model_connection")
 
 
-def adjust_json_file(path: Path, paths: PathMap, secrets: list | None) -> bool:
+def adjust_json_file(path: Path, paths: PathMap, secrets: list | None, seal: Callable | None = None) -> bool:
     try:
         raw = path.read_text(encoding="utf-8-sig")
     except (OSError, UnicodeError):
@@ -837,6 +851,10 @@ def adjust_json_file(path: Path, paths: PathMap, secrets: list | None) -> bool:
     changed = False
     if paths.mentions(raw):
         value, changed = paths.walk(value)
+    if seal is not None:
+        sealed = seal(path.name, value)
+        changed = changed or sealed != value
+        value = sealed
     if secrets is not None:
         found: list = []
         value = strip_secrets(value, found)
@@ -905,7 +923,8 @@ def adjust_item(item: str, staged: Path, paths: PathMap, credentials: dict) -> d
                 continue
             if lowered.endswith(".json"):
                 secrets = stats["secrets_removed"] if is_secret_settings(item, relative) else None
-                if adjust_json_file(path, paths, secrets):
+                seal = credentials.get("seal", seal_keys) if item == "learning-settings" else None
+                if adjust_json_file(path, paths, secrets, seal):
                     stats["paths"] += 1
             elif lowered.endswith(".jsonl"):
                 if adjust_jsonl_file(path, paths):
@@ -925,7 +944,8 @@ def adjust_item(item: str, staged: Path, paths: PathMap, credentials: dict) -> d
 
 class Migration:
     def __init__(self, program_root: Path = ROOT, *, ports: Iterable[int] = SERVICE_PORTS,
-                 can_open: Callable[[str], bool] | None = None, free_space: Callable[[Path], int] | None = None,
+                 can_open: Callable[[str], bool] | None = None, seal: Callable | None = None,
+                 free_space: Callable[[Path], int] | None = None,
                  desktop_check: Callable[[Path], bool] = desktop_alive):
         self.storage = select_storage(Path(program_root))
         self.program_root = self.storage.program_root
@@ -933,7 +953,7 @@ class Migration:
         self.work = self.state_root / WORK_FOLDER
         self.journal_path = self.work / "journal.json"
         self.ports = tuple(ports)
-        self.credentials = {"can_open": can_open} if can_open else {}
+        self.credentials = {name: tool for name, tool in (("can_open", can_open), ("seal", seal)) if tool}
         self.free_space = free_space or (lambda folder: shutil.disk_usage(folder).free)
         self.desktop_check = desktop_check
         self.version = marker_version(self.program_root) or ""

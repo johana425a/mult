@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
 import sys
 import urllib.request
@@ -127,9 +128,16 @@ def check(new_root: Path, expected: dict, before: dict) -> dict:
     settings = state / "runtime" / "deeptutor-home" / "data" / "user" / "settings"
     interface = json.loads((settings / "interface.json").read_text(encoding="utf-8-sig"))
     record("interface language copied", interface.get("language") == "zh", interface.get("language"))
-    profiles = json.loads((settings / "model_catalog.json").read_text(encoding="utf-8-sig"))["services"]["llm"]["profiles"]
-    custom = [p for p in profiles if p.get("id") == "ci-custom"]
-    record("plain-text key not carried over", custom and custom[0].get("api_key") == "", custom and custom[0].get("api_key"))
+    catalog_text = (settings / "model_catalog.json").read_text(encoding="utf-8-sig")
+    record("custom model connection copied", '"ci-custom"' in catalog_text)
+    record("no readable key in the new version", expected["plain_key"] not in catalog_text)
+    try:
+        from portal.storage import protect
+        sealed = re.findall(r'"api_key_protected":\s*"([^"]+)"', catalog_text)
+        opened = {json.loads(protect(value, decrypt=True)) for value in sealed}
+        record("the learner's key arrived sealed for this Windows account", expected["plain_key"] in opened)
+    except Exception as error:  # noqa: BLE001
+        record("the learner's key arrived sealed for this Windows account", False, type(error).__name__)
     import sqlite3 as _sqlite
     catalog = state / "runtime" / "deeptutor-home" / "data" / "user" / ".runtime" / "workspaces.sqlite3"
     if catalog.is_file():
