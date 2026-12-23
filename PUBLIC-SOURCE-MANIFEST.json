@@ -8284,9 +8284,9 @@
     },
     {
       "path": "tests/test_previous_install_migration.py",
-      "bytes": 44281,
-      "sha256": "bdc28d77b26c7b082adb8cfddf23622ea0e9294e380e1b7d4398dafcbbd073f3",
-      "git_blob_sha": "5bc3d00753b5b4a9bff010f1724496b7cabfef9e"
+      "bytes": 44323,
+      "sha256": "2caa0e9934d63c59cbfc0628d8e2dc98eefdf3414a4c501041344d0652304b5b",
+      "git_blob_sha": "a86a0f48d67695735777183cd48c0c254ad7b4ff"
     },
     {
       "path": "tests/test_provider_display_name.py",
