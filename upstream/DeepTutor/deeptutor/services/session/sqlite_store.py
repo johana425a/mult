@@ -2915,10 +2915,13 @@ class SQLiteSessionStore:
         turn_id: str,
         session_id: str,
     ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        # The title of a new conversation is written after its first answer. The
+        # time that takes is no part of how long the answer took.
         stats = conn.execute(
             """
             SELECT COUNT(*) AS total, COALESCE(MAX(seq), 0) AS last_seq,
-                   MIN(timestamp) AS started_at, MAX(timestamp) AS ended_at,
+                   MIN(timestamp) AS started_at,
+                   MAX(CASE WHEN type != 'session_meta' THEN timestamp END) AS ended_at,
                    COUNT(CASE WHEN type = 'tool_call' THEN 1 END) AS tool_calls
             FROM turn_events WHERE turn_id = ?
             """,

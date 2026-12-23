@@ -24,11 +24,12 @@ export function useNextLine({
   isStreaming: boolean;
 }): string {
   const [line, setLine] = useState<{ text: string; session: string; leaf: string } | null>(null);
-  const leaf = useMemo(() => {
-    if (isStreaming || !messages.length || !sessionId) return null;
+  const [leaf, size] = useMemo(() => {
+    if (isStreaming || !messages.length || !sessionId) return [null, 0];
     const path = buildVisiblePath(messages, selectedBranches).messages;
     const last = path[path.length - 1];
-    return last?.role === "assistant" && last.id != null && last.id > 0 ? String(last.id) : null;
+    return last?.role === "assistant" && last.id != null && last.id > 0
+      ? [String(last.id), last.content.length] : [null, 0];
   }, [isStreaming, messages, selectedBranches, sessionId]);
 
   useEffect(() => {
@@ -45,7 +46,9 @@ export function useNextLine({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [leaf, sessionId, messages.length]);
+    // `size`: a correction put below the answer (ADR 0098) can make the line
+    // wrong. For an answer the server has not changed it repeats its last line.
+  }, [leaf, size, sessionId, messages.length]);
 
   return leaf && line?.session === sessionId && line.leaf === leaf ? line.text : "";
 }
