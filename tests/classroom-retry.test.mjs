@@ -3,10 +3,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const retry = await import(path.join(root, 'upstream/OpenMAIC/components/chat/classroom-retry.ts'));
+const retry = await import(pathToFileURL(path.join(root, 'upstream/OpenMAIC/components/chat/classroom-retry.ts')).href);
 
 test('transient classroom failures are retryable, permanent ones are not', () => {
   const yes = [new Error('Pi chat request failed: 502'), new Error('Pi chat request failed: 503'),
