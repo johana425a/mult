@@ -83,3 +83,21 @@
 資料 5 個、合わせて 360 ページの知識ベースから目標を作ると、読むための呼び出しは 5 回、送った文字は 16.5 万字でした。同じ知識ベースから本を作っても、もう呼び出しません。資料が 60 個ある知識ベースでは、最初の返事の準備が 0.73 秒、二回目から 0.16 秒です。
 
 `tests/test_material_notes.py`、`tests/r11/test_outline_from_materials.py`、`tests/test_book_from_whole_materials.py`、`tests/test_knowledge_base_as_material.py`、`tests/test_book_from_knowledge_base.py`、`tests/test_file_preview_text.py`、`web/tests/book-written-from.spec.tsx`、`web/tests/lesson-pages.spec.tsx`、`web/tests/office-text-preview.spec.tsx`。
+
+## 章の順序と数（2026-12-23 追記）
+
+本物のモデル（`gpt-6.2-sol`、中くらいの思考）で、12 章ある 122 ページの講義から本を作りました。「講義の一章を本の一章にする」と頼みました。二つの間違いがありました。
+
+1. **最初の章が最後になった。** モデルは正しい順に書いていました。アプリはそれを、概念図の `depends_on` の向きで並べ替えていました。「A depends_on B」は、どちらの意味にも読めます。見直しの手順は、草案の向きを普通の読み方に直しました。そのため、アプリの並べ替えは本全体を逆にしました。
+2. **12 章と頼んでも、6 章になった。** 計画の手順には「3 から 8 章」と書いてあり、アプリも 8 章で切っていました。章立ての手順は、学習者の言葉を受け取っていませんでした。
+
+次のように変えます。
+
+- 章の順は、モデルが書いた順のままです。アプリは並べ替えません。最初のページの図の矢印も、前の章から後の章へ向けます。順は、学習者が確認の画面で変えられます。
+- 学習者が章の数を言ったときや、資料の章に合わせてほしいと言ったときは、その数にします（60 章まで）。言わないときは、これまでどおり 3 から 8 章です。
+- 章立ての三つの手順は、どれも学習者の言葉をそのまま受け取ります（`learner_request`）。
+- 返事の長さは、章の数に合わせて広げます。6 章の章立ては約 6,700 トークンでした。
+
+思考の強さを選んだ OpenAI のモデルでは、本、レポート、出題の返事の長さに、思考の分が足されていませんでした（`max_completion_tokens` で渡す呼び出し）。長く考えると、返事が途中で切れました。会話と同じように足します（`openai_responses/converters.py`）。
+
+`tests/test_book_from_whole_materials.py`、`tests/test_openai_model_limits.py`。

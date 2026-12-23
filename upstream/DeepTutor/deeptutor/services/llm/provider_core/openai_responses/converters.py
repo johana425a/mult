@@ -6,7 +6,7 @@ from collections.abc import Mapping
 import json
 from typing import Any
 
-from deeptutor.services.llm.openai_models import rules_go_into_input
+from deeptutor.services.llm.openai_models import openai_output_limit, rules_go_into_input
 from deeptutor.services.session.provider_response_state import (
     normalize_provider_response_state,
 )
@@ -246,6 +246,14 @@ def add_chat_settings(body: dict[str, Any], extra_kwargs: Mapping[str, Any]) -> 
     it does not know before anything is sent.
     """
     settings = adapt_chat_kwargs_to_responses(extra_kwargs)
+    if "max_output_tokens" in settings and extra_kwargs.get("max_output_tokens") is None:
+        # The chat name of the limit means the answer. What the model thinks
+        # comes on top of it, as in the limit that the body was built with.
+        settings["max_output_tokens"] = openai_output_limit(
+            body.get("model"),
+            (body.get("reasoning") or {}).get("effort"),
+            settings["max_output_tokens"],
+        )
     answer_format = settings.pop("response_format", None)
     body.update(settings)
     if not answer_format:

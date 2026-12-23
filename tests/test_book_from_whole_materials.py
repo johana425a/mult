@@ -251,7 +251,7 @@ class WhatAChapterIsWrittenFrom(unittest.TestCase):
 class ThePlanOfTheChapters(TakesNotes, unittest.TestCase):
     """The real planner. Its model answers with an outline and hears what is missing in it."""
 
-    def planned(self, *replies: dict) -> tuple[Spine, list[str]]:
+    def planned(self, *replies: dict, request: str = '') -> tuple[Spine, list[str]]:
         asked: list[str] = []
         answers = list(replies)
 
@@ -271,9 +271,65 @@ class ThePlanOfTheChapters(TakesNotes, unittest.TestCase):
             materials = await self.read(BookInputs(source_refs=[file_of(60)]))
             report = ExplorationReport(chunks=materials.chunks, page_notes=materials.page_notes)
             return await Planner().synthesize(
-                book_id='b1', proposal=BookProposal(title='生化'), exploration=report, materials=materials)
+                book_id='b1', proposal=BookProposal(title='生化'), exploration=report, materials=materials,
+                request=request)
 
         return asyncio.run(plan()), asked
+
+    def test_the_chapters_stay_in_the_order_in_which_the_model_wrote_them(self):
+        """They were sorted by the graph. Turned round, it put the first chapter of a lecture last."""
+        chapters = {'buffers': '水与缓冲体系', 'proteins': '蛋白质', 'enzymes': '酶', 'metabolism': '代谢'}
+        builds_on = (('proteins', 'buffers'), ('enzymes', 'proteins'), ('metabolism', 'enzymes'))
+        for turned in (False, True):  # "A depends_on B" can be read both ways, and models write both.
+            outline = {
+                'concept_graph': {'nodes': [{'id': name, 'label': name} for name in chapters], 'edges': [
+                    {'src': later if turned else earlier, 'dst': earlier if turned else later, 'relation': 'depends_on'}
+                    for later, earlier in builds_on]},
+                'chapters': [{'title': title, 'covers': [name], 'source_pages': ['A1-60']}
+                             for name, title in chapters.items()]}
+            spine, _ = self.planned(outline, {'verdict': 'ok', 'issues': []})
+            self.assertEqual([chapter.title for chapter in spine.chapters], list(chapters.values()), turned)
+            # The arrows of the map on the first page follow the reader as well.
+            names = {node.id: node.label for node in spine.concept_graph.nodes}
+            self.assertEqual([(names[edge.src], names[edge.dst]) for edge in spine.concept_graph.edges
+                              if edge.relation == 'depends_on'],
+                             [('水与缓冲体系', '蛋白质'), ('蛋白质', '酶'), ('酶', '代谢')], turned)
+
+    def test_every_step_hears_the_learner_and_not_only_the_proposal(self):
+        outline = {'chapters': [{'title': '动力学', 'source_pages': ['A1-60']}]}
+        _, asked = self.planned(outline, {'verdict': 'revise', 'issues': [{'detail': '章数不对'}]}, outline,
+                                request='每一章讲义对应书里的一章')
+        self.assertEqual(['learner_request: 每一章讲义对应书里的一章' in prompt for prompt in asked], [True] * 3)
+
+    def test_a_book_with_many_chapters_has_room_in_the_reply(self):
+        limits: list[int] = []
+
+        class Planner(SpineSynthesizer):
+            def __init__(self):
+                self.language, self.max_rounds = 'zh', 1
+
+            def get_prompt(self, *_args):
+                return None
+
+            def get_max_tokens(self):
+                return 12_000
+
+            async def stream_llm(self, *, max_tokens, **_kwargs):
+                limits.append(max_tokens)
+                yield '{"chapters": [{"title": "酶"}]}'
+
+        for count in (3, 30):
+            asyncio.run(Planner().synthesize(
+                book_id='b1', proposal=BookProposal(title='生化', estimated_chapters=count), exploration=None))
+        # Six chapters took a real model 6,700 tokens.
+        self.assertEqual(limits[0], 12_000)
+        self.assertGreater(limits[1], 30 * 1_200)
+
+    def test_the_learner_can_have_a_chapter_for_every_chapter_of_the_lecture(self):
+        read = ideation_agent.IdeationAgent._coerce_proposal
+        for said, kept in ((12, 12), ('12', 12), (None, 4), (500, 60)):
+            proposal = read({'title': '生化', 'estimated_chapters': said}, IdeationContext(user_intent='十二章'))
+            self.assertEqual(proposal.estimated_chapters, kept, said)
 
     def test_every_chapter_keeps_its_pages(self):
         first = {'chapters': [{'title': '动力学', 'source_pages': ['A1-30']}, {'title': '应用'}]}
@@ -315,7 +371,10 @@ class AnEngine(TakesNotes, ABook):
         async def propose(_self, **_kwargs):
             return BookProposal(title='生化', estimated_chapters=2)
 
-        async def ask(_self, *, read, stage='', **_kwargs):
+        self.outline_prompts = []
+
+        async def ask(_self, *, read, user_prompt='', stage='', **_kwargs):
+            self.outline_prompts.append(user_prompt)
             if 'critique' in stage:
                 return {'verdict': 'ok', 'issues': []}
             first, second = self.source_pages
@@ -373,6 +432,8 @@ class TheWholeWay(AnEngine):
         self.assertEqual(len(prompts), len(set(prompts)))
         self.assertEqual([[place.label for place in chapter.places] for chapter in spine.chapters],
                          [['第 1–30 页'], ['第 31–40 页']])
+        for prompt in self.outline_prompts:
+            self.assertIn('learner_request: 学会酶动力学', prompt)
         report = self.storage.load_exploration(book.id)
         self.assertEqual(report.skimmed, [])
         self.assertEqual(sum(len(note.text) > 0 for note in report.page_notes), len(report.page_notes))

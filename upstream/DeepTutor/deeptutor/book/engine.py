@@ -804,6 +804,7 @@ class BookEngine:
                     proposal=proposal,
                     exploration=exploration,
                     materials=materials,
+                    request=inputs.user_intent,
                     on_round=_on_round,
                 )
 
