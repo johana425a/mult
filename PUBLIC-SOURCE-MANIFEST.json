@@ -12,7 +12,7 @@
     "PACKAGE-MANIFEST.json",
     "PUBLIC-SOURCE-MANIFEST.json"
   ],
-  "file_count": 13044,
+  "file_count": 13045,
   "files": [
     {
       "path": ".gitattributes",
@@ -172,9 +172,9 @@
     },
     {
       "path": "PROJECT-LOG.md",
-      "bytes": 57435,
-      "sha256": "132cb5fb605be6cdbf4602d5a67cc497a1d291ae2c23a70d18f322a349ef2843",
-      "git_blob_sha": "73b78f6b821fc7fc432e4f9a60e8dc5210c6702c"
+      "bytes": 57570,
+      "sha256": "e7bb2ccaea81b10745f6a65d38d07bae5cf100ac8ecf301ee601c75c20e2d61d",
+      "git_blob_sha": "8d5858634774d466eddc34b9693e6e46603b08e4"
     },
     {
       "path": "README.md",
@@ -190,9 +190,9 @@
     },
     {
       "path": "RELEASE.md",
-      "bytes": 61235,
-      "sha256": "74e1b2b6d584cfe248b57e8b3198cd9a08b3d50ed7bc692257b580334c779a5f",
-      "git_blob_sha": "febf6b5dd9925946065b9b499381661880dc4b76"
+      "bytes": 61757,
+      "sha256": "8e049bd282b75b0ca0f273a699685344fab0e093f59d7ed8d6a620aa68eca15f",
+      "git_blob_sha": "6744ab05cc12e977d07138acf0b3094c444cfe9d"
     },
     {
       "path": "Setup-DeepSteam-Portable.ps1",
@@ -1270,9 +1270,9 @@
     },
     {
       "path": "docs/project-status.md",
-      "bytes": 23059,
-      "sha256": "dddef7a5e9598145af10b2b562192b82b4a88bf765981ca6d3524a03448e59de",
-      "git_blob_sha": "ce460c60e37533ec59f43890d59d6e75ca9d625a"
+      "bytes": 23067,
+      "sha256": "26ac5f6f6e51a025779310f7d6db1cc7e25929186f5214aee065aeb76fc78cff",
+      "git_blob_sha": "7dbddd2b892ae64eb75860e1205d25e48aa0bc9d"
     },
     {
       "path": "docs/release-gate.md",
@@ -1342,9 +1342,9 @@
     },
     {
       "path": "docs/validation.md",
-      "bytes": 31590,
-      "sha256": "cbff834e9605616fe0b609f3e8ec7ff39e30bc6b742e803d0b17eac2b18c0d7b",
-      "git_blob_sha": "8c2be0c78800bfa774a0a227b29d852e050293da"
+      "bytes": 31644,
+      "sha256": "02b4f303d4b346fa389826078670a56d32f724d222b52c6180080cdfb9599062",
+      "git_blob_sha": "454c3953cf89e59e91f28f1fc3007beddea17e67"
     },
     {
       "path": "installer/DOCUMENT-RELEASE.md",
@@ -1864,9 +1864,9 @@
     },
     {
       "path": "integration/deeptutor_bridge.py",
-      "bytes": 9260,
-      "sha256": "3d64f143f3a14cbf41831ba8bfc99533f9b23467c3cdf83915a6f1914b8b2425",
-      "git_blob_sha": "89aadf98d85f3d1e0236447da1c9cb71a96b1ce8"
+      "bytes": 10080,
+      "sha256": "fc0d3a83cffd721db3300deb58275a5901b0d72d122e0cf8a2353ee2e866a478",
+      "git_blob_sha": "e3264784e4c1dfce17b814f59456745e333472d5"
     },
     {
       "path": "integration/deeptutor_shared_provider.py",
@@ -6718,9 +6718,9 @@
     },
     {
       "path": "portal/app.py",
-      "bytes": 95014,
-      "sha256": "c2027e587e5f0236d1a094c56dadc4928326ea2e29771e8302e0353c49919d66",
-      "git_blob_sha": "d7cef5e2b28871168e96d34377a3788a435f24d7"
+      "bytes": 95165,
+      "sha256": "98d68aafa7017ef4ef3c9233b61eaf87f8ce280c4bce94a7d080bfb88d740637",
+      "git_blob_sha": "37c11b0ad51d733827a0ab4e6202d508cd3b6003"
     },
     {
       "path": "portal/classroom_evidence.py",
@@ -8512,9 +8512,9 @@
     },
     {
       "path": "tests/test_desktop_public_navigation.py",
-      "bytes": 2718,
-      "sha256": "0462aa7628873fde66355e15724af5c556fa4bbc7327e74f0b0f9c6b025fab54",
-      "git_blob_sha": "98690d0b8e22e0da6928a35792bdcb10d6ef6262"
+      "bytes": 3364,
+      "sha256": "54b554fc7edf7096d64af77eccb84f4f9254be71835a5a47f78aae0e46acfebe",
+      "git_blob_sha": "63400a5b625474a3b4979e80e32c1bad7e7359b5"
     },
     {
       "path": "tests/test_desktop_ui_guard.py",
@@ -8823,6 +8823,12 @@
       "git_blob_sha": "c25289ceee1d2273fbcf465440a036fd7ae732fe"
     },
     {
+      "path": "tests/test_lesson_courses.py",
+      "bytes": 3508,
+      "sha256": "af0fdedb6743b9fd2decbdf7bb505b8e5fbdf3a6373feb50bd79fd1fb42dc279",
+      "git_blob_sha": "00b32f5648e6d6b0754bbd05eb67651fecee2e74"
+    },
+    {
       "path": "tests/test_lesson_figures.py",
       "bytes": 5646,
       "sha256": "7d3b558236d1e2c50ed011d158b04ebf844bf85cb5bf7e2cb36ba8585cef929b",
@@ -9112,9 +9118,9 @@
     },
     {
       "path": "tests/test_quiz_research_replies.py",
-      "bytes": 41918,
-      "sha256": "1715358765c056253589866b2fba81d64a558daaf35f104d18fbe7226f803e58",
-      "git_blob_sha": "8770854909d4c2b7afc98ecded7e100cb6a0ed89"
+      "bytes": 42467,
+      "sha256": "cdc89d8b3262301eb498a9db3b3920cea07d161d512d2de8580c9408d53a4e3c",
+      "git_blob_sha": "b8d9c456df325b18183b06559facf8ea5651a332"
     },
     {
       "path": "tests/test_read_aloud_text.py",
@@ -47389,9 +47395,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/agents/research/utils/citation_markers.py",
-      "bytes": 3614,
-      "sha256": "2d59d2461529744cc3187f040b338bf577d2da054c521860e0aca6c725a719ab",
-      "git_blob_sha": "54262602d822abc43e84f616fda849a88dcd98e8"
+      "bytes": 3894,
+      "sha256": "3432425920649aa47e5a04fe16565fe4453b6aa417262b92deb9aec910500084",
+      "git_blob_sha": "15b3c7cc718f3c0b33fb4ae41abf277cb1f5b7b7"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/agents/research/utils/json_utils.py",
@@ -57061,9 +57067,9 @@
     },
     {
       "path": "upstream/DeepTutor/web/components/education/EducationStudio.tsx",
-      "bytes": 79978,
-      "sha256": "c29fe5d98de9accd878142df2adbb805a3620547986683b773fd72bf7c19c908",
-      "git_blob_sha": "857bcb1c50936994c6f11c596e26c31d7b19d386"
+      "bytes": 80361,
+      "sha256": "14b3fba15e0c9b893c7859d533cf6d6458f46c276f061850a4dfd16073b35ead",
+      "git_blob_sha": "7a3a5e6db9aebc6fd5c25a0ecec33b5fc2872b16"
     },
     {
       "path": "upstream/DeepTutor/web/components/education/HarnessConnect.tsx",
@@ -63727,9 +63733,9 @@
     },
     {
       "path": "upstream/DeepTutor/web/tests/education-refusals.spec.tsx",
-      "bytes": 6982,
-      "sha256": "c7b35d27a5b17577e9f419e9312ef7599c8160eecb55ba4b14362cbd48a4feb1",
-      "git_blob_sha": "61910eb37f85d2057ff2cfe59d85ec51cd608236"
+      "bytes": 8065,
+      "sha256": "48217e4572b4fdb06a7a6b493a7eed3c1c48dd7edda05a9cd07ca356d85fb705",
+      "git_blob_sha": "227b6f67e809bfec22a36ea668c84ab828c79652"
     },
     {
       "path": "upstream/DeepTutor/web/tests/epub-display-preferences.spec.tsx",
