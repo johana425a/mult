@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import FileResponse
 
 from deeptutor.api.routers.auth import require_auth
+from deeptutor.api.utils.file_for_page import FileForPage
 from deeptutor.multi_user.context import get_current_user_or_none
 from deeptutor.multi_user.partner_access import visible_partners
 from deeptutor.multi_user.paths import get_current_path_service, get_path_service_for_scope
@@ -85,4 +86,4 @@ async def read_output(
         path = _resolve_partner_output(output_path)
         if path is None:
             raise
-    return FileResponse(path)
+    return FileForPage(path)

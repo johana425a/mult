@@ -9,7 +9,7 @@ Per-user isolation comes from the path service, exactly as for notebooks: the
 store resolves ``<user workspace>/reading`` at call time, so a request already
 scoped to a user by the auth dependency reaches only that user's materials.
 
-The raw-file route returns a ``FileResponse``, which serves HTTP Range requests.
+The raw-file route returns a ``FileForPage``, which serves HTTP Range requests.
 That matters: it is what lets pdf.js load a large PDF incrementally instead of
 pulling the whole file before rendering page one.
 """
@@ -31,6 +31,7 @@ from fastapi.params import File
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field, model_validator
 
+from deeptutor.api.utils.file_for_page import FileForPage
 from deeptutor.learning.storage import LearningStore
 from deeptutor.multi_user.learning_access import (
     assert_learning_material,
@@ -66,6 +67,7 @@ from deeptutor.reading.knowledge_capture import (
 from deeptutor.reading.models import MAX_TEXT_SELECTOR_CHARS
 from deeptutor.reading.layout_upgrade import upgrade_layout
 from deeptutor.reading.store import _safe_filename
+from deeptutor.services.file_io import file_in_use
 from deeptutor.services.session.workspace_preferences import WORKSPACE_MODE_READING
 from deeptutor.services.settings.interface_settings import get_ui_language
 from deeptutor.utils.document_validator import DocumentValidator
@@ -167,6 +169,9 @@ def _http_error(exc: Exception) -> HTTPException:
             'code': exc.code, 'stage': exc.stage, 'message': str(exc),
             'diagnostic_id': exc.diagnostic_id, 'retryable': exc.retryable,
         })
+    in_use = file_in_use(exc)
+    if in_use:
+        return HTTPException(status_code=409, detail=in_use)
     if isinstance(exc, PermissionError):
         return HTTPException(status_code=403, detail=str(exc))
     if isinstance(exc, MaterialNotFound):
@@ -1221,6 +1226,11 @@ async def remove_epub_pairing(pairing_id: str) -> dict[str, Any]:
 
 @router.delete("/materials/{material_id}")
 async def delete_material(material_id: str) -> dict[str, Any]:
+    # A long video takes a while to delete, and so does a file that is in use.
+    return await asyncio.to_thread(_delete_material, material_id)
+
+
+def _delete_material(material_id: str) -> dict[str, Any]:
     store = _store()
     catalog = _catalog()
     record = catalog.get_material(material_id)
@@ -1372,7 +1382,7 @@ async def find_revision_unit(material_id: str, revision: int, locator: int) -> d
 @router.get("/materials/{material_id}/raw")
 async def get_raw(material_id: str) -> FileResponse:
     """The original bytes, for the faithful viewer. Serves Range requests."""
-    return _material_file_response(material_id, browser_ready=False)
+    return await asyncio.to_thread(_material_file_response, material_id, browser_ready=False)
 
 
 @router.get("/materials/{material_id}/render")
@@ -1394,7 +1404,7 @@ def _material_file_response(material_id: str, *, browser_ready: bool) -> FileRes
             status_code=404,
             detail=f"{manifest.filename} has no stored original to render.",
         )
-    return FileResponse(
+    return FileForPage(
         path,
         media_type=manifest.mime or "application/octet-stream",
         filename=manifest.filename,
@@ -1419,7 +1429,7 @@ async def get_snapshot_asset(material_id: str, asset_name: str) -> FileResponse:
     mime = snapshot_asset_mime(data)
     if mime is None:
         raise HTTPException(status_code=404, detail="Snapshot image is invalid.")
-    return FileResponse(
+    return FileForPage(
         path,
         media_type=mime,
         filename=path.name,
@@ -1455,7 +1465,7 @@ async def get_material_media(material_id: str, name: str) -> FileResponse:
         raise _http_error(exc) from exc
     if path is None:
         raise HTTPException(status_code=404, detail="No such image in this material.")
-    return FileResponse(
+    return FileForPage(
         path,
         media_type=mime or "image/png",
         filename=name,

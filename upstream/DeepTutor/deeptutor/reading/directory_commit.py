@@ -13,6 +13,7 @@ from weakref import WeakValueDictionary
 
 from deeptutor.reading.models import ReadingError
 from deeptutor.services.file_io import _atomic_replace, atomic_write_json
+from deeptutor.services.shown_files import given_way
 
 log=logging.getLogger(__name__)
 
@@ -110,11 +111,13 @@ def _publish(material,stage,backup):
             'had_original':material.exists(),'diagnostic_id':diagnostic}
     atomic_write_json(journal_path(material),record)
     try:
-        if material.exists():_atomic_replace(material,backup)
-        try:_atomic_replace(stage,material)
-        except BaseException:
-            if backup.exists() and not material.exists():_atomic_replace(backup,material)
-            raise
+        # A player that asks for its lecture between the two moves would not find it.
+        with given_way(material):
+            if material.exists():_atomic_replace(material,backup)
+            try:_atomic_replace(stage,material)
+            except BaseException:
+                if backup.exists() and not material.exists():_atomic_replace(backup,material)
+                raise
     except PermissionError as exc:
         # The original may be in backup if both publication and rollback fail.
         # Leave both copies and the recovery record for the next read/restart.

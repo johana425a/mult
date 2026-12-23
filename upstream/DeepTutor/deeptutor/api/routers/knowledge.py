@@ -14,7 +14,6 @@ import logging
 import mimetypes
 import os
 from pathlib import Path
-import shutil
 import threading
 import traceback
 from typing import TYPE_CHECKING, Annotated, Any
@@ -35,10 +34,12 @@ from fastapi import (
     WebSocket,
     WebSocketDisconnect,
 )
-from fastapi.responses import FileResponse, PlainTextResponse, Response, StreamingResponse
+from fastapi.responses import PlainTextResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from deeptutor.api.routers.auth import require_admin
+from deeptutor.api.utils.file_for_page import FileForPage
+from deeptutor.api.utils.in_use import told_if_in_use
 from deeptutor.api.utils.progress_broadcaster import ProgressBroadcaster
 from deeptutor.api.utils.task_id_manager import TaskIDManager
 from deeptutor.api.utils.task_log_stream import capture_task_logs, get_task_stream_manager
@@ -77,7 +78,7 @@ from deeptutor.multi_user.knowledge_access import (
 )
 from deeptutor.services.config import PROJECT_ROOT, load_config_with_main
 from deeptutor.services.config.catalog_lock import read_catalog
-from deeptutor.services.file_io import atomic_write_json
+from deeptutor.services.file_io import _atomic_replace, atomic_write_json, opened_elsewhere
 from deeptutor.services.rag.factory import (
     DEFAULT_PROVIDER,
     GRAPHRAG_PROVIDER,
@@ -3185,7 +3186,9 @@ async def move_kb_file(kb_name: str, payload: MoveFilePayload):
         )
 
     dest_dir.mkdir(parents=True, exist_ok=True)
-    shutil.move(str(src), str(dest))
+    # Not shutil.move: where a file is in use, that leaves a copy in each folder.
+    with told_if_in_use(src.name):
+        await asyncio.to_thread(_atomic_replace, src, dest)
     from deeptutor.knowledge.unread_files import move_record
     from deeptutor.services.rag.pipelines.llamaindex.source_changes import relocate
 
@@ -3235,7 +3238,7 @@ async def serve_kb_raw_file(kb_name: str, filename: str):
     """
     target = _resolve_kb_raw_file_or_404(kb_name, filename)
     media_type, _ = mimetypes.guess_type(target.name)
-    return FileResponse(
+    return FileForPage(
         target,
         media_type=media_type or "application/octet-stream",
         filename=target.name,
@@ -3347,7 +3350,8 @@ async def delete_kb_file(kb_name: str, filename: str):
         )
     # Source figures are dropped by remove_raw_document, the layer every
     # deletion path (this route and both source syncs) shares.
-    removal = await asyncio.to_thread(remove_raw_document, Path(kb_dir), target)
+    with told_if_in_use(target.name):
+        removal = await asyncio.to_thread(remove_raw_document, Path(kb_dir), target)
     return {
         "status": "ok",
         "path": removal.rel_path,
@@ -3360,7 +3364,10 @@ async def _delete_kb(kb_name: str) -> dict[str, str]:
     try:
         manager, resolved_name, base_dir = _writable_kb(kb_name)
         await library_work.forget(base_dir, resolved_name)
-        success = manager.delete_knowledge_base(resolved_name, confirm=True)
+        # Thousands of files take a while, and so does one that is in use.
+        success = await asyncio.to_thread(
+            manager.delete_knowledge_base, resolved_name, confirm=True
+        )
     except HTTPException:
         # Re-raised before the catch-all below, which used to turn a 404 from
         # ``_writable_kb`` into a 500 whose detail read "404: ... not found".
@@ -3663,6 +3670,8 @@ async def _create_knowledge_base_owned(
         kb_base_dir = _current_kb_base_dir()
         if name in manager.list_knowledge_bases():
             raise HTTPException(status_code=400, detail=f"Knowledge base '{name}' already exists")
+        if left := await asyncio.to_thread(manager.left_of_deleted, name):
+            raise HTTPException(status_code=409, detail=opened_elsewhere(left.name))
 
         rag_provider = _validate_registered_provider(rag_provider)
         embedding_selection, embedding_config = _resolve_embedding_form(

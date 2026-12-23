@@ -886,6 +886,8 @@
   "\"{{title}}\" is too large to unpack here. Unpack it and upload its files in several parts.": "\"{{title}}\" is too large to unpack here. Unpack it and upload its files in several parts.",
   "\"{{title}}\" is not a ZIP archive, or it is damaged.": "\"{{title}}\" is not a ZIP archive, or it is damaged.",
   "\"{{title}}\" is protected by a password. Unpack it and upload its files.": "\"{{title}}\" is protected by a password. Unpack it and upload its files.",
+  "\"{{title}}\" is open in another program. Close it there, then try again.": "\"{{title}}\" is open in another program. Close it there, then try again.",
+  "A file that has to change is open in another program. Close it there, then try again.": "A file that has to change is open in another program. Close it there, then try again.",
   "\"{{title}}\" holds no file that a knowledge base can read.": "\"{{title}}\" holds no file that a knowledge base can read.",
   "Knowledge base '{{title}}' already exists": "Knowledge base '{{title}}' already exists",
   "The names of these files are too long for this computer. Shorten them, then try again.": "The names of these files are too long for this computer. Shorten them, then try again.",

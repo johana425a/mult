@@ -18,6 +18,7 @@ from deeptutor.services.config import (
     load_system_settings,
 )
 from deeptutor.services.config.origins import normalize_origins
+from deeptutor.services.file_io import file_in_use
 from deeptutor.services.path_service import get_path_service
 
 ensure_runtime_settings_files()
@@ -508,6 +509,8 @@ async def json_error_boundary(request: Request, call_next):
             exc,
             exc_info=True,
         )
+        if in_use := file_in_use(exc):
+            return JSONResponse(status_code=409, content={"detail": in_use})
         return JSONResponse(
             status_code=500,
             content={

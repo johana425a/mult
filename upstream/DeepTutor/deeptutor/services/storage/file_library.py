@@ -34,6 +34,7 @@ import time
 from typing import Any, Iterator
 import uuid
 
+from deeptutor.services.file_io import remove_file
 from deeptutor.services.path_service import get_path_service
 
 logger = logging.getLogger(__name__)
@@ -198,7 +199,7 @@ class FileLibraryStore:
         target = self._file_path(library_path)
         if target.exists():
             try:
-                target.unlink()
+                remove_file(target)
             except OSError as exc:
                 logger.warning("failed to delete library file %s: %s", target, exc)
             # Try to remove now-empty parent dirs up to (but not including) root

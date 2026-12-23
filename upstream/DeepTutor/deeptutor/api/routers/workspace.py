@@ -10,6 +10,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from deeptutor.api.routers.auth import require_auth
+from deeptutor.api.utils.file_for_page import FileForPage
 from deeptutor.multi_user.partner_access import visible_partners
 from deeptutor.multi_user.paths import user_context
 from deeptutor.services.auth import TokenPayload
@@ -145,7 +146,7 @@ async def download_workspace_export(operation_id: str) -> FileResponse:
     from deeptutor.services.workspace.data_migration import export_path
 
     try:
-        return FileResponse(
+        return FileForPage(
             export_path(operation_id),
             media_type="application/zip",
             filename=f"deeptutor-data-{operation_id[:8]}.zip",
@@ -342,7 +343,7 @@ async def read_workspace_item(
                 status_code=status.HTTP_404_NOT_FOUND, detail="File not found"
             ) from exc
         path, item = resolved
-    return FileResponse(
+    return FileForPage(
         path,
         media_type=item.mime_type,
         filename=item.filename,

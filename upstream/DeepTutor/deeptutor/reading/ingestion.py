@@ -31,7 +31,7 @@ from deeptutor.reading.catalog_models import (
 )
 from deeptutor.reading.catalog_store import ReadingCatalogStore
 from deeptutor.reading.extract import split_markdown_by_headings
-from deeptutor.reading.models import OutlineEntry, ReadingError, UnitReference
+from deeptutor.reading.models import MaterialManifest, OutlineEntry, ReadingError, UnitReference
 from deeptutor.reading.store import ReadingStore, content_hash
 from deeptutor.reading.domestic_video import domestic_video_source, load_domestic_video
 from deeptutor.services.web_source.markdown import strip_leading_snapshot_provenance
@@ -625,6 +625,9 @@ class ReadingIngestionService:
                     material_id, IngestionStatus.PROCESSING, progress=progress
                 )
             segments = build_transcript_segments(cues)
+            await asyncio.to_thread(
+                self._store_transcript, material_id, manifest, display_name, segments
+            )
         except Exception as exc:
             logger.exception("Reading media ingestion failed for material %s", material_id)
             self.catalog.update_material_status(
@@ -635,17 +638,36 @@ class ReadingIngestionService:
             )
             raise
 
+        return self.catalog.upsert_material(
+            content_id=material_id,
+            material_id=material_id,
+            filename=display_name,
+            title=stem,
+            source_kind=record.source_kind,
+            mime=manifest.mime,
+            render_mode=manifest.render_mode,
+            cover_url=record.cover_url,
+            duration_seconds=record.duration_seconds,
+            status=IngestionStatus.READY,
+        )
+
+    def _store_transcript(
+        self,
+        material_id: str,
+        manifest: MaterialManifest,
+        display_name: str,
+        segments: Sequence[TranscriptSegment],
+    ) -> None:
         # No speech is a property of the recording, not a failure of the
         # import: a silent screencast should still open and play, exactly as a
         # YouTube video without captions already does.
         spoken = bool(segments)
-        await asyncio.to_thread(
-            self.reading_store.ingest_units,
+        self.reading_store.ingest_units(
             material_id,
             filename=display_name,
             units=[row.text for row in segments] if spoken else [TRANSCRIPT_UNAVAILABLE_TEXT],
             unit="segment",
-            title=stem,
+            title=Path(display_name).stem,
             mime=manifest.mime,
             extractor="configured-stt" if spoken else "media-no-speech",
             render_mode=manifest.render_mode,
@@ -666,18 +688,6 @@ class ReadingIngestionService:
             ]
             if spoken
             else [UnitReference(locator=1, source_href="#t=0", title=_clock(0))],
-        )
-        return self.catalog.upsert_material(
-            content_id=material_id,
-            material_id=material_id,
-            filename=display_name,
-            title=stem,
-            source_kind=record.source_kind,
-            mime=manifest.mime,
-            render_mode=manifest.render_mode,
-            cover_url=record.cover_url,
-            duration_seconds=record.duration_seconds,
-            status=IngestionStatus.READY,
         )
 
     async def import_media(

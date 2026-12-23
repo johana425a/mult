@@ -35,6 +35,8 @@ export const SERVICE_MESSAGE_TEMPLATES = [
   // Files attached to a question (deeptutor/utils/document_extractor.py)
   'Only the first {{kept}} of {{total}} characters were read. Attach only the part you need.',
   'Configured parser failed; using local PDF text: {{detail}}',
+  // A file that Windows does not let go of (deeptutor/services/file_io.py)
+  '"{{title}}" is open in another program. Close it there, then try again.',
   // Files added to a knowledge base (deeptutor/knowledge/uploads.py)
   '"{{title}}" is too large to unpack here. Unpack it and upload its files in several parts.',
   '"{{title}}" is not a ZIP archive, or it is damaged.',

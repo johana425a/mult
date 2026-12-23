@@ -13,10 +13,8 @@ from functools import wraps
 import hashlib
 import json
 import logging
-import os
 from pathlib import Path
 import shutil
-import stat
 from threading import RLock
 import time
 from typing import Any
@@ -41,7 +39,7 @@ from deeptutor.services.config.catalog_lock import (
     read_catalog,
     read_catalog_for_change,
 )
-from deeptutor.services.file_io import atomic_write_json
+from deeptutor.services.file_io import atomic_write_json, remove_folder
 from deeptutor.services.rag.factory import (
     DEFAULT_PROVIDER,
     IMA_PROVIDER,
@@ -89,6 +87,11 @@ def _assert_move_id_available(base_dir: Path, name: str) -> None:
 # let a list-call mid-creation racy-delete the entry. 60s is comfortably longer
 # than the create handshake while still keeping multi-day zombies out.
 _ORPHAN_PRUNE_GRACE_SECONDS = 60
+
+# In the folder of a deleted base while another program has some of its files open.
+_DELETED = ".deleted"
+# On Windows each try waits a second for that program, so not at every look at the list.
+_DELETED_AGAIN_SECONDS = 60
 
 # External/manual index changes are re-probed within this interval (#1711).
 # Normal indexing writes kb_config.json, which invalidates the snapshot at once.
@@ -756,6 +759,9 @@ class KnowledgeBaseManager:
 
                 # Skip if already in config
                 if item.name in kb_list:
+                    continue
+
+                if self._is_left_of_deleted(item):
                     continue
 
                 # Check if this is a valid KB directory (flat versions or legacy stores)
@@ -1869,35 +1875,16 @@ class KnowledgeBaseManager:
                 return False
 
         if dir_exists:
-
-            def _on_rmtree_error(func, path, exc_info):
-                exc = exc_info[1]
-                if isinstance(exc, FileNotFoundError):
-                    # Race: something else removed the entry between walk and unlink.
-                    return
-                # On Windows (and some bind-mounted filesystems) a read-only bit
-                # or a stale handle from a failed RAG init can block removal.
-                # Clear the read-only bit and retry once; if it still fails, log
-                # and continue so the config entry gets cleaned up regardless —
-                # leaving the KB stuck in the list is worse than orphan files on
-                # disk (issue #370).
-                try:
-                    current_mode = os.stat(path).st_mode
-                    writable_mode = current_mode | stat.S_IWRITE
-                    if stat.S_ISDIR(current_mode):
-                        # POSIX directories need execute permission to remain
-                        # traversable. Replacing the whole mode with S_IWRITE
-                        # leaves an orphan that even later cleanup cannot enter.
-                        writable_mode |= stat.S_IXUSR
-                    os.chmod(path, writable_mode)
-                    func(path)
-                except Exception as retry_exc:
-                    logger.warning(
-                        f"Could not remove '{path}' while deleting KB '{name}': "
-                        f"{retry_exc}. Continuing; orphan files may remain on disk."
-                    )
-
-            shutil.rmtree(kb_dir, onerror=_on_rmtree_error)
+            left = self._remove_folder(kb_dir)
+            if left:
+                # The entry goes all the same: leaving the KB stuck in the list
+                # is worse than orphan files on disk (issue #370).
+                logger.warning(
+                    "%d files of the deleted knowledge base '%s' are in use and stay for now: %s",
+                    len(left),
+                    name,
+                    left[0],
+                )
         elif not connected:
             logger.warning(
                 f"KB directory '{kb_dir}' missing on disk; cleaning up orphaned config entry."
@@ -1909,6 +1896,33 @@ class KnowledgeBaseManager:
             config["knowledge_bases"].pop(name, None)
             self._save_config()
         return True
+
+    def _remove_folder(self, folder: Path, *, patience: float = 3.0) -> list[Path]:
+        """Delete the folder of a base, and return the files that another program has open.
+
+        They get a mark, so that nobody takes them for a base or for the files
+        of a new one with the same name. A later look at the list tries again.
+        """
+        left = [path for path in remove_folder(folder, patience=patience) if path != folder]
+        if left:
+            (folder / _DELETED).touch()
+        return left
+
+    def _is_left_of_deleted(self, folder: Path) -> bool:
+        try:
+            tried = (folder / _DELETED).stat().st_mtime
+        except OSError:
+            return False
+        if time.time() - tried > _DELETED_AGAIN_SECONDS:
+            self._remove_folder(folder, patience=0)
+        return True
+
+    def left_of_deleted(self, name: str) -> Path | None:
+        """A file that still takes up the folder of the deleted base *name*, if there is one."""
+        folder = self.base_dir / name
+        if not (folder / _DELETED).exists():
+            return None
+        return next(iter(self._remove_folder(folder)), None)
 
     def _delete_marginnote4_store(self, name: str, entry: dict) -> None:
         """Remove a MarginNote library's SQLite store, best-effort.

@@ -30,6 +30,7 @@ from fastapi import (
 from fastapi.responses import FileResponse
 
 from deeptutor.api.routers.auth import require_auth
+from deeptutor.api.utils.file_for_page import FileForPage
 from deeptutor.services.auth import TokenPayload
 from deeptutor.services.storage import file_library as _fl
 
@@ -119,7 +120,7 @@ async def download_library_file(
         raise HTTPException(status_code=404, detail="File not found on disk")
 
     media_type = _mime_type(entry["filename"])
-    return FileResponse(
+    return FileForPage(
         path,
         media_type=media_type,
         filename=entry["filename"],

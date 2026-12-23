@@ -16,7 +16,7 @@ from deeptutor.knowledge.indexing_run import IndexingCancelled
 from deeptutor.knowledge.staging import content_hash, stage_source
 from deeptutor.services.config import resolve_llm_runtime_config
 from deeptutor.services.embedding.failures import explain_embedding_failure
-from deeptutor.services.file_io import atomic_write_json
+from deeptutor.services.file_io import atomic_write_json, remove_file
 from deeptutor.services.rag.factory import (
     DEFAULT_PROVIDER,
     LIGHTRAG_PROVIDER,
@@ -180,9 +180,8 @@ def remove_raw_document(kb_dir: Path, file_path: Path) -> RawDocumentRemoval:
     raw_dir = kb_dir / "raw"
     hash_key = _raw_hash_key(file_path, raw_dir)
 
-    target = file_path.resolve()
-    if target.exists():
-        target.unlink()
+    # The page may just be showing it.
+    remove_file(file_path.resolve())
 
     # Best-effort: the manifest may be corrupt or read-only, and reclaiming its
     # bytes must never turn a user's delete into an error. ``remove_source`` is

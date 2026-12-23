@@ -59,7 +59,12 @@ from deeptutor.reading.models import (
     TextSelector,
     UnitReference,
 )
-from deeptutor.services.file_io import atomic_write_text as _atomic_write, read_text
+from deeptutor.services.file_io import (
+    _atomic_replace,
+    atomic_write_text as _atomic_write,
+    read_text,
+    remove_folder,
+)
 from deeptutor.services.path_service import get_path_service
 from deeptutor.reading.directory_commit import (
     publication_lock,
@@ -1302,14 +1307,14 @@ class ReadingStore:
             return
         staged_dir = self.root / f".{material_id}.{uuid.uuid4().hex[:8]}.deleting"
         with self._locked(material_id):
-            os.replace(material_dir, staged_dir)
+            _atomic_replace(material_dir, staged_dir)
             try:
                 yield True
             except BaseException:
-                os.replace(staged_dir, material_dir)
+                _atomic_replace(staged_dir, material_dir)
                 raise
             else:
-                shutil.rmtree(staged_dir, ignore_errors=True)
+                remove_folder(staged_dir)
                 from deeptutor.reading.epub_bilingual import (
                     delete_epub_pairings_for_material,
                 )

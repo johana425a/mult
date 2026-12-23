@@ -886,6 +886,8 @@
   "\"{{title}}\" is too large to unpack here. Unpack it and upload its files in several parts.": "“{{title}}”太大，这里解不开。请先解压，再分几次上传里面的文件。",
   "\"{{title}}\" is not a ZIP archive, or it is damaged.": "“{{title}}”不是 ZIP 压缩包，或者已经损坏。",
   "\"{{title}}\" is protected by a password. Unpack it and upload its files.": "“{{title}}”有密码。请先解压，再上传里面的文件。",
+  "\"{{title}}\" is open in another program. Close it there, then try again.": "“{{title}}”正被别的程序打开着。请先在那边关掉它，再试一次。",
+  "A file that has to change is open in another program. Close it there, then try again.": "要改动的文件正被别的程序打开着。请先关掉那个程序，再试一次。",
   "\"{{title}}\" holds no file that a knowledge base can read.": "“{{title}}”里没有知识库能读的文件。",
   "Knowledge base '{{title}}' already exists": "已经有叫“{{title}}”的知识库了，请换个名字。",
   "The names of these files are too long for this computer. Shorten them, then try again.": "这些文件的名字太长，这台电脑存不下。请改短一些再试。",

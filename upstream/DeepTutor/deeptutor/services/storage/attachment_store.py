@@ -39,7 +39,7 @@ from uuid import uuid4
 
 from deeptutor.partners.helpers import safe_filename
 from deeptutor.services.config import load_system_settings
-from deeptutor.services.file_io import _atomic_replace
+from deeptutor.services.file_io import _atomic_replace, remove_file, remove_folder
 from deeptutor.services.path_service import get_path_service
 
 logger = logging.getLogger(__name__)
@@ -247,10 +247,8 @@ class LocalDiskAttachmentStore:
 
     @staticmethod
     def _rmtree_sync(path: Path) -> None:
-        try:
-            shutil.rmtree(path)
-        except OSError as exc:
-            logger.warning("failed to clean up attachment dir %s: %s", path, exc)
+        for left in remove_folder(path):
+            logger.warning("An attachment is in use and stays for now: %s", left)
 
     @staticmethod
     def _delete_attachment_sync(session_dir: Path, attachment_id: str) -> None:
@@ -258,7 +256,7 @@ class LocalDiskAttachmentStore:
         for entry in session_dir.iterdir():
             if entry.name.startswith(prefix):
                 try:
-                    entry.unlink()
+                    remove_file(entry)
                 except OSError as exc:
                     logger.warning("failed to delete attachment file %s: %s", entry, exc)
         try:

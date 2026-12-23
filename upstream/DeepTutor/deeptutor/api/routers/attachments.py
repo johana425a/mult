@@ -21,8 +21,8 @@ import logging
 import mimetypes
 
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import FileResponse
 
+from deeptutor.api.utils.file_for_page import FileForPage
 from deeptutor.api.utils.http_headers import content_disposition
 from deeptutor.services.storage import (
     LocalDiskAttachmentStore,
@@ -78,4 +78,4 @@ async def get_attachment(
         # User-uploaded data; do not let intermediaries cache it.
         "Cache-Control": "private, max-age=0, must-revalidate",
     }
-    return FileResponse(path=str(target), media_type=media_type, headers=headers)
+    return FileForPage(path=str(target), media_type=media_type, headers=headers)

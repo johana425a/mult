@@ -27,6 +27,7 @@ from fastapi import (
 from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
+from deeptutor.api.utils.file_for_page import FileForPage
 from deeptutor.services.config import load_auth_settings
 from deeptutor.product_brand import PRODUCT_NAME
 
@@ -1397,7 +1398,7 @@ async def get_avatar_image(
         "X-Content-Type-Options": "nosniff",
         "Content-Disposition": "inline",
     }
-    return FileResponse(path=str(target), media_type=media_type, headers=headers)
+    return FileForPage(path=str(target), media_type=media_type, headers=headers)
 
 
 # ---------------------------------------------------------------------------

@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 import json
 import logging
 import os
 from pathlib import Path
+import shutil
+import stat
 import tempfile
 import threading
 import time
 from typing import Any, Callable, TypeVar
+
+from deeptutor.services.shown_files import given_way
 
 logger = logging.getLogger(__name__)
 
@@ -47,29 +52,93 @@ def _sync_to_disk(handle: Any, path: Path) -> None:
             )
 
 
-def _retry_permission_error(operation: Callable[[], T], *, max_retries: int) -> T:
+def _retry_permission_error(
+    operation: Callable[[], T], *, max_retries: int, moving: tuple[Path, ...] = ()
+) -> T:
     """Run *operation*, retrying a transient ``PermissionError`` with backoff.
 
     On Windows a file is occasionally locked by another process (antivirus,
     indexer, or a concurrent reader), which makes opening or replacing it
     raise ``PermissionError``. A short exponential backoff recovers in most
     cases; a lock that outlasts it is re-raised unchanged.
+
+    *moving* names the files or folders that the operation moves, replaces or
+    deletes. If the page is just being sent one of them, that transfer gives
+    way before the second try.
     """
     delay = 0.2
-    for attempt in range(max_retries):
-        try:
-            return operation()
-        except PermissionError:
-            if attempt == max_retries - 1:
-                raise
+    with ExitStack() as cleared:
+        for attempt in range(max_retries):
+            try:
+                return operation()
+            except PermissionError:
+                if attempt == max_retries - 1:
+                    raise
             time.sleep(delay)
             delay = min(delay * 2, 1.6)
+            if moving and attempt == 0:
+                cleared.enter_context(given_way(*moving))
     raise ValueError("max_retries must be at least 1")
 
 
 def _atomic_replace(src: Path, dst: Path, *, max_retries: int = 5) -> None:
     """Replace *dst* with *src*, retrying on transient ``PermissionError``."""
-    _retry_permission_error(lambda: src.replace(dst), max_retries=max_retries)
+    _retry_permission_error(
+        lambda: src.replace(dst), max_retries=max_retries, moving=(src, dst)
+    )
+
+
+def remove_file(path: Path, *, max_retries: int = 5) -> None:
+    """Delete *path* if it is there, also while the page is showing it."""
+    path = Path(path)
+    _retry_permission_error(
+        lambda: path.unlink(missing_ok=True), max_retries=max_retries, moving=(path,)
+    )
+
+
+def remove_folder(folder: Path, *, patience: float = 3.0) -> list[Path]:
+    """Delete *folder* with everything in it, and return the files that stayed.
+
+    On Windows a file stays while another program has it open. The call tries
+    again for *patience* seconds, and always deletes everything else.
+    """
+    folder = Path(folder)
+    give_up = time.monotonic() + patience
+    tries = 0
+    with given_way(folder):
+        while True:
+            shutil.rmtree(folder, onerror=_make_writable)
+            tries += 1
+            if not folder.exists():
+                return []
+            # What was marked read-only goes in the second round.
+            if tries > 1 and time.monotonic() >= give_up:
+                return [path for path in folder.rglob("*") if not path.is_dir()] or [folder]
+            time.sleep(0.1)
+
+
+def _make_writable(_function: Callable[..., object], name: str, _error: object) -> None:
+    """A file marked read-only cannot be deleted on Windows. The next round deletes it."""
+    try:
+        mode = os.stat(name).st_mode
+        # A folder without the right to enter it could never be emptied.
+        os.chmod(name, mode | stat.S_IWRITE | (stat.S_IXUSR if stat.S_ISDIR(mode) else 0))
+    except OSError:
+        pass
+
+
+def file_in_use(error: BaseException, name: str = "") -> str | None:
+    """What to tell the learner when another program has a file open, or None for another error."""
+    # Windows: a folder that holds an open file, an open file, a part of a file that is locked.
+    if not isinstance(error, PermissionError) or getattr(error, "winerror", 0) not in (5, 32, 33):
+        return None
+    return opened_elsewhere(name)
+
+
+def opened_elsewhere(name: str = "") -> str:
+    if name:
+        return f'"{name}" is open in another program. Close it there, then try again.'
+    return "A file that has to change is open in another program. Close it there, then try again."
 
 
 def read_text(path: Path, *, max_retries: int = 5) -> str:
@@ -130,4 +199,12 @@ def atomic_write_text(path: Path, text: str) -> None:
             temporary_path.unlink(missing_ok=True)
 
 
-__all__ = ["atomic_write_json", "atomic_write_text", "read_text"]
+__all__ = [
+    "atomic_write_json",
+    "atomic_write_text",
+    "file_in_use",
+    "opened_elsewhere",
+    "read_text",
+    "remove_file",
+    "remove_folder",
+]
