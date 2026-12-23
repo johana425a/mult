@@ -84,13 +84,15 @@ export default function ToastViewport() {
   );
 }
 
+// A toast floats over anything, pictures included, so every tone sits on an
+// opaque popover. (`bg-[var(--card)]/95` looks right but produces no CSS.)
 function toneClass(tone: Notification["tone"]): string {
   switch (tone) {
     case "error":
-      return "border-[var(--destructive)]/30 bg-[var(--destructive)]/10 text-[var(--destructive)]";
+      return "border-[color-mix(in_srgb,var(--destructive)_30%,transparent)] bg-[color-mix(in_srgb,var(--destructive)_8%,var(--popover))] text-[var(--destructive)]";
     case "success":
-      return "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300";
+      return "border-[color-mix(in_srgb,var(--success)_30%,transparent)] bg-[color-mix(in_srgb,var(--success)_10%,var(--popover))] text-[var(--success-foreground)]";
     default:
-      return "border-[var(--border)] bg-[var(--card)]/95 text-[var(--foreground)]";
+      return "border-[var(--border)] bg-[var(--popover)] text-[var(--popover-foreground)]";
   }
 }

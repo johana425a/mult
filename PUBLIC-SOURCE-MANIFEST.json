@@ -12,7 +12,7 @@
     "PACKAGE-MANIFEST.json",
     "PUBLIC-SOURCE-MANIFEST.json"
   ],
-  "file_count": 12689,
+  "file_count": 12696,
   "files": [
     {
       "path": ".gitattributes",
@@ -961,6 +961,12 @@
       "bytes": 3415,
       "sha256": "34fc190d79a2c753cf5da183ff71f18e33f88bd31995d5c4b243f7ea7a35c8ef",
       "git_blob_sha": "8afdb3d34a708dfb741cf0ef6fd3ab7394d4f5bf"
+    },
+    {
+      "path": "docs/adr-0090-scenic-themes.md",
+      "bytes": 4884,
+      "sha256": "e5eff0b8167beab9343298ce0af4ba9f3de5e31020401576f5ff324163c6f5ce",
+      "git_blob_sha": "c0ed339e556b2432df7aa9861e7245c3cc065397"
     },
     {
       "path": "docs/architecture.md",
@@ -8357,8 +8363,8 @@
     {
       "path": "tests/test_source_ported_patches.py",
       "bytes": 17847,
-      "sha256": "412db8d57b4a2c519eb5938ecf81010eaf1d0afd3d89613e3452c242417a2b87",
-      "git_blob_sha": "7c751042d3b361be96534d07ddb1f923c54aec3c"
+      "sha256": "aaf381457d5373bdae78bcde63f2386703c0df14ab54bea2e6381daa49db3da3",
+      "git_blob_sha": "4efa77b3cf5328caf5e5cddf992d69f03b9f655a"
     },
     {
       "path": "tests/test_storage_paths.py",
@@ -46753,9 +46759,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/api/routers/settings.py",
-      "bytes": 93573,
-      "sha256": "a42358dc40159362a0b9c697c85c70368943c6d5aaea3d16eb7010a6031d24d8",
-      "git_blob_sha": "8e0dc3e66db24a2261c357028fb8fdf4e813ae4f"
+      "bytes": 93587,
+      "sha256": "156d2d6ad5ad525f654f5877a5b89105ca6ade6b3767696eaedfcd8af828c1a3",
+      "git_blob_sha": "4c2ca1e07d7d9753a211f9f07daaefcf6fe376ba"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/api/routers/skills.py",
@@ -49789,9 +49795,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/config/settings_spec.py",
-      "bytes": 28055,
-      "sha256": "a3b82479a55f6dc1497e3dced9d142e3690f7539a52939d6173fa28716b51283",
-      "git_blob_sha": "56a85393d9923bc6bafb5e3e748798ac2216029a"
+      "bytes": 28108,
+      "sha256": "5f787e381ccf5b10580c20e69d723633b4e75379cbe9e32a6fbf1684f8684a61",
+      "git_blob_sha": "8e7945477693f521049359154c81de989968b529"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/config/test_runner.py",
@@ -52321,9 +52327,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/setup/init.py",
-      "bytes": 11120,
-      "sha256": "3cbf51a7363b9fb21c6a687ba92c9dfd770cfe7cf3b0aeb5ac723707bbd4c563",
-      "git_blob_sha": "661489094020acea825c64a00e3d6272580fc76c"
+      "bytes": 11096,
+      "sha256": "05454106c0fb3a3aa6719280443f02f8470214dfddc1c0ffddf86614b4d88cf7",
+      "git_blob_sha": "03a9c657ef79f2cadc52e2c1f0eb7927d5bfb8ef"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/singleflight_cache.py",
@@ -54620,8 +54626,8 @@
     {
       "path": "upstream/DeepTutor/web/app/(workspace)/learning/mastery/[pathId]/page.tsx",
       "bytes": 28819,
-      "sha256": "aecf61c4921adfbd885a6a96835d75933eb6b6c8f568c1fcb6d1afaa791f08cf",
-      "git_blob_sha": "025ce5452bbf6d28172ea1852bebe0be15f2b949"
+      "sha256": "1a448d88e3e6614f7e95cecac18da627b668b6e31fecd632fc79a8b10ce78dd8",
+      "git_blob_sha": "1c821b6f6dc13b9355a9c944e51215bcb8f56588"
     },
     {
       "path": "upstream/DeepTutor/web/app/(workspace)/learning/mastery/[pathId]/sessions/[sessionId]/page.tsx",
@@ -54793,9 +54799,9 @@
     },
     {
       "path": "upstream/DeepTutor/web/app/deepsteam-theme.css",
-      "bytes": 11220,
-      "sha256": "3e6b99765c9ddd26314544c123b1034724d56633cc2f587ba081a92cb47fe331",
-      "git_blob_sha": "4465741863e51c31c2c17d167956a0938cfe0318"
+      "bytes": 8469,
+      "sha256": "503bd711dc334d517e7b55bbe92652a7fa04273e832a4f05f63edbe3b5de0403",
+      "git_blob_sha": "ca0a71a2bfa5e9d3ba5fc0487a11c947530d46ee"
     },
     {
       "path": "upstream/DeepTutor/web/app/error.tsx",
@@ -54811,9 +54817,9 @@
     },
     {
       "path": "upstream/DeepTutor/web/app/globals.css",
-      "bytes": 53287,
-      "sha256": "4fd9a53e77ef045d5bfaa9a938f1efdb404c1774ac265251cb361862c167d973",
-      "git_blob_sha": "23c975b0d2ebf82fe4288d44327e9fd819badad1"
+      "bytes": 54692,
+      "sha256": "f6bd6a32c0c8425cdd313ce6ba48be194a22fbcb18a4238059868be04c0921ee",
+      "git_blob_sha": "ec8320d3f710c1394557dc46e6668c6f26a7c3fd"
     },
     {
       "path": "upstream/DeepTutor/web/app/handoff/page.tsx",
@@ -54829,15 +54835,21 @@
     },
     {
       "path": "upstream/DeepTutor/web/app/layout.tsx",
-      "bytes": 3876,
-      "sha256": "0452c491fc560d5d2412465ca75d0490f8f219fed2d74d06379dcb2fc6d0afcb",
-      "git_blob_sha": "06610177af47a91a928bd8e0d89f10a5e3f97214"
+      "bytes": 3906,
+      "sha256": "a43e20247e5f5120bde40d93e6992866119faba6b038c167cffc49b30e78e3fe",
+      "git_blob_sha": "9d614efd77a0ee595aa3d24599a77bfb2399a08a"
     },
     {
       "path": "upstream/DeepTutor/web/app/not-found.tsx",
       "bytes": 860,
       "sha256": "151b3b3f659c8823161f8205f6576d0e5ba8e498971b0f61091a051d29b7e6b0",
       "git_blob_sha": "1c966b28a83f830a481d3ba07c7ea89c6e1adc4f"
+    },
+    {
+      "path": "upstream/DeepTutor/web/app/scenic-themes.css",
+      "bytes": 9048,
+      "sha256": "7e4429a9a63af83f959a290a862e2ee2f3a8f4cdc7d0cd3d5261cfa83f45de03",
+      "git_blob_sha": "a46af706243400a779ca7cc7f7cfc934ae3ca701"
     },
     {
       "path": "upstream/DeepTutor/web/components/Geogebra.tsx",
@@ -55543,9 +55555,9 @@
     },
     {
       "path": "upstream/DeepTutor/web/components/common/ToastViewport.tsx",
-      "bytes": 3349,
-      "sha256": "a8cff74a16e794b6ccebf6330f269d8c28449c18ae3e1d7be9880c74609e046f",
-      "git_blob_sha": "63050e5d7850e4ee3e15b11ba16f97e95e6c6998"
+      "bytes": 3647,
+      "sha256": "ab5fbc0abcd2d5eb8ef30e2c2e2e5100dc328aae7a2df62fff0cfe5d7fe921b1",
+      "git_blob_sha": "56d0c791e0a4c14a8c655f5e759f45842f03af58"
     },
     {
       "path": "upstream/DeepTutor/web/components/common/UnifiedModelControl.tsx",
@@ -56827,9 +56839,9 @@
     },
     {
       "path": "upstream/DeepTutor/web/components/settings/SettingsMain.tsx",
-      "bytes": 5946,
-      "sha256": "5112733e7d13ea763555dd950b28729f194398a3c0497d027ef98748780ddfac",
-      "git_blob_sha": "ea3deebc679d86ad91be3c6b7cf6db95fd185b43"
+      "bytes": 5963,
+      "sha256": "bda53c7807dde9531f02d7999da91d5049ca35a93b4e86f9d09aecccdea24fa9",
+      "git_blob_sha": "bf83d8efac6112e357998520e126e64ae258b215"
     },
     {
       "path": "upstream/DeepTutor/web/components/settings/SettingsNav.tsx",
@@ -56917,9 +56929,9 @@
     },
     {
       "path": "upstream/DeepTutor/web/components/settings/ThemePreviewCard.tsx",
-      "bytes": 6898,
-      "sha256": "94f2e02c6f953e40ebd7382ec26d13d19ad7b9f3b4ca4d996f62d1ec1e2db3db",
-      "git_blob_sha": "9c53c474f1942789834ef811cb3f236a48150cc6"
+      "bytes": 3465,
+      "sha256": "2a584bbbd897f356a82c2257175376d20fcb1abd62f8301166f86e1fc0051dea",
+      "git_blob_sha": "a18a67ffca562ed72b9629fc9786ff27e897e615"
     },
     {
       "path": "upstream/DeepTutor/web/components/settings/Toggle.tsx",
@@ -57001,9 +57013,9 @@
     },
     {
       "path": "upstream/DeepTutor/web/components/sidebar/SidebarShell.tsx",
-      "bytes": 19532,
-      "sha256": "0332faba54645e89038fd9d1a2a1df563d285f122cacf69202d54e64afabd63e",
-      "git_blob_sha": "0884ff0b260313c07a204690cbfb29fdf7d34af6"
+      "bytes": 19572,
+      "sha256": "2c3bae09782acb84681c4cdb147d3b237dfae298663dcd7710d2eec8d10d39c9",
+      "git_blob_sha": "b32b36eb58af75f08bcb6a528605ca690bb726e2"
     },
     {
       "path": "upstream/DeepTutor/web/components/sidebar/UtilitySidebar.tsx",
@@ -57607,9 +57619,9 @@
     },
     {
       "path": "upstream/DeepTutor/web/features/chat/components/ChatWorkspace.tsx",
-      "bytes": 126216,
-      "sha256": "06890672c98627550eaec19a500e7af93bd45fdfb4f8cf08e31a3e2edfe4974f",
-      "git_blob_sha": "156d270a3a2003db201d91f1c1bfbb75db3a72b8"
+      "bytes": 126250,
+      "sha256": "fcda577408bceeb491e2bf068c6a2696a21114ea4848345f3dfd77bc49dee63c",
+      "git_blob_sha": "488c6d3d5d70d580b020b3e568240abc3962fd69"
     },
     {
       "path": "upstream/DeepTutor/web/features/chat/components/turn/ProtocolMismatchNotice.tsx",
@@ -58045,9 +58057,9 @@
     },
     {
       "path": "upstream/DeepTutor/web/features/settings/sections/AppearanceSettingsSection.tsx",
-      "bytes": 5935,
-      "sha256": "0f5e9ac6f63e3f8dd9f9ab8084d69fab7c82341d066a3da65e42fc6419535d17",
-      "git_blob_sha": "8a3158d3e6a8888c723f093c77a49b9cdd2610b4"
+      "bytes": 5896,
+      "sha256": "8d46f39765f3918494d3dafc31b575b0aaad5365831f02e7bc637e44b67c1371",
+      "git_blob_sha": "abd9ed4e6792e343ca35705ec1f760d95d510845"
     },
     {
       "path": "upstream/DeepTutor/web/features/settings/sections/ArchivedChatsSettingsSection.tsx",
@@ -59983,9 +59995,9 @@
     },
     {
       "path": "upstream/DeepTutor/web/lib/theme.ts",
-      "bytes": 3850,
-      "sha256": "0ff71dfc27af23d32e5c19df0271ae1e8480944c377b816c7df412ef9a1b4cf8",
-      "git_blob_sha": "17e023fc4a20a702af87984b89e7cebbede34120"
+      "bytes": 3919,
+      "sha256": "6ebbe574e04f21a19a3a22688f0261dbf27aa81575b5840775532a15d92faa9a",
+      "git_blob_sha": "401b6e3ed777da6db9777a8f04b9e200aaa03032"
     },
     {
       "path": "upstream/DeepTutor/web/lib/think-segments.ts",
@@ -60199,9 +60211,9 @@
     },
     {
       "path": "upstream/DeepTutor/web/locales/en/app.json",
-      "bytes": 455531,
-      "sha256": "bc26d57e686cf8ba86fb69eb57e8ad2de54300065469cde6b5b1109921a2ddea",
-      "git_blob_sha": "2505733d314b21766149591acfd41bd192d247d0"
+      "bytes": 455627,
+      "sha256": "637e8d148578b6115429c5815251cee9049467a09ea2e7e9ba3ffbb98bba2c06",
+      "git_blob_sha": "ba86b8ca7feaa12017c744dc2974b6487003e799"
     },
     {
       "path": "upstream/DeepTutor/web/locales/en/common.json",
@@ -60217,9 +60229,9 @@
     },
     {
       "path": "upstream/DeepTutor/web/locales/zh/app.json",
-      "bytes": 446624,
-      "sha256": "092b7388d47758dc7cd859a80c8887ea541c4d00e6494458796f60701a88826c",
-      "git_blob_sha": "f309a442688f6997d57ffb5d06fdf297d8ff2606"
+      "bytes": 446722,
+      "sha256": "873b9cf341a69f3bd869b1339975cdfbb2db1e8764379ed73abf1190b9cecadb",
+      "git_blob_sha": "765659d6b5622fa70224b851d6cf879eb5629eb5"
     },
     {
       "path": "upstream/DeepTutor/web/locales/zh/common.json",
@@ -60888,6 +60900,30 @@
       "git_blob_sha": "40e5bea2091638598748b7250adb1038bac8e87f"
     },
     {
+      "path": "upstream/DeepTutor/web/public/themes/moonlit-river-side.svg",
+      "bytes": 5829,
+      "sha256": "02a787e8fa5620dddf68be72969318d508fe9eb22924ae5e7e4a775672e65f2d",
+      "git_blob_sha": "487cdc57b189362ec6354cffd556e6be5c47c679"
+    },
+    {
+      "path": "upstream/DeepTutor/web/public/themes/moonlit-river.svg",
+      "bytes": 85351,
+      "sha256": "72283d5e6f4611cb74df09b049a76ae248d48083e716efa8bfca9718687f247b",
+      "git_blob_sha": "34f02bd6b4b2a54335cc80b8bd3d25d847266aa9"
+    },
+    {
+      "path": "upstream/DeepTutor/web/public/themes/sunrise-river-side.svg",
+      "bytes": 5484,
+      "sha256": "7a2342a6e74037cccbe2dcdc70f50c54308db8bfdc7e803cfa3735399ae08c85",
+      "git_blob_sha": "3dbea79c869ec099224f47b011338a721703eef8"
+    },
+    {
+      "path": "upstream/DeepTutor/web/public/themes/sunrise-river.svg",
+      "bytes": 108787,
+      "sha256": "55341efaa5c48afeaaa29fad9c13d2521fa20edc0808accebf38a29a3433b9c6",
+      "git_blob_sha": "1255985dad7877fce48391acde12832986c7d074"
+    },
+    {
       "path": "upstream/DeepTutor/web/scripts/build-brand-icons.mts",
       "bytes": 3414,
       "sha256": "6ca8e8d9ed7402a80c3be0286bd9a3a23d702e25f4d7a2a90cbb3c9d29e181e5",
@@ -61141,9 +61177,9 @@
     },
     {
       "path": "upstream/DeepTutor/web/tailwind.config.js",
-      "bytes": 6072,
-      "sha256": "74219d7f824f442816c6e86f28c1d1fef6d644871d2a72791a73c1fba6e194db",
-      "git_blob_sha": "b1ebfe67dce3f143e9725b9ec129a7df4eafdd4c"
+      "bytes": 6295,
+      "sha256": "d832a9399387ac3d019a18ee620bfe7c69363ff073dbff91c7c160c24bc56d1f",
+      "git_blob_sha": "b307b019edd7e097d6991ae8b571b4b6359bccf1"
     },
     {
       "path": "upstream/DeepTutor/web/tests/account-role.test.ts",
@@ -63354,6 +63390,12 @@
       "git_blob_sha": "134332ef934b1163ebda3e3c6b2f5f774ce58bf2"
     },
     {
+      "path": "upstream/DeepTutor/web/tests/scenic-themes.test.ts",
+      "bytes": 7265,
+      "sha256": "249925269eb88e4bb971cc3fb068a414fa2215c60e9ebc85c9f0df3e2028045b",
+      "git_blob_sha": "447d3e1dd42b4c5c252a3c90fd5c5383f468b4b7"
+    },
+    {
       "path": "upstream/DeepTutor/web/tests/scheduled-turns.spec.tsx",
       "bytes": 6549,
       "sha256": "2fe1e896ded16b9187ee2e0f38e5e7644dd48d944a6e39d891a3b5e5358c51b9",
@@ -63475,9 +63517,9 @@
     },
     {
       "path": "upstream/DeepTutor/web/tests/settings-unified-draft.spec.tsx",
-      "bytes": 19869,
-      "sha256": "f6f6d9043213255f9e6a3eb9a8ba464f8417f7337ba0ebb1284dae7d51bb488c",
-      "git_blob_sha": "ad5345c24ce9b6b1ce4242c0770c6e79e074c81d"
+      "bytes": 19970,
+      "sha256": "40aea809bf95c9b7ce2cf6081df2a7b6ae2a405c677e90d340ee4df7a7d617cb",
+      "git_blob_sha": "6f13651793b1881a1c6fcc3859d3099b709aafcb"
     },
     {
       "path": "upstream/DeepTutor/web/tests/setup/rendered.ts",
