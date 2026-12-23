@@ -12,7 +12,7 @@
     "PACKAGE-MANIFEST.json",
     "PUBLIC-SOURCE-MANIFEST.json"
   ],
-  "file_count": 12871,
+  "file_count": 12876,
   "files": [
     {
       "path": ".gitattributes",
@@ -1101,6 +1101,12 @@
       "git_blob_sha": "3c773f601f704f2ddb94a2b58bd86b1bf74b9377"
     },
     {
+      "path": "docs/adr-0102-one-place-for-settings-and-rules.md",
+      "bytes": 3000,
+      "sha256": "6ea902a79e5702820a2f1065b0093535ad392e4b7a3137dee3521128412cb840",
+      "git_blob_sha": "b4f2bbf03bda6ee90ee9df7094ffa856858c90c2"
+    },
+    {
       "path": "docs/adr-0103-one-reading-of-a-document.md",
       "bytes": 3926,
       "sha256": "5d3ad4f51ca8cf9a96475c4819be92a277da20ec9332878f95d05f8c6ab78a12",
@@ -1114,9 +1120,9 @@
     },
     {
       "path": "docs/architecture.md",
-      "bytes": 25964,
-      "sha256": "7da7eee01010cbd1db654a0b64d5876e80f95b4d6f8b97e575815a1847a4634d",
-      "git_blob_sha": "64fccb99ec1a098273f4c60155a91e6be587be50"
+      "bytes": 26102,
+      "sha256": "0189af0d09e230e187a6aac67557ff377bd639a3269992a2a1b7ba95792692ec",
+      "git_blob_sha": "d7b876f3858edf3fdef182fc9e285d0aaff369d3"
     },
     {
       "path": "docs/change-guard.md",
@@ -8815,6 +8821,12 @@
       "bytes": 2135,
       "sha256": "ff098c855a9c6615106e35950c49574c9f8f89deb4d7915c1f0d1ae2015302ca",
       "git_blob_sha": "5ab526fd2d2cf6d77fb21ae256bb2216207a87ad"
+    },
+    {
+      "path": "tests/test_shared_prompt_rules.py",
+      "bytes": 2443,
+      "sha256": "bf1d076901a066968e4d8b26958d544d5b1cff09c3b6d95848452f3ad5ab1498",
+      "git_blob_sha": "24d377f7c1e2a61458ccca5546593410b349723b"
     },
     {
       "path": "tests/test_short_model_calls.py",
@@ -46447,9 +46459,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/agents/chat/prompts/en/agentic_chat.yaml",
-      "bytes": 12033,
-      "sha256": "bd57e642abc39480df88e1a82775b4d2c8ef6d737e998859c1f61e274b3785fd",
-      "git_blob_sha": "eccd32d5a3026be23583959dbe9eb04b3cc2acfb"
+      "bytes": 11510,
+      "sha256": "75c766ae3f0dfbaa6b547522d2ff9b377b8b24ffd9dd216394ac30d380d3aeea",
+      "git_blob_sha": "e5fd6d82ea059d963eacd2c44251984d2b7c14a3"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/agents/chat/prompts/en/chat_agent.yaml",
@@ -46459,9 +46471,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/agents/chat/prompts/zh/agentic_chat.yaml",
-      "bytes": 11065,
-      "sha256": "85d7a28e3453d91fc8fdbde17e3d4c4bf37e4f0c7703ec6fd43fadc7925e2db7",
-      "git_blob_sha": "9f4fe9f5d772eaeaddecf7c7d7b80b2ca3fd9bb4"
+      "bytes": 10624,
+      "sha256": "5301d4f256732536cc03a0ab6180a60dbda6feb1d18716e909811e105a24dea6",
+      "git_blob_sha": "b59dd5b73ae62a49e1c792d7a1bb2b485522444e"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/agents/chat/prompts/zh/chat_agent.yaml",
@@ -51895,9 +51907,27 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/prompt/manager.py",
-      "bytes": 8673,
-      "sha256": "3be9e9562bcf4e2cb0b2ed6a293681b14d42c92fbdda2f39d469b10711562b24",
-      "git_blob_sha": "ec274df9ec6d10146da2697c6cbf3c677f52a9c8"
+      "bytes": 8767,
+      "sha256": "636118c3d93a9ef41374cd6af4d34802bfc9105ad5e0183b982d0ebc992ab397",
+      "git_blob_sha": "58b8408b4a40a8fa2b22e60f92c85d5eba0ed0c5"
+    },
+    {
+      "path": "upstream/DeepTutor/deeptutor/services/prompt/rules/en.yaml",
+      "bytes": 723,
+      "sha256": "cf56c45a1000a3e7bf3f23bea92d7300f2b8ac5c5e7e150b81134a32efa1b6d0",
+      "git_blob_sha": "e8fbf0f9cd0dfd6b2fe7bff8e86f0d9df59e29b1"
+    },
+    {
+      "path": "upstream/DeepTutor/deeptutor/services/prompt/rules/zh.yaml",
+      "bytes": 628,
+      "sha256": "09025da258335e7d032d7badf4ca7dbcaa6f8cf8c0fd583f84fcf1786288d4f9",
+      "git_blob_sha": "fcc563cc0a04be12408d4708677b26acbbfbf261"
+    },
+    {
+      "path": "upstream/DeepTutor/deeptutor/services/prompt/shared_rules.py",
+      "bytes": 1308,
+      "sha256": "274b206106ff2a62e5f72a02e9396d3988101497b5f0d5e2b847b3fdc8b1d4f3",
+      "git_blob_sha": "a35350975eb3ea6b0a825e88f00c5ccce33ce295"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/provider_registry.py",
