@@ -8902,9 +8902,9 @@
     },
     {
       "path": "tests/test_partner_tasks_in_the_ledger.py",
-      "bytes": 5752,
-      "sha256": "9694b8e80a58dd0ffde4401fd04a313936dce71a9f03975f0a1c927fc1f640b6",
-      "git_blob_sha": "8233ea43b408599462d72f6a065d5d0dfab552ed"
+      "bytes": 6489,
+      "sha256": "ee0aab74e198f178258ea3e09463a462d51ff57f8a61993c5655a62b39614715",
+      "git_blob_sha": "4061d1501e6d2f724daac2d5d8a35cc0243c18b4"
     },
     {
       "path": "tests/test_patch_chat_calm_failures.py",
