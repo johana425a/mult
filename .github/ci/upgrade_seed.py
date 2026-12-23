@@ -28,9 +28,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from upgrade_rows import insert  # noqa: E402
 
 FAKE_KEY = "sk-ci-not-a-real-key-0123456789"
+PLAIN_KEY = "sk-ci-plain-key"
 state = select_storage(OLD).state_root
 version = (OLD / ".deepsteam-installed").read_text(encoding="utf-8-sig").splitlines()[0].removeprefix("DeepSteam ").strip()
-expected: dict = {"old_root": str(OLD), "version": version, "state_root": str(state), "fake_key": FAKE_KEY}
+expected: dict = {"old_root": str(OLD), "version": version, "state_root": str(state), "fake_key": FAKE_KEY,
+                  "plain_key": PLAIN_KEY}
 
 
 # 1. Portal learning records, through the older version's own Store.
@@ -87,7 +89,7 @@ catalog_file = settings / "model_catalog.json"
 catalog = json.loads(catalog_file.read_text(encoding="utf-8-sig")) if catalog_file.is_file() else {}
 profiles = catalog.setdefault("services", {}).setdefault("llm", {}).setdefault("profiles", [])
 profiles.append({"id": "ci-custom", "name": "CI custom provider", "binding": "openai", "base_url": "https://api.example.invalid/v1",
-                 "api_key": "sk-ci-plain-key", "models": [{"id": "ci-model", "name": "ci", "model": "ci"}]})
+                 "api_key": PLAIN_KEY, "models": [{"id": "ci-model", "name": "ci", "model": "ci"}]})
 catalog_file.write_text(json.dumps(catalog, indent=2), encoding="utf-8")
 external = Path("D:/ci/external-notes")
 external.mkdir(parents=True, exist_ok=True)

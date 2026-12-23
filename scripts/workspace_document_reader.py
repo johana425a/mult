@@ -70,6 +70,8 @@ OCR_THREADS = _bounded_env_int("EDUAGENT_DOCUMENT_OCR_THREADS", min(8, max(2, (o
 # wholesale on top of it.
 SCAN_NATIVE_TEXT_LIMIT = _bounded_env_int("EDUAGENT_DOCUMENT_SCAN_TEXT_LIMIT", 120, 0, 5000)
 SCAN_IMAGE_COVERAGE = 0.5
+# So many pages tell how much of a PDF is a scan.
+SCAN_SAMPLE_PAGES = 12
 # Screen captures carry the viewer's own furniture: a clock, a document title
 # bar, a page counter and a deep link. Recognition keeps them as ordinary lines,
 # but no lesson can ever teach a timestamp or a URL, so they are dropped from
@@ -682,6 +684,8 @@ class Document:
         self.ocr_watermark_lines = 0
         self.ocr_started: float | None = None
         self.ocr_deferred = False
+        # Whether the next unit may still be recognized; see max_recognized.
+        self.ocr_open = True
         self.unresolved: set[str] = set()
         if suffix == ".pdf":
             if not content.startswith(b"%PDF-"):
@@ -948,6 +952,9 @@ class Document:
     def local_ocr(self, page: Any = None, image_bytes: bytes | None = None) -> str:
         if self.ocr == "off":
             return ""
+        if not self.ocr_open:
+            self.ocr_deferred = True
+            return ""
         if self.ocr_started is None:
             self.ocr_started = time.monotonic()
         if self.ocr_pages >= MAX_OCR_PAGES or time.monotonic() - self.ocr_started >= MAX_OCR_SECONDS:
@@ -1143,6 +1150,41 @@ class Document:
         except Exception:
             return 0.0
 
+    def is_picture(self, page: Any, text: str, has_images: bool, has_visual: bool) -> bool:
+        """Whether the text of a PDF page has to be recognized in its image.
+
+        Native PDF text may coexist with an image-only scan. A page number
+        or header must not prevent OCR of the substantive scanned content,
+        while a digital page that merely carries figures keeps its own text
+        layer instead of a duplicate, error-prone page transcription.
+        """
+        scan_like = (has_images and len(text.strip()) <= SCAN_NATIVE_TEXT_LIMIT
+                     and self.image_coverage(page) >= SCAN_IMAGE_COVERAGE)
+        return scan_like or (not text.strip() and has_visual)
+
+    def to_recognize(self, start: int) -> int:
+        """About how many units from ``start`` on have text that must be recognized.
+
+        In a PDF a few pages from all over the rest stand for the others: a
+        cover, or the page that a library puts before a scan, says nothing
+        about the book.
+        """
+        left = self.count - start
+        if self.ocr == "off" or left <= 0:
+            return 0
+        if self.pdf is None:
+            looks = self.suffix in IMAGE_FORMATS or self.suffix == ".docx"
+            return sum(bool(row["assets"]) for row in self.rows[start:]) if looks else 0
+        looked = min(left, SCAN_SAMPLE_PAGES)
+        found = 0
+        for number in range(looked):
+            page = self.pdf[start + (2 * number + 1) * left // (2 * looked)]
+            text = page.get_text("text") or ""
+            has_images = bool(page.get_images(full=False))
+            has_visual = has_images or not text.strip() and bool(page.get_drawings())
+            found += self.is_picture(page, text, has_images, has_visual)
+        return round(found * left / looked)
+
     def get(self, index: int) -> dict[str, Any]:
         if self.pdf is None:
             row = dict(self.rows[index])
@@ -1197,13 +1239,7 @@ class Document:
         result = unit("page", text, locator, assets)
         has_images = bool(page.get_images(full=False))
         has_visual = has_images or bool(page.get_drawings())
-        # Native PDF text may coexist with an image-only scan. A page number
-        # or header must not prevent OCR of the substantive scanned content,
-        # while a digital page that merely carries figures keeps its own text
-        # layer instead of a duplicate, error-prone page transcription.
-        scan_like = (has_images and len(text.strip()) <= SCAN_NATIVE_TEXT_LIMIT
-                     and self.image_coverage(page) >= SCAN_IMAGE_COVERAGE)
-        if scan_like or (not text.strip() and has_visual):
+        if self.is_picture(page, text, has_images, has_visual):
             recognized = self.local_ocr(page) if self.ocr != "off" else ""
             if len(recognized) > MAX_UNIT_CHARS:
                 fail("DOCUMENT_LIMIT", "The recognized scan text is too long. Split the document.")
@@ -1322,7 +1358,8 @@ class Document:
 # "start from the beginning", never a position, so they must not fail a read.
 NULL_TOKENS = {"", "null", "none", "undefined", "nil", "start", "begin", "beginning", "first", "0"}
 _POSITION_TEXT = re.compile(r"(?:start_unit|unit|page|slide|line|p)\s*[:=#]?\s*(\d{1,9})", re.IGNORECASE)
-_INT_LIMITS = {"start_unit": (1, MAX_UNITS), "max_chars": (256, 100000), "max_units": (1, 40), "max_dimension": (128, 2048)}
+_INT_LIMITS = {"start_unit": (1, MAX_UNITS), "max_chars": (256, 100000), "max_units": (1, 40), "max_dimension": (128, 2048),
+               "max_recognized": (0, 40)}
 _ENGINE_ALIASES = {"auto": "auto", "default": "auto", "builtin": "builtin", "native": "builtin", "fast": "builtin",
                    "quick": "builtin", "text": "builtin", "pymupdf": "builtin", "local": "builtin",
                    "mineru": "mineru", "structure": "mineru", "structured": "mineru", "advanced": "mineru", "layout": "mineru"}
@@ -1376,9 +1413,9 @@ def cursor_payload(value: Any) -> dict[str, Any] | None:
 def normalize_read_request(request: dict[str, Any]) -> dict[str, Any]:
     """Repair harmless caller mistakes before they become reading failures.
 
-    Empty placeholders ("", null, 0) become defaults and numeric strings become
-    integers; explicit out-of-range values are still rejected with the allowed
-    range. A plain page number sent as a cursor becomes ``start_unit``, and a
+    Empty placeholders ("", null, a 0 that is no value of the field) become
+    defaults and numeric strings become integers; explicit out-of-range values
+    are still rejected with the allowed range. A plain page number sent as a cursor becomes ``start_unit``, and a
     valid cursor wins over a conflicting ``start_unit``. Unknown engines, tiers
     and OCR modes (for example "cloud") are rejected: everything runs locally.
     """
@@ -1423,7 +1460,7 @@ def normalize_read_request(request: dict[str, Any]) -> dict[str, Any]:
             item = int(item)
         if key not in value:
             continue
-        if item is None or item == "" or item == 0 or (isinstance(item, str) and item.strip().lower() in NULL_TOKENS):
+        if item is None or item == "" or (item == 0 and low > 0) or (isinstance(item, str) and item.strip().lower() in NULL_TOKENS):
             value.pop(key)  # A blank placeholder means the documented default.
         elif isinstance(item, bool) or not isinstance(item, int) or item < low or item > high:
             fail("INVALID_REQUEST", f"{key} must be an integer from {low} to {high}; omit it to use the default.")
@@ -1535,6 +1572,11 @@ def handle_request(request: Any) -> dict[str, Any]:
         if suffix in FLOWING_FORMATS and (request.get("max_units") is None or max_units == 40):
             # max_chars bounds the text; the page budget still bounds pictures.
             max_units = MAX_FLOWING_UNITS
+        # Recognizing a page takes seconds, reading one takes milliseconds. Who
+        # reads a whole document says how many of the slow ones an answer may
+        # have. With none, an answer ends before the first of them, even when
+        # that is where it begins: it tells what the document is, at once.
+        max_recognized = bounded_int(request.get("max_recognized"), MAX_UNITS, 0, 40)
         index, offset = cursor_decode(request.get("cursor"), digest)
         if request.get("start_unit") is not None:
             if request.get("cursor") is not None:
@@ -1544,20 +1586,23 @@ def handle_request(request: Any) -> dict[str, Any]:
             fail("POSITION_OUT_OF_RANGE", f"The requested position is after the last unit. This document has {document.count} units; use start_unit between 1 and {max(1, document.count)}.")
         begins_document = index == 0 and offset == 0
         rows: list[dict[str, Any]] = []
-        remaining, pictured = max_chars, 0
+        remaining, pictured, recognized = max_chars, 0, 0
         while index < document.count and len(rows) < max_units and pictured < page_budget and remaining > 0:
             if rows:
                 remaining -= 2  # Joining units must also respect max_chars.
                 if remaining <= 0:
                     break
             document.ocr_deferred = False
+            document.ocr_open = recognized < max_recognized
+            pages_before = document.ocr_pages
             row = dict(document.get(index))
             # Do not advance past a page whose OCR was skipped only because
             # this request used its budget. The next cursor starts here and
             # gets a fresh budget. A single rich Office unit can itself have
             # more images than the budget; retain that unit as explicit partial.
-            if document.ocr_deferred and rows:
+            if document.ocr_deferred and (rows or not max_recognized):
                 break
+            recognized += document.ocr_pages > pages_before
             text = row["text"]
             row["unit_index"] = index + 1
             row["unit_text_sha256"] = hashlib.sha256(text.encode('utf-8')).hexdigest()
@@ -1603,7 +1648,7 @@ def handle_request(request: Any) -> dict[str, Any]:
         has_text = any(row["text"].strip() for row in rows)
         needs_ocr = any(row.get("status") == "needs_ocr" or (not row["text"].strip() and row["assets"] and row.get("status") != "empty") for row in rows)
         unresolved = document.unresolved | {code for row in rows for code in row.get("coverage", {}).get("unresolved", [])}
-        status = "partial" if has_text and (truncated or needs_ocr or unresolved) else "ready" if has_text else "needs_ocr" if needs_ocr else "partial" if unresolved else "empty"
+        status = "partial" if has_text and (truncated or needs_ocr or unresolved) else "ready" if has_text else "needs_ocr" if needs_ocr else "partial" if unresolved or truncated and not rows else "empty"
         vision_pending = [{"unit_index": row["unit_index"], "locator": row.get("locator", {}),
                            "asset_ids": list(row.get("coverage", {}).get("pending_visual_assets", [])),
                            "reason": "visual_content_requires_model"}
@@ -1636,6 +1681,9 @@ def handle_request(request: Any) -> dict[str, Any]:
             "ocr_watermark_lines": document.ocr_watermark_lines,
             "ocr_deferred": bool(document.ocr_deferred),
         }
+        if request.get("max_recognized") is not None and (begins_document or recognized or document.ocr_deferred):
+            # The page that ended the answer is certainly one of them.
+            coverage["to_recognize"] = max(document.to_recognize(index), int(document.ocr_deferred))
         next_cursor = cursor_encode(digest, index, offset) if truncated else None
         if vision_pending:
             status = "partial"

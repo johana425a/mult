@@ -152,9 +152,13 @@ test('a figure in a sandboxed frame may load the libraries the app ships, and no
     resourceType: 'script', requestHeaders: { Accept: '*/*', Cookie: 'injected=wrong', Referer: 'deepsteam://app/chat' } };
   assert.equal(allowApplicationRequest(request, owner), true);
   assert.equal(allowApplicationRequest({ ...request, url: 'deepsteam://app/figure-kit/katex.min.css', resourceType: 'stylesheet' }, owner), true);
+  for (const name of ['three/three.module.min.js', 'three/addons/controls/OrbitControls.js', 'three/addons/libs/lil-gui.module.min.js']) {
+    assert.equal(allowApplicationRequest({ ...request, url: `deepsteam://app/figure-kit/${name}` }, owner), true, name);
+  }
   const refused = [{ webContentsId: 8 }, { method: 'POST' }, { resourceType: 'xhr' }, { resourceType: 'subFrame' },
     ...['deepsteam://portal/figure-kit/chart.min.js', 'deepsteam://app/figure-kit/../api/v1/settings.js', 'deepsteam://app/figure-kit/%2e%2e/api/v1/settings.js',
-      'deepsteam://app/figure-kit/a/b.js', 'deepsteam://app/figure-kit/index.html', 'deepsteam://app/api/v1/settings'].map(url => ({ url }))];
+      'deepsteam://app/figure-kit/a/b.js', 'deepsteam://app/figure-kit/three/addons/a/b/c.js', 'deepsteam://app/figure-kit/three/../../api/v1/settings.js',
+      'deepsteam://app/figure-kit/index.html', 'deepsteam://app/api/v1/settings'].map(url => ({ url }))];
   for (const patch of refused) {
     assert.equal(allowApplicationRequest({ ...request, ...patch }, owner), false, JSON.stringify(patch));
     assert.equal(applicationHeaders({ ...request, ...patch }, owner).cancel, true, JSON.stringify(patch));

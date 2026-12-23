@@ -189,7 +189,7 @@ export default function QuestionBankPicker({
       className="p-4 backdrop-blur-md"
       backdropClass="bg-[var(--background)]/65"
     >
-      <div className="surface-card w-full max-w-4xl overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--card)] text-[var(--card-foreground)] shadow-[0_22px_70px_rgba(0,0,0,0.18)]">
+      <div className="surface-card w-[min(56rem,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--card)] text-[var(--card-foreground)] shadow-[0_22px_70px_rgba(0,0,0,0.18)]">
         <PickerHeader
           resourceKind="question_bank"
           icon={ClipboardList}
@@ -387,7 +387,7 @@ export default function QuestionBankPicker({
               disabled={!selectedById.size && !initialSelected.length}
               className="btn-primary rounded-xl bg-[var(--primary)] px-4 py-2.5 text-[13px] font-medium text-[var(--primary-foreground)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
             >
-              {selectedById.size
+              {selectedById.size || !initialSelected.length
                 ? t("Use Selected Questions ({{n}})", { n: selectedById.size })
                 : t("Clear selection")}
             </button>

@@ -402,7 +402,7 @@ describe("QuizViewer smoke", () => {
 
   it("streams AI judge feedback into the judgment view (mock API)", async () => {
     const user = userEvent.setup();
-    renderViewer([shortAnswerQuestion]);
+    renderViewer([shortAnswerQuestion], { sessionId: "session-1" });
 
     const textarea = screen.getByPlaceholderText("Type your answer...");
     await user.type(textarea, "Light becomes sugar.");
@@ -426,6 +426,8 @@ describe("QuizViewer smoke", () => {
         question_type: "short_answer",
         user_answer: "Light becomes sugar.",
         language: "en",
+        // The judgement comes from the model of this conversation.
+        session_id: "session-1",
       }),
     );
 
@@ -433,7 +435,7 @@ describe("QuizViewer smoke", () => {
       expect(screen.getByText("Judging...")).toBeInTheDocument();
     });
     act(() => {
-      mocks.judgeHandlers!.onDone("Plants use light to build glucose.");
+      mocks.judgeHandlers!.onDone("Plants use light to build glucose.", true);
     });
     await waitFor(() => {
       expect(

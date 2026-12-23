@@ -32,6 +32,9 @@ export const SERVICE_MESSAGE_TEMPLATES = [
   'The demo classroom could not open. Check that the classroom service is running.{{detail}}',
   'Deletion is unfinished. Try again shortly.{{detail}}',
   'Deletion is unfinished: {{detail}}',
+  // Files attached to a question (deeptutor/utils/document_extractor.py)
+  'Only the first {{kept}} of {{total}} characters were read. Attach only the part you need.',
+  'Configured parser failed; using local PDF text: {{detail}}',
   // Document reading
   'Local scan OCR stopped after {{pages}} page(s) in this request so one read stays bounded and responsive. Continue with the cursor for the next pages; every original page image stays viewable.',
   'Unit {{number}} changed length since the previous page of results, so it is returned again from its beginning.',

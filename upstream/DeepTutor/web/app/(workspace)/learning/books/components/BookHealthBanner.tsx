@@ -5,6 +5,7 @@ import { AlertTriangle, RefreshCcw, X, ScrollText } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { learnerActionErrorText } from "@/lib/learner-failure";
 import { bookApi } from "@/lib/book-api";
+import { knowledgeBaseName } from "@/lib/knowledge-helpers";
 import type { GenerationSummary } from "@/lib/book-types";
 import Tooltip from "@/shared/ui/Tooltip";
 
@@ -44,6 +45,8 @@ interface LogHealth {
   block_failures: number;
   repeated_failures?: { signature: string; count: number }[];
 }
+
+const names = (refs: string[]) => refs.map(knowledgeBaseName).join(", ");
 
 export default function BookHealthBanner({
   bookId,
@@ -192,7 +195,7 @@ export default function BookHealthBanner({
                 {/* The server's warnings are English log lines. */}
                 {sourceQuality?.missing_kbs.length
                   ? t("Missing: {{sources}}.", {
-                      sources: sourceQuality.missing_kbs.join(", "),
+                      sources: names(sourceQuality.missing_kbs),
                     })
                   : t("Nothing usable was found in the selected sources.")}
               </span>
@@ -228,7 +231,7 @@ export default function BookHealthBanner({
                   <>
                     {t("Newly added")}:{" "}
                     <code className="rounded bg-white/40 px-1 text-[11px] dark:bg-white/10">
-                      {kbDrift.new_kbs.join(", ")}
+                      {names(kbDrift.new_kbs)}
                     </code>
                     .{" "}
                   </>
@@ -237,7 +240,7 @@ export default function BookHealthBanner({
                   <>
                     {t("Updated")}:{" "}
                     <code className="rounded bg-white/40 px-1 text-[11px] dark:bg-white/10">
-                      {kbDrift.changed_kbs.join(", ")}
+                      {names(kbDrift.changed_kbs)}
                     </code>
                     .{" "}
                   </>
@@ -246,7 +249,7 @@ export default function BookHealthBanner({
                   <>
                     {t("Removed")}:{" "}
                     <code className="rounded bg-white/40 px-1 text-[11px] dark:bg-white/10">
-                      {kbDrift.removed_kbs.join(", ")}
+                      {names(kbDrift.removed_kbs)}
                     </code>
                     .{" "}
                   </>

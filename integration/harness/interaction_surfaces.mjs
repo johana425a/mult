@@ -20,7 +20,7 @@ import { HOST_PERMISSION_IDS, MODEL_QUESTION_TOOLS, RESERVED_QUESTION_REASON, pl
 
 const PLAN_READ_TOOLS = new Set(['read', 'read_image', 'read_document', 'read_document_image', 'document_engine_status',
   'catalog_workspace', 'read_task_progress', 'load_workspace_dependencies', 'load_harness_tools', 'glob', 'grep',
-  'web_search', 'web_fetch', 'ask_user_question', 'exit_plan_mode', 'present', 'todo_write', 'job_list', 'job_output', 'surface_tools', 'read_surface_context']);
+  'web_search', 'web_fetch', 'ask_user_question', 'exit_plan_mode', 'present', 'todo_write', 'job_list', 'job_output', 'surface_tools', 'read_surface_context', 'calculate']);
 const error = (code, status = 409) => Object.assign(new Error(code), { code, status });
 const now = () => new Date().toISOString();
 const clone = value => structuredClone(value);

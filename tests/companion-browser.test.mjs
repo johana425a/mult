@@ -1,12 +1,15 @@
 /** Real, headless Chromium and the installed official Playwright MCP provider.
- * Scripted model chunks, a temporary profile and a loopback-only teaching page.
+ * Scripted model chunks, a temporary profile and a teaching page on this computer.
  * Run with runtime/node/node.exe --test tests/companion-browser.test.mjs.
+ * DEEPSTEAM_TEST_CHROMIUM names another browser than the installed one.
  */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
+import dns from 'node:dns/promises';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { registerHooks, syncBuiltinESMExports } from 'node:module';
@@ -14,7 +17,10 @@ import { setTimeout as delay } from 'node:timers/promises';
 import childProcess from 'node:child_process';
 
 const root = dirname(import.meta.dirname);
-const chromium = join(root,'runtime','chromium','chrome-win64','chrome.exe');
+const chromium = process.env.DEEPSTEAM_TEST_CHROMIUM || join(root,'runtime','chromium','chrome-win64','chrome.exe');
+// The assistant may open public sites only (ADR-0017), so the page gets the
+// name and address of one. The browser finds it on this computer.
+const site = 'teaching.example';
 const cli = join(root,'runtime','harness','node_modules','@playwright','mcp','cli.js');
 const source = new URL('../integration/harness/', import.meta.url).href;
 const installed = new URL('../runtime/harness/', import.meta.url).href;
@@ -63,7 +69,7 @@ function target(text, role) {
   return ref;
 }
 
-test('official browser activation, page interaction, isolation, cancellation and release', {timeout:150000}, async t => {
+test('official browser activation, page interaction, isolation, cancellation and release', {skip:!existsSync(chromium),timeout:150000}, async t => {
   const parent = await realpath(tmpdir());
   const temp = await mkdtemp(join(parent,'deepsteam-browser-'));
   const profile = join(temp,'profile'), folder = join(temp,'course');
@@ -102,6 +108,10 @@ test('official browser activation, page interaction, isolation, cancellation and
   });
   await mkdir(profile); await mkdir(folder);
   Object.assign(process.env,environment);
+  const browserConfig = join(temp,'browser.json');
+  await writeFile(browserConfig,JSON.stringify({browser:{launchOptions:{args:[`--host-resolver-rules=MAP ${site} 127.0.0.1`,'--no-proxy-server']}}}));
+  const lookup = dns.lookup;
+  t.mock.method(dns,'lookup',(host,...rest) => host === site ? Promise.resolve([{address:'93.184.215.14',family:4}]) : lookup(host,...rest));
   // Reject headed launches at the process boundary, before starting anything.
   const spawn = childProcess.spawn;
   t.mock.method(childProcess,'spawn',(command,args,options) => {
@@ -110,7 +120,7 @@ test('official browser activation, page interaction, isolation, cancellation and
     assert.ok(args.includes('--isolated') && args.includes('--headless'));
     assert.equal(args[args.indexOf('--executable-path')+1],chromium);
     if (process.platform === 'win32') assert.equal(options.windowsHide,true);
-    const child = spawn(command,args,options);
+    const child = spawn(command,[...args,'--config',browserConfig],options);
     children.push(child);
     return child;
   });
@@ -118,7 +128,7 @@ test('official browser activation, page interaction, isolation, cancellation and
   t.mock.method(globalThis,'fetch',async () => { throw new Error('External model/network requests forbidden'); });
   server.listen(0,'127.0.0.1');
   await once(server,'listening');
-  const origin = 'http://127.0.0.1:'+server.address().port;
+  const origin = `http://${site}:${server.address().port}`;
   const navigate = path => call(browser+'navigate',{url:origin+path});
   const {createHost} = await import(base+'host.mjs');
   const {DeepSteamCredentials} = await import(base+'credentials.mjs');

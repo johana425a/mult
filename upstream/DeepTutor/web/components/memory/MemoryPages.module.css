@@ -1,0 +1,106 @@
+/* The memory pages share the window with the sidebar, so their own width, not
+   the window's, decides whether list, text and run stand side by side. */
+.page {
+  container: memory-page / inline-size;
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 100%;
+  padding: 16px 24px;
+}
+
+.records,
+.workbench {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+
+.preview {
+  height: 36vh;
+  min-height: 200px;
+}
+
+@container memory-page (min-width: 640px) {
+  .recordsBody {
+    height: 100%;
+  }
+
+  .records {
+    display: grid;
+    flex: 1 1 0%;
+    grid-template-columns: 180px minmax(0, 1fr);
+    gap: 16px;
+    min-height: 0;
+  }
+
+  .records .list {
+    display: block;
+  }
+
+  .records .list button {
+    width: 100%;
+  }
+
+  .records .content {
+    min-height: 0;
+    overflow-y: auto;
+  }
+}
+
+@container memory-page (min-width: 940px) {
+  .body {
+    padding: 16px 40px;
+  }
+
+  .workbenchBody {
+    height: 100%;
+  }
+
+  .workbench {
+    display: grid;
+    flex: 1 1 0%;
+    grid-template-columns: 172px minmax(0, 1fr) 320px;
+    gap: 16px;
+    min-height: 0;
+  }
+
+  .workbench .list {
+    display: block;
+  }
+
+  .workbench .list button {
+    width: 100%;
+  }
+
+  .workbench .preview {
+    flex: 1 1 0%;
+    height: auto;
+    min-height: 0;
+  }
+}
+
+/* Three cards: all in one row, or one below the other, never two and one. */
+.cards {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+@container feature-page (min-width: 660px) {
+  .cards {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}

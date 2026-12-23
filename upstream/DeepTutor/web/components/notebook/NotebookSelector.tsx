@@ -34,7 +34,6 @@ interface NotebookSelectorProps {
   onDeselectAll: (notebookId: string) => void;
   onClearAll: () => void;
   onCreateSession: () => void;
-  actionLabel?: string;
 }
 
 export default function NotebookSelector({
@@ -51,7 +50,6 @@ export default function NotebookSelector({
   onDeselectAll,
   onClearAll,
   onCreateSession,
-  actionLabel,
 }: NotebookSelectorProps) {
   const { t } = useTranslation();
 
@@ -241,10 +239,7 @@ export default function NotebookSelector({
               {t("Generating...")}
             </>
           ) : (
-            (actionLabel || t("Use Selected Records ({n})")).replace(
-              "{n}",
-              String(selectedRecords.size),
-            )
+            t("Use Selected Records ({{n}})", { n: selectedRecords.size })
           )}
         </button>
       </div>

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager, suppress
+from dataclasses import asdict
 import html
 import json
 import re
@@ -11,7 +12,7 @@ import time
 import uuid
 
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from pydantic import ValidationError as PydanticValidationError
 
 from deeptutor.learning import policy as learning_policy
@@ -42,12 +43,23 @@ from deeptutor.learning.objective_relations import (
 from deeptutor.learning.service import LearningService
 from deeptutor.learning.storage import LearningConflictError, LearningStore
 from deeptutor.learning.topic_generation import MAX_MODULE_LIMIT
+from deeptutor.learning.whole_documents import Progress
+from deeptutor.learning.workspace_sources import (
+    begin_reading,
+    failure_code,
+    present_original,
+    reading_progress,
+)
 from deeptutor.services.settings.interface_settings import get_response_language
 from deeptutor.utils.json_parser import parse_json_response
 from deeptutor.utils.passages import shares
 
 router = APIRouter()
 ws_router = APIRouter()
+
+#: Materials of one goal, the row that states the goal included.
+MAX_TOPIC_SOURCES = 32
+_MAX_SOURCE_LABEL = 200
 
 #: Signals that change what a topic screen shows without advancing the path's
 #: revision, so they are forwarded even when the durable event tail is empty.
@@ -253,16 +265,23 @@ class TopicSourceRequest(BaseModel):
     client_ref: str = ""
     kind: TopicSourceKind
     source_id: str = ""
-    label: str = Field(..., min_length=1, max_length=200)
+    label: str = Field(..., min_length=1)
     excerpt: str = Field(default="", max_length=8_000)
     available: bool = True
     metadata: dict = Field(default_factory=dict)
+
+    @field_validator("label")
+    @classmethod
+    def _short_enough_for_a_name(cls, label: str) -> str:
+        """A question of the question bank goes by its text, which can be a page long."""
+        label = " ".join(label.split())
+        return label if len(label) <= _MAX_SOURCE_LABEL else label[: _MAX_SOURCE_LABEL - 1] + "…"
 
 
 class GenerateTopicDraftRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=120)
     goal: str = Field(..., min_length=1, max_length=2_000)
-    sources: list[TopicSourceRequest] = Field(default_factory=list, max_length=16)
+    sources: list[TopicSourceRequest] = Field(default_factory=list, max_length=MAX_TOPIC_SOURCES)
     #: Documents a previous draft left out. Sent when the learner asks for
     #: them to be covered, so the regeneration is told what was missed rather
     #: than being asked the same question and expected to answer differently.
@@ -287,6 +306,18 @@ class ConfirmTopicRequest(GenerateTopicDraftRequest):
 class EditTopicMapRequest(BaseModel):
     expected_revision: int | None = Field(default=None, ge=0)
     modules: list[ModuleInput] = Field(..., min_length=1, max_length=MAX_MODULE_LIMIT)
+
+
+class ChangeTopicSourcesRequest(BaseModel):
+    add: list[TopicSourceRequest] = Field(default_factory=list, max_length=MAX_TOPIC_SOURCES)
+    remove: list[str] = Field(default_factory=list, max_length=MAX_TOPIC_SOURCES)
+
+
+class MaterialProgressRequest(BaseModel):
+    sources: list[TopicSourceRequest] = Field(..., min_length=1, max_length=MAX_TOPIC_SOURCES)
+    #: Read them to their end. Without it, a scanned textbook is only looked at,
+    #: to tell the learner who is still choosing how long it will take.
+    whole: bool = False
 
 
 class LearnerOverrideRequest(BaseModel):
@@ -648,6 +679,8 @@ async def create_topic(body: ConfirmTopicRequest):
         emoji=body.emoji.strip() or "🧭",
         map_seed=store._default_map_seed(path_id),
     )
+    # The first session asks for the text. By then a good part of it is there.
+    await begin_reading(sources)
     # A name is a different object from a goal: the goal is the sentence they
     # wrote, the name is the label they will recognise in a list months later.
     # The task model writes it; the truncated goal stands in when it cannot.
@@ -715,31 +748,87 @@ async def get_review_settings(path_id: str):
 @router.put("/topics/{path_id}/review-settings")
 async def update_review_settings(path_id: str, body: ReviewSettingsRequest):
     _validate_book_id(path_id)
-    if not await asyncio.to_thread(LearningStore().exists, path_id):
-        raise HTTPException(status_code=404, detail="Mastery topic not found")
-    async with _exclusive_path_mutation(path_id):
-        store = LearningStore()
 
-        def update(tx):
-            from deeptutor.learning.scheduler import SpacedRepetitionScheduler
+    def update(tx):
+        from deeptutor.learning.scheduler import SpacedRepetitionScheduler
 
-            if tx.progress.desired_retention == body.desired_retention and all(
-                state.desired_retention == body.desired_retention
-                for state in tx.progress.repetition_states.values()
-            ):
-                return
-            SpacedRepetitionScheduler().set_desired_retention(tx.progress, body.desired_retention)
-            tx.touch()
-            tx.emit(
-                "review.settings_changed",
-                {"desired_retention": tx.progress.desired_retention},
-            )
+        if tx.progress.desired_retention == body.desired_retention and all(
+            state.desired_retention == body.desired_retention
+            for state in tx.progress.repetition_states.values()
+        ):
+            return
+        SpacedRepetitionScheduler().set_desired_retention(tx.progress, body.desired_retention)
+        tx.touch()
+        tx.emit(
+            "review.settings_changed",
+            {"desired_retention": tx.progress.desired_retention},
+        )
 
-        try:
-            await asyncio.to_thread(store.mutate, path_id, update)
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail="Mastery topic not found") from exc
+    try:
+        await asyncio.to_thread(LearningStore().mutate, path_id, update)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Mastery topic not found") from exc
     return await asyncio.to_thread(_topic_payload, LearningStore(), path_id)
+
+
+@router.patch("/topics/{path_id}/sources")
+async def change_topic_sources(path_id: str, body: ChangeTopicSourcesRequest):
+    """Give a goal other materials after it was created.
+
+    The tutor reads the list at the start of every turn. An answer that is being
+    written goes on; the next one has the new materials.
+    """
+    _validate_book_id(path_id)
+    added = _topic_sources(body.add)
+    try:
+        await asyncio.to_thread(
+            LearningService(LearningStore()).change_topic_sources,
+            path_id,
+            add=added,
+            remove=body.remove,
+            limit=MAX_TOPIC_SOURCES,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Mastery topic not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    await begin_reading(added)
+    return await asyncio.to_thread(_topic_payload, LearningStore(), path_id)
+
+
+@router.post("/topics/{path_id}/sources/{source_id}/open")
+async def open_topic_source(path_id: str, source_id: str) -> dict:
+    """The file of a material, as something the file preview can show."""
+    _validate_book_id(path_id)
+    topic = await asyncio.to_thread(LearningStore().get_topic, path_id)
+    if topic is None:
+        raise HTTPException(status_code=404, detail="Mastery topic not found")
+    for source in topic.sources:
+        if source.id == source_id and source.kind == TopicSourceKind.WORKSPACE_FILE:
+            break
+    else:
+        raise HTTPException(status_code=404, detail="Material not found")
+    try:
+        return {"item": await asyncio.to_thread(present_original, source)}
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=404, detail={"code": failure_code(str(exc))}) from exc
+
+
+@router.post("/materials/progress")
+async def material_progress(body: MaterialProgressRequest) -> dict:
+    """How far the files among some materials have been read.
+
+    Asking begins the reading, behind the request. Materials that are not files
+    (a knowledge base, a notebook) have nothing to wait for and count as ready.
+    """
+
+    async def of(source: TopicSource) -> Progress:
+        if source.kind != TopicSourceKind.WORKSPACE_FILE:
+            return Progress("ready")
+        return await reading_progress(source, whole=body.whole)
+
+    rows = await asyncio.gather(*map(of, _topic_sources(body.sources)))
+    return {"materials": [asdict(row) for row in rows]}
 
 
 @router.put("/topics/{path_id}/map")
@@ -1136,25 +1225,24 @@ async def get_progress(book_id: str):
 async def update_score_target(book_id: str, body: ScoreTargetRequest):
     """Set the exam goal and optional per-objective weights/depths."""
     _validate_book_id(book_id)
-    if not await asyncio.to_thread(LearningStore().exists, book_id):
-        raise HTTPException(status_code=404, detail="Mastery progress not found")
-    async with _exclusive_path_mutation(book_id):
-        store = LearningStore()
 
-        def update(tx):
-            tx.progress.target_score = body.target_score
-            tx.progress.score_buffer = body.score_buffer
-            tx.progress.exam_weights = {
-                str(key): max(0.0001, float(value))
-                for key, value in body.exam_weights.items()
-            }
-            tx.progress.required_depth = {
-                str(key): str(value)
-                for key, value in body.required_depth.items()
-            }
-            tx.touch()
+    def update(tx):
+        tx.progress.target_score = body.target_score
+        tx.progress.score_buffer = body.score_buffer
+        tx.progress.exam_weights = {
+            str(key): max(0.0001, float(value))
+            for key, value in body.exam_weights.items()
+        }
+        tx.progress.required_depth = {
+            str(key): str(value)
+            for key, value in body.required_depth.items()
+        }
+        tx.touch()
 
-        await asyncio.to_thread(store.mutate, book_id, update)
+    try:
+        await asyncio.to_thread(LearningStore().mutate, book_id, update)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Mastery progress not found") from exc
     progress = await asyncio.to_thread(LearningStore().load, book_id)
     if progress is None:
         raise HTTPException(status_code=404, detail="Mastery progress not found")
@@ -1375,16 +1463,17 @@ async def import_from_book(book_id: str, body: ImportFromBookRequest):
 async def rename_progress(book_id: str, body: RenamePathRequest):
     """Rename a path — the only edit that is the learner's rather than the tutor's.
 
-    Guarded like every other path mutation so a rename cannot interleave with a
-    tutoring turn's own commit, and emitted as an event so the activity feed
-    records who called it what.
+    One transaction, so it cannot interleave with a tutoring turn's own commit.
+    It used to stop that turn: a goal renamed while its outline was being
+    designed lost the outline. Emitted as an event so the activity feed records
+    who called it what.
     """
     _validate_book_id(book_id)
     store = LearningStore()
-    if not await asyncio.to_thread(store.exists, book_id):
-        raise HTTPException(status_code=404, detail="Progress not found")
-    async with _exclusive_path_mutation(book_id):
+    try:
         progress = await asyncio.to_thread(LearningService(store).rename_path, book_id, body.name)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Progress not found") from exc
     return {
         "status": "ok",
         "name": learning_policy.path_display_name(progress),

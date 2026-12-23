@@ -1,23 +1,40 @@
 /**
  * Libraries an interactive figure gets from the app instead of a CDN.
  *
- * The model is told to load Chart.js, d3 and KaTeX from public CDNs. All three
- * ship with the app (`scripts/copy-figure-assets.mjs`), so a figure that uses
- * them needs no network, and a blocked or slow CDN no longer leaves it empty.
+ * The model is told to load Chart.js, d3, three.js and KaTeX from public CDNs.
+ * All of them ship with the app (`scripts/copy-figure-assets.mjs`), so a figure
+ * that uses them needs no network, and a blocked or slow CDN no longer leaves it
+ * empty.
  */
+
+import THREE_ADDONS from "./three-addons.json";
 
 const FOLDER = "/figure-kit";
 
 interface Library {
-  /** The major version the app ships. Another one keeps its own address. */
-  major: string;
+  /** The versions the app's copy stands for. Another one keeps its own address. */
+  version: string;
   /** The file for a path inside the package; "" is what a CDN serves by default. */
   file: (path: string) => string | null;
 }
 
+/** Its interface changes with every minor version, and the add-ons with it. */
+const THREE: Library = {
+  version: "0.160",
+  file: (path) => {
+    if (/^(build\/)?three\.module(\.min)?\.js$/.test(path)) {
+      return "three/three.module.min.js";
+    }
+    const addon = path.match(/^examples\/jsm\/(.+)$/)?.[1];
+    return addon && THREE_ADDONS.includes(addon) ? `three/addons/${addon}` : null;
+  },
+};
+
 const LIBRARIES: Record<string, Library> = {
+  three: THREE,
+  "three.js": THREE,
   katex: {
-    major: "0",
+    version: "0",
     file: (path) =>
       /(^|\/)auto-render(\.min)?\.js$/.test(path)
         ? "auto-render.min.js"
@@ -30,14 +47,14 @@ const LIBRARIES: Record<string, Library> = {
             : null,
   },
   "chart.js": {
-    major: "4",
+    version: "4",
     file: (path) =>
       path === "" || /(^|\/)chart(\.umd)?(\.min)?\.js$/i.test(path)
         ? "chart.min.js"
         : null,
   },
   d3: {
-    major: "7",
+    version: "7",
     file: (path) =>
       path === "" || /(^|\/)d3(\.min)?\.js$/.test(path) ? "d3.min.js" : null,
   },
@@ -76,20 +93,44 @@ export function localLibrary(address: string): string | null {
   const [name, version, path] = packageOf(url) ?? ["", "", ""];
   const library = Object.hasOwn(LIBRARIES, name) ? LIBRARIES[name] : null;
   if (!library) return null;
-  const major = version.replace(/^[\^~v=]+/, "").split(".")[0];
-  if (major && major !== "latest" && major !== library.major) return null;
+  const wanted = version.replace(/^[\^~v=]+/, "");
+  if (wanted && wanted !== "latest" && !`${wanted}.`.startsWith(`${library.version}.`)) return null;
   const file = library.file(path);
   return file ? `${FOLDER}/${file}` : null;
 }
 
 /**
- * Point the `<script>` and `<link>` tags of a page at the app's copies.
+ * Point the modules of a page at the app's copies. Their addresses stand in an
+ * import map or behind `from`, not in a tag.
+ *
+ * An import map names the add-ons of three.js as one folder. Those that the app
+ * ships get an entry of their own, which wins over the folder. The others still
+ * come from the CDN, and find the same three.js.
+ */
+function withLocalModules(html: string, base: string): string {
+  return html
+    .replace(/"([^"\n]+\/)"\s*:\s*"(https:\/\/[^"\n]+\/)"/g, (folder, key: string, url: string) =>
+      [
+        folder,
+        ...THREE_ADDONS.filter((name) => html.includes(key + name) && localLibrary(url + name)).map(
+          (name) => `"${key}${name}": "${url}${name}"`,
+        ),
+      ].join(", "),
+    )
+    .replace(/(["'])(https:\/\/[^"'\s]+)\1/g, (quoted, quote: string, url: string) => {
+      const local = localLibrary(url);
+      return local ? `${quote}${base}${local}${quote}` : quoted;
+    });
+}
+
+/**
+ * Point the libraries of a page at the app's copies.
  *
  * `integrity` belongs to the file of the CDN, and `crossorigin` would ask for
- * permission headers a static file does not send: both would block the copy.
+ * permission a script tag does not need: both could block the copy.
  */
 export function withLocalLibraries(html: string, base: string): string {
-  return html.replace(/<(?:script|link)\b[^>]*>/gi, (tag) => {
+  const page = html.replace(/<(?:script|link)\b[^>]*>/gi, (tag) => {
     const address = tag.match(/\s(?:src|href)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
     const local = address && localLibrary(address[1] ?? address[2] ?? address[3] ?? "");
     if (!address || !local) return tag;
@@ -98,6 +139,7 @@ export function withLocalLibraries(html: string, base: string): string {
       .replace(address[0], ` ${attribute}="${base}${local}"`)
       .replace(/\s(?:integrity|crossorigin|referrerpolicy)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?/gi, "");
   });
+  return withLocalModules(page, base);
 }
 
 /** The tags for KaTeX with automatic rendering of `$…$`. */

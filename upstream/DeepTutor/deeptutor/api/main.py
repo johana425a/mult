@@ -402,6 +402,7 @@ async def lifespan(app: FastAPI):
         logger.warning(f"Failed to stop EventBus: {e}")
 
 
+from deeptutor.api.utils.live_streams import LiveStreamMiddleware
 from deeptutor.services.workspace.activity import WorkspaceActivityMiddleware
 
 app = FastAPI(
@@ -415,8 +416,11 @@ app = FastAPI(
     redirect_slashes=False,
 )
 app.add_middleware(WorkspaceActivityMiddleware)
+app.add_middleware(LiveStreamMiddleware)
 from deeptutor.services.competition_profile import CompetitionProfileMiddleware
 app.add_middleware(CompetitionProfileMiddleware)
+from integration.whole_text import WholeTextMiddleware
+app.add_middleware(WholeTextMiddleware)
 
 
 @app.post("/api/app/glossary/confirm")

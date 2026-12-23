@@ -175,6 +175,42 @@ it("tells a learner who is elsewhere, once, and refreshes the list", async () =>
   expect(listed).toHaveBeenCalledTimes(1);
 });
 
+it("keeps the line for a learner who is not looking, and lets the desktop tell them", async () => {
+  const learnerNotice = vi.fn(async () => true);
+  vi.stubGlobal("deepsteamDesktop", { learnerNotice });
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  const look = (value: boolean) => act(() => {
+    hidden.mockReturnValue(!value);
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  try {
+    page();
+    await screen.findByText("好的");
+    window.history.replaceState({}, "", "/settings");
+    act(() => TestStream.instances[0].started({ turn_id: "away" }));
+    const line = "定时任务“复习”已经在对话“细胞膜”里开始了。";
+    expect(learnerNotice).toHaveBeenCalledExactlyOnceWith({ title: "DeepSteam", text: line });
+    expect(notices).toEqual([]);
+    look(false);
+    expect(notices).toEqual([]);
+    look(true);
+    look(false);
+    look(true);
+    expect(notices).toEqual([line]);
+
+    // The desktop also speaks for the open conversation, which on return shows
+    // the question itself.
+    look(false);
+    window.history.replaceState({}, "", "/chat/chat");
+    act(() => TestStream.instances[0].started({ turn_id: "open" }));
+    expect(learnerNotice).toHaveBeenCalledTimes(2);
+    look(true);
+    expect(notices).toEqual([line]);
+  } finally {
+    hidden.mockRestore();
+  }
+});
+
 it("connects again when the stream falls silent, which no error announces", async () => {
   vi.useFakeTimers();
   await act(async () => void render(<TaskBoardRuntime>{null}</TaskBoardRuntime>));

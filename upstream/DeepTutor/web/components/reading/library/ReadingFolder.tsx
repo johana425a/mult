@@ -25,6 +25,7 @@ import Tooltip from "@/shared/ui/Tooltip";
 import { LearningSkeleton } from "@/components/learning/LearningShell";
 import { useChatWorkspaces } from "@/hooks/useChatWorkspaces";
 import { useFileDrop } from "@/hooks/useFileDrop";
+import { useMakeFrom } from "@/hooks/useMakeFrom";
 import {
   READING_HOME,
   readingCollectionRoute,
@@ -54,6 +55,7 @@ import { MaterialGlyph, materialDetail, relativeDate } from "./shared";
 export function ReadingFolderPage({ folderId }: { folderId: string }) {
   const { t, i18n } = useTranslation();
   const router = useRouter();
+  const makeFrom = useMakeFrom();
   const { workspaces } = useChatWorkspaces();
   const [folder, setFolder] = useState<ReadingWorkspace | null>(null);
   const [sessions, setSessions] = useState<ReadingConversation[]>([]);
@@ -222,7 +224,7 @@ export function ReadingFolderPage({ folderId }: { folderId: string }) {
               <div
                 data-anim="pop"
                 role="menu"
-                className="absolute right-0 top-11 z-20 w-44 rounded-lg border border-[var(--border)] bg-[var(--card)] p-1 text-[12px] shadow-md dark:bg-[var(--popover)]"
+                className="absolute right-0 top-11 z-20 w-52 rounded-lg border border-[var(--border)] bg-[var(--card)] p-1 text-[12px] shadow-md dark:bg-[var(--popover)]"
               >
                 <button
                   type="button"
@@ -236,6 +238,20 @@ export function ReadingFolderPage({ folderId }: { folderId: string }) {
                   <Palette size={12} />
                   {t("Rename or recolor")}
                 </button>
+                {makeFrom(files.map((tab) => tab.material), folder.title).map(
+                  ({ key, icon: Icon, label, onSelect }) => (
+                    <button
+                      key={key}
+                      type="button"
+                      role="menuitem"
+                      onClick={onSelect}
+                      className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left hover:bg-[var(--muted)]"
+                    >
+                      <Icon size={12} />
+                      {label}
+                    </button>
+                  ),
+                )}
                 <button
                   type="button"
                   role="menuitem"

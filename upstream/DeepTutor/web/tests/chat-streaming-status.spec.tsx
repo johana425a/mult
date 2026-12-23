@@ -61,6 +61,25 @@ describe("chat activity status", () => {
     expect(screen.getByRole("button")).toHaveTextContent("Done");
   });
 
+  it("says that the materials are being read, for as long as they are", () => {
+    const step = (call_state: string) =>
+      ({
+        type: "progress",
+        source: "mastery",
+        content: "",
+        metadata: { trace_kind: "materials_reading", call_state },
+        timestamp: Date.now() / 1000,
+      }) as unknown as StreamEvent;
+    const { rerender } = render(
+      <StreamingStatus events={[step("running")]} isStreaming content="" />,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("Reading your materials…");
+    rerender(
+      <StreamingStatus events={[step("running"), step("complete")]} isStreaming content="" />,
+    );
+    expect(screen.getByRole("status")).not.toHaveTextContent("Reading your materials…");
+  });
+
   it("shows the opaque reasoning-progress status until action starts", () => {
     const events = [
       {

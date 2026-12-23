@@ -5,9 +5,10 @@ from deeptutor.product_brand import PRODUCT_NAME
 
 import asyncio
 import base64
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 import contextlib
 from contextvars import Token
+from dataclasses import asdict
 from functools import wraps
 import logging
 from typing import TYPE_CHECKING, Any
@@ -55,7 +56,6 @@ from .._turn_runtime_shared import (
     _retracted_round_call_id,
     _should_capture_assistant_content,
     _stamp_content_offset,
-    _topic_material_manifest,
     _TurnExecution,
     _workspace_mode,
 )
@@ -66,6 +66,9 @@ if TYPE_CHECKING:
     from deeptutor.services.session.protocol import SessionStoreProtocol
 
 logger = logging.getLogger(__name__)
+
+# These take passages from the sources of a turn, see agents/_shared/turn_sources.py.
+_TAKES_PASSAGES = frozenset({"deep_question", "deep_research"})
 
 
 def _is_reply_card(event: StreamEvent) -> bool:
@@ -268,6 +271,7 @@ async def _read_attachments(
     edited question reaches the model with the same files as the first time. The
     pictures that an earlier reading took out of it are taken out again.
     """
+    from deeptutor.services.session.attachment_reading import mark_unread
     from deeptutor.services.storage import read_attachment
     from deeptutor.utils.document_extractor import (
         embedded_image_source,
@@ -296,6 +300,7 @@ async def _read_attachments(
     # conversation shares this event loop.
     texts, records = await asyncio.to_thread(extract_documents_from_records, records)
     await _host_attachments(store, session_id, records)
+    mark_unread(session_id, records)
     return texts, records
 
 
@@ -373,6 +378,16 @@ class TurnExecutor:
             message: str = "",
         ) -> dict[str, Any] | None: ...
 
+        def _begin_topic_materials(
+            self, path_id: str, *, designing: bool
+        ) -> asyncio.Task[tuple[str, dict[str, str]]]: ...
+
+        async def _finish_topic_materials(
+            self,
+            execution: _TurnExecution,
+            reading: asyncio.Task[tuple[str, dict[str, str]]],
+        ) -> tuple[str, dict[str, str]]: ...
+
         async def _publish_mastery_path_change(
             self,
             execution: _TurnExecution,
@@ -403,12 +418,14 @@ class TurnExecutor:
             retryable: bool = False,
         ) -> bool: ...
 
-        async def _maybe_generate_session_title(
+        async def _follow_up_answer(
             self,
-            *,
             execution: _TurnExecution,
-            session_id: str,
-            ui_language: str,
+            done: StreamEvent,
+            *,
+            language: str,
+            name_session: bool,
+            read: Callable[[], Awaitable[str | None]] | None,
         ) -> None: ...
 
     async def _answer_rows(
@@ -816,6 +833,11 @@ class TurnExecutor:
                 except OSError as exc:
                     logger.warning("could not move previous attachments into workspace: %s", exc)
 
+            is_chat_capability = (capability_name or "") in {"", "chat"}
+            takes_passages = capability_name in _TAKES_PASSAGES
+            # They open a long file to its end; the others get what the message has room for.
+            opens_sources = is_chat_capability or takes_passages
+
             # The files are stored first, so that the preview drawer can fetch
             # them later. Keep the built-in extractor as a graceful fallback, then
             # replace every PDF's result with the configured parser output. Running
@@ -829,15 +851,19 @@ class TurnExecutor:
                 for record in attachment_records
                 if str(record.get("filename") or "").lower().endswith(".pdf")
             ]
-            pdf_names = {
-                str(record.get("id") or ""): str(record.get("filename") or "PDF attachment")
-                for record in pdf_records
-            }
-            from deeptutor.services.session.attachment_parsing import parse_chat_pdf_attachments
+            file_names = {record["id"]: record["filename"] for record in attachment_records}
+            from deeptutor.services.session.attachment_parsing import (
+                parse_chat_pdf_attachments,
+                reading_state,
+            )
+            from deeptutor.services.session.attachment_reading import (
+                read_chosen_pages,
+                rest_is_readable,
+            )
 
             loop = asyncio.get_running_loop()
 
-            def _attachment_progress(attachment_id: str, phase: str, message: str) -> None:
+            def _attachment_progress(attachment_id, phase, message, read=None, name="") -> None:
                 loop.call_soon_threadsafe(
                     lambda: asyncio.create_task(
                         self._publish_live_event(
@@ -849,8 +875,9 @@ class TurnExecutor:
                                 content=message,
                                 metadata={
                                     "attachment_id": attachment_id,
-                                    "filename": pdf_names.get(attachment_id, "PDF attachment"),
+                                    "filename": name or file_names.get(attachment_id, ""),
                                     "phase": phase,
+                                    **({"progress": asdict(read)} if read else {}),
                                 },
                             ),
                         )
@@ -870,7 +897,20 @@ class TurnExecutor:
                 session_id=session_id,
                 document_texts=document_texts,
                 on_progress=_attachment_progress,
+                request=str(payload.get("content") or ""),
+                first_pages_do=not takes_passages,
             )
+            for record in attachment_records:
+                reads_on = opens_sources and rest_is_readable(session_id, record)
+                if state := reading_state(record, reads_on=reads_on):
+                    _attachment_progress(record["id"], *state)
+            if reading_references:
+                await read_chosen_pages(
+                    reading_references,
+                    session_id=session_id,
+                    first_pages_do=not takes_passages,
+                    on_progress=_attachment_progress,
+                )
 
             # Immersive reading: the page the user is currently looking at
             # rides along as image attachments, so a vision model sees what
@@ -1000,6 +1040,17 @@ class TurnExecutor:
             # solely because an earlier message had an image. Preserve the
             # original records, and always validate newly selected images.
             skipped_images = _restore_prior_images(attachments, prior_images, resolved_model)
+            # A picture that the engine does not take would end the turn, and every
+            # later one of the conversation. The bytes in the store stay as sent.
+            from integration.turn_images import readable_pictures
+
+            attachments, unread_pictures, picture_notes = await asyncio.to_thread(
+                readable_pictures, attachments
+            )
+            sent_ids = {item["id"] for item in attachment_records if not item.get("embedded")}
+            for item, reason in unread_pictures:
+                if item.id in sent_ids:
+                    _attachment_progress(item.id, "failed", reason)
             # Only pictures the learner sent themselves are worth a notice.
             if skipped_images and any(not record.get("embedded") for record in prior_images):
                 notice = (
@@ -1101,19 +1152,20 @@ class TurnExecutor:
 
             # Chat capability uses the lightweight manifest + read_source
             # affordance (no upstream LLM call, no wholesale-dump into the
-            # user message). All other capabilities keep the legacy concat
-            # path because their internal pipelines consume the named blocks
-            # (``[Notebook Context]`` etc.) directly.
-            is_chat_capability = (capability_name or "") in {"", "chat"}
-
+            # user message). DeepSteam: a quiz and a report take passages from
+            # the same inventory (ADR 0089). All other capabilities keep the
+            # legacy concat path because their internal pipelines consume the
+            # named blocks (``[Notebook Context]`` etc.) directly.
             source_manifest_text = ""
             source_index: dict[str, str] = {}
             source_names: dict[str, str] = {}
+            source_rows: list[dict[str, Any]] = []
 
-            if is_chat_capability:
+            if opens_sources:
                 from deeptutor.services.session.source_inventory import (
                     build_inventory,
                     render_manifest,
+                    source_entries,
                 )
 
                 resolved_notebook_records = (
@@ -1144,7 +1196,8 @@ class TurnExecutor:
                     language=str(payload.get("language", "en") or "en"),
                 )
                 source_manifest_text, source_index = render_manifest(inventory)
-                source_names = {entry.sid: entry.name for entry in inventory.entries}
+                source_names = {entry.sid: entry.label for entry in inventory.entries}
+                source_rows = source_entries(inventory, current_turn_ordinal)
                 effective_user_message = raw_user_content
             else:
                 if notebook_references:
@@ -1226,7 +1279,9 @@ class TurnExecutor:
                     context_parts.append(f"[Book Context]\n{book_context}")
                 if reading_references:
                     reading_context = await asyncio.to_thread(
-                        _reading_sections_context, reading_references
+                        _reading_sections_context,
+                        reading_references,
+                        str(payload.get("language", "en") or "en"),
                     )
                     if reading_context:
                         context_parts.append(f"[Reading Sections]\n{reading_context}")
@@ -1258,12 +1313,17 @@ class TurnExecutor:
             #
             # Guarded on an empty chat-path index so materials the learner
             # attached to *this turn* (which took the chat path above) always win.
+            #
+            # Loaded beside what follows: a card answer shows right or wrong
+            # while a long file is still being opened.
             mastery_topic_source_index: dict[str, str] = {}
-            if workspace_mode == WORKSPACE_MODE_MASTERY and not source_index:
+            topic_materials = None
+            if workspace_mode == WORKSPACE_MODE_MASTERY and (takes_passages or not source_index):
                 topic_path_id = _mastery_path_id(payload.get("mastery_path_id"))
                 if topic_path_id:
-                    source_manifest_text, mastery_topic_source_index = await asyncio.to_thread(
-                        _topic_material_manifest, topic_path_id
+                    topic_materials = self._begin_topic_materials(
+                        topic_path_id,
+                        designing=payload.get("mastery_session_mode") == "outline",
                     )
 
             # A card answer rides in on this turn's message, because posing a
@@ -1305,11 +1365,17 @@ class TurnExecutor:
                     skip=payload.get("mastery_skip") or {},
                     message="" if card_answer else raw_user_content,
                 )
+            if topic_materials is not None:
+                (
+                    source_manifest_text,
+                    mastery_topic_source_index,
+                ) = await self._finish_topic_materials(execution, topic_materials)
 
             # Agentic actions receive workspace behavior through loop
             # capabilities and tools. Standalone pipelines (Quiz, Research,
             # Visualize) cannot call those hooks, so give them a bounded,
             # explicit snapshot of the same workspace instead.
+            workspace_context, mastery_objective = "", ""
             if not is_chat_capability and capability_name not in {
                 "ask_questions",
                 "deep_solve",
@@ -1317,7 +1383,6 @@ class TurnExecutor:
                 "mastery_path",
                 "course_study",
             }:
-                workspace_context = ""
                 if workspace_mode == WORKSPACE_MODE_READING:
                     workspace_context = await asyncio.to_thread(
                         _reading_action_context,
@@ -1326,11 +1391,11 @@ class TurnExecutor:
                         raw_user_content,
                     )
                 elif workspace_mode == WORKSPACE_MODE_MASTERY:
-                    workspace_context = await asyncio.to_thread(
+                    workspace_context, mastery_objective = await asyncio.to_thread(
                         _mastery_action_context,
                         _mastery_path_id(payload.get("mastery_path_id")),
-                        source_manifest_text,
-                        mastery_topic_source_index,
+                        "" if takes_passages else source_manifest_text,
+                        {} if takes_passages else mastery_topic_source_index,
                         raw_user_content,
                     )
                 if workspace_context:
@@ -1406,6 +1471,8 @@ class TurnExecutor:
                     "[Earlier images are unavailable to this model. Do not infer their visual content.]\n\n"
                     + effective_user_message
                 )
+            if picture_notes:
+                effective_user_message = "\n".join(picture_notes) + "\n\n" + effective_user_message
             if withheld_document_images:
                 effective_user_message = (
                     f"[This model reads text only: {withheld_document_images} picture(s) from the "
@@ -1531,6 +1598,10 @@ class TurnExecutor:
                     "source_index": source_index,
                     # What the page calls each of them while one is read.
                     "source_names": source_names,
+                    # Where each comes from, for a quiz and a report.
+                    "source_entries": source_rows,
+                    "mastery_objective": mastery_objective,
+                    "workspace_context": workspace_context,
                     # A mastery topic's materials, read on demand by the
                     # tutor's own read_source calls (see
                     # ``MasteryLoopCapability.augment_kwargs``). Kept separate
@@ -1725,41 +1796,19 @@ class TurnExecutor:
             pending_done_event.metadata.update(await self._answer_rows(execution, persisted_ids))
             await self._publish_live_event(execution, pending_done_event)
             await self._flush_buffered_events(execution)
-            if not is_regenerate and turn_status == "completed":
-                # Title generation is post-turn metadata. Keep it after DONE
-                # so the composer and duration clock stop as soon as the
-                # assistant answer is saved; the frontend keeps this socket
-                # open briefly so the later ``session_meta`` title update can
-                # still arrive.
-                try:
-                    # DeepSteam 2026-10-15 responsiveness: the title runs as its own task so a
-                    # message sent right away can take over the session
-                    # (start_turn cancels it) instead of being rejected.
-                    title_task = asyncio.create_task(
-                        self._maybe_generate_session_title(
-                            execution=execution,
-                            session_id=session_id,
-                            ui_language=str(payload.get("language", "en") or "en"),
-                        )
-                    )
-                    execution.title_task = title_task
-                    try:
-                        await title_task
-                    except asyncio.CancelledError:
-                        current = asyncio.current_task()
-                        if current is not None and current.cancelling():
-                            title_task.cancel()
-                            raise
-                except Exception:
-                    # Not debug: this step is the only thing that names a
-                    # conversation, and it has no other error surface. Hiding
-                    # its failures below the default log level is what let a
-                    # broken title path go unnoticed.
-                    logger.warning(
-                        "Session title generation failed for turn %s", turn_id, exc_info=True
-                    )
-            # Flush once every terminal/post-turn event (DONE, and the title
-            # ``session_meta`` above) has been published, not before: a
+            if turn_status == "completed":
+                # After DONE, so that the composer and the duration clock stop
+                # as soon as the answer is saved. The page keeps its socket
+                # open for a while to receive what comes of it.
+                await self._follow_up_answer(
+                    execution,
+                    pending_done_event,
+                    language=str(payload.get("language", "en") or "en"),
+                    name_session=not is_regenerate,
+                    read=context.runtime.second_reading,
+                )
+            # Flush once every terminal/post-turn event (DONE, and what came
+            # after the answer) has been published, not before: a
             # client that reconnects after this task's ``finally`` pops
             # ``execution`` from ``_executions`` falls back entirely to this
             # persisted backlog, and ``subscribe_turn`` synthesises an

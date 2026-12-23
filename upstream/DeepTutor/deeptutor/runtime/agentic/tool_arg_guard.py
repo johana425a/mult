@@ -17,6 +17,10 @@ dispatched, and the ``role=tool`` body names exactly which required
 arguments were missing and what shape they take, which is what the next
 iteration needs to re-emit a well-formed call.
 
+A call can also bring every value as text. ``bool("false")`` is true, so a wrong
+answer was stored as a right one and an edit of one place became an edit of all.
+:func:`as_declared` gives each value the type that the schema declares for it.
+
 Deliberately free of dispatcher, registry, and stream concerns: it maps a
 :class:`~deeptutor.core.tool_protocol.ToolDefinition` plus the prepared
 kwargs to a list of missing arguments and a corrective message, so any call
@@ -26,7 +30,9 @@ stay unit-testable on their own.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
+import math
 from typing import Any
 
 from jsonschema.exceptions import SchemaError
@@ -35,6 +41,7 @@ from referencing import Registry
 from referencing.exceptions import Unresolvable
 
 from deeptutor.core.tool_protocol import ToolDefinition
+from deeptutor.utils.latex_text import loads_with_latex
 
 
 @dataclass(frozen=True)
@@ -50,6 +57,64 @@ class RequiredArg:
         if self.enum:
             parts.append("one of: " + " | ".join(self.enum))
         return f"{self.name} ({', '.join(parts)})"
+
+
+def _boolean(text: str) -> bool:
+    return {"true": True, "yes": True, "1": True, "false": False, "no": False, "0": False}[
+        text.lower()
+    ]
+
+
+def _number(text: str) -> float:
+    number = float(text)
+    if not math.isfinite(number):
+        raise ValueError(text)
+    return number
+
+
+def _integer(text: str) -> int:
+    number = _number(text)
+    if not number.is_integer():
+        raise ValueError(text)
+    return int(number)
+
+
+def _container(kind: type) -> Callable[[str], Any]:
+    def read(text: str) -> Any:
+        value = loads_with_latex(text)
+        if not isinstance(value, kind):
+            raise ValueError(text)
+        return value
+
+    return read
+
+
+_READ_AS: dict[str, Callable[[str], Any]] = {
+    "boolean": _boolean,
+    "integer": _integer,
+    "number": _number,
+    "array": _container(list),
+    "object": _container(dict),
+}
+
+
+def as_declared(definition: ToolDefinition, args: dict[str, Any]) -> dict[str, Any]:
+    """*args*, with values that came as text read as the type the schema declares.
+
+    Text that does not read as that type stays what it is, for the tool to judge.
+    """
+    properties = definition.to_openai_schema()["function"]["parameters"].get("properties")
+    typed = dict(args)
+    for name, value in args.items():
+        schema = properties.get(name) if isinstance(properties, dict) else None
+        kind = schema.get("type") if isinstance(schema, dict) else None
+        if not isinstance(value, str) or not isinstance(kind, str) or kind not in _READ_AS:
+            continue
+        try:
+            typed[name] = _READ_AS[kind](value.strip())
+        except (KeyError, OverflowError, RecursionError, ValueError):
+            continue
+    return typed
 
 
 def _is_supplied(value: Any) -> bool:

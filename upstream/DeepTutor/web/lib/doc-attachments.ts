@@ -9,6 +9,7 @@
 
 import type { LucideIcon } from "lucide-react";
 import {
+  BookOpenText,
   Braces,
   FileCode2,
   FileImage,
@@ -23,8 +24,8 @@ import {
   SquareTerminal,
 } from "lucide-react";
 
-/** Binary Office formats — handled by dedicated parsers server-side. */
-export const OFFICE_EXTS = [".pdf", ".docx", ".xlsx", ".pptx"] as const;
+/** Books and Office files — handled by dedicated parsers server-side. */
+export const OFFICE_EXTS = [".pdf", ".epub", ".docx", ".xlsx", ".pptx"] as const;
 
 /**
  * Text-like formats — decoded server-side with multi-encoding fallback.
@@ -158,8 +159,9 @@ export const TEXT_LIKE_EXTS = [
 export const SUPPORTED_DOC_EXTS = [...OFFICE_EXTS, ...TEXT_LIKE_EXTS] as const;
 
 export const SUPPORTED_DOC_MIMES = new Set<string>([
-  // Office
+  // Books and Office
   "application/pdf",
+  "application/epub+zip",
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   "application/vnd.openxmlformats-officedocument.presentationml.presentation",
@@ -223,6 +225,24 @@ export function extOf(filename: string): string {
 }
 
 /**
+ * Whether this is a photo as an iPhone saves it. Neither the page nor the app
+ * can open one, so it is refused with a way out before the question is sent.
+ */
+export function isHeicPhoto(file: Pick<File, "name" | "type">): boolean {
+  return (
+    /^image\/hei[cf]/i.test(file.type) ||
+    [".heic", ".heif"].includes(extOf(file.name))
+  );
+}
+
+/** The text (a translation key) for a file that `classifyFile` refuses. */
+export function unsupportedFileText(file: Pick<File, "name" | "type">): string {
+  return isHeicPhoto(file)
+    ? "HEIC photos cannot be opened here ({{name}}). Save the photo as JPG first, then attach that."
+    : "Unsupported file type: {{name}}";
+}
+
+/**
  * Classify a dropped/pasted file. Returns null for unsupported types.
  *
  * SVG is classified as "doc" even though its MIME starts with `image/`, because
@@ -235,6 +255,7 @@ export function extOf(filename: string): string {
  */
 export function classifyFile(file: File): FileKind | null {
   const ext = extOf(file.name);
+  if (isHeicPhoto(file)) return null;
   if (ext === ".svg" || file.type === "image/svg+xml") return "doc";
   if (file.type && file.type.startsWith("image/")) return "image";
   if (file.type && SUPPORTED_DOC_MIMES.has(file.type)) return "doc";
@@ -384,6 +405,8 @@ export function docIconFor(filename: string): DocIconSpec {
   switch (ext) {
     case ".pdf":
       return { Icon: FileType2, tint: "text-red-500/80", label: "PDF" };
+    case ".epub":
+      return { Icon: BookOpenText, tint: "text-red-500/80", label: "EPUB" };
     case ".docx":
       return { Icon: FileText, tint: "text-blue-500/80", label: "DOCX" };
     case ".xlsx":

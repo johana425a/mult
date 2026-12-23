@@ -11,6 +11,7 @@ import {
   type KnowledgeMovePreview,
 } from "@/lib/workspaces-api";
 import {
+  embeddingLabel,
   formatKnowledgeTimestamp,
   isMarginNoteKb,
   providerUsesEmbeddingMetadata,
@@ -80,11 +81,6 @@ export default function KbSettingsSection({
     : kb.statistics?.rag_provider || "llamaindex";
   const pageIndexProvider =
     isMarginNote || !providerUsesEmbeddingMetadata(provider);
-  const embeddingLabel = meta.embedding_model
-    ? typeof meta.embedding_dim === "number"
-      ? `${meta.embedding_model} · ${meta.embedding_dim}${t("d")}`
-      : meta.embedding_model
-    : t("Default embedding");
   const created = formatKnowledgeTimestamp(meta.created_at);
   const updated = formatKnowledgeTimestamp(meta.last_updated);
   const lastIndexed = formatKnowledgeTimestamp(meta.last_indexed_at);
@@ -104,7 +100,7 @@ export default function KbSettingsSection({
         <dl className="grid gap-3 rounded-lg border border-[var(--border)] bg-[var(--background)] p-3 sm:grid-cols-2">
           <Field label={t("RAG provider")}>{provider}</Field>
           {!pageIndexProvider && (
-            <Field label={t("Embedding")}>{embeddingLabel}</Field>
+            <Field label={t("Embedding")}>{embeddingLabel(meta, t)}</Field>
           )}
           <Field label={t("Created")}>{created || "—"}</Field>
           <Field label={t("Updated")}>{updated || "—"}</Field>

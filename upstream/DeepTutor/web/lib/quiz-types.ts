@@ -41,7 +41,8 @@ export const DEFAULT_QUIZ_CONFIG: DeepQuestionFormConfig = {
   question_types: [],
   per_type_counts: {},
   paper_path: "",
-  max_questions: 10,
+  // Of an exam paper, all questions: ten of twelve is no paper like it.
+  max_questions: 50,
 };
 
 export interface QuizQuestion {
@@ -264,6 +265,7 @@ export const DIFFICULTY_LABEL_KEYS: Record<string, string> = {
   hard: "Hard",
 };
 
+/** The types a quiz can have, and those that only imported questions carry. */
 export const QUIZ_TYPE_LABEL_KEYS: Record<string, string> = {
   choice: "Multiple Choice",
   concept: "Concept Question",
@@ -271,6 +273,16 @@ export const QUIZ_TYPE_LABEL_KEYS: Record<string, string> = {
   short_answer: "Short Answer",
   written: "Essay",
   coding: "Coding",
+  single_choice: "Single Choice",
+  multiple_choice: "Single Choice",
+  mcq: "Single Choice",
+  multi_choice: "Multiple Select",
+  true_false: "True or False",
+  fill_blank: "Fill in the Blank",
+  short: "Short Answer",
+  open: "Short Answer",
+  free_response: "Short Answer",
+  essay: "Essay",
 };
 
 /**
@@ -318,7 +330,7 @@ export function buildQuizWSConfig(
     return {
       mode: "mimic",
       paper_path: cfg.paper_path.trim(),
-      max_questions: cfg.max_questions,
+      max_questions: requestedQuestionCount(message) ?? cfg.max_questions,
     };
   }
   // Only forward per-type counts when >=2 types are selected AND the user

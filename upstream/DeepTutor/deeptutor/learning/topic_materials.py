@@ -35,6 +35,8 @@ import logging
 import re
 from typing import Any, Iterable
 
+from deeptutor.learning.whole_documents import TURN_SECONDS
+
 logger = logging.getLogger(__name__)
 
 # One chapter's serialized text. Matches the chat book-context page budget, so
@@ -54,6 +56,9 @@ MIN_FILE_CHARS = 16_000
 MAX_LIBRARY_TOTAL_CHARS = 12_000_000
 # A book with hundreds of chapters would otherwise bury the manifest.
 MAX_CHAPTERS_PER_BOOK = 40
+# What a row says about a file whose text is still on its way. A tutor that knows
+# it does not call the file unreadable, and looks into it again later.
+STILL_BEING_READ = "still being read on this computer"
 # Per-row hint length. Long enough to choose a chapter, short enough that a
 # 40-chapter book stays readable.
 MAX_OUTLINE_CHARS = 220
@@ -418,20 +423,67 @@ def _clean_name(value: str) -> str:
     return " ".join(str(value or "").split())
 
 
-def build_topic_materials(sources: Iterable[Any]) -> TopicMaterials:
+def _kind_of(source: Any) -> str:
+    kind = getattr(source, "kind", None)
+    return str(getattr(kind, "value", None) or kind or "")
+
+
+def _read_files(sources: list[Any], wait: float) -> list[Any]:
+    """The text of the workspace files, all of them within the same *wait*."""
+    import asyncio
+
+    from deeptutor.learning.workspace_sources import ground_workspace_source
+
+    async def all_of_them() -> list[Any]:
+        return await asyncio.gather(
+            *(
+                ground_workspace_source(
+                    source, max_chars=MAX_BOOK_CHARS, whole=True, library=True, wait=wait
+                )
+                for source in sources
+            )
+        )
+
+    return (_run_sync(all_of_them()) if sources else None) or [None] * len(sources)
+
+
+def file_note(metadata: dict[str, Any]) -> str:
+    """What the tutor has to know about a file that is not there as a whole."""
+    from deeptutor.learning.whole_documents import STILL_READING
+
+    if metadata.get("read_error") == STILL_READING:
+        return f"{STILL_BEING_READ}; it has no text yet"
+    if "units_read" in metadata:
+        count = (metadata.get("document") or {}).get("unit_count")
+        parts = {"pdf": "pages", "pptx": "slides"}.get(str(metadata.get("format")), "parts")
+        there = f"the first {metadata['units_read']} of {count} {parts}"
+        if metadata.get("stopped"):
+            return f"partial excerpt; only {there} could be read so far"
+        return f"{STILL_BEING_READ}; {there} are there"
+    if metadata.get("partial"):
+        return "partial excerpt; some of its content has not been read"
+    return ""
+
+
+def build_topic_materials(sources: Iterable[Any], *, wait: float = TURN_SECONDS) -> TopicMaterials:
     """Resolve a topic's persisted sources into readable / searchable rows.
 
     Synchronous storage I/O — call it off the event loop. One unloadable source
     degrades to an ``unavailable`` row and never takes the turn down with it:
     tutoring that silently loses a material is worse than tutoring that says so.
+    A file that takes longer than *wait* seconds to read is there with the part
+    that has been read, and with a note that says so.
     """
     result = TopicMaterials()
     budget = MAX_TOTAL_CHARS
     library = MAX_LIBRARY_TOTAL_CHARS
-    for source in sorted(sources, key=lambda item: getattr(item, "position", 0)):
-        kind = getattr(getattr(source, "kind", None), "value", None) or str(
-            getattr(source, "kind", "")
-        )
+    sources = sorted(sources, key=lambda item: getattr(item, "position", 0))
+    # Validated against the topic's trusted current workspace before the legacy
+    # cross-source origin switch below can change that context.
+    files = [source for source in sources if _kind_of(source) == "workspace_file"]
+    texts = dict(zip(map(id, files), _read_files(files, wait), strict=True))
+    for source in sources:
+        kind = _kind_of(source)
         label = _clean_name(str(getattr(source, "label", "") or "")) or "Untitled"
         source_id = str(getattr(source, "source_id", "") or "").strip()
         available = bool(getattr(source, "available", True))
@@ -440,42 +492,30 @@ def build_topic_materials(sources: Iterable[Any]) -> TopicMaterials:
         if kind == "goal":
             continue
         if kind == "workspace_file":
-            # Validate against the topic's trusted current workspace before the
-            # legacy cross-source origin switch below can change that context.
-            from deeptutor.learning.workspace_sources import ground_workspace_source
+            from deeptutor.learning.workspace_sources import overview_of_source, readable_id
 
-            grounded = _run_sync(
-                ground_workspace_source(
-                    source,
-                    max_chars=max(MIN_FILE_CHARS, min(MAX_BOOK_CHARS, budget)),
-                    whole=True,
-                    library=library > 0,
-                )
-            )
+            grounded = texts.get(id(source))
+            if grounded is not None and library <= 0:
+                room = max(MIN_FILE_CHARS, min(MAX_BOOK_CHARS, budget))
+                grounded = overview_of_source(grounded, limit=room)
             metadata = grounded.metadata if grounded is not None else {}
             text = grounded.excerpt if grounded is not None and grounded.available else ""
-            import hashlib
-
-            identity = f"{metadata.get('workspace_id')}:{metadata.get('path')}:{metadata.get('document_sha256')}"
+            note = file_note(metadata)
             result.materials.append(
                 TopicMaterial(
-                    sid="wf-" + hashlib.sha256(identity.encode()).hexdigest()[:24] if text else "",
+                    sid=readable_id(metadata) if text else "",
                     kind=kind,
                     name=label,
                     full_text=text,
-                    available=bool(text),
-                    note=(
-                        "partial excerpt; some of its content has not been read"
-                        if metadata.get("partial")
-                        else ""
-                    )
-                    if text
+                    available=bool(text or note.startswith(STILL_BEING_READ)),
+                    note=note
+                    if text or note.startswith(STILL_BEING_READ)
                     else metadata.get("read_error", "document could not be read"),
                 )
             )
             budget -= min(len(text), MAX_BOOK_CHARS)
             library -= len(text)
-            if not text:
+            if not result.materials[-1].available:
                 result.warnings.append(f"{kind}:{source_id}")
             continue
         if not available or not source_id:
@@ -606,6 +646,7 @@ def render_topic_manifest(materials: TopicMaterials) -> tuple[str, dict[str, str
             row += f"\n  about: {material.outline!r}"
         rows.append(row)
 
+    waiting = any(material.note.startswith(STILL_BEING_READ) for material in materials.materials)
     header = (
         "[Topic Materials]\n"
         "The materials the learner chose for this mastery topic. They are the "
@@ -617,6 +658,14 @@ def render_topic_manifest(materials: TopicMaterials) -> tuple[str, dict[str, str
         "- Rows marked `unavailable` cannot be read at all. Never describe or "
         "quote their contents. Say plainly that the material is not readable and "
         "offer to teach from what is available."
+        + (
+            f"\n- Rows marked `{STILL_BEING_READ}` get the rest of their text while the "
+            "conversation goes on. They are not unreadable. Teach from what is there, and tell "
+            "the learner once that the rest is on its way. Do not describe pages that you have "
+            "not seen."
+            if waiting
+            else ""
+        )
     )
     return header + "\n\n" + "\n\n".join(rows), materials.source_index()
 
@@ -636,6 +685,7 @@ __all__ = [
     "TopicMaterial",
     "TopicMaterials",
     "build_topic_materials",
+    "file_note",
     "material_names",
     "render_topic_manifest",
 ]

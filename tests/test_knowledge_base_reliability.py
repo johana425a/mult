@@ -587,3 +587,47 @@ def test_a_failed_search_never_becomes_source_material(monkeypatch):
     source = TopicSource(id="s", kind=TopicSourceKind.KNOWLEDGE_BASE, source_id="生化", label="生化")
     grounded = asyncio.run(topic_generation._ground_knowledge_base_source(source, query="糖酵解"))
     assert grounded.available and not grounded.excerpt
+
+
+def test_the_list_of_users_of_a_model_names_only_the_learners_own_workspaces(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+
+    import deeptutor.services.config as config
+    from deeptutor.services.rag import embedding_binding
+
+    monkeypatch.setattr(config, "load_config_with_main", lambda *args, **kwargs: {})
+    knowledge = importlib.import_module("deeptutor.api.routers.knowledge")
+    place = {"folder": "account"}
+
+    @contextmanager
+    def inside(workspace_id):
+        place["folder"] = workspace_id
+        yield
+
+    folder = lambda: SimpleNamespace(get_knowledge_bases_root=lambda: tmp_path / place["folder"])
+    monkeypatch.setattr(knowledge, "_current_kb_base_dir", lambda: tmp_path / "account")
+    monkeypatch.setattr("deeptutor.multi_user.paths.get_account_path_service", folder)
+    monkeypatch.setattr("deeptutor.services.path_service.get_path_service", folder)
+    monkeypatch.setattr("deeptutor.services.workspace.context.workspace_context", inside)
+    monkeypatch.setattr(
+        "deeptutor.services.workspace.get_content_workspace_service",
+        lambda: SimpleNamespace(
+            list_workspaces=lambda: [
+                {"workspace_id": "ws_g", "kind": "general", "status": "ready", "display_name": "General workspace"},
+                {"workspace_id": "ws_1", "kind": "workspace", "status": "ready", "display_name": "生化"},
+            ]
+        ),
+    )
+    monkeypatch.setattr(embedding_binding, "load_catalog", dict)
+    monkeypatch.setattr(embedding_binding, "migrate_binding", lambda *_: None)
+    monkeypatch.setattr(embedding_binding, "uses_bound_embedding", lambda _: True)
+    for name in ("ws_g", "ws_1"):
+        (tmp_path / name).mkdir()
+        entry = {"embedding_selection": {"profile_id": "p", "model_id": "m"}}
+        (tmp_path / name / "kb_config.json").write_text(
+            json.dumps({"knowledge_bases": {f"库 {name}": entry}}), encoding="utf-8"
+        )
+
+    usage = asyncio.run(knowledge.get_embedding_usage())["knowledge_bases"]
+    assert [(row["name"], row["workspace_name"]) for row in usage] == [("库 ws_g", ""), ("库 ws_1", "生化")]

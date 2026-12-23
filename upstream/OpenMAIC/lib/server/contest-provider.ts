@@ -4,8 +4,8 @@
 import type { NextRequest } from 'next/server';
 import type { TTSModelConfig } from '@/lib/audio/types';
 import { validateClientBaseUrl } from '@/lib/server/ssrf-guard';
-import { DEEPSTEAM_SHARED_PROVIDER } from '@/lib/config/deepsteam-connection';
-import { getDeepSteamExecution } from '@/lib/server/deepsteam-connection';
+import { DEEPSTEAM_SHARED_PROVIDER, type DeepSteamModelSnapshot } from '@/lib/config/deepsteam-connection';
+import { getDeepSteamExecution, type DeepSteamExecution } from '@/lib/server/deepsteam-connection';
 
 export interface ContestProviderOptions {
   modelConfig?: {
@@ -13,8 +13,16 @@ export interface ContestProviderOptions {
     apiKey?: string;
     baseUrl?: string;
     providerType?: string;
+    /** The model the learner chose for this lesson, already prepared. */
+    deepsteamExecution?: DeepSteamExecution;
   };
   ttsConfig?: Pick<TTSModelConfig, 'providerId' | 'modelId' | 'apiKey' | 'baseUrl' | 'voice'>;
+}
+
+function parseModelSnapshot(raw: string): DeepSteamModelSnapshot {
+  const value = JSON.parse(raw) as Partial<DeepSteamModelSnapshot> | null;
+  if (!value?.selection || !value.resolved_model) throw new Error('Invalid saved model snapshot');
+  return value as DeepSteamModelSnapshot;
 }
 
 export async function contestProviderFromHeaders(
@@ -28,7 +36,7 @@ export async function contestProviderFromHeaders(
     return value;
   };
   const modelString = read('x-model');
-  const modelConfig = modelString
+  const modelConfig: ContestProviderOptions['modelConfig'] = modelString
     ? {
         modelString,
         apiKey: read('x-api-key'),
@@ -38,11 +46,20 @@ export async function contestProviderFromHeaders(
     : undefined;
   const ttsProvider = read('x-contest-tts-provider');
   let ttsConfig: ContestProviderOptions['ttsConfig'];
+  // The portal names the model that was chosen for this lesson. Without it the
+  // shared provider means the app's default, whatever the lesson page says.
+  const snapshot = read('x-deepsteam-model-snapshot');
+  if (snapshot && modelConfig?.modelString.startsWith(`${DEEPSTEAM_SHARED_PROVIDER}:`)) {
+    modelConfig.deepsteamExecution = await getDeepSteamExecution({
+      modelSnapshot: parseModelSnapshot(snapshot),
+      executionId: read('x-deepsteam-execution-id'),
+    });
+  }
   // One-shot generation follows the same shared resolver as native scene
   // generation and feedback. Keep narration independent of the language model.
   if (!ttsProvider && (modelString?.startsWith(`${DEEPSTEAM_SHARED_PROVIDER}:`) ||
       (!modelString && process.env.DEFAULT_MODEL?.startsWith(`${DEEPSTEAM_SHARED_PROVIDER}:`)))) {
-    const { narration } = await getDeepSteamExecution();
+    const { narration } = modelConfig?.deepsteamExecution ?? await getDeepSteamExecution();
     if (narration?.enabled && ['windows-system-tts', 'openai-tts'].includes(narration.provider)) {
       ttsConfig = {
         providerId: narration.provider as 'windows-system-tts' | 'openai-tts',

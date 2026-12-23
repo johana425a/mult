@@ -92,6 +92,8 @@ def evidence_of(tool_name, result='') -> frozenset:
         did |= {ANY, MATERIAL}
     elif name in _WEB_TOOLS:
         did |= {ANY, WEB}
+    elif name == 'calculate':
+        did.add(RAN)  # "I worked it out with a calculator": it opened no source
     else:
         did |= {ANY, MATERIAL, WEB, RAN, WROTE, MADE, SHOWN}
     return frozenset(did)
@@ -138,7 +140,7 @@ _FILE_NAME = r'[\w.\-]*\w\.(?:pdf|docx?|pptx?|xlsx?|md|txt|csv|py|js|ts|json|ipy
 _I = r'\b(?:i|i\'ve|i have)\s+(?:just\s+|now\s+|also\s+|already\s+|have\s+|double-?\s?)*'
 _ON = r'[^，,。]'
 # "Following our discussion, I put it into a document": the document is the result.
-_BASIS = r'(?:(?!(?:整理|写|做|改|汇总|总结|转换?)成|写入|写进|存到|存入|保存|更新了|修改了|生成了|创建了)[^，,。])'
+_BASIS = r'(?:(?!(?:整理|写|做|改|汇总|总结|转换?)成|写入|写进|存[到入进]|[放收记加][进入]|保存|更新了|修改了|生成了|创建了)[^，,。])'
 _SHOWS = r'(?:显示|表明|证实|来看|得知|可知|可见)'
 _FOR_YOU = r'(?:我|已|刚|[为帮替][你您])'
 _LOOKED = r'(?:查|搜|搜索|搜寻|检索|查询|查找|核实|核查)'
@@ -169,7 +171,7 @@ _CLAIMS = tuple((kind, re.compile(pattern, re.IGNORECASE)) for kind, pattern in 
     # "Latest" and "reported" promise a source that somebody opened.
     (ANY, r'(?:根据|依据|按照|据)(?:目前|当前|官方)?最新的?(?:数据|消息|资料|公告|政策|统计|信息|报道|通知)|最新的?(?:数据|消息|统计|信息|报道)(?:显示|表明|指出|称)|'
           r'据(?:新闻|媒体|最新)[^，,。]{0,4}报道|\b(?:based on|according to|per) (?:the )?(?:latest|most recent|newest) (?:[\w-]+ )?(?:data|reports?|figures|news|information|statistics|announcements?)\b'),
-    (MATERIAL, rf'(?:根据|依据|按照|按|据|参照|对照)(?!(?:你|您)的?(?:要求|需要|意思|想法|建议|指示|反馈|喜好|习惯)){_BASIS}{{0,14}}{_DOC}'),
+    (MATERIAL, rf'(?:根据|依据|按照|按|据|参照|对照(?!卡|表|组|图))(?!(?:你|您)的?(?:要求|需要|意思|想法|建议|指示|反馈|喜好|习惯)){_BASIS}{{0,14}}{_DOC}'),
     (MATERIAL, r'(?:文件|文档|资料|讲义|附件|PDF)(?:内容)?(?:已经?)?(?:读取|解析|加载|阅读)(?:完成|完毕|成功)|我(?:已|刚|又)?[^，,。]{0,4}(?:检查|看|读|翻|浏览|分析)(?:了|过|完)[^，,。]{0,6}(?:代码库|源码|源代码)'),
     (MATERIAL, r'从(?:你|您|这张?|该)?[^，,。]{0,6}(?:图片|截图|照片)(?:中|里|上|来)?(?:可以|能够?)?(?:看到|看出|看|可见|可知)|'
                r'\bfrom (?:the|your) (?:image|screenshot|photo|picture)(?: (?:that )?you (?:sent|uploaded|attached|shared|provided)),'),
@@ -244,12 +246,22 @@ _CLAIMS = tuple((kind, re.compile(pattern, re.IGNORECASE)) for kind, pattern in 
 # A sentence that denies, plans, asks or advises is not a claim.
 _NOT_DONE = re.compile(
     r'没|未|无法|不能|并非|不是|尚|如果|若|假如|要是|需要|需先|应该|应当|建议|请|可以(?!看出|看到|得知|确认|知道)|可先|能否|是否|将|会先|'
-    r'等我|待我|让我|接下来|你可|您可|会(?=显示|写|说|讲)|'
+    r'等我|待我|让我|接下来|你可|您可|可(?=对照|参照|参考|查阅|翻阅)|会(?=显示|写|说|讲)|'
     r'\b(?:not|never|no|cannot|can\'t|couldn\'t|haven\'t|hasn\'t|didn\'t|unable|without|if|unless|once|'
     r'should|please|would|could|will|let me|until|before|after|when)\b', re.IGNORECASE)
 # "Most textbooks say" describes a genre, not a text somebody opened.
 _ANY_TEXT = re.compile(rf'(?:多数|大部分|不同|许多|很多|各种|各类|有些|有的|常见|任何|所有|每本|一般|通常|经典|主流)的?[^，,。]{{0,4}}{_DOC}|'
                        rf'{_DOC}(?:里|中)?(?:都(?!支持|证实)|一般|通常|往往|大多|常)')
+# "I can sort this into a card for your notes" offers something, however long the thing is called.
+_CAN_DO = re.compile(r'(?:我|你|您)[也还就]?可以(?!看出|看到|得知|确认|知道)')
+# "The search failed, so this follows what biochemistry textbooks say" names common
+# knowledge, once the answer has said that nothing was looked up. A book of the
+# learner's, a title or a page is a source that somebody has to open.
+_NOT_LOOKED_UP = re.compile(evidence_text.FAILED_CALL + r'|(?:没能|未能|无法|不能|没办法|没有?|未)[^，,。！？!?\n]{0,8}(?:联网|上网|检索|搜索|查证|核实)|'
+                            r'\b(?:could not|couldn\'t|cannot|can\'t|unable to|did not|didn\'t)\s+(?:[\w-]+\s+){0,2}?(?:search|browse|look (?:it|this|that|them) up)\b', re.IGNORECASE)
+_TEXTBOOKS = re.compile(r'(?:教材|课本|教科书|\btextbooks?)$', re.IGNORECASE)
+_ONE_BOOK = re.compile(r'你|您|上传|附件|这[本份]|该(?:教材|课本|教科书|书)|指定|《|第\s*[\d一二三四五六七八九十百]+[^，,。]{0,6}[页章节版]|'
+                       r'\b(?:your|this (?:[\w-]+ )?(?:text)?book|uploaded|attached|chapter|pp?\.\s*\d+)\b', re.IGNORECASE)
 # "I checked your answer" and "I checked the algebra" speak of the work at hand.
 _OWN_WORK = re.compile(
     r'(?:你|您)(?:的|刚才|上次|这|写)[^，,。]{0,8}(?:答案|作答|回答|解答|解法|计算|推导|代码|选择|步骤|作业|作文)|'
@@ -357,6 +369,14 @@ def _is_own_work(sentence, hit) -> bool:
     return bool(_OWN_WORK.search(clause))
 
 
+def _is_common_knowledge(kind, sentence, hit) -> bool:
+    """Whether this clause names textbooks in general, and not one that was opened."""
+    if kind != MATERIAL or not _TEXTBOOKS.search(hit.group()) or _READING.search(hit.group()):
+        return False
+    clause = re.split(r'[，,]', sentence[:hit.start()])[-1] + hit.group() + re.split(r'[，,]', sentence[hit.end():])[0]
+    return not _ONE_BOOK.search(clause)
+
+
 def _is_own_doing(kind, sentence, hit, did, made) -> bool:
     """Whether this claim is about what the tutor wrote, showed or found on the web, given what it ``did``."""
     if SHOWN in did and kind in {MATERIAL, WEB} and _SHOWS_IT.search(sentence) and not _READING.search(hit.group()):
@@ -379,7 +399,10 @@ def _holds(kind, sentence, hit) -> bool:
     """Whether this wording really claims a lookup."""
     if evidence_text.FAILED.match(sentence[hit.start():]):
         return False  # "I searched, but the tool failed" hides nothing
-    before = re.split(r'[，,]', sentence[:hit.start()])[-1][-24:]
+    before = re.split(r'[，,]', sentence[:hit.start()])[-1]
+    if _CAN_DO.search(before):
+        return False
+    before = before[-24:]
     # "After searching the web, ..." reports a search; elsewhere "after" plans one.
     reports = any(hit.groupdict().values())
     if _NOT_DONE.search(before if reports else before + hit.group()):
@@ -392,10 +415,12 @@ def _holds(kind, sentence, hit) -> bool:
 def _claimed(text, *, writing=False, did=frozenset()):
     needs = set()
     made = {hit['noun'] or hit['made'] for hit in _ANNOUNCED.finditer(text)}
+    not_looked_up = bool(_NOT_LOOKED_UP.search(text))
     for sentence in evidence_text.statements(text):
         for kind, pattern in _CLAIMS:
             if kind not in needs and not (writing and kind == ANY) and any(
                     _holds(kind, sentence, hit) and not _is_own_doing(kind, sentence, hit, did, made)
+                    and not (not_looked_up and _is_common_knowledge(kind, sentence, hit))
                     for hit in pattern.finditer(sentence)):
                 needs.add(kind)
     return needs

@@ -53,6 +53,7 @@ import type { LLMOption } from "@/lib/llm-options";
 import ChatSpaceMenu from "@/components/chat/space/ChatSpaceMenu";
 import type { SpaceMemoryFile } from "@/lib/space-items";
 import type { SelectedBookReference } from "@/lib/book-references";
+import { unitPlaces } from "@/lib/reading-place";
 import type { SelectedReadingReference } from "@/lib/reading-references";
 import AgentSelector from "./AgentSelector";
 import PartnerSelector from "./PartnerSelector";
@@ -67,6 +68,7 @@ import ComposerResources, {
 import KnowledgeSelector from "./KnowledgeSelector";
 import ModelSelector from "./ModelSelector";
 import { useComposerDraft } from "@/hooks/useComposerDraft";
+import type { DraftChoices } from "@/lib/workspace-drafts";
 import styles from "./ChatComposer.module.css";
 import PersonaSelector from "./PersonaSelector";
 import ResourceSelector from "./ResourceSelector";
@@ -302,6 +304,8 @@ export default memo(function ChatComposer({
   onCancelStreaming,
   prefillInputRef,
   conversationId,
+  draftChoices,
+  onRestoreDraftChoices,
   inputPlaceholder,
   inputPlaceholderCompletion,
   inputHeader,
@@ -451,6 +455,9 @@ export default memo(function ChatComposer({
   prefillInputRef?: React.MutableRefObject<((text: string) => void) | null>;
   /** The conversation that keeps the unsent message; without one, the page does. */
   conversationId?: string | null;
+  /** What the page keeps with the unsent message besides text and files. */
+  draftChoices?: DraftChoices;
+  onRestoreDraftChoices?: (choices: DraftChoices) => void;
   /** Override the composer placeholder (e.g. quiz follow-up). */
   inputPlaceholder?: string;
   /** A line Tab accepts while the composer is empty. See ComposerInput. */
@@ -523,6 +530,8 @@ export default memo(function ChatComposer({
     textareaRef,
     attachments,
     onAddFiles,
+    choices: draftChoices,
+    onRestoreChoices: onRestoreDraftChoices,
   });
   if (lastCapMenuOpen !== capMenuOpen) {
     setLastCapMenuOpen(capMenuOpen);
@@ -708,7 +717,11 @@ export default memo(function ChatComposer({
       key: `reading-${material.materialId}-r${material.revision}`,
       icon: BookMarked,
       kind: t("Reading"),
-      label: `${material.materialTitle} (${material.units.length})`,
+      label: `${material.materialTitle} · ${unitPlaces(
+        t,
+        material.unit,
+        material.units.map((unit) => unit.locator),
+      )}`,
       onRemove: onRemoveReadingReference
         ? () => onRemoveReadingReference(material.materialId)
         : undefined,

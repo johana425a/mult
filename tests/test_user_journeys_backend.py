@@ -425,6 +425,14 @@ class Journey:
         await self.runtime.close(drain_timeout_seconds=2.0)
 
 
+# One white pixel. The engine opens every picture, so a stand-in must be a real one.
+PIXEL = ("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGP4DwAB"
+         "AQEAsTj2FAAAAABJRU5ErkJggg==")
+# The page shows the state of an attached file in the learner's language.
+FILE_STATES = json.loads((Path(__file__).resolve().parents[1]
+                          / "upstream/DeepTutor/web/locales/zh/standalone.json").read_text(encoding="utf-8"))
+
+
 class JourneyCase(unittest.IsolatedAsyncioTestCase):
     language = "zh"
 
@@ -462,7 +470,9 @@ class JourneyCase(unittest.IsolatedAsyncioTestCase):
                 # the event text is a protocol marker, not shown.
                 continue
             if kind == "error" or (kind == "progress" and (event.get("content") or "").strip()):
-                yield f"{kind} event", event.get("content")
+                text = event.get("content")
+                yield f"{kind} event", (
+                    FILE_STATES.get(text, text) if event.get("source") == "attachment_parsing" else text)
             if kind == "done" and metadata.get("error"):
                 yield "done.error", metadata["error"]
 
@@ -769,7 +779,7 @@ class SendingTests(JourneyCase):
         from deeptutor.services.session.turn_rejection import has_turn_input
 
         payload = {"content": "", "capability": "chat",
-                   "attachments": [{"type": "image", "filename": "a.png", "base64": "aGk="}]}
+                   "attachments": [{"type": "image", "filename": "a.png", "base64": PIXEL}]}
         self.assertTrue(has_turn_input(payload))
         self.assertFalse(has_turn_input({"content": " ", "capability": "chat"}))
         self.assertTrue(has_turn_input({"content": "", "capability": "deep_question"}))
@@ -861,15 +871,49 @@ class AttachedDocumentTests(JourneyCase):
         turn = await self.app.send("再说一遍")
         await self.assertAnswersFromTheDocument(turn)
 
-    async def test_pictures_inside_a_document_are_attached_once(self):
-        picture = NS(name="image1.png", mime_type="image/png", data=b"png")
-        self.enterContext(patch(
-            "deeptutor.utils.document_extractor._embedded_images_for_document", return_value=(picture,)))
+    def choose_a_model_that_reads_pictures(self):
         self.enterContext(patch("integration.model_image_verification.require_verified_image_config"))
-        # A text-only model is not sent the pictures of a document (ADR 0037).
         self.enterContext(patch(
             "deeptutor.services.model_selection.runtime.resolve_model_selection",
             return_value=(NS(model="offline"), None, {"model_id": "offline", "capabilities": {"vision": True}})))
+
+    @staticmethod
+    def file_states(events):
+        return [(e["metadata"]["filename"], e["metadata"]["phase"]) for e in events
+                if e.get("source") == "attachment_parsing"]
+
+    async def test_a_picture_nobody_can_open_ends_neither_this_question_nor_the_next(self):
+        self.choose_a_model_that_reads_pictures()
+        photo = {"type": "image", "filename": "IMG_1.HEIC", "mime_type": "image/heic",
+                 "base64": base64.b64encode(b"\0\0\0\x18ftypheic" + b"\0" * 99).decode()}
+        named = {"type": "image", "filename": "b.jpg", "mime_type": "image/jpeg", "base64": PIXEL}
+        turn = await self.app.send("看看这两张图", attachments=[photo, named])
+        _, events = await self.assertJourneyHealthy(turn["id"], status="completed")
+        self.assertEqual([("IMG_1.HEIC", "failed")], self.file_states(events))
+        context = self.cap.contexts[-1]
+        self.assertEqual([("b.jpg", "image/png")], [(a.filename, a.mime_type) for a in context.attachments])
+        self.assertIn('"IMG_1.HEIC" could not be opened', context.user_message)
+        # Earlier pictures come along again. The learner has read about this one already.
+        turn = await self.app.send("第二张是什么颜色")
+        _, events = await self.assertJourneyHealthy(turn["id"], status="completed")
+        self.assertEqual([], self.file_states(events))
+        context = self.cap.contexts[-1]
+        self.assertEqual(["b.jpg"], [a.filename for a in context.attachments])
+        self.assertIn('"IMG_1.HEIC" could not be opened', context.user_message)
+
+    async def test_the_learner_sees_which_file_was_not_read(self):
+        broken = {"type": "file", "filename": "作业.docx",
+                  "base64": base64.b64encode(b"PK\x03\x04 broken").decode()}
+        turn = await self.app.send("批改作业", attachments=[self.document, broken])
+        _, events = await self.assertJourneyHealthy(turn["id"], status="completed")
+        self.assertEqual([("作业.docx", "failed")], self.file_states(events))
+
+    async def test_pictures_inside_a_document_are_attached_once(self):
+        picture = NS(name="image1.png", mime_type="image/png", data=base64.b64decode(PIXEL))
+        self.enterContext(patch(
+            "deeptutor.utils.document_extractor._embedded_images_for_document", return_value=(picture,)))
+        # A text-only model is not sent the pictures of a document (ADR 0037).
+        self.choose_a_model_that_reads_pictures()
         turn = await self.app.send("图里是什么", attachments=[self.document])
         await self.assertJourneyHealthy(turn["id"], status="completed")
         first = [(a.id, a.url) for a in self.cap.contexts[-1].attachments]
@@ -877,6 +921,84 @@ class AttachedDocumentTests(JourneyCase):
         turn = await self.app.regenerate()
         await self.assertJourneyHealthy(turn["id"], status="completed")
         self.assertEqual(first, [(a.id, a.url) for a in self.cap.contexts[-1].attachments])
+
+
+class LessonMaterialTests(JourneyCase):
+    """A lesson does not stand still while a textbook is being read (ADR 0069)."""
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        from deeptutor.capabilities.mastery import tools
+        from deeptutor.learning.models import KnowledgePoint, KnowledgeType, LearningModule
+        from deeptutor.learning.service import LearningService
+        from deeptutor.learning.storage import LearningStore
+
+        root = self.dir / "learning"
+        root.mkdir()
+        self.enterContext(patch.object(LearningStore, "__init__", lambda store, *_a: setattr(store, "_root", root)))
+        self.enterContext(patch.object(tools, "_sync_mastery_attempt_to_question_bank", AsyncMock()))
+        point = KnowledgePoint(id="k", name="膜", type=KnowledgeType.MEMORY, module_id="m")
+        LearningService(LearningStore()).replace_modules_for_path(
+            "p", [LearningModule(id="m", name="模块", order=0, knowledge_points=[point])],
+            identity_mode="explicit")
+        posed = await tools.MasteryQuizTool().execute(
+            _mastery_path_id="p", _mastery_session_mode="study", _session_id="s", knowledge_point_id="k",
+            question="关于细胞膜流动性，哪一项说法是正确的？", question_type="choice", expected_answer="A",
+            options=[{"label": "A", "body": "胆固醇调节膜流动性"}, {"label": "B", "body": "膜蛋白固定不动"}],
+            explanation="胆固醇两头都管。")
+        self.assertTrue(posed.success, posed.content)
+        self.question = LearningStore().load("p").pending_question.question_id
+        self.waits: list[float] = []
+
+    async def lesson(self, read, **extra):
+        def materials(_path_id, wait):
+            self.waits.append(wait)
+            return read()
+
+        with patch("deeptutor.services.session.turns.learning_adapter._topic_material_manifest", materials):
+            turn = await self.app.send(
+                "A", workspace_mode="mastery_path", mastery_path_id="p", **extra)
+            _turn, events = await self.assertJourneyHealthy(turn["id"], status="completed")
+        steps = [(meta.get("tool") or meta.get("trace_kind"), meta.get("call_state"))
+                 for meta in (event.get("metadata") or {} for event in events)
+                 if meta.get("trace_kind") in {"materials_reading", "tool_result"}]
+        return steps, self.cap.contexts[-1]
+
+    async def test_right_or_wrong_is_shown_while_the_textbook_is_opened(self):
+        shown = threading.Event()
+
+        def read():
+            self.assertTrue(shown.wait(10), "the verdict waited for the materials")
+            time.sleep(0.05)
+            return "[Topic Materials]\n- id=wf-1", {"wf-1": "课本"}
+
+        publish = self.app.runtime._publish_live_event
+
+        async def seen(execution, event):
+            if (event.metadata or {}).get("call_state") == "running":
+                shown.set()
+            return await publish(execution, event)
+
+        self.app.runtime._publish_live_event = seen
+        steps, context = await self.lesson(
+            read, mastery_answer={"question_id": self.question, "text": "A"})
+        self.assertEqual(steps, [("mastery_grade", None), ("materials_reading", "running"),
+                                 ("materials_reading", "complete")])
+        self.assertIn("wf-1", context.source_manifest)
+        self.assertEqual(context.metadata["mastery_topic_source_index"], {"wf-1": "课本"})
+
+    async def test_materials_that_are_there_are_not_worth_a_word(self):
+        from deeptutor.learning.whole_documents import TURN_SECONDS
+
+        steps, _context = await self.lesson(lambda: ("", {}))
+        self.assertEqual([step for step in steps if step[0] == "materials_reading"], [])
+        self.assertEqual(self.waits, [TURN_SECONDS])
+
+    async def test_the_outline_is_worth_a_longer_wait(self):
+        from deeptutor.learning.whole_documents import OUTLINE_SECONDS
+
+        await self.lesson(lambda: ("", {}), mastery_session_mode="outline")
+        self.assertEqual(self.waits, [OUTLINE_SECONDS])
 
 
 class StopAndRegenerateTests(JourneyCase):
@@ -1228,6 +1350,107 @@ class KeptAnswerTests(JourneyCase):
         self.assertTrue((await self.app.store.delete_turn_by_message("s", question))["deleted"])
         self.assertEqual([], await self.app.store.get_messages("s"))
         await self.assertNextSendWorks()
+
+
+class SecondReadingTests(JourneyCase):
+    """What the second reading of an answer puts below it, after the turn (ADR 0098)."""
+
+    ANSWER = "米氏常数是反应速率。"
+    NOTE = "> **更正**：米氏常数是底物浓度，不是速率。"
+
+    def answers(self, reading):
+        async def step(context, bus):
+            context.runtime.second_reading = reading
+            await bus.content(self.ANSWER, source="chat")
+
+        self.cap.script(step)
+
+    async def ended(self, turn_id):
+        async def reached():
+            return (await self.app.store.get_turn(turn_id))["status"] == "completed"
+
+        await self.wait_until(reached, "the answer is saved")
+
+    async def saved(self):
+        return [m["content"] for m in await self.app.store.get_messages("s") if m["role"] == "assistant"]
+
+    async def test_a_correction_follows_the_saved_answer(self):
+        async def reading():
+            await asyncio.sleep(0.2)
+            return self.NOTE
+
+        self.answers(reading)
+        turn = await self.app.send("米氏常数是什么？")
+        events = await self.app.stream(turn["id"])
+        ended, _ = await self.assertJourneyHealthy(
+            turn["id"], status="completed", answer=f"{self.ANSWER}\n\n{self.NOTE}", events=events)
+        done = next(e for e in events if e["type"] == "done")
+        added = next(e for e in events if e["type"] == "content" and e["seq"] > done["seq"])
+        self.assertEqual(ended["assistant_message_id"], added["metadata"]["added_to_message"])
+        self.assertEqual("llm_final_response", added["metadata"]["call_kind"])
+        # How long an answer took is read from its last event.
+        self.assertEqual(done["timestamp"], added["timestamp"])
+        self.app.runtime._maybe_generate_session_title.assert_awaited_once()
+        # Who opens the conversation later sees the same.
+        self.assertEqual([self.NOTE], [e["content"].strip() for e in await self.app.stream(turn["id"], done["seq"])
+                                       if e["type"] == "content"])
+        await self.assertNextSendWorks()
+
+    async def test_a_new_version_of_an_answer_is_read_too(self):
+        await self.app.settle((await self.app.send("米氏常数是什么？"))["id"])
+        self.app.runtime._maybe_generate_session_title.reset_mock()
+        self.answers(AsyncMock(return_value=self.NOTE))
+        turn = await self.app.regenerate()
+        await self.assertJourneyHealthy(turn["id"], status="completed", answer=f"{self.ANSWER}\n\n{self.NOTE}")
+        self.app.runtime._maybe_generate_session_title.assert_not_awaited()
+
+    async def test_nothing_is_added_when_nothing_is_wrong_or_the_reading_fails(self):
+        for reading in (AsyncMock(return_value=None), AsyncMock(side_effect=_HTTPError("Unauthorized", 401))):
+            self.answers(reading)
+            turn = await self.app.send("米氏常数是什么？")
+            await self.assertJourneyHealthy(turn["id"], status="completed", answer=self.ANSWER)
+            reading.assert_awaited_once()
+        self.assertEqual(2, self.app.runtime._maybe_generate_session_title.await_count)
+        await self.assertNextSendWorks()
+
+    async def test_a_message_sent_during_the_reading_goes_out_at_once(self):
+        begun, stopped = asyncio.Event(), asyncio.Event()
+
+        async def reading():
+            begun.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                stopped.set()
+
+        self.answers(reading)
+        turn = await self.app.send("米氏常数是什么？")
+        await self.ended(turn["id"])
+        # The answer is saved a moment before its reading begins. A message in that moment cancels a
+        # reading that never ran, and there is nothing to see of it.
+        await asyncio.wait_for(begun.wait(), PATIENCE)
+        await self.assertNextSendWorks()
+        self.assertTrue(stopped.is_set())
+        self.assertEqual([self.ANSWER, "下一条回答。"], await self.saved())
+
+    async def test_closing_the_app_does_not_wait_for_the_reading(self):
+        self.answers(asyncio.Event().wait)
+        turn = await self.app.send("米氏常数是什么？")
+        await self.ended(turn["id"])
+        await asyncio.wait_for(self.app.runtime.close(drain_timeout_seconds=2 * PATIENCE), PATIENCE)
+        self.assertEqual([self.ANSWER], await self.saved())
+
+    async def test_an_answer_that_was_deleted_meanwhile_stays_deleted(self):
+        async def reading():
+            with self.app.store._connect() as conn:
+                conn.execute("DELETE FROM messages WHERE role='assistant'")
+                conn.commit()
+            return self.NOTE
+
+        self.answers(reading)
+        turn = await self.app.send("米氏常数是什么？")
+        self.assertEqual(self.ANSWER, self.answer_of(await self.app.stream(turn["id"])))
+        self.assertEqual([], await self.saved())
 
 
 class ContinuedAnswerTests(JourneyCase):
@@ -1936,6 +2159,7 @@ class RestartTests(JourneyCase):
 
     async def test_what_a_lesson_said_on_its_cards_stays_in_the_conversation(self):
         from deeptutor.core.stream import StreamEvent, StreamEventType
+        from deeptutor.learning.question_card import build_grade_result
         from deeptutor.services.session.context_builder import (
             expand_message_context, format_messages_as_transcript)
 
@@ -1953,8 +2177,9 @@ class RestartTests(JourneyCase):
             "question_id": "q1", "teaching_text": "膜由两层磷脂组成。", "prompt": "膜的骨架是什么？",
             "options": [{"label": "A", "body": "磷脂双分子层"}, {"label": "B", "body": "纤维素"}]})
         shown = "[Shown to the learner on a card]\n膜由两层磷脂组成。\n膜的骨架是什么？\nA. 磷脂双分子层\nB. 纤维素"
-        grade = ("mastery_grade", {"question_id": "q1", "is_correct": False, "correct_label": "A",
-                                   "correct_body": "磷脂双分子层", "explanation": "纤维素在细胞壁里。"})
+        grade = ("mastery_grade", {"question_id": "q1", "is_correct": False, "result": build_grade_result(
+            question_id="q1", is_correct=False, learner_answer="我选B", correct_label="A",
+            choice_options={"A": "磷脂双分子层", "B": "纤维素"}, explanation="纤维素在细胞壁里。")})
         retold = ("mastery_explain", {"kind": "reteach", "prompt": "细胞壁不是膜。", "options": ["甲", "乙"]})
         graded = ("[The learner's answer was graded: wrong]\nReference answer: A 磷脂双分子层\n纤维素在细胞壁里。"
                   "\n\n[Shown to the learner on a card]\n细胞壁不是膜。\n甲\n乙")

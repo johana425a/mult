@@ -2501,6 +2501,17 @@ class SQLiteSessionStore:
     async def delete_message(self, message_id: int | str) -> bool:
         return await self._run(self._delete_message_sync, message_id)
 
+    async def append_to_answer(self, session_id: str, message_id: int | str, text: str) -> bool:
+        """Add *text* to a saved answer; False when the answer is no longer there."""
+        def write():
+            with self._connect() as conn:
+                return conn.execute(
+                    "UPDATE messages SET content = content || ? "
+                    "WHERE id = ? AND session_id = ? AND role = 'assistant'",
+                    (text, int(message_id), session_id),
+                ).rowcount > 0
+        return await self._run(write)
+
     @staticmethod
     def _replay_access_sync(conn, session_id, question_id, original_turn_id, answer_id, turn_id):
         """Restrict a saved full grant to the exact attempt being retried."""

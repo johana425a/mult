@@ -62,19 +62,28 @@ async function fixture(permissionMode = 'exact-action-once') {
   if(permissionMode==='exact-action-once')await host.workspaces.setAccess({default_access:'workspace'});
   const { workspace } = await host.workspaces.register({ path: folder, name: 'Real OS fixture' });
   const { session } = await host.workspaces.createSession({ workspace_id: workspace.id });
+  // The app's own card (ADR-0017), such as the one before every command.
+  const hostCard = async () => (await host.interactions.state(session.id, { panel_poll: true })).pending_questions.find(item => item.host_permission);
+  const answerCard = (card, decision) => host.interactions.answer(session.id, card.id, { nonce: card.answer_nonce,
+    answers: [{ id: card.questions[0].id, selected: [card.questions[0].options[decision === 'allow' ? 1 : 0].label] }] });
   async function command(name, arguments_, decision = 'allow', timeout = 15000) {
     const before = (await host.workspaces.events(session.id)).next_seq;
     await host.workspaces.turn(session.id, { text: 'FIXTURE_TOOL:' + JSON.stringify({ name, arguments: arguments_ }) });
-    let approval;
-    if (permissionMode === 'exact-action-once' && ['write', 'edit', 'pwsh'].includes(name)) {
+    let approval; let cards = 0;
+    if (permissionMode === 'exact-action-once' && ['write', 'edit'].includes(name)) {
       approval = await until(async () => (await host.workspaces.events(session.id)).pending_approvals[0]);
       assert.deepEqual(approval.exact_action.arguments, arguments_);
       await host.workspaces.approve({ approval_id: approval.id, session_id: session.id, decision });
     }
-    const events = await until(async () => { const value = await host.workspaces.events(session.id, { after_seq: before }); return value.session.status === 'idle' && value.events.some(event => event.type === 'turn/end') ? value : false; }, timeout);
-    return { result: events.events.findLast(event => event.type === 'tool/result'), events, approval };
+    const events = await until(async () => {
+      const card = await hostCard();
+      if (card) { cards += 1; await answerCard(card, decision); }
+      const value = await host.workspaces.events(session.id, { after_seq: before });
+      return value.session.status === 'idle' && value.events.some(event => event.type === 'turn/end') ? value : false;
+    }, timeout);
+    return { result: events.events.findLast(event => event.type === 'tool/result'), events, approval, cards };
   }
-  return { host, options, root, profile, folder, outside, workspace, session, command, receivedTools, prompts, requestCount: () => requests,
+  return { host, options, root, profile, folder, outside, workspace, session, command, hostCard, answerCard, receivedTools, prompts, requestCount: () => requests,
     setNativeMetadata(value) { nativeMetadata = value; },
     holdRoute() { let release; routeGate = new Promise(resolve => { release = resolve; }); return () => { release(); routeGate = undefined; }; },
     async close() { await host.ctx.fiber.dispose(); await new Promise(resolve => server.close(resolve)); } };
@@ -87,6 +96,21 @@ test('review: an invalid source image produces a durable failure before any mode
       interaction:{surface:'chat',context_ref:'fixture',tools:[],output_dir:join(f.folder,'outputs'),images:['not-an-image']}});
     const final=await until(async()=>{const value=await f.host.tasks.get(result.task.id,'fixture');return value.task.status==='failed'?value:false;});
     assert.equal(f.requestCount(),0);assert.ok(final.task.error?.message);assert.ok(final.events.some(event=>event.type==='turn/end'&&event.outcome==='error'));
+  }finally{await f.close();}
+});
+
+test('a damaged picture is replaced by a note and the question goes on', {skip:!python,timeout:30000},async()=>{
+  const f=await fixture('authorized-task');
+  try {
+    const whole=(await readFile(join(f.folder,'fixture.png'))).toString('base64');
+    const damaged=Buffer.from(whole,'base64').subarray(0,60).toString('base64');
+    const url=data=>'data:image/png;base64,'+data;
+    const text='FIXTURE_TOOL:'+JSON.stringify({name:'read',arguments:{file_path:'notes.txt'}});
+    const {task}=await f.host.tasks.create({owner:'fixture',source:'chat',surface:'chat',task_key:'damaged-image',workspace_id:f.workspace.id,text,
+      interaction:{surface:'chat',context_ref:'fixture',tools:[],output_dir:join(f.folder,'outputs'),system_prompt:'Teach.',images:[url(damaged),url(whole)]}});
+    await until(async()=>(await f.host.tasks.get(task.id,'fixture')).task.status==='completed');
+    assert.match(f.prompts[0],/One attached picture is damaged/);
+    assert.equal(f.prompts[0].match(/"image_url":/g)?.length,1);
   }finally{await f.close();}
 });
 
@@ -141,7 +165,7 @@ test('review: provider-call budgets stop before the second actual transport', {s
   }finally{await f.close();}
 });
 
-test('fixed rules are sent once, and the learner instructions close every request (ADR 0031)', {skip:!python,timeout:60000},async()=>{
+test('fixed rules are sent once, and the question comes last, behind the learner instructions (ADR 0031, ADR 0093)', {skip:!python,timeout:60000},async()=>{
   const f=await fixture('authorized-task');
   try {
     let previous;
@@ -157,8 +181,14 @@ test('fixed rules are sent once, and the learner instructions close every reques
     const messages=JSON.parse(f.prompts.at(-1)),all=JSON.stringify(messages);
     assert.equal(all.split('FIXED-TEACHING-RULES').length-1,1);
     assert.equal(messages[0].role,'system');assert.match(JSON.stringify(messages[0]),/FIXED-TEACHING-RULES/);
-    const lastUser=JSON.stringify(messages.findLast(message=>message.role==='user'));
-    assert.match(lastUser,/LEARNER-LIST-3"/);
+    // The tool of each turn answers behind the question, so read the turn up to there.
+    const asked=JSON.parse(f.prompts.at(-2)),text=message=>JSON.stringify(message.content);
+    assert.equal(asked.at(-1).role,'user');assert.match(text(asked.at(-1)),/FIXTURE_TOOL/);
+    assert.match(text(asked.at(-2)),/Current runtime context\..*LEARNER-LIST-3"/s);
+    for(let turn=1;turn<=3;turn++){
+      const context=messages.findIndex(message=>message.role==='user'&&text(message).includes('LEARNER-LIST-'+turn));
+      assert.ok(context>0);assert.match(text(messages[context+1]),/FIXTURE_TOOL/);
+    }
   }finally{await f.close();}
 });
 
@@ -195,12 +225,15 @@ test('shared document tools return PDF page evidence and model-visible image in 
 test('authorized task tools write explicit outside paths without per-action approval and load official tools lazily', { skip: !python, timeout: 60000 }, async () => {
   const f = await fixture('authorized-task');
   try {
-    // Full computer access is the default; a user who restricts access to the
-    // workspace gets outside paths refused until they switch back.
-    assert.equal(f.host.workspaces.access().default_access, 'full');
-    await f.host.workspaces.setAccess({ default_access: 'workspace' });
+    // Paths outside the workspace are refused until the learner opens the whole computer.
+    assert.equal(f.host.workspaces.access().default_access, 'workspace');
     const blocked = await f.command('write', { file_path: join(f.outside, 'blocked.txt'), content: 'NOT_WRITTEN' });
     assert.equal(blocked.result.is_error, true); assert.match(blocked.result.text, /Full computer/);
+    // A command needs the learner's card here, arithmetic does not (ADR-0088).
+    const refused = await f.command('pwsh', { description: 'Fixture refused command', command: 'Write-Output 42' }, 'deny');
+    assert.equal(refused.result.is_error, true); assert.equal(refused.cards, 1);
+    const sum = await f.command('calculate', { units: 'none', steps: ['x = 6 * 7'] });
+    assert.match(sum.result.text, /^x = 42$/m); assert.equal(sum.cards, 0);
     await f.host.workspaces.setAccess({ default_access: 'full' });
     assert.equal((await f.host.workspaces.events(f.session.id)).session.access_level, 'workspace'); // recorded until the next turn
     const outsideFile = join(f.outside, 'authorized-output.txt');
@@ -210,6 +243,7 @@ test('authorized task tools write explicit outside paths without per-action appr
     for (const capability of ['skills', 'goals', 'schedule', 'subagents', 'mcp']) {
       const loaded = await f.command('load_harness_tools', { capability });
       assert.equal(loaded.result.is_error, false, loaded.result.text);
+      assert.equal(loaded.cards, capability === 'mcp' ? 1 : 0, capability);
       const state = JSON.parse(loaded.result.text);
       assert.equal(state.status, capability === 'mcp' ? 'configuration_required' : 'ready');
     }
@@ -242,6 +276,29 @@ test('authorized task tools write explicit outside paths without per-action appr
   } finally { await f.close(); }
 });
 
+test('workspace access takes the absolute paths that the model is told, and only those inside', { skip: !python, timeout: 60000 }, async () => {
+  const f = await fixture();
+  try {
+    await mkdir(join(f.folder, 'catalog'));
+    await writeFile(join(f.folder, 'catalog', 'source.md'), '# Synthetic source');
+    for (const path of [f.folder, join(f.folder, 'catalog')]) {
+      const catalog = await f.command('catalog_workspace', { path }, 'allow', 45000);
+      assert.equal(catalog.result.is_error, false, catalog.result.text);
+      const state = JSON.parse(catalog.result.text);
+      assert.equal(state.catalog_complete, true, catalog.result.text);
+      assert.ok(state.sources.some(source => source.path === 'catalog/source.md'), catalog.result.text);
+    }
+    const read = await f.command('read_document', { path: join(f.folder, 'catalog', 'source.md') }, 'allow', 45000);
+    assert.equal(read.result.is_error, false, read.result.text);
+    assert.match(read.result.text, /Synthetic source/);
+    for (const path of [f.outside, join(f.folder, '..', 'outside'), join(f.folder, 'linked-outside')]) {
+      const denied = await f.command('catalog_workspace', { path }, 'allow', 45000);
+      assert.equal(denied.result.is_error, true, path);
+      assert.doesNotMatch(denied.result.text, /secret/);
+    }
+  } finally { await f.close(); }
+});
+
 test('real inventory protocol catalogs more than 600 files through the agent tool without a hidden list cap', { skip: !python, timeout: 60000 }, async () => {
   const f = await fixture('authorized-task');
   try {
@@ -259,7 +316,11 @@ test('real inventory protocol catalogs more than 600 files through the agent too
     assert.equal(state.catalog_complete, true, JSON.stringify(state)); assert.equal(state.coverage.source_count, 623);
     assert.equal(state.coverage.complete_count, 0); assert.equal(state.coverage.reading_complete, false);
     const tail = await f.command('read_task_progress', { offset: 600, limit: 100 });
-    assert.equal(JSON.parse(tail.result.text).sources.length, 23);
+    const rows = JSON.parse(tail.result.text).sources; assert.equal(rows.length, 23);
+    const first = await f.command('read_document', { path: rows[0].path, engine: 'builtin' });
+    assert.equal(first.result.is_error, false, first.result.text); assert.match(first.result.text, /Synthetic source \d+/);
+    const after = JSON.parse((await f.command('read_task_progress', { offset: 600, limit: 1 })).result.text);
+    assert.equal(after.sources[0].path, rows[0].path); assert.equal(after.coverage.complete_count, 1);
   } finally { await f.close(); }
 });
 
@@ -284,15 +345,16 @@ test('Host-root compaction resolves only the exact session model credential rout
   } finally { await f.close(); }
 });
 
-test('pinned browser and native computer tool catalogs load on demand without reading any desktop content', { skip: !python || !process.env.DEEPSTEAM_TEST_CHROMIUM, timeout: 60000 }, async () => {
+test('the pinned browser loads on demand, and a task that is limited to its folder gets no desktop tools', { skip: !python || !process.env.DEEPSTEAM_TEST_CHROMIUM, timeout: 60000 }, async () => {
   const f = await fixture('authorized-task');
   try {
-    for (const capability of ['browser', 'computer']) {
-      const result = await f.command('load_harness_tools', { capability });
-      assert.equal(result.result.is_error, false, result.result.text);
-      const loaded = JSON.parse(result.result.text); assert.equal(loaded.status, 'ready');
-      assert.ok(loaded.tools.some(name => name.startsWith(capability === 'browser' ? 'mcp__playwright-mcp__' : 'cua_driver_native__')), JSON.stringify(loaded.tools));
-    }
+    const load = async capability => {
+      const { result } = await f.command('load_harness_tools', { capability });
+      assert.equal(result.is_error, false, result.text); return JSON.parse(result.text);
+    };
+    const browser = await load('browser'); assert.equal(browser.status, 'ready');
+    assert.ok(browser.tools.some(name => name.startsWith('mcp__playwright-mcp__')), JSON.stringify(browser.tools));
+    const computer = await load('computer'); assert.equal(computer.status, 'unavailable'); assert.deepEqual(computer.tools, []);
   } finally { await f.close(); }
 });
 
@@ -313,7 +375,7 @@ test('official workspace tool loop executes real local files/image/search/approv
     const edit = await f.command('edit', { file_path: 'notes.txt', old_string: 'beta', new_string: 'gamma' }); assert.equal(edit.result.is_error, false); assert.match(await readFile(join(f.folder, 'notes.txt'), 'utf8'), /gamma/);
     const glob = await f.command('glob', { pattern: '**/*.txt' }); assert.equal(glob.result.is_error, false); assert.match(glob.result.text, /notes.txt/);
     const grep = await f.command('grep', { pattern: 'gamma' }); assert.equal(grep.result.is_error, false); assert.match(grep.result.text, /gamma/); assert.doesNotMatch(grep.result.text, /OUTSIDE_FIXTURE/);
-    const shell = await f.command('pwsh', { description: 'Fixture exact approved output', command: "Write-Output 'DEEPSTEAM_REAL_POWERSHELL_OK'" }); assert.equal(shell.result.is_error, false); assert.match(shell.result.text, /DEEPSTEAM_REAL_POWERSHELL_OK/);
+    const shell = await f.command('pwsh', { description: 'Fixture exact approved output', command: "Write-Output 'DEEPSTEAM_REAL_POWERSHELL_OK'" }); assert.equal(shell.result.is_error, false); assert.match(shell.result.text, /DEEPSTEAM_REAL_POWERSHELL_OK/); assert.equal(shell.cards, 1);
     process.env.DEEPSTEAM_FIXTURE_TOKEN = 'synthetic-value-only';
     try {
       const scrubbed = await f.command('pwsh', { description: 'Fixture child environment check', command: "if (Test-Path Env:DEEPSTEAM_FIXTURE_TOKEN) { Write-Output 'ENV_LEAKED' } else { Write-Output 'ENV_SCRUBBED' }" });
@@ -327,9 +389,9 @@ test('official workspace tool loop executes real local files/image/search/approv
     assert.throws(() => f.host.ctx.jobs.get(jobs[0].id, second.session.id));
     await f.host.workspaces.cancel(f.session.id); await until(() => !f.host.ctx.jobs.list(f.session.id).some(job => ['running', 'stopping'].includes(job.status)));
     await f.host.workspaces.turn(f.session.id, { text: 'FIXTURE_TOOL:' + JSON.stringify({ name: 'pwsh', arguments: { description: 'Fixture foreground cancellation', command: "Start-Sleep -Seconds 30; Write-Output 'CANCEL_FAILED'" } }) });
-    const runningApproval = await until(async () => (await f.host.workspaces.events(f.session.id)).pending_approvals[0]);
+    const runningCard = await until(f.hostCard);
     await assert.rejects(f.host.workspaces.manage(f.workspace.id, { phase: 'prepare', archived: true }), { code: 'workspace_busy' });
-    await f.host.workspaces.approve({ approval_id: runningApproval.id, session_id: f.session.id, decision: 'allow' });
+    await f.answerCard(runningCard, 'allow');
     await until(() => f.host.ctx.jobs.list(f.session.id).some(job => job.status === 'running'));
     const cancelStart = Date.now(); await f.host.workspaces.cancel(f.session.id);
     await until(async () => (await f.host.workspaces.events(f.session.id)).session.status === 'idle'); assert.ok(Date.now() - cancelStart < 5000);

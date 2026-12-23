@@ -7,6 +7,7 @@ import { createPortal } from "react-dom";
 import { Code2, Copy, Check, Maximize2, Minimize2, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Mermaid } from "@/components/Mermaid";
+import { withFormulasAsText } from "@/lib/formula-text";
 import { prepareIframeHtml } from "@/lib/iframe-html";
 import { InlineAlert } from "@/shared/ui/InlineAlert";
 import {
@@ -33,10 +34,14 @@ function stripCodeFence(source: string): string {
   return fenced ? fenced[1].trim() : trimmed;
 }
 
+/** A canvas sets no formulas: "$V_{max}$" on an axis is written as "Vmax". */
+const plainLabels = (_key: string, value: unknown) =>
+  typeof value === "string" ? withFormulasAsText(value) : value;
+
 function parseChartConfig(source: string): unknown {
   const raw = stripCodeFence(source);
   try {
-    return JSON.parse(raw);
+    return JSON.parse(raw, plainLabels);
   } catch {
     const jsonish = raw
       .replace(/([{,]\s*)([A-Za-z_$][\w$]*)\s*:/g, '$1"$2":')
@@ -44,7 +49,7 @@ function parseChartConfig(source: string): unknown {
         JSON.stringify(value.replace(/\\'/g, "'")),
       )
       .replace(/,\s*([}\]])/g, "$1");
-    return JSON.parse(jsonish);
+    return JSON.parse(jsonish, plainLabels);
   }
 }
 
@@ -308,6 +313,13 @@ function sanitizeSvg(raw: string): string {
     "handler",
   ];
   root.querySelectorAll(STRIP.join(",")).forEach((n) => n.remove());
+  // An SVG sets no formulas either.
+  root.querySelectorAll("text, tspan, textPath, title, desc").forEach((label) =>
+    label.childNodes.forEach((node) => {
+      if (node.nodeType === Node.TEXT_NODE && node.nodeValue)
+        node.nodeValue = withFormulasAsText(node.nodeValue);
+    }),
+  );
 
   const walk = (el: Element) => {
     const tag = el.nodeName.toLowerCase();

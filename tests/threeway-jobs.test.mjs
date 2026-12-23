@@ -97,9 +97,9 @@ async function fixture(t, onRequest) {
     },
   });
   const {workspace} = await host.workspaces.register({path:folder});
-  async function submit(label,access='workspace') {
+  async function submit(label,access='workspace',conversation='one-conversation') {
     const {task} = await host.tasks.create({owner:'fixture',workspace_id:workspace.id,source:'chat',
-      conversation_id:'one-conversation',task_key:label,text:label,workspace_access:access,
+      conversation_id:conversation,task_key:label,text:label,workspace_access:access,
       surface:'chat',interaction:{surface:'chat',tools:[],output_dir:folder,context_ref:label}});
     return until(async () => {
       const poll = await host.tasks.get(task.id, task.owner);
@@ -119,7 +119,7 @@ function producer(ctx, agent, label, onCancel = () => {}) {
   return {id, finish:() => done.resolve({status:'completed',detail:'exit code: 0'})};
 }
 
-test('a completion queued at idle stays on the jobs panel and out of the next task', async t => {
+test('a job that finished between two questions is reported with the next one of its conversation', async t => {
   let job;
   const f = await fixture(t, ({ctx,agent,requests}) => {
     if (requests.length !== 1) return;
@@ -135,8 +135,11 @@ test('a completion queued at idle stays on the jobs panel and out of the next ta
   assert.deepEqual(second.jobs, []);
   assert.equal(f.requests.length, 2);
   assert.match(f.requests[1], /SECOND_REQUEST/);
-  assert.doesNotMatch(f.requests[1], /OLD_JOB_MARKER/);
-  assert.ok(!f.requests[1].includes(job.id));
+  assert.match(f.requests[1], /OLD_JOB_MARKER/);
+  assert.ok(f.requests[1].includes(job.id));
+  const other = await f.submit('OTHER_REQUEST','workspace','another-conversation');
+  assert.notEqual(other.task.session_id, first.task.session_id);
+  assert.doesNotMatch(f.requests[2], /OLD_JOB_MARKER/);
   assert.equal(f.host.workspaces.jobs({session_id:first.task.session_id}).jobs[0].job_id, job.id);
 });
 

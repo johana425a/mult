@@ -76,6 +76,7 @@ test('gateway streams tool fragments, text, usage and terminal errors', async ()
     yield { type: 'text-delta', index: 0, text: 'FIXTURE' };
     yield { type: 'tool-call-delta', index: 1, id: 'call-1', name: 'test', argumentsDelta: '{"x":' };
     yield { type: 'tool-call-delta', index: 1, id: 'call-1', argumentsDelta: '1}' };
+    yield { type: 'block-end', index: 1, block: { type: 'tool-call', id: 'call-1', name: 'test', arguments: '{"x":1}' } };
     yield { type: 'usage', usage: { inputTokens: 2, outputTokens: 4, totalTokens: 6 } };
     yield { type: 'finish', reason: { kind: 'tool-calls' } };
   } } };

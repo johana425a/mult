@@ -12,7 +12,15 @@ import { useLearningCreation, requestedLearningCreation } from '@/components/lea
 import { bookRoute } from "@/lib/learning-routes";
 import { useTranslation } from 'react-i18next'
 
-import { BookApiError, bookApi, type BookWsEvent } from '@/lib/book-api'
+import { BookApiError, bookApi, type BookWsEvent, type CreateBookPayload } from '@/lib/book-api'
+import {
+  adoptBookOrders,
+  dropBookOrder,
+  orderBook,
+  retryBookOrder,
+  type BookOrder,
+  type MadeBook,
+} from '@/lib/book-orders'
 import { bookHealthKey, isWritten } from '@/lib/book-activity'
 import { bookErrorMessage } from '@/lib/book-errors'
 import { learnerActionNotice } from '@/lib/learner-failure'
@@ -21,7 +29,6 @@ import type {
   Block,
   BlockType,
   Book,
-  BookDepth,
   BookDetail,
   BookProposal,
   GenerationTiming,
@@ -31,6 +38,8 @@ import type {
 } from '@/lib/book-types'
 import { RESET_BOOK_PROGRESS, emptyBookProgress, reduceBookEvent } from '@/lib/book-progress'
 import { bookEventKind, bookEventPageId, useBookStream } from '@/lib/use-book-stream'
+import { useBookOrders } from '@/hooks/useBookOrders'
+import { keepFormDraft } from '@/hooks/useFormDraft'
 
 import BookChatPanel from './components/BookChatPanel'
 import { BookModelControl } from './components/BookModelControl'
@@ -151,7 +160,9 @@ function BookPageInner() {
   const [selectedPageId, setSelectedPageId] = useState<string | null>(null)
 
   // Creator-stage state
-  const [creating, setCreating] = useState(false)
+  const orders = useBookOrders()
+  /** The order that the open form is waiting for. */
+  const [formOrderId, setFormOrderId] = useState<string | null>(null)
   const [confirmingProposal, setConfirmingProposal] = useState(false)
   const [pendingProposal, setPendingProposal] = useState<BookProposal | null>(null)
   const [pendingBook, setPendingBook] = useState<Book | null>(null)
@@ -374,9 +385,11 @@ function BookPageInner() {
     }
   }, [])
 
+  // A book that was ordered earlier arrives while the library is open.
+  const waitingBooks = orders.length
   useEffect(() => {
     void refreshBooks()
-  }, [refreshBooks])
+  }, [refreshBooks, waitingBooks])
 
   // The generation timeline describes one book's run. Clear it when the reader
   // moves to another book, or the previous book's stages stay on screen.
@@ -615,29 +628,71 @@ function BookPageInner() {
       }
     })
 
-  const handleCreate = async (payload: {
-    user_intent: string
-    chat_session_id: string
-    chat_selections: Array<{ session_id: string; message_ids: number[] }>
-    knowledge_bases: string[]
-    notebook_refs: Array<Record<string, unknown>>
-    question_categories: number[]
-    question_entries: number[]
-    language: string
-    fallback_language: string
-    depth: BookDepth
-  }) => {
-    setCreating(true)
-    try {
-      const result = await bookApi.create(payload, handleCreationEvent)
-      setPendingBook(result.book)
-      setPendingProposal(result.proposal)
-      setSelectedBookId(result.book.id)
-      router.push(bookRoute(result.book.id))
-      await refreshBooks()
-    } finally {
-      setCreating(false)
+  // Says that the learner has left the form, for this page or for another view
+  // of it. What they asked for goes on, but must not take them away from there.
+  const formVisit = useRef(0)
+
+  const tellAway = useCallback(
+    (made: Promise<MadeBook | null>, workspaceId: string) =>
+      made.then(
+        result => {
+          if (result) {
+            notify(t('The proposal for “{{title}}” is ready', { title: result.book.title }), {
+              tone: 'success',
+              link: { label: t('Open'), href: bookRoute(result.book.id, null, workspaceId) },
+            })
+          }
+        },
+        error =>
+          notify(bookErrorMessage(error, t, i18n?.language, 'create'), {
+            tone: 'error',
+            link: { label: t('Books'), href: bookRoute(null, null, workspaceId) },
+          })
+      ),
+    [t, i18n?.language]
+  )
+
+  useEffect(() => {
+    void adoptBookOrders().then(adopted =>
+      adopted.forEach(({ made, workspaceId }) => void tellAway(made, workspaceId))
+    )
+  }, [tellAway])
+
+  const handleCreate = async (payload: CreateBookPayload): Promise<'made' | 'stopped' | 'left'> => {
+    const visit = formVisit.current
+    const isHere = () => visit === formVisit.current
+    const workspaceId = activeWorkspaceId()
+    const { id, made } = orderBook(payload, workspaceId, event => {
+      if (isHere()) handleCreationEvent(event)
+    })
+    setFormOrderId(id)
+    const settled = await made.then(
+      result => ({ result }),
+      error => ({ error })
+    )
+    if (!isHere()) {
+      void tellAway(made, workspaceId)
+      return 'left'
     }
+    setFormOrderId(null)
+    if ('error' in settled) {
+      // The form says what went wrong; there is nothing left to do in the list.
+      dropBookOrder(id)
+      throw settled.error
+    }
+    if (!settled.result) return 'stopped'
+    const { book, proposal } = settled.result
+    setPendingBook(book)
+    setPendingProposal(proposal)
+    setSelectedBookId(book.id)
+    router.push(bookRoute(book.id))
+    await refreshBooks()
+    return 'made'
+  }
+
+  const handleDropOrder = (order: BookOrder) => {
+    keepFormDraft('new-book', order.payload.user_intent)
+    dropBookOrder(order.id)
   }
 
   const handleConfirmProposal = async (edited: BookProposal) => {
@@ -1075,6 +1130,14 @@ function BookPageInner() {
   const displayView = requestedBookId && (selectedBookId !== requestedBookId || detail?.book.id !== requestedBookId)
     ? 'opening' : view
 
+  useEffect(
+    () => () => {
+      formVisit.current += 1
+      setFormOrderId(null)
+    },
+    [displayView]
+  )
+
   return (
     <div className="flex h-full w-full">
       {displayView !== 'list' && displayView !== 'creator' && displayView !== 'opening' && (
@@ -1153,6 +1216,8 @@ function BookPageInner() {
                 else void handleSelectBook(id)
               }}
               onDeleteBook={handleDeleteBook}
+              onRetryOrder={order => void tellAway(retryBookOrder(order.id), order.workspaceId)}
+              onDropOrder={handleDropOrder}
             />
           )}
 
@@ -1163,7 +1228,8 @@ function BookPageInner() {
                 book={pendingBook}
                 inputs={detail && detail.book.id === pendingBook?.id ? detail.inputs : null}
                 onCreate={handleCreate}
-                loading={creating}
+                order={orders.find(order => order.id === formOrderId)}
+                onStopWaiting={dropBookOrder}
                 proposal={pendingProposal}
                 onConfirmProposal={handleConfirmProposal}
                 confirmLoading={confirmingProposal}

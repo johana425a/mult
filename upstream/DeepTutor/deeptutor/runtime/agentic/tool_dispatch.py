@@ -35,6 +35,7 @@ from deeptutor.core.trace import (
     new_call_id,
 )
 from deeptutor.runtime.agentic.tool_arg_guard import (
+    as_declared,
     missing_args_message,
     unsatisfied_required_args,
 )
@@ -590,7 +591,7 @@ RESERVED_ARGUMENT_NAMES = frozenset({
     "_cron_in_context", "_cron_owner", "_db_path", "_end_turn_on_card", "_grade_recorded",
     "_harness_task", "_inspected_image_hashes", "_language", "_learner_message",
     "_mastery_path_id", "_mastery_session_mode", "_mastery_source_context",
-    "_note_document_id", "_note_read_state", "_partner_authoring_context",
+    "_note_document_id", "_note_read_state", "_page_chars", "_partner_authoring_context",
     "_partner_group_context", "_present_mastery_sources", "_profile_recorded",
     "_requested_visualizer", "_research_registry", "_revision_request_id",
     "_sandbox_code_workdir", "_sandbox_env", "_sandbox_internal_root", "_sandbox_mounts",
@@ -648,6 +649,7 @@ def _resolve_tool_request(
 
     Execution retains the model-provided name so trace rows remain faithful.
     Registries without alias support keep the original name and arguments.
+    Values get the types that the tool declares.
     """
     if registry is None:
         return tool_name, dict(tool_args)
@@ -655,14 +657,26 @@ def _resolve_tool_request(
     if callable(resolver):
         try:
             resolved_name, resolved_args = resolver(tool_name, tool_args)
-            return str(resolved_name or tool_name), dict(resolved_args)
+            name = str(resolved_name or tool_name)
+            return name, _as_declared(registry, name, dict(resolved_args))
         except Exception:
             return tool_name, dict(tool_args)
     try:
         tool = registry.get(tool_name)
     except Exception:
         return tool_name, dict(tool_args)
-    return str(getattr(tool, "name", "") or tool_name), dict(tool_args)
+    name = str(getattr(tool, "name", "") or tool_name)
+    return name, _as_declared(registry, name, dict(tool_args))
+
+
+def _as_declared(registry: ToolLookup, name: str, tool_args: dict[str, Any]) -> dict[str, Any]:
+    """The arguments in the types of the tool, or as they came when it cannot be asked."""
+    try:
+        tool = registry.get(name)
+        return tool_args if tool is None else as_declared(tool.get_definition(), tool_args)
+    except Exception:  # pragma: no cover - defensive: never block dispatch
+        logger.debug("Argument types of %s are unknown", name, exc_info=True)
+        return tool_args
 
 
 def _build_per_tool_trace_meta(

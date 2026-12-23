@@ -13,6 +13,7 @@ from openai import AsyncOpenAI
 
 from deeptutor.services.llm.openai_http_client import openai_client_kwargs
 from deeptutor.services.llm.openai_models import (
+    effort_with_tools,
     is_openai_reasoning_model,
     openai_output_limit,
     openai_reasoning_body,
@@ -31,6 +32,7 @@ from deeptutor.services.llm.provider_core.openai_responses import (
     convert_tool_choice,
     convert_tools,
     parse_response_output,
+    provider_fields,
 )
 
 _ENDPOINT_SUFFIXES = (
@@ -148,6 +150,7 @@ class AzureOpenAIProvider(LLMProvider):
     ) -> dict[str, Any]:
         deployment = model or self.default_model
         instructions, input_items = convert_messages(self._sanitize_empty_content(messages))
+        reasoning_effort = effort_with_tools(deployment, reasoning_effort, messages, tools, tool_choice)
 
         body: dict[str, Any] = {
             "model": deployment,
@@ -218,10 +221,12 @@ class AzureOpenAIProvider(LLMProvider):
 
         try:
             stream = await self._create(body)
+            events: dict[str, list[dict[str, Any]]] = {}
             content, tool_calls, finish_reason, usage, reasoning_content = await consume_sdk_stream(
                 until_silent(stream, is_delta_event),
                 on_content_delta,
                 on_reasoning_delta=on_reasoning_delta,
+                on_provider_event=lambda kind, value: events.setdefault(kind, []).append(value),
             )
             return LLMResponse(
                 content=content or None,
@@ -229,6 +234,9 @@ class AzureOpenAIProvider(LLMProvider):
                 finish_reason=finish_reason,
                 usage=usage,
                 reasoning_content=reasoning_content,
+                provider_specific_fields=provider_fields(
+                    events.get("output_item", []), events.get("citation", [])
+                ),
             )
         except asyncio.TimeoutError:
             return LLMResponse(

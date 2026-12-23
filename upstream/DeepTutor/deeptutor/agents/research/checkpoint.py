@@ -25,6 +25,7 @@ from deeptutor.agents.research.data_structures import (
     TopicBlock,
     TopicStatus,
 )
+from deeptutor.agents.research.utils.citation_manager import DOCUMENTS_BLOCK
 from deeptutor.services.file_io import atomic_write_json
 
 logger = logging.getLogger(__name__)
@@ -64,7 +65,7 @@ class ResearchCheckpoint:
             }
             if not found:
                 raise ValueError("no finished sub-topic")
-            self._drop_unfinished_citations(found, blocks)
+            self._drop_unfinished_citations(found)
         except FileNotFoundError:
             self.discard()
             return {}
@@ -82,27 +83,18 @@ class ResearchCheckpoint:
         self._knowledge = dict(found)
         return found
 
-    def _drop_unfinished_citations(self, found: dict[str, str], blocks: list[TopicBlock]) -> None:
-        """A sub-topic that starts again must not leave its first sources behind.
-
-        A file of the learner has one number for the whole report, given by the
-        sub-topic that read it first. It stays while a finished one uses it.
-        """
+    def _drop_unfinished_citations(self, found: dict[str, str]) -> None:
+        """A sub-topic that starts again must not leave its first sources behind."""
         file = self.folder / _CITATIONS
         if not file.exists():
             return
         data = json.loads(file.read_text(encoding="utf-8"))
-        numbers = {int(block_id.rsplit("_", 1)[1]) for block_id in found}
-        used = {
-            trace.citation_id
-            for block in blocks
-            if block.block_id in found
-            for trace in block.tool_traces
-        }
+        # The pages of the learner's own documents belong to all sub-topics.
+        numbers = {int(block_id.rsplit("_", 1)[1]) for block_id in (DOCUMENTS_BLOCK, *found)}
         citations = {
             key: value
             for key, value in (data.get("citations") or {}).items()
-            if key in used or (key.startswith("CIT-") and int(key.split("-")[1]) in numbers)
+            if key.startswith("CIT-") and int(key.split("-")[1]) in numbers
         }
         # Without counters the manager continues after the highest number kept.
         atomic_write_json(file, {**data, "citations": citations, "counters": {}})

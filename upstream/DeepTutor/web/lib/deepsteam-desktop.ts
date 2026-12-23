@@ -7,6 +7,7 @@ interface DeepSteamDesktop {
   openWorkspaceDirectory(path: string): Promise<boolean>
   openRegisteredWorkspaceDirectory(workspaceId: string): Promise<boolean>
   openUninstaller?(): Promise<{ status: UninstallerStatus }>
+  learnerNotice?(message: { title: string; text: string }): Promise<boolean>
   version: string
 }
 

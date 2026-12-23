@@ -94,7 +94,7 @@ const initialPage = {
 };
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  vi.resetAllMocks();
   sockets.instances.length = 0;
   composer.current = null;
   api.historyPage.mockResolvedValue(initialPage);
@@ -108,6 +108,9 @@ beforeEach(() => {
 
 async function ready() {
   await waitFor(() => expect(composer.current?.disabled).toBe(false));
+  // The composer is ready while the page still draws; what listens for the
+  // window's focus is only set after that.
+  await act(async () => {});
   return sockets.instances[0];
 }
 

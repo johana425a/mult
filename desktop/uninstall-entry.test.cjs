@@ -31,7 +31,7 @@ async function fixture(options = {}) {
       contents.isDestroyed = () => contents.destroyed;
       contents.isLoadingMainFrame = () => false;
       contents.send = () => {}; contents.stop = () => {}; contents.setWindowOpenHandler = () => {};
-      contents.session = { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} };
+      contents.session = { setPermissionRequestHandler() {}, setPermissionCheckHandler() {}, on() {} };
       windows.push(this);
     }
     isDestroyed() { return this.destroyed; }
@@ -48,7 +48,7 @@ async function fixture(options = {}) {
       if (name === 'electron') return {
         app, BrowserWindow: Window, dialog: {}, shell: {}, net: {},
         protocol: { registerSchemesAsPrivileged() {}, handle() {} },
-        session: { defaultSession: { cookies: new EventEmitter(), clearCache: async () => {}, protocol: { handle() {}, unhandle() {} }, webRequest: { onBeforeRequest() {}, onBeforeSendHeaders() {} } } },
+        session: { defaultSession: { on() {}, cookies: new EventEmitter(), clearCache: async () => {}, protocol: { handle() {}, unhandle() {} }, webRequest: { onBeforeRequest() {}, onBeforeSendHeaders() {} } } },
         ipcMain: { handle: (name, handler) => handlers.set(name, handler), on: (name, handler) => handlers.set(name, handler) },
       };
       if (name === './storage-migration.cjs') return { MIGRATION_PATH: '/__fixture__', MIGRATION_HTML: '', migrateOwnedOriginStorage: async () => {} };

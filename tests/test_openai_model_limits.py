@@ -13,9 +13,10 @@ from deeptutor.runtime.agentic.client import LLMClientConfig, _build_openai_clie
 from deeptutor.services.llm import request_limits
 from deeptutor.services.llm.context_window import known_context_window
 from deeptutor.services.llm.openai_models import (
-    accepted_openai_effort, is_openai_reasoning_model, openai_output_limit, openai_reasoning_body,
+    accepted_openai_effort, effort_with_tools, is_openai_reasoning_model, openai_output_limit, openai_reasoning_body,
     openai_reasoning_efforts)
 from deeptutor.services.llm.provider_core import OpenAICompatProvider
+from deeptutor.services.llm.provider_core.anthropic_provider import AnthropicProvider
 from deeptutor.services.llm.provider_core.azure_openai_provider import AzureOpenAIProvider
 from deeptutor.services.llm.reasoning_params import build_openai_compatible_reasoning_kwargs
 from deeptutor.services.model_selection.reasoning import supported_reasoning_efforts
@@ -96,6 +97,38 @@ def test_azure_deployments_follow_the_same_rule():
     assert 'temperature' not in body and body['reasoning'] == {'effort': 'none'}
 
 
+CLOCK = [{'type': 'function', 'function': {'name': 'now', 'parameters': {'type': 'object', 'properties': {}}}}]
+ASKED = [{'role': 'system', 'content': 'Rules.'}, {'role': 'user', 'content': 'Which inhibitor lowers Km?'}]
+LOOKED = [*ASKED, {'role': 'assistant', 'content': None, 'tool_calls': [
+    {'id': 'c1', 'type': 'function', 'function': {'name': 'now', 'arguments': '{}'}}]},
+    {'role': 'tool', 'tool_call_id': 'c1', 'content': 'noon'}]
+CHANGED = [*LOOKED, {'role': 'user', 'content': 'Current runtime context.'}]
+
+
+@pytest.mark.parametrize('model,effort,messages,tools,choice,sent', [
+    # GPT-6 does not think at "low" once it has tools, so the question itself is read at "medium" (ADR 0093).
+    ('gpt-6-luna', 'low', ASKED, CLOCK, None, 'medium'), ('gpt-6.2-sol', 'low', ASKED, CLOCK, 'auto', 'medium'),
+    ('gpt-6-luna', 'low', [*LOOKED, {'role': 'assistant', 'content': 'At noon.'}, ASKED[1]], CLOCK, None, 'medium'),
+    # Behind a tool the learner's level stays, also when the Host reports a changed context there.
+    ('gpt-6-luna', 'low', LOOKED, CLOCK, None, 'low'), ('gpt-6-luna', 'low', CHANGED, CLOCK, None, 'low'),
+    # Nothing else is touched: no tools, another level, one named tool, another model.
+    ('gpt-6-luna', 'low', ASKED, None, None, 'low'), ('gpt-6-luna', 'none', ASKED, CLOCK, None, 'none'),
+    ('gpt-6-luna', 'high', ASKED, CLOCK, None, 'high'), ('gpt-6-luna', None, ASKED, CLOCK, None, None),
+    ('gpt-6-luna', 'low', ASKED, CLOCK, {'type': 'function', 'function': {'name': 'now'}}, 'low'),
+    ('gpt-5.4', 'low', ASKED, CLOCK, None, 'low'), ('deepseek-flash', 'low', ASKED, CLOCK, None, 'low')])
+def test_a_question_is_not_answered_without_a_thought(model, effort, messages, tools, choice, sent):
+    assert effort_with_tools(model, effort, messages, tools, choice) == sent
+
+
+def test_both_openai_routes_send_the_raised_level_and_leave_room_for_it():
+    azure = AzureOpenAIProvider(api_key='k', api_base='https://x.openai.azure.com', default_model='gpt-6-luna')
+    for build in (provider()._build_responses_body, azure._build_body):
+        first = build(ASKED, CLOCK, None, 4000, 0.7, 'low', None)
+        later = build(LOOKED, CLOCK, None, 4000, 0.7, 'low', None)
+        assert (first['reasoning'], later['reasoning']) == ({'effort': 'medium'}, {'effort': 'low'})
+        assert first['max_output_tokens'] == openai_output_limit('gpt-6-luna', 'medium', 4000) > later['max_output_tokens']
+
+
 def test_a_level_is_left_out_when_the_model_is_unknown():
     assert openai_reasoning_body('gpt-4o', 'none') == {} == openai_reasoning_body('gpt-6-luna', None)
 
@@ -171,3 +204,100 @@ def test_thinking_does_not_use_up_the_room_of_the_answer():
     assert openai_output_limit('gpt-6.1-sol', 'none', 400) > 4_000
     assert openai_output_limit('gpt-4o', 'high', 400) == 400
     assert openai_output_limit('gpt-6-luna', 'low', 131_072) == 131_072  # never less than was asked for
+
+
+@pytest.mark.parametrize('text,longest', [
+    # The services' own words: OpenAI, Alibaba Cloud, DeepSeek, Groq, Anthropic, a Chinese relay.
+    ('max_tokens is too large: 131072. This model supports at most 4096 completion tokens, whereas you provided 131072.', 4096),
+    ('<400> InternalError.Algo.InvalidParameter: Range of max_tokens should be [1, 8192]', 8192),
+    ('Invalid max_tokens value, the valid range of max_tokens is [1, 8192]', 8192),
+    ('`max_tokens` must be less than or equal to `32,768`, the maximum value for `max_tokens` is less than the `context_window` for this model', 32768),
+    ('max_tokens: 131072 > 64000, which is the maximum allowed number of output tokens for claude-sonnet-4-20250514', 64000),
+    ('max_tokens 不能超过 4095', 4095)])
+def test_a_model_with_shorter_answers_is_asked_for_shorter_ones(text, longest):
+    create, sent = relay(refusal(text))
+    assert send(create, max_tokens=131072) == send(create, max_tokens=131072) == 'ok'
+    assert [row['max_tokens'] for row in sent] == [131072, longest, longest]
+    assert send(create, max_tokens=300) == 'ok' and sent[-1]['max_tokens'] == 300
+
+
+def test_both_the_name_and_the_size_of_the_answer_length_can_be_refused():
+    create, sent = relay(refusal(TOKENS), refusal('max_completion_tokens is too large: 131072. This model supports at most 16384 completion tokens.'))
+    assert send(create, max_tokens=131072) == 'ok'
+    assert sent[-1] == {'model': 'My-Model', 'messages': [], 'max_completion_tokens': 16384}
+
+
+VLLM = ("'max_tokens' or 'max_completion_tokens' is too large: 131072. This model's maximum context length is 32768 tokens and "
+        'your request has %s input tokens (131072 > 32768 - %s).')
+
+
+def test_an_answer_gets_the_room_that_a_text_leaves():
+    create, sent = relay(refusal(VLLM % (500, 500)), 'ok', 'ok', refusal(VLLM % (20000, 20000)))
+    assert send(create, max_tokens=131072) == 'ok' == send(create, max_tokens=300) == send(create, max_tokens=131072)
+    assert [row['max_tokens'] for row in sent] == [131072, 32268, 300, 131072, 12768]
+
+
+@pytest.mark.parametrize('text', [VLLM % (31000, 31000), "This model's maximum context length is 8192 tokens. Please reduce the length of the messages."])
+def test_a_text_without_room_for_an_answer_is_for_the_host_to_shorten(text):
+    create, sent = relay(refusal(text))
+    with pytest.raises(BadRequestError):
+        send(create, max_tokens=131072)
+    assert len(sent) == 1
+
+
+@pytest.mark.parametrize('text', ['invalid temperature: only 1 is allowed for this model', '`temperature` is deprecated for this model.'])
+def test_other_words_for_a_refused_temperature(text):
+    create, sent = relay(refusal(text), 'ok', refusal(text))
+    assert send(create, temperature=0.7) == 'ok' and 'temperature' not in sent[-1]
+    request_limits._REFUSED.clear()
+    assert send(create, extra_body={'temperature': 0.7}) == 'ok' and sent[-1]['extra_body'] == {}
+
+
+def test_a_refused_reasoning_level_becomes_one_the_service_names():
+    create, sent = relay(refusal("Unsupported value: 'max' is not supported with this model. Supported values are: 'low', 'medium', and 'high'. (reasoning_effort)"))
+    assert send(create, reasoning_effort='max') == 'ok' and sent[-1]['reasoning_effort'] == 'high'
+    request_limits._REFUSED.clear()
+    create, sent = relay(refusal("Unsupported parameter: 'reasoning_effort' is not supported with this model."))
+    assert send(create, reasoning_effort='high') == 'ok' and 'reasoning_effort' not in sent[-1]
+
+
+def test_a_refused_vendor_field_is_left_out_and_a_word_like_it_is_not():
+    fields = {'enable_thinking': False, 'thinking': {'type': 'disabled'}}
+    create, sent = relay(refusal('The parameter enable_thinking is not supported by this model'))
+    assert send(create, extra_body=fields) == 'ok' and sent[-1]['extra_body'] == {'thinking': {'type': 'disabled'}}
+    create, sent = relay(refusal('Thinking mode does not support this tool_choice'))
+    with pytest.raises(BadRequestError):
+        send(create, extra_body=fields)
+    assert len(sent) == 1
+
+
+def test_anthropics_api_keeps_its_thinking_inside_the_answer():
+    served = AnthropicProvider(api_key='k', api_base='https://relay.example/anthropic', default_model='glm-5')
+    sent, closed = [], []
+
+    class Stream:
+        def __init__(self, **request):
+            self.request = request
+
+        async def __aenter__(self):
+            sent.append(self.request)
+            if self.request['max_tokens'] > 64000:
+                raise refusal(f"max_tokens: {self.request['max_tokens']} > 64000, which is the maximum allowed number of output tokens for glm-5")
+            return self
+
+        async def __aexit__(self, *error):
+            closed.append(error[0])
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            raise StopAsyncIteration
+
+        async def get_final_message(self):
+            return NS(content=[NS(type='text', text='好')], stop_reason='end_turn', usage=None)
+
+    served._client = NS(messages=NS(stream=Stream))
+    answer = asyncio.run(served.chat_stream([{'role': 'user', 'content': 'x'}], max_tokens=131072, reasoning_effort='high'))
+    assert answer.content == '好' and closed == [None]
+    assert (sent[-1]['max_tokens'], sent[-1]['thinking']['budget_tokens']) == (64000, 32000)

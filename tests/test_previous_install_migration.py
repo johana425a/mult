@@ -121,8 +121,12 @@ def build_old_install(base: Path) -> Path:
         {"id": "deepsteam-harness-1", "managed_by": "deepsteam-harness", "api_key": "g" * 40,
          "base_url": "http://127.0.0.1:3796/v1"},
         {"id": "custom-1", "name": "My provider", "api_key": "sk-plain-custom", "base_url": "https://api.example.test/v1"},
+        {"id": "custom-2", "name": "Sealed", "api_key": "", "api_key_protected": "c2VhbGVk"},
     ]}}}, indent=2))
     write(settings / "mineru.json", json.dumps({"api_token": "plain-mineru-token", "enabled": True}))
+    write(settings / "mcp.json", json.dumps({"servers": {"x": {"env": {"X_TOKEN": "plain-mcp-token"}}}}))
+    write(home / "data" / "system" / "user-secrets" / "local" / "private" / "openai-codex" / "credentials.v1.json",
+          json.dumps({"access_token": "plain-sign-in", "refresh_token": "plain-refresh", "generation": 1}))
     catalog = home / "data" / "user" / ".runtime" / "workspaces.sqlite3"
     catalog.parent.mkdir(parents=True)
     db = sqlite3.connect(catalog)
@@ -203,6 +207,7 @@ class PreviousInstallMigrationTests(unittest.TestCase):
         options.setdefault("desktop_check", lambda _root: False)
         # The fixture's protected values are stand-ins, not real DPAPI blobs.
         options.setdefault("can_open", lambda _value: True)
+        options.setdefault("seal", lambda _name, document: document)
         return pim.Migration(self.new, **options)
 
     def run_both(self, migration=None):
@@ -259,6 +264,7 @@ class PreviousInstallMigrationTests(unittest.TestCase):
         profiles = json.loads((home / "data/user/settings/model_catalog.json").read_text())["services"]["llm"]["profiles"]
         self.assertEqual(profiles[0]["api_key"], "g" * 40)  # desktop connection guard, not a model key
         self.assertEqual(profiles[1]["api_key"], "")         # plain custom key is not carried over
+        self.assertEqual(profiles[2]["api_key_protected"], "c2VhbGVk")  # sealed by the model catalog
         self.assertEqual(json.loads((home / "data/user/settings/mineru.json").read_text())["api_token"], "")
         # The catalog and its marker are relocated by the backend's own rebind.
         marker = json.loads((home / ".deepsteam-defaults-v1.json").read_text())
@@ -300,6 +306,54 @@ class PreviousInstallMigrationTests(unittest.TestCase):
         result = pim.summary(journal)
         self.assertEqual(result["state"], "done")
         self.assertIn("learning-records", result["copied"])
+
+    def keys_after_the_move(self):
+        """The new version's own reading of the keys, after a move that seals with its own code."""
+        journal = self.run_both(self.migration(seal=pim.seal_keys))
+        self.assertEqual(journal["state"], "done", journal)
+        home = self.new / "runtime" / "deeptutor-home" / "data"
+        settings = home / "user" / "settings"
+        sign_in, = home.glob("system/user-secrets/*/private/openai-codex/credentials.v1.json")
+        readable = "".join(path.read_text(encoding="utf-8") for path in home.rglob("*.json"))
+        for key in ("sk-plain-custom", "plain-mineru-token", "plain-mcp-token", "plain-sign-in", "plain-refresh"):
+            self.assertNotIn(key, readable)
+        from deeptutor.utils.secret_files import unseal
+        catalog, mineru, sign_in, mcp = (
+            unseal(json.loads(path.read_text(encoding="utf-8")))
+            for path in (settings / "model_catalog.json", settings / "mineru.json", sign_in, settings / "mcp.json"))
+        self.assertEqual([p["api_key"] for p in catalog["services"]["llm"]["profiles"][:2]], ["g" * 40, "sk-plain-custom"])
+        self.assertEqual(mineru, {"api_token": "plain-mineru-token", "enabled": True})
+        self.assertEqual(sign_in, {"access_token": "plain-sign-in", "refresh_token": "plain-refresh", "generation": 1})
+        # Nobody opens a sealed value in this file, so its token is entered again.
+        self.assertEqual(mcp["servers"]["x"]["env"], {"X_TOKEN": ""})
+        return journal
+
+    def test_keys_of_the_settings_arrive_sealed(self):
+        pim.seal_keys("", None)  # makes the new version's own code importable
+        from deeptutor.utils import secret_files
+
+        def protect(text, *, decrypt=False):
+            return bytes.fromhex(text).decode() if decrypt else text.encode().hex()
+
+        with patch.object(secret_files, "_protect", protect), patch.object(secret_files, "_can_seal", lambda: True):
+            secret_files._open.cache_clear()
+            self.keys_after_the_move()
+        secret_files._open.cache_clear()
+
+    @unittest.skipUnless(os.name == "nt", "needs Windows DPAPI")
+    def test_windows_seals_the_keys_of_the_settings_during_the_move(self):
+        self.keys_after_the_move()
+
+    def test_a_key_that_cannot_be_sealed_is_left_behind(self):
+        pim.seal_keys("", None)
+        from deeptutor.utils import secret_files
+        with patch.object(secret_files, "_can_seal", lambda: True), \
+                patch.object(secret_files, "_protect", side_effect=OSError("refused")):
+            journal = self.run_both(self.migration(seal=pim.seal_keys))
+        self.assertEqual(journal["state"], "done", journal)
+        settings = self.new / "runtime/deeptutor-home/data/user/settings"
+        self.assertNotIn("sk-plain-custom", (settings / "model_catalog.json").read_text(encoding="utf-8"))
+        self.assertIn("learning-settings", journal["reenter"])
 
     def test_catalog_rebind_by_backend_matches_the_moved_folder(self):
         self.run_both()

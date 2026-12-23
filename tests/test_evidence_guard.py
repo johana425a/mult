@@ -59,6 +59,12 @@ class FalseClaims(unittest.TestCase):
         self.assertEqual(guard.evidence_of('exec', '{"status":"failed","exit_code":1}'), {guard.TOOL})
         self.assertIn(MATERIAL, guard.evidence_of('exec', '{"status":"completed","exit_code":0}'))
 
+    def test_a_calculation_proves_only_that_something_was_worked_out(self):
+        self.assertEqual(missing('我用计算器算过，Km 是 32.1。'), RAN)
+        self.assertEqual(missing('我用计算器算过，Km 是 32.1。', tools=['calculate']), '')
+        self.assertEqual(missing('根据你上传的讲义，Km 等于 32.1。', tools=['calculate']), MATERIAL)
+        self.assertEqual(missing('以上内容已核实。', tools=['calculate']), ANY)
+
     def test_an_unknown_extension_tool_is_not_accused(self):
         self.assertEqual(missing('我查过了，答案是 B。', tools=['mcp__library__lookup']), '')
 

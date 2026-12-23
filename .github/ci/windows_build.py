@@ -197,6 +197,13 @@ def cmd_node(args) -> None:
     log('node ' + subprocess.check_output([str(destination / 'node.exe'), '--version'], text=True).strip())
 
 
+def cmd_browser(args) -> None:
+    """The browser that DeepSteam ships, for the tests that drive one."""
+    pin = vendor()['chrome']
+    extract(fetch(pin['url'], pin['sha256'], Path(args.cache)), Path(args.dest))
+    log('browser ' + pin['version'])
+
+
 # --------------------------------------------------------------------------- python
 
 def pypi_wheel(name: str, version: str) -> tuple[str, str, str]:
@@ -738,7 +745,8 @@ def cmd_package(args) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='command', required=True)
-    p = sub.add_parser('node'); p.add_argument('--cache', required=True); p.add_argument('--dest', required=True)
+    for name in ('node', 'browser'):
+        p = sub.add_parser(name); p.add_argument('--cache', required=True); p.add_argument('--dest', required=True)
     p = sub.add_parser('python'); p.add_argument('--cache', required=True); p.add_argument('--stage', required=True)
     for name in ('web', 'classroom'):
         p = sub.add_parser(name)
@@ -748,7 +756,7 @@ def main() -> None:
     for option in ('--cache', '--stage', '--node', '--components', '--out'):
         p.add_argument(option, required=True)
     args = parser.parse_args()
-    {'node': cmd_node, 'python': cmd_python, 'web': cmd_web, 'classroom': cmd_classroom,
+    {'node': cmd_node, 'browser': cmd_browser, 'python': cmd_python, 'web': cmd_web, 'classroom': cmd_classroom,
      'package': cmd_package}[args.command](args)
     log('done: ' + args.command)
 

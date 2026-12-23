@@ -1,7 +1,9 @@
 """Tolerant JSON parsers shared across the consolidator.
 
-Two shapes are supported:
+Three shapes are supported:
 
+* :func:`items_of` — ``{"facts": [...]}`` or ``{"edits": [...]}``, what every
+  mode asks the model for today.
 * :func:`parse_action` — one-action-per-turn envelope used by the
   agentic loop driver. Returns ``None`` on failure so the loop can
   surface a retry hint instead of crashing.
@@ -22,9 +24,17 @@ import re
 from typing import Any
 
 from deeptutor.services.memory.ops import AddOp, DeleteOp, EditOp, Op
+from deeptutor.utils.json_parser import parse_json_response
 from deeptutor.utils.latex_text import loads_with_latex
 
 logger = logging.getLogger(__name__)
+
+
+def items_of(raw: str, key: str) -> list[Any] | None:
+    """The list a step asked for, or ``None`` when ``raw`` does not hold one."""
+    payload = parse_json_response(raw, fallback=None)
+    items = payload.get(key) if isinstance(payload, dict) else payload
+    return items if isinstance(items, list) else None
 
 
 # ── Loop-mode action envelope ────────────────────────────────────────────

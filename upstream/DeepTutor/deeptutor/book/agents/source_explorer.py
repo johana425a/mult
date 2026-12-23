@@ -245,6 +245,10 @@ class SourceExplorer(BaseAgent):
             candidate_concepts=concepts,
             notes=notes,
             unseen_pictures=visuals.unseen,
+            unread_knowledge_bases=[
+                *self.skipped_knowledge_bases,
+                *(kb for kb in self.failed_knowledge_bases if not any(c.kb_name == kb for c in chunks)),
+            ],
         )
 
     # ------------------------------------------------------------------ #
@@ -559,6 +563,7 @@ class SourceExplorer(BaseAgent):
                 )
             except Exception as exc:
                 logger.warning("PageIndex SourceExplorer failed for %s: %s", kb, exc)
+                self.failed_knowledge_bases[kb] = exc
                 return None
             if not result.text:
                 return None
@@ -613,6 +618,7 @@ class SourceExplorer(BaseAgent):
                             "partial": bool(metadata.get("partial")),
                             "warnings": metadata.get("warnings") or [],
                             "extraction": unit.get("extraction", "text"),
+                            **{key: metadata[key] for key in ("material_id",) if key in metadata},
                             **{key: unit[key] for key in ("coverage", "equations", "table") if key in unit},
                         },
                     )

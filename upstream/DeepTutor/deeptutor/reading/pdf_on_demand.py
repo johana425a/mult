@@ -42,9 +42,11 @@ _locks = {}
 _locks_guard = threading.Lock()
 
 
-def _content_lock(directory: str):
-    # ReadingStore instances are request-local. Serialize shared media/index
-    # writes for the same retained PDF across those instances.
+def content_lock(directory: str):
+    """Serialize the writes to one retained PDF.
+
+    ReadingStore instances are request-local, so their own locks do not.
+    """
     with _locks_guard:
         return _locks.setdefault(directory, threading.RLock())
 
@@ -87,7 +89,7 @@ def browser_pdf(store, material_id: str) -> Path:
     from .models import ReadingError
     from .store import RENDER_DIR, _atomic_write
     directory = store._dir(material_id)
-    with _content_lock(str(directory)):
+    with content_lock(str(directory)):
         output = directory / RENDER_DIR / 'browser.pdf'
         receipt = directory / 'pdf-browser-view.json'
         if output.is_file() and receipt.is_file():
@@ -155,7 +157,7 @@ def ingest_pdf(store, source: Path, filename: str | None = None):
         digest = hashlib.file_digest(stream, 'sha256').hexdigest()
     material_id = digest[:_ID_LENGTH]
     display_name = (filename or source.name).strip() or source.name
-    with _content_lock(str(store._dir(material_id))), store._locked(material_id):
+    with content_lock(str(store._dir(material_id))), store._locked(material_id):
         existing = store._load_manifest(material_id)
         if existing and store._is_complete(material_id, existing):
             return existing
@@ -210,7 +212,7 @@ def read_page(store, material_id: str, locator: int) -> str:
     manifest = store.manifest(material_id)
     if not 1 <= locator <= manifest.unit_count:
         raise ReadingError('Page is outside the original PDF.')
-    with _content_lock(str(store._dir(material_id))), store._locked(material_id):
+    with content_lock(str(store._dir(material_id))), store._locked(material_id):
         directory = store._dir(material_id)
         text_path = store._unit_file(directory, locator)
         evidence_path = directory / 'page-evidence' / f'{locator}.json'

@@ -8,11 +8,12 @@ import { LearnerFacingError, learnerActionErrorText } from '@/lib/learner-failur
 import { useAppShell } from '@/context/AppShellContext'
 import { useCarriedState } from '@/hooks/useCarriedState'
 import { useFormDraft } from '@/hooks/useFormDraft'
-import { useSourceSelection } from '@/hooks/useSourceSelection'
-import { SaveDestination } from '@/components/learning/LibraryWorkspace'
+import { useMaterialPicker } from '@/hooks/useMaterialPicker'
+import { SaveDestination, useCreationStart } from '@/components/learning/LibraryWorkspace'
+import type { CreateBookPayload } from '@/lib/book-api'
+import type { BookOrder } from '@/lib/book-orders'
 import type { Book, BookDepth, BookProposal } from '@/lib/book-types'
-import type { TopicSourceInput } from '@/lib/learning-api'
-import { useTopicSourceLibrary, hydrateTopicSource } from '@/hooks/useTopicSourceLibrary'
+import { hydrateTopicSource } from '@/hooks/useTopicSourceLibrary'
 import { ChosenMaterials } from '@/components/space/learning/ChosenMaterials'
 import { SourcesStep } from '@/components/space/learning/TopicWizardSteps'
 import Tooltip from '@/shared/ui/Tooltip'
@@ -20,7 +21,8 @@ import { UnifiedModelControl } from '@/components/common/UnifiedModelControl'
 import type { LLMSelection } from '@/features/chat/model/protocol'
 import { WorkspaceSourceStatus } from '@/components/workspaces/WorkspaceSourceStatus'
 import { activeWorkspaceId } from '@/lib/workspace-scope'
-import { asSourceInput, draftSourceKey, isDraftSource, levelLabel, type BookDraftInputs } from '@/lib/book-draft-inputs'
+import { asSourceInput, draftSourceKey, levelLabel, type BookDraftInputs } from '@/lib/book-draft-inputs'
+import { OrderedFiles } from './BookOrders'
 
 /**
  * Languages a book can be written in, plus the request-driven default.
@@ -67,22 +69,11 @@ const DEPTH_OPTIONS: Array<{ value: BookDepth; label: string; hint: string }> = 
 
 export interface BookCreatorProps {
   back?: ReactNode
-  onCreate: (payload: {
-    source_refs: TopicSourceInput[]
-    source_mode: 'materials' | 'general'
-    user_intent: string
-    chat_session_id: string
-    chat_selections: Array<{ session_id: string; message_ids: number[] }>
-    knowledge_bases: string[]
-    notebook_refs: Array<Record<string, unknown>>
-    question_categories: number[]
-    question_entries: number[]
-    language: string
-    fallback_language: string
-    depth: BookDepth
-    llm_selection: LLMSelection | null
-  }) => void | Promise<void>
-  loading?: boolean
+  /** Ends with `left` when the learner has gone on to something else before the book was there. */
+  onCreate: (payload: CreateBookPayload) => Promise<'made' | 'stopped' | 'left'> | Promise<void> | void
+  /** What was asked for with this form and is not there yet. */
+  order?: BookOrder | null
+  onStopWaiting?: (orderId: string) => void
   /** The draft being edited, when one was reopened from the library. */
   book?: Book | null
   /** What that draft was created from: the form starts from it. */
@@ -95,7 +86,8 @@ export interface BookCreatorProps {
 export default function BookCreator({
   back,
   onCreate,
-  loading = false,
+  order = null,
+  onStopWaiting,
   book = null,
   inputs = null,
   proposal = null,
@@ -104,7 +96,12 @@ export default function BookCreator({
 }: BookCreatorProps) {
   const { t, i18n } = useTranslation()
   const { language: appLanguage } = useAppShell()
-  const [intent, setIntent, forgetIntent] = useFormDraft('new-book', book ? (inputs?.user_intent ?? '') : undefined)
+  const start = useCreationStart('new-book')
+  const [intent, setIntent, forgetIntent] = useFormDraft(
+    'new-book',
+    book ? (inputs?.user_intent ?? '') : undefined,
+    start.about && t('A book that teaches what is in “{{title}}”', { title: start.about })
+  )
   const [language, setLanguage] = useCarriedState<string>('new-book.language', () =>
     BOOK_LANGUAGES.some(option => option.code === inputs?.language) ? inputs!.language : 'auto'
   )
@@ -112,30 +109,23 @@ export default function BookCreator({
   const [llmSelection, setLLMSelection] = useCarriedState<LLMSelection | null>('new-book.model', () => book?.llm_selection ?? null)
   const workspaceId = book?.content_workspace_id ?? activeWorkspaceId()
   // What the learner picked, if anything: until then the place decides.
-  const [pickedMode, setSourceMode] = useCarriedState<'materials' | 'general' | null>('new-book.mode', () => inputs?.source_mode ?? null)
+  const [pickedMode, setSourceMode] = useCarriedState<'materials' | 'general' | null>('new-book.mode', () =>
+    inputs?.source_mode ?? (start.materials.length ? 'materials' : null)
+  )
   const sourceMode = pickedMode ?? (workspaceId ? 'materials' : 'general')
-  const {
-    library,
-    loading: libraryLoading,
-    candidates,
-    childLists,
-    loadChildren,
-  } = useTopicSourceLibrary(t, book?.content_workspace_id)
   // Materials the draft already has. The picker loads folders only when they
   // are opened, so a file chosen before is often not in its list.
   const [saved] = useState(
     () => new Map((inputs?.sources ?? []).map(source => [draftSourceKey(source), source] as const))
   )
-  const { selected, toggle, chosen, leftOut } = useSourceSelection('new-book', candidates, workspaceId, saved.keys())
-  const choose = (key: string) => {
+  const { picker, selected, kept, picked, pending } = useMaterialPicker('new-book', {
+    workspaceId, saved, brought: start.materials, limit: 32,
     // Materials were chosen: another place to save does not change that.
-    setSourceMode('materials')
-    toggle(key)
-  }
+    onChosen: () => setSourceMode('materials'),
+  })
   const [sourceError, setSourceError] = useState('')
   const [preparing, setPreparing] = useState(false)
-  const kept = [...saved].filter(([key]) => selected.has(key))
-  const picked = chosen.filter(item => !kept.some(([, source]) => isDraftSource(source, item)))
+  const reading = order?.state === 'reading' && order.progress.some(row => row.state !== 'ready')
   // The proposal lists what its own draft was made from, not what the form
   // above it is being changed to.
   const materials: ProposalMaterial[] = inputs
@@ -179,7 +169,9 @@ export default function BookCreator({
         ...kept.map(([, source]) => asSourceInput(source)),
         ...await Promise.all(picked.map(hydrateTopicSource)),
       ]
-      await onCreate({
+      // The order has it now. Another form that is opened meanwhile starts empty.
+      forgetIntent()
+      const outcome = await onCreate({
         user_intent: intent,
         source_refs,
         source_mode: sourceMode,
@@ -194,8 +186,9 @@ export default function BookCreator({
         language,
         fallback_language: appLanguage,
       })
-      forgetIntent()
+      if (outcome === 'stopped') setIntent(intent)
     } catch (err) {
+      setIntent(intent)
       setSourceError(learnerActionErrorText(err, 'create', i18n?.language))
     } finally {
       setPreparing(false)
@@ -213,7 +206,7 @@ export default function BookCreator({
       {back && <div className="mb-5">{back}</div>}
       <PageHeader title={t('Create a new book')} description={t('Describe what you want to learn, then pick the knowledge sources to fuse into a structured, interactive book.')} />
       <div className="space-y-5">
-      {!book && <SaveDestination disabled={loading || preparing} />}
+      {!book && <SaveDestination disabled={preparing || pending} />}
       <WorkspaceSourceStatus workspaceId={book?.content_workspace_id} />
 
       <div className="rounded-2xl border border-[var(--border)] bg-[var(--card)] shadow-sm">
@@ -266,7 +259,8 @@ export default function BookCreator({
         </button>
 
         {!formCollapsed && (
-          <div className="space-y-4 px-5 pb-5">
+          <div className="px-5 pb-5">
+          <fieldset disabled={preparing} className="min-w-0 space-y-4">
             <label className="block">
               <span className="text-xs font-semibold uppercase tracking-[0.16em] text-[var(--muted-foreground)]">
                 {t('Learning intent')}
@@ -290,21 +284,11 @@ export default function BookCreator({
             {sourceMode === 'materials' && (
               <ChosenMaterials
                 title={t('Materials of this draft')}
-                items={kept.map(([key, source]) => ({ key, label: source.label }))}
-                onRemove={choose}
+                items={kept.map(([key, source]) => ({ key, label: source.label, source }))}
+                onRemove={picker.onToggle}
               />
             )}
-            {sourceMode === 'general' ? <p className="text-xs leading-5 text-muted-foreground">{t('This mode uses general model knowledge. It does not claim to have read your workspace materials.')}</p> : <SourcesStep
-              library={library}
-              loading={libraryLoading}
-              selected={selected}
-              chosen={picked}
-              leftOut={leftOut}
-              onToggle={choose}
-              childLists={childLists}
-              onExpand={loadChildren}
-              automaticDiscovery={false}
-            />}
+            {sourceMode === 'general' ? <p className="text-xs leading-5 text-muted-foreground">{t('This mode uses general model knowledge. It does not claim to have read your workspace materials.')}</p> : <SourcesStep {...picker} automaticDiscovery={false} placeIsOpen={!book} />}
             {sourceError && (
               <p role="alert" className="text-sm text-destructive">
                 {sourceError}
@@ -317,7 +301,7 @@ export default function BookCreator({
                 onChange={setLLMSelection}
                 surface="book"
                 label={t("Book generation model")}
-                disabled={loading || preparing}
+                disabled={preparing}
               />
               <div className="flex flex-wrap items-center gap-4">
                 <label className="text-xs text-[var(--muted-foreground)]">
@@ -364,10 +348,10 @@ export default function BookCreator({
               </div>
               <button
                 onClick={handleCreate}
-                disabled={loading || preparing || !intent.trim()}
+                disabled={!intent.trim() || (pending && sourceMode === 'materials')}
                 className="inline-flex items-center gap-2 rounded-xl bg-[var(--primary)] px-4 py-2 text-sm font-medium text-[var(--primary-foreground)] hover:opacity-90 disabled:opacity-50"
               >
-                {loading ? (
+                {preparing ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
                 ) : (
                   <Sparkles className="h-4 w-4" />
@@ -375,6 +359,25 @@ export default function BookCreator({
                 {t('Generate proposal')}
               </button>
             </div>
+          </fieldset>
+          {reading && order && (
+            <div role="status" data-anim="fold" className="mt-4 space-y-2 rounded-xl border border-border bg-muted/40 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-sm font-medium">{t('Reading the materials to their end…')}</p>
+                <button
+                  type="button"
+                  onClick={() => onStopWaiting?.(order.id)}
+                  className="rounded-lg border border-border bg-background px-2.5 py-1 text-xs font-medium hover:bg-muted"
+                >
+                  {t('Stop waiting')}
+                </button>
+              </div>
+              <p className="text-xs leading-5 text-muted-foreground">
+                {t('A book is planned from everything in its materials, so they are read first. You can do something else meanwhile and will be told when the proposal is ready.')}
+              </p>
+              <OrderedFiles order={order} />
+            </div>
+          )}
           </div>
         )}
       </div>
@@ -400,7 +403,7 @@ export default function BookCreator({
                 editProposal ? onConfirmProposal(editProposal) : onConfirmProposal(currentProposal)
               }
               // While a new proposal is being written this one is out of date.
-              disabled={confirmLoading || loading || preparing}
+              disabled={confirmLoading || preparing}
               className="inline-flex items-center gap-2 rounded-xl bg-[var(--primary)] px-4 py-2 text-sm font-medium text-[var(--primary-foreground)] hover:opacity-90 disabled:opacity-50"
             >
               {confirmLoading && <Loader2 className="h-4 w-4 animate-spin" />}

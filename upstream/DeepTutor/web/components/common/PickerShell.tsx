@@ -47,11 +47,14 @@ function releaseBodyFlag() {
  * Design notes:
  * - The shell renders the centered backdrop. Callers render the picker
  *   card as `children` — they keep full control over the card's chrome,
- *   width, padding, etc. (see existing pickers).
+ *   width, padding, etc. (see existing pickers). The dialog is as wide as its
+ *   card, so the card names a width of the window (`w-[min(56rem,…)]`): with
+ *   `w-full` it is as wide as its longest line and jumps with every choice.
  * - `onClose` fires on Escape, on backdrop click, and is reachable
  *   programmatically (e.g. a Cancel button inside the card).
- * - Focus management: on open we move focus to the first focusable element
- *   inside the dialog (typically the search input). On close we restore
+ * - Focus management: on open we move focus to the search field, or to the
+ *   dialog itself when there is none. The first control used to get it, which
+ *   opened that control's hint over the list. On close we restore
  *   focus to wherever it was when the picker opened. This is what users
  *   expect from a modal but every hand-rolled picker had skipped it.
  * - Focus trap: Tab from the last focusable element wraps to the first,
@@ -192,15 +195,15 @@ export default function PickerShell({
     const id = window.requestAnimationFrame(() => {
       const node = dialogRef.current;
       if (!node) return;
-      // Prefer an explicit autofocus marker, then the first focusable child.
+      // Prefer an explicit autofocus marker, then a field to type in.
       const explicit = node.querySelector<HTMLElement>("[data-autofocus]");
       const target =
         explicit ??
         node.querySelector<HTMLElement>(
           'input[type="search"], input[type="text"], input:not([type]), textarea',
         ) ??
-        node.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
-      target?.focus({ preventScroll: true });
+        node;
+      target.focus({ preventScroll: true });
     });
     return () => window.cancelAnimationFrame(id);
   }, [open]);
@@ -241,7 +244,7 @@ export default function PickerShell({
       const first = focusables[0];
       const last = focusables[focusables.length - 1];
       const active = document.activeElement as HTMLElement | null;
-      if (e.shiftKey && active === first) {
+      if (e.shiftKey && (active === first || active === node)) {
         e.preventDefault();
         last.focus();
       } else if (!e.shiftKey && active === last) {
@@ -305,8 +308,9 @@ export default function PickerShell({
           />
           <motion.div
             ref={dialogRef}
-            className="relative rounded-2xl bg-[var(--card)]"
+            className="relative rounded-2xl bg-[var(--card)] outline-none"
             role="dialog"
+            tabIndex={-1}
             aria-modal="true"
             aria-labelledby={labelledBy}
             aria-label={labelledBy ? undefined : ariaLabel}

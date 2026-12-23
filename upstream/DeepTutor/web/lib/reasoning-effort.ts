@@ -209,6 +209,25 @@ function tableReasoningEffortOptions(
   return options([], current);
 }
 
+/** Whether a question is read at "medium" although "low" was chosen: with
+ *  tools at hand GPT-6 does not think at all at "low" (ADR 0093). Keep in step
+ *  with `effort_with_tools()` in `deeptutor/services/llm/openai_models.py`. */
+export function readsQuestionsAtMedium(
+  binding: string | null | undefined,
+  model: string | null | undefined,
+  effort: string | null | undefined,
+): boolean {
+  const canonical = (binding ?? "").trim().toLowerCase().replaceAll("-", "_");
+  const version = /(?<![a-z0-9])gpt-(\d{1,2})(?!\d)/.exec((model ?? "").toLowerCase());
+  return (
+    ["openai", "azure_openai", "openai_codex"].includes(
+      PROVIDER_ALIASES[canonical] ?? canonical,
+    ) &&
+    effort === "low" &&
+    Number(version?.[1] ?? 0) >= 6
+  );
+}
+
 /** What OpenAI's models accept, read from OpenAI's own answers on 2026-12-22.
  *  Keep in step with `deeptutor/services/llm/openai_models.py` (ADR 0057): a
  *  level that a model refuses ends the request with an error. */

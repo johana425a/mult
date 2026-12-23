@@ -1,7 +1,7 @@
 "use client";
 
 import Tooltip from "@/shared/ui/Tooltip";
-import { knowledgeBaseRef } from "@/lib/knowledge-helpers";
+import { knowledgeBaseRef, resourcePlace } from "@/lib/knowledge-helpers";
 import type { EmbeddingModelSelection } from "@/features/knowledge/model/types";
 
 import { useState } from "react";
@@ -29,6 +29,7 @@ import type {
   SyncFolderResponse,
 } from "@/features/knowledge/model/types";
 import {
+  embeddingLabel,
   formatKnowledgeTimestamp,
   isMarginNoteKb,
   kbProvider,
@@ -167,11 +168,6 @@ export default function KnowledgeBaseDetail({
     : kb.statistics?.rag_provider || "llamaindex";
   const pageIndexProvider =
     isMarginNote || kb.metadata?.type === "kiwix" || !providerUsesEmbeddingMetadata(provider);
-  const embeddingLabel = meta.embedding_model
-    ? typeof meta.embedding_dim === "number"
-      ? `${meta.embedding_model} · ${meta.embedding_dim}${t("d")}`
-      : meta.embedding_model
-    : t("Default embedding");
   const updatedLabel =
     formatKnowledgeTimestamp(meta.last_updated) || t("Unknown time");
   const lastIndexedLabel = formatKnowledgeTimestamp(meta.last_indexed_at);
@@ -240,7 +236,7 @@ export default function KnowledgeBaseDetail({
                 )}
                 {(kb.assigned || kb.provenance_label) && (
                   <span className="inline-flex items-center rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
-                    {kb.provenance_label || t("Assigned by admin")}
+                    {resourcePlace(kb.provenance_label, t) || t("Assigned by admin")}
                   </span>
                 )}
                 <KbStatusBadge
@@ -250,7 +246,7 @@ export default function KnowledgeBaseDetail({
               </div>
               <p className="mt-1 text-[12px] text-[var(--muted-foreground)]">
                 {provider}
-                {!pageIndexProvider ? ` · ${embeddingLabel}` : ""} ·{" "}
+                {!pageIndexProvider ? ` · ${embeddingLabel(meta, t)}` : ""} ·{" "}
                 {t("Updated")} {updatedLabel}
                 {lastIndexedLabel
                   ? ` · ${t("Last indexed")} ${lastIndexedLabel}`

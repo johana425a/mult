@@ -147,6 +147,9 @@ def load_tool_arguments(arguments: Any) -> Any:
     """Parse argument text and keep the LaTeX that valid JSON hides too."""
     if not isinstance(arguments, str):
         return arguments
+    from integration.whole_text import whole_json
+
+    arguments = whole_json(arguments)
     try:
         return restore_latex(json.loads(arguments))
     except (TypeError, ValueError, RecursionError):

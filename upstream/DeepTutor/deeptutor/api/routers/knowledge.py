@@ -1944,8 +1944,9 @@ async def get_embedding_usage():
         ):
             continue
         with workspace_context(workspace["workspace_id"]):
+            # The learner named only workspaces of their own; the default one has a stored English name.
             roots[str(get_path_service().get_knowledge_bases_root())] = (
-                workspace.get("display_name") or ""
+                "" if workspace["kind"] == "general" else workspace.get("display_name") or ""
             )
     catalog = load_catalog()
     usage = []

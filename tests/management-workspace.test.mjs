@@ -129,13 +129,13 @@ test(mode + ': workspace-only terminal decisions are per execution and never run
   const scripted = [], dispatched = [];
   globalThis.fetch = async url => {
     assert.match(String(url), /\/messages$/);
-    const block = scripted.shift();
-    assert.ok(block, 'Unexpected model request');
+    const blocks = [scripted.shift()].flat();
+    assert.ok(blocks[0], 'Unexpected model request');
     const frames = [
       {type:'message_start', message:{usage:{input_tokens:10}}},
-      {type:'content_block_start', index:0, content_block:block},
-      {type:'content_block_stop', index:0},
-      {type:'message_delta', delta:{stop_reason:block.type==='tool_use'?'tool_use':'end_turn'}, usage:{output_tokens:3}},
+      ...blocks.flatMap((block, index)=>[{type:'content_block_start', index, content_block:block},
+        {type:'content_block_stop', index}]),
+      {type:'message_delta', delta:{stop_reason:blocks[0].type==='tool_use'?'tool_use':'end_turn'}, usage:{output_tokens:3}},
       {type:'message_stop'}
     ];
     return new Response(frames.map(f=>'event: '+f.type+'\ndata: '+JSON.stringify(f)+'\n\n').join(''),
@@ -166,9 +166,10 @@ test(mode + ': workspace-only terminal decisions are per execution and never run
         disabled_tools:opts.disabled ?? [], output_dir:join(folder,'outputs')}};
     if (opts.child) task.parent_task_id = 'parent-fixture';
     if (opts.plan) await interactions.plan(id, true);
-    scripted.push(...tools.map(name=>({type:'tool_use', id:'reused-'+name, name,
-      input:name==='pwsh'?{command,description:'Inert fixture'}:{code:command,language:'python'}})),
-      {type:'text', text:'finished'});
+    // An inner list stands for the calls of one reply.
+    const call = (name, slot=0)=>({type:'tool_use', id:'reused-'+name+(slot||''), name,
+      input:name==='pwsh'?{command,description:'Inert fixture'}:{code:command,language:'python'}});
+    scripted.push(...tools.map(item=>Array.isArray(item) ? item.map(call) : call(item)), {type:'text', text:'finished'});
     await ws.turn(id, {text:opts.zh?'模拟':'test', access_level:opts.access ?? 'workspace',
       ...(opts.standalone ? {} : {task_context:task})});
     for (let i=0; i<450; i++) {
@@ -212,11 +213,19 @@ test(mode + ': workspace-only terminal decisions are per execution and never run
   await probe(['exec'], [], {disabled:['ask_user_question']});
   await probe(['pwsh'], [], {child:true});
   await probe(['exec'], [], {plan:true});
+  // Listing files needs no command (ADR 0088): the model is told so once, and
+  // only a listing it asks for after that is put before the user.
+  const listing = {command:'Get-ChildItem -Recurse -File | Select-Object FullName'};
+  const [told] = await probe(['pwsh'], [], listing);
+  assert.match(told.text, /Not run.*glob or catalog_workspace/);
+  const twice = await probe([['pwsh','exec'],'exec'], ['allow'], {...listing, allowed:['exec']});
+  assert.equal(twice.filter(e=>/Not run/.test(e.text)).length, 2);
   const long = await probe(['exec'], [], {command:'a'.repeat(8100)});
   assert.match(long[0].text, /too long for complete review/);
   await probe(['pwsh'], ['deny'], {access:'full'});
   await host.workspaces.setAccess({default_access:'full'});
   await probe(['pwsh','exec'], [], {access:'full', allowed:['pwsh','exec']});
+  await probe(['pwsh'], [], {...listing, access:'full', allowed:['pwsh']});
   await host.ctx.fiber.dispose();
   workspace = await open('exact-action-once');
   await probe(['pwsh'], ['allow'], {allowed:['pwsh'], standalone:true});

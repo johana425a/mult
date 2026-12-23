@@ -5,6 +5,7 @@ import { join, resolve, relative } from 'node:path';
 import { spawn } from 'node:child_process';
 import { randomUUID, createHash } from 'node:crypto';
 import { executionError } from './execution_errors.mjs';
+import { CALCULATE_TOOL } from './calculator.mjs';
 
 const quote = value => "'" + String(value).replaceAll("'", "''") + "'";
 async function executionDirectory(cwd) {
@@ -112,11 +113,14 @@ export async function installSurfaceTools(ctx, options) {
     execute(args, exec) {
       const current = context(exec) ?? {};
       const text = String(current[args.section] ?? ''); const start = Math.max(0, args.offset ?? 0);
-      const end = Math.min(text.length, start + Math.min(24000, Math.max(1000, args.limit ?? 12000)));
+      let end = Math.min(text.length, start + Math.min(24000, Math.max(1000, args.limit ?? 12000)));
+      // The next page starts with the whole character.
+      if (end < text.length && /[\ud800-\udbff]/.test(text[end - 1])) end -= 1;
       return { section: args.section, text: text.slice(start, end), total_chars: text.length,
         next_offset: end < text.length ? end : null, complete: end >= text.length };
     } });
-  register({ name: 'exec', description: 'Run complete Python, JavaScript or PowerShell code using bundled runtimes and the Harness managed executor. The code starts in the output folder of this turn, not in the current working directory: write results with relative paths, and read workspace files by their full path. Use present after checking generated files. Python/C-style heredocs are unnecessary.',
+  register(CALCULATE_TOOL);
+  register({ name: 'exec', description: 'Run complete Python, JavaScript or PowerShell code using bundled runtimes and the Harness managed executor. For plain calculations use calculate, and to list or read files glob, catalog_workspace, read or read_document: these need no permission. The code starts in the output folder of this turn, not in the current working directory: write results with relative paths, and read workspace files by their full path. Use present after checking generated files. Python/C-style heredocs are unnecessary.',
     parameters: { code: { type: 'string', required: true }, language: { type: 'string', enum: ['python', 'javascript', 'shell'], default: 'python' }, timeout: { type: 'integer' } }, output,
     isConcurrencySafe: () => false,
     async execute(args, exec) {

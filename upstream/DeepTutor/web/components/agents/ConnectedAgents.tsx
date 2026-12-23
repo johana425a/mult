@@ -9,6 +9,7 @@ import { useTranslation } from "react-i18next";
 import { Cpu, Loader2, Plug, Plus, Trash2, X } from "lucide-react";
 
 import { agentGlyph } from "@/components/agents/agent-icons";
+import LoadFailed from "@/components/common/LoadFailed";
 import SpaceSectionHeader from "@/components/space/SpaceSectionHeader";
 import {
   connectSubagent,
@@ -18,6 +19,7 @@ import {
   type SubagentBackendInfo,
   type SubagentConnection,
 } from "@/lib/subagents-api";
+import { notify } from "@/lib/notifications";
 
 /** Live local and remote agents, separate from imported histories. */
 
@@ -48,6 +50,7 @@ export default function ConnectedAgents() {
   const [backends, setBackends] = useState<SubagentBackendInfo[]>([]);
   const [connections, setConnections] = useState<SubagentConnection[]>([]);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [busyName, setBusyName] = useState<string | null>(null);
 
@@ -55,11 +58,15 @@ export default function ConnectedAgents() {
     setLoading(true);
     try {
       const [detected, conns] = await Promise.all([
-        detectSubagents().catch(() => [] as SubagentBackendInfo[]),
-        listSubagentConnections().catch(() => [] as SubagentConnection[]),
+        detectSubagents(),
+        listSubagentConnections(),
       ]);
       setBackends(detected);
       setConnections(conns);
+      setFailed(false);
+    } catch {
+      // Not the same as finding no agent.
+      setFailed(true);
     } finally {
       setLoading(false);
     }
@@ -89,6 +96,8 @@ export default function ConnectedAgents() {
       try {
         await disconnectSubagent(name);
         await load();
+      } catch (error) {
+        notify(calmActionError(error, "action"), { tone: "error" });
       } finally {
         setBusyName(null);
       }
@@ -123,7 +132,9 @@ export default function ConnectedAgents() {
           <Loader2 className="h-3.5 w-3.5 animate-spin" />
           {tr({ zh: "正在检测可用智能体…", en: "Detecting available agents…" })}
         </div>
-      ) : !canConnect ? (
+      ) : failed ? (
+        <LoadFailed onRetry={() => void load()} />
+      ) : !canConnect && connections.length === 0 ? (
         <div className="rounded-xl border border-dashed border-[var(--border)] bg-[var(--card)]/40 px-4 py-5 text-[12.5px] leading-relaxed text-[var(--muted-foreground)]">
           {tr({
             zh: "未检测到支持的本地智能体或已配置的远程 Hermes 网关。请先设置本地工具或配置网关。",

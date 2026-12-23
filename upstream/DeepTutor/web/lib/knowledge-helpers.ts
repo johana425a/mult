@@ -219,11 +219,35 @@ export interface KnowledgeBase {
   available?: boolean;
 }
 
+const OWN_PLACES: ReadonlySet<string> = new Set([
+  "Account library",
+  "Admin workspace",
+  "Assigned by admin",
+  "Created by you",
+]);
+
+/** Where a resource is kept: a workspace by the name it was given, the service's own places translated. */
+export function resourcePlace(
+  label: string | undefined,
+  t: (key: string) => string,
+): string {
+  return label && OWN_PLACES.has(label) ? t(label) : (label ?? "");
+}
+
 export type ProviderConnectionStatus =
   "ready" | "needs_key" | "needs_setup" | "unavailable";
 
 export const providerUsesEmbeddingMetadata = (provider?: string): boolean =>
   provider !== "pageindex" && provider !== "pageindex-oss";
+
+/** "text-embedding-3-small · 1536d". A dimension that nobody chose is stored as 0. */
+export const embeddingLabel = (
+  { embedding_model: model, embedding_dim: dimension }: { embedding_model?: string; embedding_dim?: number },
+  t: (key: string) => string,
+): string => {
+  if (!model) return t("Default embedding");
+  return dimension ? `${model} · ${dimension}${t("d")}` : model;
+};
 
 export const providerConnectionStatus = (provider: {
   id: string;

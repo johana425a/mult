@@ -19,6 +19,8 @@ export interface QuizJudgeRequest {
   /** Multi-image list — backend builds a multimodal user message from this. */
   user_answer_images: QuizJudgeImage[];
   language: string;
+  /** The conversation of the quiz: its model gives the judgement. */
+  session_id: string | null;
 }
 
 export interface QuizJudgeHandle {
@@ -29,7 +31,9 @@ export interface QuizJudgeHandle {
 export interface QuizJudgeHandlers {
   onStart?: () => void;
   onChunk: (chunk: string) => void;
-  onDone: (finalText: string) => void;
+  /** `whole` is false when the model could not see every picture of the answer:
+   *  its remarks help, but they are no verdict. */
+  onDone: (finalText: string, whole: boolean) => void;
   onError: (message: string) => void;
 }
 
@@ -54,12 +58,12 @@ export function startQuizJudge(
     }, 2 * 60_000);
   };
 
-  const finalize = (kind: "done" | "error", message?: string) => {
+  const finalize = (kind: "done" | "error", message?: string, whole = true) => {
     if (finished) return;
     finished = true;
     clearIdleTimer();
     if (kind === "done") {
-      handlers.onDone(buffer);
+      handlers.onDone(buffer, whole);
     } else {
       handlers.onError(message ?? "AI judge failed.");
     }
@@ -81,7 +85,7 @@ export function startQuizJudge(
 
   ws.onmessage = (ev) => {
     armIdleTimer();
-    let frame: { type?: string; content?: string };
+    let frame: { type?: string; content?: string; unseen_pictures?: number };
     try {
       frame = JSON.parse(ev.data);
     } catch {
@@ -97,7 +101,7 @@ export function startQuizJudge(
       return;
     }
     if (frame.type === "done") {
-      finalize("done");
+      finalize("done", undefined, !frame.unseen_pictures);
       return;
     }
     if (frame.type === "error") {

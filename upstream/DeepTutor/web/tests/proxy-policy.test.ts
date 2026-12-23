@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { unstable_doesMiddlewareMatch } from "next/experimental/testing/server";
-import { config as proxyConfig } from "../proxy";
+import { NextRequest } from "next/server";
+import { config as proxyConfig, proxy } from "../proxy";
 
 // Unit tests for the pure middleware routing policy (web/lib/proxy-policy.ts).
 // The policy is deliberately decoupled from `next/server`, so it can be
@@ -38,6 +39,15 @@ test("isBackendPath matches /api and /ws paths only", () => {
   assert.equal(isWebSocketPath("/ws"), true);
   assert.equal(isWebSocketPath("/ws/books"), true);
   assert.equal(isWebSocketPath("/ws-extra"), false);
+});
+
+test("a page that this edition does not have leads back into the app", async () => {
+  const page = proxy(new NextRequest("http://localhost/partners/p1?tab=chat"));
+  assert.equal(page.headers.get("x-middleware-rewrite"), "http://localhost/not-in-this-edition");
+
+  const data = proxy(new NextRequest("http://localhost/api/partners/p1"));
+  assert.equal(data.status, 404);
+  assert.equal((await data.json()).code, "feature_not_in_edition");
 });
 
 test("large knowledge uploads bypass the buffering proxy", () => {

@@ -514,9 +514,9 @@ _MESSAGES: dict[str, dict[str, str]] = {
         "ja": "モデルのアカウントまたは API キーが認証されませんでした。モデル設定でアカウントを再接続するかキーを確認してから「再試行」を押してください。質問は保存されています。",
     },
     "quota": {
-        "en": "The model service has reached its usage limit for now. Your question is saved; check the account or press Retry a little later.",
-        "zh": "模型服务暂时达到了用量上限。你的问题已经保存，请检查账号额度，或稍后点「重试」。",
-        "ja": "モデルサービスの利用上限に達しました。質問は保存されています。アカウントを確認するか、少し後で「再試行」を押してください。",
+        "en": "The model account has run out of balance or reached its usage limit. Your question is saved; top up with the provider or wait for the limit to reset, then press Retry.",
+        "zh": "这个模型账号的余额用完了，或者到了用量上限。你的问题已经保存，到服务商的网站充值或等额度恢复后，点「重试」继续。",
+        "ja": "モデルのアカウントの残高がなくなったか、利用上限に達しました。質問は保存されています。提供元のサイトで残高を補充するか、上限が戻ってから「再試行」を押してください。",
     },
     "image_unsupported": {
         "en": "The current model cannot read images. Choose a model that supports images, or send the question without the image.",

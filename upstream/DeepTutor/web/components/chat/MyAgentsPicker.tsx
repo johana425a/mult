@@ -114,7 +114,7 @@ export default function MyAgentsPicker({
       setLoading(true);
       try {
         const [data, reg] = await Promise.all([
-          listImportedSessions(200, 0, { force: true }),
+          listImportedSessions({ force: true }),
           getAgents(),
         ]);
         if (!mounted) return;

@@ -63,7 +63,7 @@ async function desktopFixture(options = {}) {
       contents.send = (...args) => this.sent.push(args);
       contents.setWindowOpenHandler = () => {};
       contents.stop = () => { contents.loading = false; };
-      contents.session = { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} };
+      contents.session = { setPermissionRequestHandler() {}, setPermissionCheckHandler() {}, on() {} };
       windows.push(this);
     }
     isDestroyed() { return false; }
@@ -131,7 +131,7 @@ async function desktopFixture(options = {}) {
         return { ...real, createServiceWatch: config => real.createServiceWatch({ ...config, checkMs: 2 }) };
       }
       if (module === 'electron') return {
-        app, BrowserWindow: TestWindow, protocol: { registerSchemesAsPrivileged() {}, handle() {} }, session: { defaultSession: { cookies: options.cookies || new EventEmitter(), clearCache: options.clearCache || (async () => {}), protocol: { handle() {}, unhandle() {} }, webRequest: { onBeforeRequest() {}, onBeforeSendHeaders() {} } } }, net: { fetch() {} },
+        app, BrowserWindow: TestWindow, protocol: { registerSchemesAsPrivileged() {}, handle() {} }, session: { defaultSession: { on() {}, cookies: options.cookies || new EventEmitter(), clearCache: options.clearCache || (async () => {}), protocol: { handle() {}, unhandle() {} }, webRequest: { onBeforeRequest() {}, onBeforeSendHeaders() {} } } }, net: { fetch() {} },
         dialog: { showErrorBox: (...args) => alerts.push(args), showMessageBox: async (_owner, value) => { dialogs.push(value); return { response: options.closeResponse ?? 0 }; },
           showMessageBoxSync: (_owner, value) => { dialogs.push(value); return options.closeResponse ?? 0; } },
         clipboard: { writeText: value => clipboardWrites.push(value) },
@@ -505,7 +505,7 @@ test('preload distinguishes error phases and exposes no retry/log capability to 
   assert.match(dom.window.document.getElementById('startup-status').textContent, /未能完成启动/);
   assert.deepEqual(Object.keys(exposed).sort(), [
     'bilibiliPlayback', 'bilibiliSessionStatus', 'domesticVideo', 'importBilibiliSubtitles',
-    'onBilibiliSessionChanged', 'openBilibiliLogin', 'openOfficial', 'openRegisteredWorkspaceDirectory',
+    'learnerNotice', 'onBilibiliSessionChanged', 'openBilibiliLogin', 'openOfficial', 'openRegisteredWorkspaceDirectory',
     'openUninstaller', 'openWorkspaceDirectory', 'pickWorkspaceDirectory', 'signOutBilibili', 'version', 'webSocketUrl'
   ].sort());
   dom.window.close();
@@ -645,6 +645,20 @@ test('startup wording follows the saved app language before the Windows language
   assert.equal(sentOn(japanese, 'deepsteam:startup-failure')[0].title, '学習サービスを起動できませんでした');
   const saved = await desktopFixture({ systemLanguages: ['ja-JP'], files: { 'interface.json': '{"language":"en","theme":"dark"}' } });
   assert.equal(sentOn(saved, 'deepsteam:startup-copy')[0].language, 'en');
+});
+
+test('the tray follows a language changed while the app runs', async () => {
+  let saved = '{"language":"en"}';
+  const menus = [];
+  const fixture = await desktopFixture({ tray: { menus }, files: { 'interface.json': () => saved } });
+  const quit = () => menus.at(-1).at(-1).label;
+  assert.equal(quit(), 'Quit and stop services');
+  const before = menus.length;
+  fixture.window.emit('blur');
+  assert.equal(menus.length, before);
+  saved = '{"language":"zh"}';
+  fixture.window.emit('blur');
+  assert.equal(quit(), '退出并停止服务');
 });
 
 test('startup and failure wording default to English without a supported system language', async () => {

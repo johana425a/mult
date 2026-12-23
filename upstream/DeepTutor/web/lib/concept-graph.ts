@@ -1,19 +1,5 @@
 import type { ConceptGraph } from "@/lib/book-types";
 
-function safeNodeId(nodeId: string, used: Set<string>): string {
-  const cleaned =
-    (nodeId || "n").replace(/[^\p{L}\p{N}]/gu, "_").replace(/^_+|_+$/g, "") ||
-    "n";
-  let candidate = cleaned.slice(0, 32);
-  let suffix = 1;
-  while (used.has(candidate)) {
-    suffix += 1;
-    candidate = `${cleaned.slice(0, 30)}_${suffix}`;
-  }
-  used.add(candidate);
-  return candidate;
-}
-
 function safeLabel(label: string): string {
   return label.trim().replace(/\s+/g, " ").replaceAll('"', "'") || "concept";
 }
@@ -24,6 +10,10 @@ function safeLabel(label: string): string {
  * Stored books created by older releases may carry already-truncated Mermaid
  * labels even though their structured nodes retain the complete titles.
  * Rendering from the structured source repairs those books in place.
+ *
+ * The nodes are numbered, not named by their titles: Mermaid keeps words such
+ * as `end` for itself and stops at "CO₂" or "复合体Ⅱ", and a book whose chapter
+ * was called that opened with a diagram that could not be drawn.
  */
 export function renderConceptGraphMermaid(graph: ConceptGraph): string {
   if (graph.nodes.length === 0) {
@@ -31,13 +21,12 @@ export function renderConceptGraphMermaid(graph: ConceptGraph): string {
   }
 
   const chapterMode = graph.nodes.some((node) => Boolean(node.chapter_id));
-  const used = new Set<string>();
   const idMap = new Map<string, string>();
   const lines = ["graph TD"];
   let chapterSequence = 0;
 
-  for (const node of graph.nodes) {
-    const id = safeNodeId(node.id || node.label, used);
+  for (const [index, node] of graph.nodes.entries()) {
+    const id = `n${index + 1}`;
     idMap.set(node.id, id);
     const label = safeLabel(node.label);
     if (chapterMode && node.chapter_id) {

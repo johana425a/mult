@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import test from "node:test";
 
 import { previewKindFor } from "../components/chat/preview/previewerFor";
@@ -13,6 +15,27 @@ test("video attachments use the native video preview", () => {
     "video",
   );
   assert.equal(previewKindFor({ filename: "clip.MOV" }), "video");
+});
+
+test("a book shows the text that the assistant reads; its pages are in the reader", () => {
+  assert.equal(previewKindFor({ filename: "课本.epub" }), "extracted-text");
+  assert.equal(previewKindFor({ filename: "book", mimeType: "application/epub+zip" }), "extracted-text");
+});
+
+test("every place that opens a file draws every kind of preview", () => {
+  const read = (path: string) => readFileSync(join(process.cwd(), path), "utf8");
+  const type = read("components/chat/preview/previewerFor.ts").match(/export type PreviewKind =([^;]+);/);
+  const kinds = [...(type?.[1] ?? "").matchAll(/"([a-z-]+)"/g)].map((match) => match[1]);
+  assert.ok(kinds.length > 10);
+  for (const page of [
+    "components/chat/home/SessionViewerPanel.tsx",
+    "components/chat/preview/FilePreviewDrawer.tsx",
+    "components/knowledge/KbFilePreview.tsx",
+  ]) {
+    const source = read(page);
+    const missing = kinds.filter((kind) => kind !== "fallback" && !source.includes(`"${kind}"`));
+    assert.deepEqual(missing, [], page);
+  }
 });
 
 test("Office attachments retain their format-specific fallback renderers", () => {

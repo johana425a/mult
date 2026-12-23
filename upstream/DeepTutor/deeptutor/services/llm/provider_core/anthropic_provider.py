@@ -23,6 +23,7 @@ from deeptutor.services.llm.provider_core.base import (
     until_silent,
 )
 from deeptutor.services.llm.provider_core.tool_arguments import load_tool_arguments
+from deeptutor.services.llm.request_limits import create_within_limits
 from deeptutor.services.session.provider_response_state import (
     normalize_provider_response_state,
 )
@@ -632,9 +633,14 @@ class AnthropicProvider(LLMProvider):
             and (kwargs.get("thinking") or {}).get("type") != "between_tools"
         ):
             kwargs.update(_STAND_IN)
+
+        async def send(**request: Any) -> Any:
+            return await self._stream(request, on_content_delta, on_reasoning_delta)
+
+        route = self.api_base or ""
         try:
             try:
-                response = await self._stream(kwargs, on_content_delta, on_reasoning_delta)
+                response = await create_within_limits(send, kwargs, route=route)
             except Exception as exc:
                 plain = self._without_settings(kwargs)
                 if (
@@ -647,7 +653,7 @@ class AnthropicProvider(LLMProvider):
                 # Anthropic's own may lack a setting, and thinking that is
                 # handed back is refused once the conversation before it changed.
                 logger.warning("Claude refused a setting; sending the request without: %s", exc)
-                response = await self._stream(plain, on_content_delta, on_reasoning_delta)
+                response = await create_within_limits(send, plain, route=route)
             return self._parse_response(response)
         except asyncio.TimeoutError:
             return LLMResponse(

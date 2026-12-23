@@ -53,7 +53,7 @@ test('MCP remove-remove-rollback is idempotent and restores the same activation'
   await writeFile(join(profile,'mcp-servers.json'),JSON.stringify({servers:[server]}));
   await writeFile(join(extensions,'registry.json'),JSON.stringify({schema:1,extensions:{fixture:{id:'fixture',type:'mcp',enabled:true,server,path:'retained'}}}));
   let tool;const ctx={effect:fn=>fn(),tools:{register:value=>{tool=value;}}};
-  await installExtensionTools(ctx,{profile,extensionsRoot:extensions});
+  await installExtensionTools(ctx,{profile,extensionsRoot:extensions,fullAccess:()=>true});
   const invoke=action=>tool.execute({action,id:'fixture'},{signal:new AbortController().signal});
   assert.equal((await invoke('remove')).status,'disabled');assert.equal((await invoke('remove')).reused,true);
   assert.equal((await invoke('rollback')).status,'rolled_back');

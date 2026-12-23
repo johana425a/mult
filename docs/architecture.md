@@ -26,6 +26,10 @@ flowchart TD
 | 公式 Harness の実行ループとツールの登録 | [`integration/harness/host.mjs`](../integration/harness/host.mjs)、[`workspaces.mjs`](../integration/harness/workspaces.mjs) |
 | タスクの状態遷移とエラー情報の構造化 | [`execution_tasks.mjs`](../integration/harness/execution_tasks.mjs)、[`execution_errors.mjs`](../integration/harness/execution_errors.mjs) |
 | 学習支援ツールとの接続 | [`surface_tools.mjs`](../integration/harness/surface_tools.mjs) |
+| 許可のいらない計算 | [`calculator.mjs`](../integration/harness/calculator.mjs) |
+| 一覧にするだけの命令の見分け | [`listing_commands.mjs`](../integration/harness/listing_commands.mjs) |
+| 学習者の質問を最後に置く順番 | [`question_last.mjs`](../integration/harness/question_last.mjs) |
+| 道具の結果と一緒に返す、モデル自身の思考 | [`kept_thoughts.py`](../integration/kept_thoughts.py) |
 | OpenMAIC のイベント変換 | [`harness-agent.ts`](../upstream/OpenMAIC/lib/agent/runtime/harness-agent.ts) |
 | 作業画面と授業の進行管理 | [`runner.ts`](../upstream/OpenMAIC/lib/server/agent-runtime/runner.ts)、[`director-loop.ts`](../upstream/OpenMAIC/lib/chat/pi/director-loop.ts) |
 | Harness の再起動と状態ファイルの保護 | [`harness_recovery.py`](../integration/harness_recovery.py)、[`state_files.mjs`](../integration/harness/state_files.mjs) |
@@ -37,11 +41,17 @@ flowchart TD
 | 埋め込み授業画面のデータ保存 | [`deepsteam-local-pool.ts`](../upstream/OpenMAIC/lib/persistence/deepsteam-local-pool.ts) |
 | 本文に書かれたツールの呼び出しと思考の読み取り | [`model_text_protocols.py`](../integration/model_text_protocols.py) |
 | 記述の答えの意味による判定 | [`written_answer.py`](../upstream/DeepTutor/deeptutor/learning/written_answer.py) |
+| 選んだ資料の読み取りと本文の保存 | [`whole_documents.py`](../upstream/DeepTutor/deeptutor/learning/whole_documents.py)、[`workspace_sources.py`](../upstream/DeepTutor/deeptutor/learning/workspace_sources.py) |
 | 授業に使う教材の段落の選択 | [`lesson_brief.py`](../upstream/DeepTutor/deeptutor/learning/lesson_brief.py)、[`corpus_index.py`](../upstream/DeepTutor/deeptutor/learning/corpus_index.py) |
 | OpenAI のモデルが受け付ける設定の判断 | [`openai_models.py`](../upstream/DeepTutor/deeptutor/services/llm/openai_models.py)、[`request_limits.py`](../upstream/DeepTutor/deeptutor/services/llm/request_limits.py) |
+| Claude と DeepSeek のモデルが受け付ける思考の強さの判断 | [`effort_levels.py`](../upstream/DeepTutor/deeptutor/services/llm/effort_levels.py)、[`reasoning.py`](../upstream/DeepTutor/deeptutor/services/model_selection/reasoning.py) |
+| アプリの決まりを各モデルの要求に入れる処理 | [`unified_model_runtime.py`](../integration/unified_model_runtime.py) |
+| 会話で頼んだ予約の保存と実行 | [`service.py`](../upstream/DeepTutor/deeptutor/services/cron/service.py)、[`executor.py`](../upstream/DeepTutor/deeptutor/services/cron/executor.py) |
+| 学習者の資料を調査レポートの出典にする処理 | [`file_sources.py`](../upstream/DeepTutor/deeptutor/agents/research/utils/file_sources.py) |
 | この環境で使える機能の判断 | [`capability_availability.py`](../upstream/DeepTutor/deeptutor/runtime/capability_availability.py) |
 | 再生成が終わるまでの元の回答の保管 | [`replaced_answer.py`](../upstream/DeepTutor/deeptutor/services/session/replaced_answer.py) |
 | サービスが返す文の翻訳 | [`service-message.ts`](../upstream/DeepTutor/web/lib/service-message.ts) |
+| テーマの色と風景 | [`globals.css`](../upstream/DeepTutor/web/app/globals.css)、[`scenic-themes.css`](../upstream/DeepTutor/web/app/scenic-themes.css) |
 | 操作に伴う動き | [`interaction-motion.ts`](../upstream/DeepTutor/web/shared/ui/interaction-motion.ts) |
 | 拡張機能と修復処理の管理 | [`extensions.mjs`](../integration/harness/extensions.mjs)、[`repairs.mjs`](../integration/harness/repairs.mjs)、[`repair_bundle.py`](../scripts/repair_bundle.py) |
 
@@ -179,6 +189,7 @@ Partner が回答を保存する際には、公開形式の結果辞書と正式
 | 0066 | [表示の失敗を、その場所だけにとどめる](adr-0066-a-fault-stays-where-it-is.md) |
 | 0067 | [消す前の確認を、アプリの中の画面で行う](adr-0067-questions-inside-the-app.md) |
 | 0068 | [学習者の目で一通り使って見つけた、小さな困りごとをまとめて直す](adr-0068-a-learners-walk.md) |
+| 0069 | [資料は裏で一度だけ最後まで読み、授業も画面も待たせない](adr-0069-materials-behind-the-turn.md) |
 | 0070 | [個別学習も Harness で実行し、会話の画面を一つの動作にそろえる](adr-0070-study-turns-in-the-harness.md) |
 | 0071 | [送っていない文章は、会話ごとに残す](adr-0071-unsent-messages.md) |
 | 0072 | [学習の回答は、次にすることを必ず残して終わる](adr-0072-owed-question-cards.md) |
@@ -188,6 +199,7 @@ Partner が回答を保存する際には、公開形式の結果辞書と正式
 | 0076 | [資料の状態で会話を止めない](adr-0076-documents-beside-a-conversation.md) |
 | 0077 | [回答の中のファイルへのリンクで、会話から離れない](adr-0077-links-to-files-in-answers.md) |
 | 0078 | [回答は、書かれたとおりに見せる](adr-0078-answers-as-written.md) |
+| 0079 | [長い回答を書いている間も、画面を使えるようにする](adr-0079-writing-while-an-answer-grows.md) |
 | 0080 | [エラーにならない使いにくさの担当](adr-0080-small-annoyances.md) |
 | 0081 | [設定と授業の「次の一歩」をその場に置く](adr-0081-settings-where-the-learner-is.md) |
 | 0082 | [Claude が受け付ける設定は、系統と版番号で判断する](adr-0082-what-claude-models-accept.md) |
@@ -196,3 +208,14 @@ Partner が回答を保存する際には、公開形式の結果辞書と正式
 | 0085 | [名前とタイトルの数式は普通の文字で書く](adr-0085-plain-names.md) |
 | 0086 | [DeepSeek の思考の強さは「なし、低、高、最高」で、画面には効く値だけを並べる](adr-0086-what-deepseek-models-accept.md) |
 | 0087 | [学習者の資料を、調査レポートの出典として扱う](adr-0087-lectures-are-sources.md) |
+| 0088 | [計算、知識ベースの検索、ファイルの一覧に、コマンドの許可を求めない](adr-0088-arithmetic-without-permission.md) |
+| 0089 | [出題と調査レポートは資料を一度通して読み、各手順には必要なページだけを渡す。添付のスキャンは会話の裏で読む](adr-0089-only-the-pages-a-step-needs.md) |
+| 0090 | [風景のある二つの明るいテーマ](adr-0090-scenic-themes.md) |
+| 0091 | [キーは Windows のアカウントで保護して保存する](adr-0091-keys-sealed-for-the-windows-account.md) |
+| 0092 | [資料の多い依頼では、一覧を名前で渡し、指示を途中で変えず、読んだ結果を短く返す](adr-0092-a-task-with-many-files.md) |
+| 0093 | [質問をよく読んでから答えさせる](adr-0093-a-question-is-read-before-it-is-answered.md) |
+| 0094 | [次の手順には、見つけた文をそのまま、余分を付けずに渡す](adr-0094-what-a-step-is-handed.md) |
+| 0095 | [参考答案と解説は、学習者に渡す前にもう一度読む](adr-0095-a-question-is-read-again.md) |
+| 0096 | [途中経過はすぐ届け、読んだ記録だけを既読にする](adr-0096-live-progress-and-read-marks.md) |
+| 0097 | [記憶のページと小さな表示を学習者の言葉にする](adr-0097-pages-in-the-learners-words.md) |
+| 0098 | [書き終えた回答をもう一度読み、間違いはその下で訂正する](adr-0098-an-answer-is-read-again.md) |

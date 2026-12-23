@@ -4,6 +4,7 @@ import { calmActionError } from "@/lib/learner-copy";
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useTranslation } from 'react-i18next'
+import { resourcePlace } from '@/lib/knowledge-helpers'
 import {
   getWorkspaceResources,
   type WorkspaceResources,
@@ -136,7 +137,7 @@ export function WorkspaceResourcePicker({
                       <span className="min-w-0 text-xs">
                         <span className="break-words font-medium">{item.name}</span>
                         <span className="ml-2 text-[var(--muted-foreground)]">
-                          {item.provenance_label || t(item.source || 'account')}
+                          {resourcePlace(item.provenance_label, t) || t(item.source || 'account')}
                         </span>
                         {item.description && (
                           <span className="mt-0.5 block text-[var(--muted-foreground)]">

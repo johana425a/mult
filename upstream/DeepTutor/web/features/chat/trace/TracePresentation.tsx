@@ -43,6 +43,7 @@ import type {
 import {
   getCallProvider,
   getLatestToolProgress,
+  getToolName,
   getToolProvider,
   getTraceCallKind,
   getTraceGroup,
@@ -461,6 +462,8 @@ function getTraceHeader(
     title = Number.isFinite(idx)
       ? t("Question {{n}}", { n: idx + 1 })
       : t("Question");
+  } else if (role === "quiz_check") {
+    title = t("Checking question {{n}}", { n: Number(meta.question_index) + 1 });
   } else if (role === "response" || kind === "llm_final_response") {
     title = t("Response");
   } else if (role === "reflection" || kind === "tool_result_reflection") {
@@ -683,7 +686,7 @@ function ToolExchangeDetail({
   showToolName: boolean;
 }) {
   const { call, result } = exchange;
-  const toolName = (call.metadata?.tool as string | undefined) ?? undefined;
+  const toolName = getToolName(result ? [call, result] : [call]);
   const isCall = call.type === "tool_call";
 
   const niceArgs = isCall
@@ -701,15 +704,21 @@ function ToolExchangeDetail({
   const resultText = result?.content?.trim() || (!isCall ? call.content : "");
   const rows: DetailRow[] = [];
 
-  if (showToolName && (toolName || call.content)) {
-    rows.push({ key: "tool", value: toolName || call.content, mono: true });
+  if (showToolName && toolName) {
+    rows.push({ key: "tool", value: toolName, mono: true });
   }
   rows.push(...entries);
   if (fallback) rows.push({ key: "args", value: fallback, mono: true });
   if (resultText) {
+    // A calculation answers with one line per step, and they are no Markdown:
+    // a*b*c would lose its signs. What follows them reminds the tutor of units.
+    const steps =
+      toolName === "calculate" ? (rawArgs as { steps?: unknown[] } | undefined)?.steps : null;
+    const lines = steps ? resultText.split("\n").slice(0, steps.length).join("\n") : "";
     rows.push({
       key: "result",
-      value: <MarkdownRenderer content={resultText} variant="trace" />,
+      value: lines || <MarkdownRenderer content={resultText} variant="trace" />,
+      mono: Boolean(lines),
     });
   }
 
@@ -1095,16 +1104,7 @@ function TraceRowItem({
   const canToggle = expandable;
 
   const toolCallEvent = callEvents.find((event) => event.type === "tool_call");
-  const toolName = String(
-    (toolCallEvent &&
-      (getTraceMeta(toolCallEvent).tool_name ||
-        toolCallEvent.metadata?.tool)) ||
-      toolCallEvent?.content ||
-      // The server runs some tools itself (it grades a card before the tutor
-      // writes) and then only publishes the result.
-      callEvents.find((event) => event.metadata?.tool)?.metadata?.tool ||
-      "",
-  ).trim();
+  const toolName = getToolName(callEvents);
   const toolArgs = toolCallEvent?.metadata?.args as
     | Record<string, unknown>
     | undefined;
@@ -1569,6 +1569,16 @@ function getQuietPhaseStatusLabel(
       return meta.call_state === "running"
         ? t("Condensing the earlier conversation…")
         : null;
+    }
+    if (event.source === "attachment_parsing") {
+      const over = ["completed", "partial", "fallback", "failed"].includes(String(meta.phase));
+      return over ? null : t("Reading your materials…");
+    }
+    if (meta.trace_kind === "materials_reading") {
+      if (meta.call_state !== "running") return null;
+      const { units_read: read, unit_count: count } = meta;
+      const pages = read && count ? t("{{read}} of {{count}} pages", { read, count }) : "";
+      return [t("Reading your materials…"), pages].filter(Boolean).join(" ");
     }
     if (
       meta.trace_kind === "call_status" &&

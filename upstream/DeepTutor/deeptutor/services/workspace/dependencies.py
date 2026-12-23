@@ -205,8 +205,8 @@ def _forward_closure(
                             if row[0] in prefs
                         )
                     if "mastery_topic_sources" in tables:
-                        for kind, external_id in conn.execute(
-                            "SELECT kind,external_id FROM mastery_topic_sources"
+                        for kind, external_id, metadata in conn.execute(
+                            "SELECT kind,external_id,metadata_json FROM mastery_topic_sources"
                         ):
                             if kind == "chat" and external_id in prefs:
                                 ids.add(external_id)
@@ -218,6 +218,8 @@ def _forward_closure(
                                 selected |= {"files", "knowledge_bases", "parse_cache"}
                             elif kind == "cowriter":
                                 selected.add("co-writer")
+                            elif json.loads(metadata or "{}").get("material_id"):
+                                selected.add("reading")
         if "reading" in selected and "reading" not in scanned:
             scanned.add("reading")
             db = paths.get_workspace_dir() / "reading" / "_catalog.sqlite3"

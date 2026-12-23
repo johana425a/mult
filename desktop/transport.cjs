@@ -235,8 +235,9 @@ function socketUrl(value) {
 
 // A figure or exercise that a model wrote runs in a sandboxed frame without an
 // origin. It may load the public libraries the app ships for it (Chart.js, d3,
-// KaTeX) and nothing else: no page, no interface, no other method.
-const FIGURE_LIBRARY = /^\/figure-kit\/[\w-][\w.-]*\.(?:js|css)$/;
+// KaTeX, three.js with its add-ons) and nothing else: no page, no interface, no
+// other method.
+const FIGURE_LIBRARY = /^\/figure-kit\/(?:three\/(?:addons\/[\w-]+\/)?)?[\w-][\w.-]*\.(?:js|css)$/;
 function isFigureLibrary(details) {
   const target = applicationUrl(details.url);
   return Boolean(target) && target.hostname === 'app' && FIGURE_LIBRARY.test(target.pathname)

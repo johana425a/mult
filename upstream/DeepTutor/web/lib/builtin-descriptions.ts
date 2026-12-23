@@ -23,3 +23,30 @@ export function shownDescription(
 ): string {
   return BUILTIN_DESCRIPTIONS.has(description) ? t(description) : description;
 }
+
+/**
+ * A persona is stored and sent by its name, a short English word. The three
+ * that come with the product are shown by what they are.
+ */
+const BUILTIN_PERSONAS: Record<string, string> = {
+  teacher: "Guiding teacher",
+  peer: "Study companion",
+  "research-assistant": "Research assistant",
+};
+
+export function shownPersonaName(
+  name: string,
+  t: (key: string) => string,
+): string {
+  return Object.hasOwn(BUILTIN_PERSONAS, name) ? t(BUILTIN_PERSONAS[name]) : name;
+}
+
+const BUILTIN_SKILL_TAGS: Record<string, string> = {
+  style: "Style",
+  tool: "Tool",
+  office: "Office documents",
+};
+
+export function shownSkillTag(tag: string, t: (key: string) => string): string {
+  return Object.hasOwn(BUILTIN_SKILL_TAGS, tag) ? t(BUILTIN_SKILL_TAGS[tag]) : tag;
+}

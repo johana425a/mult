@@ -1,22 +1,18 @@
 "use client";
 
-import { PageHeader, pageActionClass, pageGridClass } from '@/components/layout/FeaturePage'
+import { PageHeader, pageActionClass } from '@/components/layout/FeaturePage'
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import {
-  ArrowRight,
-  Layers,
-  Network,
-  RefreshCw,
-  Sparkles,
-  Workflow,
-  type LucideIcon,
-} from "lucide-react";
+import { ArrowRight, RefreshCw, Waypoints } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { apiFetch, apiUrl } from "@/lib/api";
 import MemoryArchivedBanner from "@/components/memory/MemoryArchivedBanner";
+import { MEMORY_LAYERS, type MemoryLayer } from "@/components/memory/memory-layers";
+import styles from "@/components/memory/MemoryPages.module.css";
 import { interfaceLocale } from "@/lib/datetime";
+import { calmActionError } from "@/lib/learner-copy";
+import { notify } from "@/lib/notifications";
 
 interface DocOverview {
   layer: "L2" | "L3";
@@ -69,6 +65,8 @@ export default function MemoryHub() {
       ]);
       setOverview(ovRes as OverviewResponse);
       setL1Total(l1Counts.reduce<number>((acc, n) => acc + (n as number), 0));
+    } catch (e) {
+      notify(calmActionError(e, "load"), { tone: "error" });
     } finally {
       setLoading(false);
     }
@@ -90,7 +88,7 @@ export default function MemoryHub() {
     <div className="space-y-9">
       <PageHeader
         title={t("Memory")}
-        description={t("Everything DeepTutor remembers about you, organised across three layers. Click into any layer to inspect or curate it.")}
+        description={t("Key points are picked out of your study records and summed up into what is known about you. To update, open one and press “Start tidying”.")}
         action={
         <div className="flex items-center gap-3 text-[12px] text-[var(--muted-foreground)]">
           <button
@@ -105,7 +103,7 @@ export default function MemoryHub() {
           </button>
           <Link
             href="/settings#memory"
-            className="inline-flex items-center gap-1.5 rounded-md border border-transparent px-2.5 py-1 transition hover:bg-[var(--muted)]"
+            className={pageActionClass('secondary')}
           >
             {t("Memory settings")}
           </Link>
@@ -113,43 +111,33 @@ export default function MemoryHub() {
         }
       />
 
-      <div className={pageGridClass(3)}>
+      <div className={styles.cards}>
         <LayerCard
-          href="/memory/l1"
-          icon={Layers}
-          title={t("L1 · Workspace mirror")}
-          tag={t("Live")}
-          stat={l1Total === null ? "…" : l1Total.toLocaleString(interfaceLocale())}
-          statLabel={t("entities tracked")}
-          detail={t(
-            "Snapshot of your live workspace across {{n}} surfaces. Refresh to record changes.",
-            { n: SURFACES.length },
-          )}
-        />
-        <LayerCard
-          href="/memory/l2"
-          icon={Workflow}
-          title={t("L2 · Per-surface summaries")}
-          tag={t("Curated")}
-          stat={l2Total.toLocaleString(interfaceLocale())}
-          statLabel={t("facts across {{n}} surfaces", {
-            n: l2Docs.length || SURFACES.length,
-          })}
-          detail={t(
-            "Surface-specific facts extracted by the consolidator. Run Update / Audit / Dedup per doc.",
-          )}
-        />
-        <LayerCard
-          href="/memory/l3"
-          icon={Network}
-          title={t("L3 · Cross-surface knowledge")}
-          tag={t("Synthesis")}
-          stat={l3Total.toLocaleString(interfaceLocale())}
-          statLabel={t("propositions across {{n}} slots", {
+          layer="L3"
+          count={overview ? l3Total : null}
+          countLabel={t("points in {{n}} areas", {
             n: l3Docs.length || L3_VISIBLE.length,
           })}
           detail={t(
-            "Cross-surface synthesis: profile, recent timeline, knowledge scope. Hedged claims with L2 evidence.",
+            "What you have been learning, your situation, and what you know already. This is what is read when an answer should fit you.",
+          )}
+        />
+        <LayerCard
+          layer="L2"
+          count={overview ? l2Total : null}
+          countLabel={t("points from {{n}} places", {
+            n: l2Docs.length || SURFACES.length,
+          })}
+          detail={t(
+            "Picked out of your chats, notebooks, question bank and so on. Each point names the record it comes from.",
+          )}
+        />
+        <LayerCard
+          layer="L1"
+          count={l1Total}
+          countLabel={t("records")}
+          detail={t(
+            "Your chats, notes and questions as they are. All key points come from here.",
           )}
         />
       </div>
@@ -177,7 +165,7 @@ function GraphCallout() {
       />
       <div className="relative flex items-center gap-5">
         <span className="grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-[var(--primary)]/10 text-[var(--primary)]">
-          <Sparkles className="h-5 w-5" />
+          <Waypoints className="h-5 w-5" />
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
@@ -187,7 +175,7 @@ function GraphCallout() {
           </div>
           <p className="mt-1 text-[13px] leading-relaxed text-[var(--muted-foreground)]">
             {t(
-              "See all three layers at once — L3 synthesis at the centre, L2 facts in the middle, L1 traces on the outside. Hover any node for a preview.",
+              "See where each point comes from: what is known about you in the middle, key points around it, study records outside.",
             )}
           </p>
         </div>
@@ -197,58 +185,45 @@ function GraphCallout() {
   );
 }
 
-interface LayerCardProps {
-  href: string;
-  icon: LucideIcon;
-  title: string;
-  tag: string;
-  stat: string;
-  statLabel: string;
-  detail: string;
-}
-
 function LayerCard({
-  href,
-  icon: Icon,
-  title,
-  tag,
-  stat,
-  statLabel,
+  layer,
+  count,
+  countLabel,
   detail,
-}: LayerCardProps) {
+}: {
+  layer: MemoryLayer;
+  /** ``null`` while it is being counted. */
+  count: number | null;
+  countLabel: string;
+  detail: string;
+}) {
+  const { t } = useTranslation();
+  const { href, icon: Icon, name } = MEMORY_LAYERS[layer];
   return (
     <Link
       href={href}
-      className="group flex flex-col gap-4 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-6 transition hover:-translate-y-[1px] hover:border-[var(--primary)]/40 hover:shadow-sm"
+      className="group flex flex-col gap-3 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-5 transition hover:-translate-y-[1px] hover:border-[var(--primary)]/40 hover:shadow-sm"
     >
-      <div className="flex items-start justify-between">
-        <span className="grid h-9 w-9 place-items-center rounded-lg bg-[var(--primary)]/10 text-[var(--primary)]">
+      <div className="flex items-center gap-3">
+        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-[var(--primary)]/10 text-[var(--primary)]">
           <Icon className="h-4 w-4" />
         </span>
-        <span className="rounded-full border border-[var(--border)] bg-[var(--background)] px-2 py-0.5 text-[10.5px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
-          {tag}
-        </span>
-      </div>
-      <div className="space-y-1">
-        <h2 className="text-[15px] font-semibold text-[var(--foreground)]">
-          {title}
+        <h2 className="min-w-0 flex-1 text-[15px] font-semibold text-[var(--foreground)]">
+          {t(name)}
         </h2>
+        <ArrowRight className="h-4 w-4 shrink-0 text-[var(--muted-foreground)] transition group-hover:translate-x-0.5 group-hover:text-[var(--primary)]" />
       </div>
-      <div className="flex items-baseline gap-2">
+      <div className="flex flex-wrap items-baseline gap-x-2">
         <span className="text-[28px] font-semibold tracking-tight text-[var(--foreground)]">
-          {stat}
+          {count === null ? "…" : count.toLocaleString(interfaceLocale())}
         </span>
         <span className="text-[12px] text-[var(--muted-foreground)]">
-          {statLabel}
+          {countLabel}
         </span>
       </div>
       <p className="text-[13px] leading-relaxed text-[var(--muted-foreground)]">
         {detail}
       </p>
-      <div className="mt-auto inline-flex items-center gap-1 text-[12px] font-medium text-[var(--primary)] opacity-0 transition group-hover:opacity-100">
-        <span>{tag}</span>
-        <ArrowRight className="h-3.5 w-3.5" />
-      </div>
     </Link>
   );
 }

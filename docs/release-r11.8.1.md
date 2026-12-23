@@ -28,10 +28,9 @@ r11.7 の公開後に `main` へ入った変更をまとめた版です。実際
 次のものは引き継がれません。平文で保存されていたためです。初回起動の後に入力し直してください。
 
 - DeepSeek の接続画面以外で入力した API キー（OpenAI、Claude、検索、音声、埋め込みなど）
-- ChatGPT アカウントのサインイン
 - MCP サーバーの設定に書いたトークン
 
-DeepSeek の接続画面で保存したキーは Windows のアカウントで暗号化されているため、そのまま引き継がれます。
+DeepSeek の接続画面で保存したキーは Windows のアカウントで暗号化されているため、そのまま引き継がれます。ChatGPT アカウントのサインインも引き継がれます。
 
 ## 確認した範囲
 
@@ -44,4 +43,4 @@ DeepSeek の接続画面で保存したキーは Windows のアカウントで�
 
 ## English summary
 
-Pre-release of DeepSteam r11.8.1 for Windows 10/11 x64. It brings over learning records, chats, workspaces and settings from r11.6 or r11.7 on first launch and leaves the older installation unchanged. It fixes faults found with real OpenAI and DeepSeek models, redraws two themes, and ships parts that r11.7 lacked. API keys that older versions stored as plain text (every provider but the DeepSeek connection) and the ChatGPT sign-in are not carried over; enter them again. Not yet checked on a home computer.
+Pre-release of DeepSteam r11.8.1 for Windows 10/11 x64. It brings over learning records, chats, workspaces and settings from r11.6 or r11.7 on first launch and leaves the older installation unchanged. It fixes faults found with real OpenAI and DeepSeek models, redraws two themes, and ships parts that r11.7 lacked. API keys that older versions stored as plain text (every provider but the DeepSeek connection) are not carried over; enter them again. Not yet checked on a home computer.

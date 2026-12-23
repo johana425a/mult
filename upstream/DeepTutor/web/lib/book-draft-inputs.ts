@@ -21,11 +21,15 @@ export interface BookDraftInputs {
 export function draftSourceKey(source: TopicSourceInput): string {
   const meta = source.metadata ?? {}
   const id = source.source_id ?? ''
+  if (source.kind === 'workspace_file' && meta.material_id)
+    return JSON.stringify([meta.content_workspace_id ?? '', 'reading', meta.material_id])
   if (source.kind === 'workspace_file')
     return JSON.stringify([meta.workspace_id ?? '', 'workspace_file', meta.path ?? id])
   if (source.kind === 'file')
     return JSON.stringify([meta.content_workspace_id ?? '', 'file', meta.kb_name ?? '', meta.path ?? id])
-  if (source.kind === 'question_bank') return `question_bank:${id}`
+  // Talks with a partner belong to no workspace.
+  if (meta.content_workspace_id === undefined && ['question_bank', 'chat', 'partner_group'].includes(source.kind))
+    return `${source.kind}:${id}`
   return JSON.stringify([meta.content_workspace_id ?? '', source.kind, id])
 }
 

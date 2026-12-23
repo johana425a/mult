@@ -29,7 +29,7 @@ Create a 3D visualization widget for: {{title}}
 Generate a complete, interactive 3D visualization using Three.js with these MANDATORY features:
 
 ### Scene Setup
-1. **Three.js from CDN** using importmap for ES modules
+1. **Three.js 0.160.0** with the import map of the setup template
 2. **Proper lighting** (ambient + directional/point lights)
 3. **OrbitControls** for camera manipulation
 4. **Responsive canvas** that fills the container
