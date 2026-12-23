@@ -11,7 +11,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 import logging
 from pathlib import Path
@@ -96,6 +96,41 @@ async def _rebuild_index_after_removal(
 
 
 async def sync_source(
+    kb_name: str,
+    source: dict[str, Any],
+    *,
+    base_dir: str = DEFAULT_BASE_DIR,
+    max_depth: int | None = None,
+    max_pages: int | None = None,
+    priority: str = "next",
+) -> WebSyncResult:
+    """Do :func:`sync_now` when nothing else writes this knowledge base (ADR 0104)."""
+    from deeptutor.knowledge import library_work
+
+    async def run() -> dict[str, Any]:
+        return asdict(
+            await sync_now(
+                kb_name, source, base_dir=base_dir, max_depth=max_depth, max_pages=max_pages
+            )
+        )
+
+    try:
+        result = await library_work.synchronise(
+            "web",
+            run,
+            kb_name=kb_name,
+            base_dir=base_dir,
+            source_id=str(source["id"]),
+            priority=priority,
+        )
+    except library_work.HostAway:
+        result = await run()
+    except library_work.WorkEnded as error:
+        return WebSyncResult(ok=False, error=str(error))
+    return WebSyncResult(**result)
+
+
+async def sync_now(
     kb_name: str,
     source: dict[str, Any],
     *,

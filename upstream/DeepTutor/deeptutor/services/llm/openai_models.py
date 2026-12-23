@@ -112,6 +112,17 @@ def effort_with_tools(
     return "medium"
 
 
+def rules_go_into_input(model: str | None) -> bool:
+    """Whether the rules in front of a conversation belong in its ``input`` (ADR 0107).
+
+    From GPT-6.2 on OpenAI puts the top-level ``instructions`` behind the
+    input. They are never cached there: every step of an answer paid the full
+    price for the same rules again, and the model read them after the question.
+    """
+    version = _version((model or "").lower())
+    return version is not None and version >= (6, 2)
+
+
 def openai_reasoning_body(model: str | None, effort: str | None) -> dict[str, Any]:
     """The reasoning fields of a Responses request.
 

@@ -210,6 +210,15 @@ async def test_what_was_found_stays_whole_while_there_is_room(monkeypatch, tmp_p
     assert len(model.requests) == 5
 
 
+async def test_a_page_that_was_opened_as_a_picture_is_seen(monkeypatch, tmp_path):
+    monkeypatch.setattr('deeptutor.learning.workspace_visuals.assert_visual_model', lambda **_: None)
+    page = {'path': '讲义.pdf', 'asset_id': 'page-3', 'document_sha256': '0' * 64}
+    picture = {'role': 'user', 'content': [{'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,QUJD'}}]}
+    model, _, _ = await make(monkeypatch, tmp_path, [('workspace_document_image', page)], FOUND, PLAN, question(1), question(2),
+                             results={'workspace_document_image': ToolResult(content='第 3 页。', model_message=picture)})
+    assert 'QUJD' in json.dumps(model.requests[1]['messages'])
+
+
 async def test_a_summary_that_fails_is_told_without_the_error(monkeypatch, tmp_path):
     long = '酶是蛋白质。' * 12_000
     model, stream, _ = await make(monkeypatch, tmp_path, [('question_bank', {'action': 'overview'})], RuntimeError('Error code: 400 - secret detail'),

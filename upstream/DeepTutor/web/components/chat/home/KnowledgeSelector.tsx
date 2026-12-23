@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  knowledgeBaseKey,
   knowledgeBaseName,
   knowledgeBaseRef,
   resourcePlace,
@@ -64,6 +65,7 @@ export default function KnowledgeSelector({
   // Close on outside click.
   useOutsideClick(rootRef, open, () => setOpen(false));
 
+  const chosen = new Set(selected.map(knowledgeBaseKey));
   const count = selected.length;
   const label =
     count === 0
@@ -145,7 +147,7 @@ export default function KnowledgeSelector({
                   kb.name.toLowerCase().includes(query.toLowerCase().trim()),
                 )
                 .map((kb) => {
-                  const active = selected.includes(knowledgeBaseRef(kb));
+                  const active = chosen.has(knowledgeBaseKey(knowledgeBaseRef(kb)));
                   return (
                     <button
                       key={knowledgeBaseRef(kb)}

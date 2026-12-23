@@ -3,7 +3,7 @@ import { readFile, mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
-import { createHost, COMMIT } from './host.mjs';
+import { createHost, COMMIT, deepSeekConnection } from './host.mjs';
 import { requestCredential } from './credentials.mjs';
 import { convertRequest, failureInfo, openAiResponse } from './protocol.mjs';
 import { workspaceRequest } from './workspace_http.mjs';
@@ -14,6 +14,9 @@ import { deploymentProtectedPaths } from './deployment_policy.mjs';
 import { executionError } from './execution_errors.mjs';
 import { answerModelRequest, ModelConnections } from './model_connections.mjs';
 import { relayModelRequest } from './model_relay.mjs';
+import { modelSeats, tellAsked, WORK_HEADER, workOf } from './model_seats.mjs';
+import { createBackgroundWork, fail } from './background_work.mjs';
+import { backgroundWorkRequest } from './background_work_http.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 // A new process has a fresh in-memory route table even on the same port.
@@ -41,8 +44,14 @@ async function rpc(path, body, signal) {
   return response.json();
 }
 const MODEL_PATH = '/model/v1';
-const connections = new ModelConnections({ readCalls: (body, signal) => rpc('/api/harness/internal/model-read-calls', body, signal) });
-const host = await createHost({ profile, sessions: join(profile, 'sessions'), port,
+/** One count of the requests to every model connection, whoever asks (ADR 0104). */
+const seats = modelSeats();
+/** The one list of what goes on behind the screens. A disk that does not take it must not
+ * keep the app from opening: the backend then does its work without the list. */
+const ledger = await createBackgroundWork({ directory: join(profile, 'background-work'), seats,
+  send: async () => { throw fail('WORK_SENDER_MISSING', 501); } }).catch(error => { console.error('Background work has no list:', error.code ?? error.name); return null; });
+const connections = new ModelConnections({ seats, readCalls: (body, signal) => rpc('/api/harness/internal/model-read-calls', body, signal) });
+const host = await createHost({ seats, profile, sessions: join(profile, 'sessions'), port,
   python: process.env.DEEPSTEAM_HARNESS_PYTHON, credentialHelper: join(here, 'credential_store.py'),
   documentHelper: join(dirname(dirname(here)), 'scripts', 'workspace_document_reader.py'),
   chromium: process.env.DEEPSTEAM_CHROMIUM,
@@ -124,8 +133,22 @@ async function relayRequest(req, res) {
   const controller = new AbortController(); controllers.add(controller);
   const disconnect = () => { if (!res.writableFinished) controller.abort(); };
   res.once('close', disconnect);
-  try { await relayModelRequest(req, res, controller.signal); }
+  try { await relayModelRequest(req, res, controller.signal, seats); }
   finally { controllers.delete(controller); res.removeListener('close', disconnect); }
+}
+/** The list of background work, for the backend that does it. Its refusals carry their own names. */
+async function backgroundRequest(req, res, path) {
+  const controller = new AbortController();
+  const disconnect = () => { if (!res.writableEnded) controller.abort(); };
+  res.once('close', disconnect);
+  try {
+    if (!ledger) throw fail('WORK_NOT_SAVED', 507);
+    const body = req.method === 'POST' ? await bodyOf(req) : {};
+    const answer = await backgroundWorkRequest(ledger, req.method, path, new URL(req.url, 'http://127.0.0.1').searchParams, body, controller.signal);
+    if (!res.destroyed) json(res, answer?.value ?? { error: { code: 'NOT_FOUND' } }, answer ? 200 : 404);
+  } catch (error) {
+    if (!res.headersSent && !res.destroyed) json(res, { error: { code: error.code ?? 'WORK_ERROR', message: error.message } }, error.status ?? 500);
+  } finally { res.removeListener('close', disconnect); }
 }
 async function route(req, res) {
   const path = new URL(req.url, 'http://127.0.0.1').pathname;
@@ -138,6 +161,7 @@ async function route(req, res) {
   if (!same(presented, token) && !selected) return json(res, { error: { code: 'UNAUTHORIZED', message: 'Internal authentication required' } }, 401);
   if (closing) return json(res, { error: { code: 'HOST_CLOSING' } }, 503);
   if (path === MODEL_PATH + '/relay' && req.method === 'POST' && same(presented, token)) return relayRequest(req, res);
+  if (path.startsWith('/background-work') && same(presented, token)) return backgroundRequest(req, res, path);
   const controller = new AbortController(); controllers.add(controller);
   const disconnect = () => { if (!res.writableEnded) controller.abort(); };
   res.once('close', disconnect);
@@ -235,7 +259,10 @@ async function route(req, res) {
       const provider = selected.route === 'account' ? 'deepseek-account' : 'deepseek-official';
       const signal = host.requestSignal(selected.route, controller.signal);
       const converted = await convertRequest({ ...body, provider, model: selected.model }, ctx);
-      return await requestCredential.run({ apiKey: secret.api_key }, () => openAiResponse(ctx, { ...converted, provider, model: selected.model, publicModel: body.model, signal }, res, Boolean(body.stream)));
+      return await requestCredential.run({ apiKey: secret.api_key, work: workOf(req.headers[WORK_HEADER]) }, () => {
+        tellAsked(res, deepSeekConnection(provider), selected.model);
+        return openAiResponse(ctx, { ...converted, provider, model: selected.model, publicModel: body.model, signal }, res, Boolean(body.stream));
+      });
     }
     if (path === '/shutdown' && req.method === 'POST') { json(res, { stopping: true }); setImmediate(shutdown); return; }
     return json(res, { error: { code: 'NOT_FOUND' } }, 404);
@@ -252,6 +279,7 @@ ctx.effect(() => ctx.webServer.registerFallback(route));
 async function shutdown() {
   if (closing) return; closing = true;
   for (const controller of controllers) controller.abort();
+  await ledger?.close();
   await ctx.fiber.dispose(); process.exit(0);
 }
 // A promise nobody awaited (a late notice from a closed session, a provider

@@ -58,6 +58,8 @@ async def parse_chat_pdf_attachments(
         int(record.get("extracted_chars") or 0) for record in updated if record not in pdfs
     )
     progress: dict[str, Progress] = {}
+    # The places in ``contexts`` that hold a parsed text by now.
+    parsed: set[int] = set()
     last_page = _last_page_in(request)
 
     def read_on(attachment_id: str, row: Progress) -> None:
@@ -120,7 +122,8 @@ async def parse_chat_pdf_attachments(
         record["extracted_text"] = text
         record["extracted_chars"] = len(text)
         total_chars += len(text)
-        _replace_context(contexts, filename, text, error if phase == "failed" else "", note)
+        failure = error if phase == "failed" else ""
+        parsed.add(_replace_context(contexts, parsed, filename, text, failure, note))
         if phase != "failed":
             # ``reading_state`` tells the learner, as for every other file.
             tell(attachment_id, phase, detail, progress.get(attachment_id))
@@ -201,8 +204,13 @@ def _within(text: str, quick_text: str, limit: int) -> tuple[str, str]:
 
 
 def _replace_context(
-    contexts: list[str], filename: str, text: str, error: str, note: str = ""
-) -> None:
+    contexts: list[str], parsed: set[int], filename: str, text: str, error: str, note: str
+) -> int:
+    """Put the text where the first reading of the same file stands; returns the place.
+
+    Two files may have the same name. They stand in the order in which they
+    were attached, so a place that is taken belongs to an earlier one.
+    """
     replacement = f"[File: {filename}]\n" + (f"({note})\n" if note else "") + text
     if error:
         replacement = f"[File: {filename} - could not be read: {error}]"
@@ -210,7 +218,8 @@ def _replace_context(
     # parsed text, it told the model that a scan it can read is unreadable.
     earlier = (f"[File: {filename}]", f"[File: {filename} — ", f"[File: {filename} - ")
     for index, context in enumerate(contexts):
-        if context.startswith(earlier):
+        if index not in parsed and context.startswith(earlier):
             contexts[index] = replacement
-            return
+            return index
     contexts.append(replacement)
+    return len(contexts) - 1

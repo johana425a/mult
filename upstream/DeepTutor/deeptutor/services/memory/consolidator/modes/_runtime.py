@@ -14,7 +14,7 @@ import asyncio
 from datetime import datetime, timezone
 import logging
 from pathlib import Path
-from typing import Any, Awaitable, Callable
+from typing import Any, Awaitable, Callable, TypeVar
 
 import yaml
 
@@ -24,12 +24,14 @@ from deeptutor.services.llm import complete as llm_complete
 from deeptutor.services.llm import stream as llm_stream
 from deeptutor.services.llm.reasoning_params import RETRY_REASONING_EFFORT, WAITED_FOR_RETRIES
 from deeptutor.services.llm.types import StreamOutcome
+from deeptutor.services.memory import paths
 from deeptutor.services.memory.consolidator.parse import items_of
 from deeptutor.services.memory.document import Document, parse, serialize
 
 logger = logging.getLogger(__name__)
 
 OnEvent = Callable[[dict[str, Any]], Awaitable[None]]
+Outcome = TypeVar("Outcome")
 
 _PROMPTS_DIR = Path(__file__).parent.parent / "prompts"
 _PROMPT_CACHE: dict[tuple[str, str], dict[str, str]] = {}
@@ -128,10 +130,8 @@ async def call_llm(
     empty reply would read as "nothing to remember here", and the records of
     that part would count as read although nobody read them.
 
-    The model/provider is resolved from the *active* LLM config — the
-    mode is expected to have installed a scoped config via
-    :func:`activate_llm_selection` if the user picked a non-default
-    model. Emits ``llm_io_start`` / ``llm_io_end`` events for the
+    The model is the one of the *active* LLM config: the work itself names the
+    one the learner has picked (``consolidator/runs.py``). Emits ``llm_io_start`` / ``llm_io_end`` events for the
     workbench trace.
     """
     from deeptutor.services.llm import get_llm_config
@@ -253,45 +253,90 @@ async def call_llm(
             raise ModelDidNotAnswer(failure_details(fallback_exc)["message"]) from fallback_exc
 
 
-def load_doc(path: Path, *, default_title: str) -> Document:
+def doc_path(layer: str, key: str) -> Path:
+    if layer == "L2":
+        return paths.l2_file(key)  # type: ignore[arg-type]
+    if layer == "L3":
+        return paths.l3_file(key)  # type: ignore[arg-type]
+    raise ValueError(f"unknown layer {layer!r}")
+
+
+def default_title(layer: str, key: str) -> str:
+    if layer == "L2":
+        return f"{key} memory"
+    return {
+        "recent": "Recent summary",
+        "profile": "User profile",
+        "scope": "Knowledge scope",
+        "preferences": "Preferences",
+    }.get(key, f"{key} memory")
+
+
+def load_doc(layer: str, key: str) -> Document:
+    path = doc_path(layer, key)
     if not path.exists():
-        return Document(title=default_title)
+        return Document(title=default_title(layer, key))
     return parse(path.read_text(encoding="utf-8"))
 
 
-async def write_doc_atomic(path: Path, doc: Document) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    text = serialize(doc)
-    await asyncio.to_thread(_atomic_write, path, text)
+async def _write_whole(path: Path, text: str) -> None:
+    """A stop that comes meanwhile takes effect at the next request to the model.
+
+    Until then the caller notes what it has read. Otherwise the document would
+    hold facts of records that count as not read, and get them a second time.
+    """
+    writing = asyncio.ensure_future(asyncio.to_thread(_atomic_write, path, text))
+    stopped = False
+    while not writing.done():
+        try:
+            await asyncio.shield(writing)
+        except asyncio.CancelledError:
+            stopped = True
+    writing.result()
+    if stopped and (task := asyncio.current_task()):
+        task.cancel()
 
 
-async def write_doc_checkpoint(
-    path: Path,
-    doc: Document,
-    *,
+async def change_doc(
     layer: str,
     key: str,
+    change: Callable[[Document], tuple[Document, bool, Outcome]],
+    *,
     on_event: OnEvent | None = None,
     turn: int | None = None,
     label: str | None = None,
     action: str = "write",
-) -> int:
-    """Write a doc now and register one run-scoped undo checkpoint."""
-    existed = path.exists()
-    previous = path.read_text(encoding="utf-8") if existed else ""
-    await write_doc_atomic(path, doc)
-    from deeptutor.services.memory.consolidator.runs import push_undo_checkpoint
+) -> Outcome:
+    """Change the document as it is at this moment, and register one undo checkpoint.
 
-    undo_depth = push_undo_checkpoint(
-        layer=layer,
-        key=key,
-        path=path,
-        existed=existed,
-        previous_content=previous,
-        action=action,
-        turn=turn,
-        label=label,
-    )
+    A pass takes minutes, and the learner can edit the same document meanwhile.
+    So nothing is written from a copy that was read before the model was asked:
+    *change* gets the current document and returns the new one, whether there is
+    anything to write, and what the caller wants to know.
+    """
+    from deeptutor.services.memory.consolidator.runs import push_undo_checkpoint
+    from deeptutor.services.memory.store import get_memory_store
+
+    path = doc_path(layer, key)
+    async with get_memory_store().writing(path):
+        existed = path.exists()
+        previous = path.read_text(encoding="utf-8") if existed else ""
+        doc = parse(previous) if existed else Document(title=default_title(layer, key))
+        doc, changed, outcome = change(doc)
+        if not changed:
+            return outcome
+        path.parent.mkdir(parents=True, exist_ok=True)
+        await _write_whole(path, serialize(doc))
+        undo_depth = push_undo_checkpoint(
+            layer=layer,
+            key=key,
+            path=path,
+            existed=existed,
+            previous_content=previous,
+            action=action,
+            turn=turn,
+            label=label,
+        )
     await emit(
         on_event,
         {
@@ -304,7 +349,7 @@ async def write_doc_checkpoint(
             "undo_depth": undo_depth,
         },
     )
-    return undo_depth
+    return outcome
 
 
 def _strip_thinking_delta(delta: str, in_block: bool) -> tuple[str, bool]:
@@ -350,6 +395,9 @@ __all__ = [
     "ModelDidNotAnswer",
     "ask_for_items",
     "call_llm",
+    "change_doc",
+    "default_title",
+    "doc_path",
     "emit",
     "load_doc",
     "load_focus_meta",
@@ -357,6 +405,4 @@ __all__ = [
     "slot_focus",
     "surface_focus",
     "today_iso",
-    "write_doc_atomic",
-    "write_doc_checkpoint",
 ]

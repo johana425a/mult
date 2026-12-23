@@ -20,7 +20,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import logging
 import re
-from typing import Iterable
+from typing import Iterable, Iterator
 
 from deeptutor.services.memory.document import Document, Entry
 from deeptutor.services.memory.ids import is_entry_id, is_valid_ref
@@ -71,11 +71,19 @@ def refs_in_span_l2(
 ) -> set[str]:
     """Allowed L2 refs for a chunk span, including long split entities."""
     markers: list[tuple[int, str]] = []
+    # The text holds the entities in this order. Looking for each of a thousand
+    # from the beginning again kept the whole app waiting for a third of a second.
+    after = 0
     for ent in entities:
-        marker = _entity_marker(surface, ent.id)
-        pos = full_text.find(marker)
+        # The whole header: a part that begins with it has nothing of the entity
+        # before, and "n1" is not found in "n10".
+        header = _ENTITY_HEADER_FMT.format(marker=_entity_marker(surface, ent.id))
+        pos = full_text.find(header, after)
+        if pos == -1:
+            pos = full_text.find(header)
         if pos != -1:
             markers.append((pos, f"{surface}:{ent.id}"))
+            after = pos
     return _refs_overlapping_span(markers, text_len=len(full_text), start=start, end=end)
 
 
@@ -212,18 +220,39 @@ def render_l2_entries_for_concat(
     detector for L3 always returns an empty set (see
     :func:`refs_in_span_l3`); L3 facts have no refs.
     """
-    blocks: list[str] = []
+    return "\n\n".join(block for block, _surface, _entry in _l2_entry_blocks(entries_by_surface))
+
+
+def _l2_entry_blocks(
+    entries_by_surface: dict[str, list[Entry]],
+) -> Iterator[tuple[str, str, Entry | None]]:
     for surface, entries in entries_by_surface.items():
         if not entries:
             continue
-        blocks.append(f"### surface: {surface}")
+        yield f"### surface: {surface}", surface, None
         for entry in entries:
             # Section is kept (it shapes synthesis) but emitted as a
             # parenthetical tag rather than a structured field, so the
             # model treats it as context, not a citation hook.
             tag = f"[{entry.section}] " if entry.section else ""
-            blocks.append(f"- {tag}{entry.text}")
-    return "\n\n".join(blocks)
+            yield f"- {tag}{entry.text}", surface, entry
+
+
+def l2_entries_in_span(
+    entries_by_surface: dict[str, list[Entry]], *, start: int, end: int
+) -> dict[str, set[str]]:
+    """The entries of which some text lies in ``[start, end)`` of that text.
+
+    What the model was given is counted by entry, though it cites only the
+    surface: a run may stop in the middle of a surface.
+    """
+    found: dict[str, set[str]] = {}
+    at = 0
+    for block, surface, entry in _l2_entry_blocks(entries_by_surface):
+        if entry is not None and at < end and at + len(block) > start:
+            found.setdefault(surface, set()).add(entry.id)
+        at += len(block) + len("\n\n")
+    return found
 
 
 # ── Audit-mode helpers ──────────────────────────────────────────────────
@@ -378,6 +407,7 @@ __all__ = [
     "annotate_l2_line_with_evidence",
     "annotate_l3_line_with_evidence",
     "collect_l2_entries",
+    "l2_entries_in_span",
     "refs_in_chunk_l2",
     "refs_in_chunk_l3",
     "refs_in_span_l2",

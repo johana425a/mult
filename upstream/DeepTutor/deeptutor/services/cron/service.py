@@ -88,7 +88,7 @@ class CronOwner:
 @dataclass
 class CronRunRecord:
     run_at_ms: int
-    status: str  # "ok" | "error" | "skipped" | "gone"
+    status: str  # "ok" | "error" | "skipped" | "unsure" | "gone"
     duration_ms: int = 0
     error: str | None = None
 
@@ -210,8 +210,9 @@ class CronService:
         """``on_job`` returns ``(status, error)``.
 
         ``ok``, ``error`` and ``skipped`` are recorded outcomes. ``busy`` means
-        that nothing was tried and the job stays due; ``gone`` means that its
-        conversation no longer exists, which ends the job.
+        that nothing was tried, or that it is still being done, and the job stays
+        due; ``unsure`` that it may have been delivered and is not repeated;
+        ``gone`` that its conversation no longer exists, which ends the job.
         """
         if repository is None:
             if store_path is None:
@@ -423,7 +424,7 @@ class CronService:
         job.state.run_history = job.state.run_history[-_MAX_RUN_HISTORY:]
 
         one_shot = job.delete_after_run or job.schedule.kind == "at"
-        finished = status == "gone" or (one_shot and status == "ok")
+        finished = status == "gone" or (one_shot and status in ("ok", "unsure"))
         if one_shot and not finished:
             finished = not self._keep_for_retry(job)
         elif not finished:

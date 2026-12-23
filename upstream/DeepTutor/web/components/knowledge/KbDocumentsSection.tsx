@@ -9,7 +9,8 @@ import {
 } from "@/features/knowledge/api/files";
 import {
   kbCanUploadDocuments,
-  kbNeedsReindex,
+  kbEmbeddingProblem,
+  kbIsBeingPrepared,
   kbRequiresLightRagRebuildBeforeAppend,
   providerUsesEmbeddingMetadata,
   resolveKbStatus,
@@ -79,7 +80,7 @@ export default function KbDocumentsSection({
     };
   }, [kb.name]);
 
-  const needsReindex = kbNeedsReindex(kb);
+  const embeddingProblem = kbEmbeddingProblem(kb);
   const requiresLightRagRebuild = kbRequiresLightRagRebuildBeforeAppend(kb);
   const status = resolveKbStatus(kb);
   const isError = status === "error";
@@ -123,18 +124,15 @@ export default function KbDocumentsSection({
           : t(
               "This legacy LightRAG index remains queryable, but it must be fully rebuilt before incremental uploads.",
             )
-        : needsReindex
-          ? t(
-              "This knowledge base is in legacy index format and needs reindex before upload.",
-            )
-          : status !== "ready"
+        : embeddingProblem
+          ? t(embeddingProblem)
+          : isIndexingHere || kbIsBeingPrepared(kb)
             ? t(
-                "This knowledge base is currently {{status}} and cannot accept uploads yet.",
-                {
-                  status: status.replaceAll("_", " "),
-                },
+                "This knowledge base is still being prepared. Wait until that has finished, then try again.",
               )
-            : null;
+            : t(
+                "This knowledge base is in legacy index format and needs reindex before upload.",
+              );
 
   const selection = validateFiles(files, policyForProvider, t);
   const canRetry = Boolean(onRetry) && isError && !isIndexingHere;

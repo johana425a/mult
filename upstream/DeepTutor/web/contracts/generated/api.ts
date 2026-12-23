@@ -4244,8 +4244,9 @@ export interface paths {
      * Start Run
      * @description Start one consolidator mode and return a run handle.
      *
-     *     The run survives client disconnects; reconnect via
-     *     ``GET /runs/{id}/events?since=N``.
+     *     The run survives client disconnects and a restart of the app; reconnect
+     *     via ``GET /runs/{id}/events?since=N``. When another run still writes the
+     *     document, this one waits for its turn.
      */
     readonly post: operations["start_run_api_memory_runs_start_post"];
     readonly delete?: never;

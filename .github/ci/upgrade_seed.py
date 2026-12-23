@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import sqlite3
+import subprocess
 import sys
 import time
 
@@ -94,12 +95,6 @@ catalog_file.write_text(json.dumps(catalog, indent=2), encoding="utf-8")
 external = Path("D:/ci/external-notes")
 external.mkdir(parents=True, exist_ok=True)
 (external / "readme.md").write_text("external workspace", encoding="utf-8")
-folders_file = state / "runtime" / "harness-state" / "profile" / "workspace-folders.json"
-folders_file.parent.mkdir(parents=True, exist_ok=True)
-folders = json.loads(folders_file.read_text(encoding="utf-8-sig")) if folders_file.is_file() else {"schema": 1, "folders": []}
-folders.setdefault("folders", []).append(str(external))
-folders_file.write_text(json.dumps(folders), encoding="utf-8")
-expected["external_folder"] = str(external)
 
 # 4. Window profile: a stand-in for a classroom record in browser storage.
 record = state / "cache" / "desktop-session" / "IndexedDB" / "deepsteam_classroom_0.indexeddb.leveldb" / "000003.log"
@@ -110,6 +105,18 @@ prefs = state / "runtime" / "desktop-profile" / "desktop-preferences.json"
 prefs.parent.mkdir(parents=True, exist_ok=True)
 if not prefs.exists():
     prefs.write_text(json.dumps({"close_action": "quit"}), encoding="utf-8")
+
+# 5. A finished chat in the Harness, filed by the older version's own Host. The Host also takes in the
+# folder outside: it writes its list of folders anew each time, so a line added by hand would be gone.
+from runtime_paths import node_executable  # noqa: E402
+chat_file = EXPECTED.with_name("harness-chat.json")
+seeded = subprocess.run([str(node_executable()), str(Path(__file__).resolve().with_name("upgrade_seed_chat.mjs")),
+                         str(OLD), str(state), str(external), str(chat_file)],
+                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=180)
+if seeded.returncode:
+    raise SystemExit("The older version's Host stored no chat:\n" + seeded.stdout.decode("utf-8", "replace")[-4000:])
+expected["harness_chat"] = json.loads(chat_file.read_text(encoding="utf-8"))
+expected["external_folder"] = expected["harness_chat"]["external"]
 
 EXPECTED.write_text(json.dumps(expected, indent=2), encoding="utf-8")
 print(json.dumps(expected, indent=2))

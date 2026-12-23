@@ -1026,14 +1026,14 @@ def _matches_model_family(family: str, model_lower: str) -> bool:
     """Whether *model_lower* is the bare id ``family`` or a variant of it.
 
     A vendor ships a family under one short id plus siblings distinguished by
-    a dash suffix — ``k3`` alongside ``k3-256k``. Enumerating each sibling is
+    a dash suffix — ``k3`` alongside ``k3-256k`` — or a dot, ``k3.1-pro``. Enumerating each sibling is
     how #1227 happened: ``k3`` had a rule, ``k3-256k`` shipped later, missed
     it, and got exactly the HTTP 400 the rule exists to prevent. Naming the
     family covers the siblings that do not exist yet, while a short id still
     cannot capture an unrelated one — ``sk3``, ``k30`` and ``k3x`` are all
     different models, and none of them is in this family.
     """
-    return model_lower == family or model_lower.startswith(f"{family}-")
+    return model_lower == family or model_lower.startswith((f"{family}-", f"{family}."))
 
 
 def _matching_overrides(spec: ProviderSpec, model_lower: str) -> dict[str, Any]:

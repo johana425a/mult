@@ -15,7 +15,7 @@
 ## 決定
 
 - `integration/unified_model_runtime.py` は、Host から来た `developer` を `system` に直してから各接続へ渡します。`developer` を受け付けない接続先もあるためです。
-- `convert_messages` は `system` と `developer` を同じに扱い、文字列でも部品の列でも読みます。会話の前にある決まりは、順番どおりすべて `instructions` に入れます。会話の途中の知らせは、`developer` としてその場所に残します。
+- `convert_messages` は `system` と `developer` を同じに扱い、文字列でも部品の列でも読みます。会話の前にある決まりは、順番どおりすべて `instructions` に入れます。（GPT-6.2 からは `input` の先頭に置きます。ADR 0107）会話の途中の知らせは、`developer` としてその場所に残します。
 - 決まりが届くようになったので、共通の決まりに計算の約束を加えました。データから結論を出すときは最後まで計算し、増える・減る・変わらないと書く前に両方の値を示し、求めた値を元のデータに戻して確かめます。
 
 ## 確認

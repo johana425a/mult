@@ -5,7 +5,7 @@ import {
   skipPendingQuestion,
 } from "@/lib/learning-api";
 import { masterySessionsRoute } from "@/lib/learning-routes";
-import { MASTERY_OPENING_SCOPE } from "@/lib/mastery-mode";
+import { MASTERY_OPENING_SCOPE, masteryOpeningMessage } from "@/lib/mastery-mode";
 import { setPendingPrompt } from "@/lib/pending-prompt";
 
 export interface StartMasteryReviewInput {
@@ -94,11 +94,10 @@ export async function startMasteryReview(
   { pathId, objectiveId, objectiveName, workspaceId }: StartMasteryReviewInput,
   ports: StartMasteryReviewPorts = defaultPorts(workspaceId),
 ): Promise<void> {
-  const zh = String(i18n.language || "").toLowerCase().startsWith("zh");
   ports.prompt(
-    zh
-      ? `考我「${objectiveName}」，先出一道选择题。`
-      : `Quiz me on "${objectiveName}". Start with one multiple-choice question.`,
+    masteryOpeningMessage("review", (key, vars) => i18n.t(key, vars), {
+      objective: objectiveName,
+    }),
   );
 
   await Promise.race([

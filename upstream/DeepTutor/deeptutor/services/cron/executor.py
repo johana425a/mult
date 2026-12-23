@@ -76,13 +76,23 @@ async def _maybe_send_desktop_notification(job: CronJob, text: str) -> None:
 
 
 async def _execute_partner_job(job: CronJob) -> tuple[str, str | None]:
+    from deeptutor.services.cron import partner_work
+
+    try:
+        return await partner_work.deliver(job)
+    except partner_work.HostAway:
+        await deliver_to_partner(job)
+        return "ok", None
+
+
+async def deliver_to_partner(job: CronJob) -> None:
     """Run the partner turn and publish the reply through the original channel."""
     from deeptutor.partners.bus.events import InboundMessage
     from deeptutor.services.partners import get_partner_manager
 
     instance = get_partner_manager().get_partner(job.owner.partner_id)
     if not instance or not instance.running or not instance.runner:
-        return "skipped", "partner not running"
+        raise RuntimeError("partner not running")
 
     metadata = dict(job.owner.channel_meta or {})
     metadata["_cron_job_id"] = job.id
@@ -95,15 +105,10 @@ async def _execute_partner_job(job: CronJob) -> tuple[str, str | None]:
         session_key_override=job.owner.session_key or None,
     )
     delivery_meta: dict[str, Any] = dict(job.owner.channel_meta or {})
-    try:
-        final = await instance.runner.process_message(msg, delivery_meta=delivery_meta)
-    except Exception as exc:  # noqa: BLE001
-        logger.exception("Partner cron job %s failed", job.id)
-        return "error", f"{type(exc).__name__}: {exc}"
-
+    final = await instance.runner.process_message(msg, delivery_meta=delivery_meta)
     final = final.strip()
     if not final:
-        return "error", "turn produced no answer"
+        raise RuntimeError("turn produced no answer")
 
     if not delivery_meta.get("_streamed"):
         from deeptutor.partners.bus.events import OutboundMessage
@@ -118,7 +123,6 @@ async def _execute_partner_job(job: CronJob) -> tuple[str, str | None]:
             )
         )
     await _maybe_send_desktop_notification(job, final)
-    return "ok", None
 
 
 # The question that a due task puts into its conversation. The time it was
@@ -248,4 +252,4 @@ async def _question_is_stored(store: Any, session_id: str, turn_id: str) -> None
         await asyncio.sleep(0.1)
 
 
-__all__ = ["execute_job"]
+__all__ = ["deliver_to_partner", "execute_job"]

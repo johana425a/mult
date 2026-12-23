@@ -4,6 +4,8 @@ Reading takes time: half a second for each request, and seconds for each page of
 a scanned textbook, whose text has to be recognized first. No turn can wait for
 that, so a thread of its own reads the document to its end. A turn waits a few
 seconds at most and goes on with what has been read so far (ADR 0060, ADR 0069).
+What is still to be read is in the ledger of the Host, so that a reading goes on
+after the app was closed (:mod:`~deeptutor.learning.document_work`, ADR 0104).
 
 The text is kept for the version of the file it came from. A file that looks as
 it did then is not opened again: one look into each of six files took three
@@ -43,6 +45,8 @@ Read = Callable[[Document | None], AsyncIterator[Document]]
 
 #: About 2,500 dense pages. The text is searched, never sent as a whole.
 MAX_LIBRARY_CHARS = 4_000_000
+#: A document that is read by then is on no list. Whoever wants it is still there.
+FIRST_SECONDS = 3.0
 #: How long a message waits for a text that it is the first to ask for.
 TURN_SECONDS = 8.0
 #: The message that the outline is made from has more use for the first pages.
@@ -88,6 +92,14 @@ class _Reading:
     thread: threading.Thread | None = None
     #: What is in the file, once that is known and nobody else is reading it.
     content: str = ""
+    #: What it goes on from, and how the rest is read.
+    kept: Document | None = None
+    read: Read | None = None
+    #: The reading under way. It belongs to the event loop that has begun it.
+    source: AsyncIterator[Document] | None = None
+    loop: asyncio.AbstractEventLoop | None = None
+    #: Held by the thread that reads. The ledger may hand the work out meanwhile.
+    busy: threading.Lock = field(default_factory=threading.Lock)
 
     def seconds(self) -> float:
         """How long it took to read what is there."""
@@ -155,7 +167,7 @@ async def text_of(
     current = kept is not None and is_current(kept)
     if current and kept["complete"]:
         return _handed_out(kept)
-    reading = _begin(place, kept, read, there=kept if current else None)
+    reading = _begin(metadata, kept, read, there=kept if current else None)
     while reading.ended is None and reading.seconds() < wait:
         if reading.document and reading.document["complete"]:
             break  # Read again for another setting; until then the text is what it was.
@@ -192,7 +204,7 @@ async def progress_of(
         return _progress("failed", failed.document, str(failed.error))
     if current and not whole and not running and _takes_long(kept):
         return _progress("waiting", kept)
-    reading = _begin(place, kept, read, there=kept if current else None, wanted=whole)
+    reading = _begin(metadata, kept, read, there=kept if current else None, wanted=whole)
     while reading.ended is None and time.monotonic() - reading.began < wait:
         await asyncio.sleep(_POLL_SECONDS)
     if reading.error:
@@ -267,23 +279,28 @@ def _handed_out(document: Document) -> Document:
 
 
 def _begin(
-    place: Path,
+    metadata: dict[str, Any],
     kept: Document | None,
     read: Read,
     *,
     there: Document | None,
     wanted: bool = True,
 ) -> _Reading:
+    place = _place(metadata)
     with _guard:
         reading = _readings.get(place)
         if reading and reading.counts():
-            reading.wanted = reading.wanted or wanted
-            return reading
-        before = (kept or {}).get("seconds", 0.0)
-        reading = _readings[place] = _Reading(before=before, document=there, wanted=wanted)
+            if wanted and not reading.wanted:
+                reading.wanted = True
+                _note_that_it_is_wanted(metadata, reading)
+            if reading.ended is not None or reading.thread and reading.thread.is_alive():
+                return reading
+            # The ledger goes on with it since the start of the app. It may be stopped there.
+        else:
+            reading = _readings[place] = _new_reading(kept, read, there=there, wanted=wanted)
         reading.thread = threading.Thread(
             target=contextvars.copy_context().run,
-            args=(_read_to_the_end, place, reading, kept, read),
+            args=(_have_it_read, metadata, reading),
             name="deeptutor-whole-document",
             daemon=True,
         )
@@ -291,37 +308,119 @@ def _begin(
         return reading
 
 
-def _read_to_the_end(
-    place: Path, reading: _Reading, kept: Document | None, read: Read
-) -> None:
-    async def follow() -> None:
-        saved = time.monotonic()
-        async for document in read(kept):
+def _new_reading(
+    kept: Document | None, read: Read, *, there: Document | None, wanted: bool
+) -> _Reading:
+    before = (kept or {}).get("seconds", 0.0)
+    return _Reading(before=before, document=there, wanted=wanted, kept=kept, read=read)
+
+
+def _have_it_read(metadata: dict[str, Any], reading: _Reading) -> None:
+    """In a thread: what takes a while as work of the ledger, or here while there is none."""
+    place = _place(metadata)
+    try:
+        asyncio.run(read_a_while(metadata, reading, FIRST_SECONDS))
+        if reading.ended is None:
+            _have_the_rest_read(metadata, reading)
+    except Exception as error:  # Its own failure is noted already, and says more.
+        reading.error = reading.error or error
+    finally:
+        _over(place, reading)
+
+
+def _have_the_rest_read(metadata: dict[str, Any], reading: _Reading) -> None:
+    from deeptutor.learning import document_work
+
+    try:
+        # An earlier request may have been about to end when this one joined it.
+        while reading.ended is None:
+            asyncio.run(
+                document_work.have_read(_place(metadata).stem, metadata, whole=reading.wanted)
+            )
+    except document_work.HostAway:
+        asyncio.run(read_a_while(metadata, reading, float("inf")))
+
+
+def _note_that_it_is_wanted(metadata: dict[str, Any], reading: _Reading) -> None:
+    """After a restart too, a document that was only looked at is read to its end."""
+    from deeptutor.learning import document_work
+
+    def note() -> None:
+        try:
+            asyncio.run(document_work.now_wanted(_place(metadata).stem, metadata))
+        except Exception as error:
+            logger.info("The ledger did not hear that a document is needed: %s", error)
+
+    threading.Thread(target=contextvars.copy_context().run, args=(note,), daemon=True).start()
+
+
+def reading_of(metadata: dict[str, Any], read: Read, *, wanted: bool) -> _Reading:
+    """The reading that is under way, or the one that an earlier run of the app has left."""
+    place = _place(metadata)
+    kept = _load(place)
+    with _guard:
+        reading = _readings.get(place)
+        if reading is None or reading.ended is not None:
+            reading = _readings[place] = _new_reading(kept, read, there=None, wanted=wanted)
+        reading.wanted = reading.wanted or wanted
+        return reading
+
+
+async def read_a_while(metadata: dict[str, Any], reading: _Reading, seconds: float) -> bool:
+    """Go on for *seconds*, keep what is there, and tell whether that is the end of it."""
+    while not reading.busy.acquire(blocking=False):
+        await asyncio.sleep(_POLL_SECONDS)
+    try:
+        if reading.error:
+            raise reading.error
+        if reading.ended is not None:
+            return True
+        return await _read_a_while(_place(metadata), reading, time.monotonic() + seconds)
+    finally:
+        reading.busy.release()
+
+
+async def _read_a_while(place: Path, reading: _Reading, ends: float) -> bool:
+    _mine.set(reading)
+    if reading.loop is not asyncio.get_running_loop():
+        # The loop that had begun it has ended, and the reading with it.
+        reading.loop = asyncio.get_running_loop()
+        reading.source = aiter(reading.read(reading.document or reading.kept))
+    saved = time.monotonic()
+    try:
+        while (document := await anext(reading.source, None)) is not None:
             before = reading.document
             if before and before["complete"] and before["sha256"] == document["sha256"]:
                 if not document["complete"]:
                     continue  # The text as it was serves until the new one is whole.
             reading.document = document = {**document, "seconds": reading.seconds()}
             looked = not (document["complete"] or reading.wanted) and _takes_long(document)
-            if document["complete"] or looked or time.monotonic() - saved > _SAVE_SECONDS:
+            now = time.monotonic()
+            pause = now > ends and not document["complete"]
+            if document["complete"] or looked or pause or now - saved > _SAVE_SECONDS:
                 _keep(place, document)
-                saved = time.monotonic()
+                saved = now
             if looked and _let_go(place, reading):
-                return
-
-    _mine.set(reading)
-    try:
-        asyncio.run(follow())
+                return True
+            if pause:
+                return False
     except Exception as error:
         logger.warning("A document was not read to its end: %s", error)
         if reading.document:
             _keep(place, reading.document)
         reading.error = error
-    finally:
-        with _guard:
+        _over(place, reading)
+        raise
+    _over(place, reading)
+    return True
+
+
+def _over(place: Path, reading: _Reading) -> None:
+    with _guard:
+        if reading.ended is None:
             reading.ended = time.monotonic()
-            if reading.error is None and _readings.get(place) is reading:
-                del _readings[place]
+        if reading.error is None and _readings.get(place) is reading:
+            del _readings[place]
 
 
 def _let_go(place: Path, reading: _Reading) -> bool:
@@ -451,6 +550,7 @@ def forget_all() -> None:
 
 
 __all__ = [
+    "FIRST_SECONDS",
     "LOOK_SECONDS",
     "MAX_LIBRARY_CHARS",
     "NOTE_SECONDS",
@@ -460,6 +560,8 @@ __all__ = [
     "TURN_SECONDS",
     "document_key",
     "progress_of",
+    "read_a_while",
     "read_elsewhere",
+    "reading_of",
     "text_of",
 ]

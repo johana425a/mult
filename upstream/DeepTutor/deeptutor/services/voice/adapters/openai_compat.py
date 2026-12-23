@@ -401,7 +401,9 @@ class OpenAICompatSTTAdapter(BaseSTTAdapter):
         }
         data: dict[str, str] = {"model": config.model, "response_format": response_format}
         if config.language:
-            data["language"] = config.language
+            # OpenAI's newer model takes a list, and refuses the field of the older ones.
+            newer = config.model.rpartition("/")[2].startswith("gpt-transcribe")
+            data["languages[]" if newer else "language"] = config.language
         headers = {**auth, **(config.extra_headers or {})}
         return await client.post(url, headers=headers, files=files, data=data)
 

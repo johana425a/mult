@@ -40,6 +40,8 @@ describe("messages from the desktop's own services", () => {
     ["Completed 2/7 outlines; 3 pages generated", "已完成 2/7 部分，共 3 页"],
     ["TTS generation INCOMPLETE: 3 written, 8 speech actions left silent", "配音没有全部完成：已生成 3 段，还有 8 段没有声音，可以先看文字学习"],
     ["Materials cannot exceed 100 MB.", "资料不能超过 100 MB。"],
+    ['"生化.zip" is not a ZIP archive, or it is damaged.', "“生化.zip”不是 ZIP 压缩包，或者已经损坏。"],
+    ["Knowledge base '生化' already exists", "已经有叫“生化”的知识库了，请换个名字。"],
   ])("translates %s", (message, expected) => {
     expect(serviceMessage(message)).toBe(expected);
   });

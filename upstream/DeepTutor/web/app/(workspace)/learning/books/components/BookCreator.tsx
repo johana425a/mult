@@ -503,8 +503,8 @@ function ProposalForm({
         </span>
         <input
           type="number"
-          min={2}
-          max={12}
+          min={1}
+          max={60}
           value={proposal.estimated_chapters}
           onChange={e => update({ estimated_chapters: Number(e.target.value) || 0 })}
           className="mt-1 w-full rounded-md border border-[var(--border)] bg-[var(--background)] px-2.5 py-1.5 text-sm text-[var(--foreground)]"

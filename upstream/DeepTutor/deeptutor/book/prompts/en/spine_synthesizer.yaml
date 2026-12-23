@@ -9,8 +9,9 @@ draft_system: |
      seed but feel free to add / drop / merge. Edges point from prerequisite to
      dependent concept ("depends_on") or "extends" / "related" where relevant.
   2. ``chapters`` – a chapter spine that *covers* the concept graph. Each
-     chapter should pick up one or more nodes (``covers`` field). Order should
-     follow a topological order of concept dependencies.
+     chapter should pick up one or more nodes (``covers`` field). The order
+     you write them in is the order of the book, nothing sorts them later:
+     what comes first is what the later chapters build on.
 
   Output ONLY this JSON shape (no prose, no markdown fences):
   {
@@ -39,7 +40,9 @@ draft_system: |
   }
 
   Guidelines:
-  - Number of chapters should match the proposal's ``estimated_chapters`` (±1).
+  - The number of chapters is the proposal's ``estimated_chapters``.
+  - ``learner_request`` holds the learner's own words. When they ask for a
+    number, a division or an order of the chapters, do what they say.
   - Every chapter should ``cover`` at least one concept node; every concept
     node should be covered by at least one chapter.
   - ``source_pages`` are the pages of the materials that the chapter is
@@ -84,8 +87,11 @@ critique_system: |
 
   Look for:
   - Concept nodes never covered by any chapter (or vice versa).
-  - Chapters whose prerequisites are inconsistent with the concept graph.
-  - Cycles or contradictions among ``depends_on`` edges.
+  - A number, a division or an order of the chapters that is not what the
+    learner asked for (``learner_request``).
+  - A chapter that comes before what it builds on.
+  - The edges of the concept graph point from a prerequisite to the concept
+    that depends on it. That is agreed and not an issue.
   - Chapters that are too broad / too narrow relative to the proposal scope.
   - Redundant chapters or near-duplicate concept nodes.
   - Content of the materials that belongs to this book and is in no chapter
@@ -121,8 +127,9 @@ revise_system: |
   with the SAME schema as the draft step (``concept_graph`` + ``chapters``).
 
   Apply the fix hints faithfully. If a critique entry is unclear or
-  conflicting, prefer the option that increases concept-graph coverage and
-  topological consistency. Do not introduce new chapters that were not
+  conflicting, prefer the option that increases concept-graph coverage. The
+  edges still point from a prerequisite to the concept that depends on it, and
+  the order of the chapters is the order of the book. Do not introduce new chapters that were not
   hinted at unless coverage clearly demands it. Every chapter names its
   ``source_pages``; copy them from the prior draft where nothing changes.
 

@@ -52,6 +52,8 @@ export function describeRun(
   let part: RunPart | null = null;
   let finished = true;
   let leftOut = false;
+  /** Parts beyond the number the learner allows. */
+  let unread = 0;
 
   const note = (
     seq: number,
@@ -81,6 +83,9 @@ export function describeRun(
             fresh: count("new") || count("new_l2_entries"),
           },
         );
+        break;
+      case "chunked":
+        unread = count("left");
         break;
       case "progress":
         if (["update", "audit", "dedup"].includes(words("mode"))) {
@@ -164,6 +169,13 @@ export function describeRun(
             : "The model gave no usable answer, so nothing was changed.",
         );
         break;
+      case "waiting":
+        note(
+          seq,
+          "warn",
+          "The model cannot be reached just now. This goes on by itself.",
+        );
+        break;
       case "done":
         // Joining double sources follows on its own and says nothing.
         if ("rewrote" in payload) break;
@@ -191,7 +203,17 @@ export function describeRun(
         });
         break;
       case "run_ended":
-        if (payload.status === "done" && finished) note(seq, "ok", "Finished");
+        if (payload.status !== "done") break;
+        if (unread > 0) {
+          note(
+            seq,
+            "warn",
+            startedMode === "update"
+              ? "As many parts as you allow were read. Parts still to read: {{n}}. Start once more to go on."
+              : "As many parts as you allow were compared. Not compared: {{n}}. Allow more parts to compare them too.",
+            { n: unread },
+          );
+        } else if (finished) note(seq, "ok", "Finished");
         break;
     }
   }

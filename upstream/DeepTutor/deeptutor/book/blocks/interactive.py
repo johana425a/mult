@@ -90,6 +90,7 @@ class InteractiveGenerator(BlockGenerator):
             {
                 "render_type": "html",
                 "code": {"language": "html", "content": review.optimized_code},
+                "caption": analysis.caption,
                 "description": analysis.description,
                 "chart_type": analysis.chart_type,
             },

@@ -6,6 +6,7 @@ from collections.abc import Mapping
 import json
 from typing import Any
 
+from deeptutor.services.llm.openai_models import openai_output_limit, rules_go_into_input
 from deeptutor.services.session.provider_response_state import (
     normalize_provider_response_state,
 )
@@ -93,6 +94,15 @@ def convert_messages(messages: list[dict[str, Any]]) -> tuple[str, list[dict[str
             )
 
     return "\n\n".join(rules), input_items
+
+
+def conversation_body(messages: list[dict[str, Any]], model: str | None) -> dict[str, Any]:
+    """The ``instructions`` and ``input`` of a request to *model*."""
+    instructions, input_items = convert_messages(messages)
+    if instructions and rules_go_into_input(model):
+        rules = {"role": "developer", "content": [{"type": "input_text", "text": instructions}]}
+        return {"instructions": None, "input": [rules, *input_items]}
+    return {"instructions": instructions or None, "input": input_items}
 
 
 def _plain_text(content: Any) -> str:
@@ -238,6 +248,14 @@ def add_chat_settings(body: dict[str, Any], extra_kwargs: Mapping[str, Any]) -> 
     it does not know before anything is sent.
     """
     settings = adapt_chat_kwargs_to_responses(extra_kwargs)
+    if "max_output_tokens" in settings and extra_kwargs.get("max_output_tokens") is None:
+        # The chat name of the limit means the answer. What the model thinks
+        # comes on top of it, as in the limit that the body was built with.
+        settings["max_output_tokens"] = openai_output_limit(
+            body.get("model"),
+            (body.get("reasoning") or {}).get("effort"),
+            settings["max_output_tokens"],
+        )
     answer_format = settings.pop("response_format", None)
     body.update(settings)
     if not answer_format:

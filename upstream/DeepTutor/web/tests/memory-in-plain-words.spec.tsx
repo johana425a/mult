@@ -282,6 +282,27 @@ describe("what a run says", () => {
     ).toEqual(["[1/1 read]", "有一条和出处对不上，没有记下：甲"]);
   });
 
+  it("says that it goes on once the model is back", () => {
+    expect(
+      update(
+        start,
+        { stage: "progress", mode: "update", turn: 1, total: 1 },
+        { stage: "llm_io_start", turn: 1, chunk_index: 0 },
+        { stage: "llm_io_end", turn: 1, response: "", error: "offline" },
+        { stage: "waiting", message: "The model connection was interrupted." },
+        ...part(1, 1),
+        { stage: "facts_extracted", kept: 1, added: 1 },
+        { stage: "run_ended", status: "done" },
+      ),
+    ).toEqual([
+      "[1/1 failed]",
+      "暂时连不上模型，恢复后会自己接着整理。",
+      "[1/1 read]",
+      "记下 1 条要点",
+      "整理完成",
+    ]);
+  });
+
   it("does not call a run finished that left something out", () => {
     const lines = update(
       start,
@@ -297,6 +318,31 @@ describe("what a run says", () => {
       "[1/1 read]",
       "[1/1 再问 read]",
       "模型没有给出能用的回答，这一段下次再读。",
+    ]);
+  });
+
+  it("says how much is left when the allowed parts are used up", () => {
+    const tidied = (mode: "update" | "audit") =>
+      describeRun(
+        run(
+          { stage: "run_started", mode },
+          { stage: "chunked", chunks: 1, left: 17 },
+          { stage: "progress", mode, turn: 1, total: 1 },
+          { stage: "llm_io_start", turn: 1, chunk_index: 0 },
+          { stage: "llm_io_end", turn: 1, response: "{}", error: null },
+          { stage: "done", facts_added: 0, parts_unread: 0 },
+          { stage: "run_ended", status: "done" },
+        ),
+        mode,
+        "L2",
+      ).map(say);
+    expect(tidied("update")).toEqual([
+      "[1/1 read]",
+      "这次能读的段数用完了，还有 17 段没读。再整理一次会接着读。",
+    ]);
+    expect(tidied("audit")).toEqual([
+      "[1/1 read]",
+      "这次能读的段数用完了，还有 17 段没有核对。想全部核对，把“最多读几段”调大。",
     ]);
   });
 

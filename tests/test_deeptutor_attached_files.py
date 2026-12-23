@@ -388,6 +388,19 @@ class ChatPdfTests(unittest.TestCase):
                     attachment_store=SimpleNamespace(resolve_path=lambda **_: Path("扫描.pdf"))))
             self.assertEqual(texts, ["[File: 扫描.pdf]\n识别出的正文", "[File: b.txt]\n正文"])
 
+    def test_two_pdfs_of_one_name_keep_a_text_each(self):
+        from deeptutor.services.session import attachment_parsing
+
+        texts = {"a1": "上册的正文", "a2": "下册的正文"}
+        parse = mock.Mock(side_effect=lambda path, **_: SimpleNamespace(markdown=texts[Path(path).name]))
+        with mock.patch.object(attachment_parsing, "get_parse_service", return_value=SimpleNamespace(parse=parse)):
+            _, contexts = asyncio.run(attachment_parsing.parse_chat_pdf_attachments(
+                [attachment("讲义.pdf"), attachment("讲义.pdf", id="a2")], session_id="s",
+                document_texts=["[File: 讲义.pdf]\n上", "[File: b.txt]\n正文", "[File: 讲义.pdf]\n下"],
+                attachment_store=SimpleNamespace(resolve_path=lambda **key: Path(key["attachment_id"]))))
+        self.assertEqual(contexts, [
+            "[File: 讲义.pdf]\n上册的正文", "[File: b.txt]\n正文", "[File: 讲义.pdf]\n下册的正文"])
+
     def test_the_text_only_parse_leaves_page_pictures_out_and_keeps_its_own_cache(self):
         from deeptutor.services.parsing.engines.text_only.engine import TextOnlyParser
         from deeptutor.services.parsing.service import ParseService

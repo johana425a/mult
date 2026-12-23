@@ -37,6 +37,7 @@ from deeptutor.services.llm.openai_models import is_openai_reasoning_model
 from deeptutor.services.llm.reasoning_params import (
     build_openai_compatible_reasoning_kwargs,
 )
+from deeptutor.services.llm.types import finish_was_truncated
 from deeptutor.services.llm.request_limits import create_within_limits
 from deeptutor.services.provider_registry import (
     api_format_for_provider,
@@ -536,13 +537,17 @@ class _ProviderOpenAIAdapter:
                         thinking_blocks=response.thinking_blocks,
                         provider_specific_fields=response.provider_specific_fields,
                     ),
-                    finish_reason=(
-                        "tool_calls" if response.tool_calls else response.finish_reason or "stop"
-                    ),
+                    finish_reason=_finish_reason(response),
                 )
             ],
             usage=response.usage or None,
         )
+
+
+def _finish_reason(response: Any) -> str:
+    """How an answer ended. One that the output limit cut off is not a finished tool call."""
+    reason = response.finish_reason or "stop"
+    return "tool_calls" if response.tool_calls and not finish_was_truncated(reason) else reason
 
 
 def _provider_streams_tool_args(provider: Any) -> bool:
@@ -720,9 +725,7 @@ class _ProviderOpenAIStream:
                 provider_fields["thinking_blocks"] = response.thinking_blocks
             await self._queue.put(
                 _openai_stream_chunk(
-                    finish_reason=(
-                        "tool_calls" if response.tool_calls else response.finish_reason or "stop"
-                    ),
+                    finish_reason=_finish_reason(response),
                     usage=response.usage or None,
                     provider_specific_fields=provider_fields,
                 )

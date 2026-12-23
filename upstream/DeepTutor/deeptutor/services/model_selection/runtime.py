@@ -14,6 +14,7 @@ from deeptutor.services.llm import config as llm_config_module
 from deeptutor.services.llm.config import LLMConfig
 from deeptutor.services.llm.anthropic_models import claude_efforts
 from deeptutor.services.llm.openai_models import is_openai_reasoning_model
+from deeptutor.services.model_selection.llm import LLMSelection
 
 
 def llm_config_from_resolved(resolved: ResolvedLLMConfig) -> LLMConfig:
@@ -46,7 +47,9 @@ def resolve_llm_config_for_selection(selection: Any) -> LLMConfig:
         config = llm_config_module.get_llm_config()
     else:
         config = llm_config_from_resolved(resolve_llm_runtime_config(llm_selection=selection))
-    return with_supported_reasoning_default(config, selection)
+    config = with_supported_reasoning_default(config, selection)
+    parsed = LLMSelection.from_payload(selection)
+    return replace(config, selection=parsed.to_dict() if parsed else None)
 
 
 def with_supported_reasoning_default(config: LLMConfig, selection: Any = None, *, metadata=None) -> LLMConfig:

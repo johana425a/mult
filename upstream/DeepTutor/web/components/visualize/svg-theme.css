@@ -8,7 +8,8 @@
    Ramp values are Claude's 9-ramp palette. Light = 50 fill / 600 stroke /
    800 text; dark = 800 fill / 200 stroke / 100 text — switched via .dark. */
 
-.dt-svg-root svg {
+/* Only the drawing itself: an <svg> inside it keeps the size that it names. */
+.dt-svg-root > svg {
   display: block;
   width: 100%;
   height: auto;
@@ -242,4 +243,45 @@
   )
   text {
   fill: var(--text);
+}
+
+/* DeepSteam: what a ramp group holds besides its own direct shapes. A curve or a
+   line had no stroke here, so both curves of an energy diagram were invisible, and
+   a shape in a nested <g> was black. Now each takes the nearest ramp: a line its
+   stroke, a closed path the fill too.
+
+   Outside a ramp the variables do not exist and the element inherits, as before.
+   :where() has no weight, so .box, .arr, .leader and the drawing's own <style>
+   win, and :not() leaves the colours that a drawing names itself. */
+.dt-svg-root
+  :is(
+    .c-gray,
+    .c-blue,
+    .c-teal,
+    .c-coral,
+    .c-pink,
+    .c-purple,
+    .c-green,
+    .c-amber,
+    .c-red
+  ) {
+  --line-fill: none;
+}
+:where(
+  .dt-svg-root
+    :is(rect, circle, ellipse, polygon, path, line, polyline):not([stroke])
+) {
+  stroke: var(--stroke);
+}
+:where(.dt-svg-root :is(path, polyline):not([fill])) {
+  fill: var(--line-fill);
+}
+:where(
+  .dt-svg-root
+    :is(rect, circle, ellipse, polygon, path[d$="z" i]):not([fill])
+) {
+  fill: var(--fill);
+}
+.dt-svg-root :is(rect, circle, ellipse, polygon)[fill="none"] {
+  fill: none;
 }

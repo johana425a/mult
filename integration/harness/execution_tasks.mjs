@@ -2,7 +2,7 @@
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
-import { executionError } from './execution_errors.mjs';
+import { executionError, safeMessage } from './execution_errors.mjs';
 import { isDeclined } from './model_failures.mjs';
 import { readStateFile, writeStateFile } from './state_files.mjs';
 
@@ -115,6 +115,7 @@ function summaryText(interaction, title) {
     : older);
 }
 function seedBranch(interaction) {
+  interaction.seeded = true;
   const history = interaction.history;
   const summary = summaryText(interaction, 'Summary of the conversation before those messages:');
   if (typeof history !== 'string' || !history || history === '[]') {
@@ -142,17 +143,34 @@ function seedBranch(interaction) {
 // out. When the store condenses those messages later, its summary is the only
 // place where they still reach the model, so the session gets each new version
 // until the summary covers everything said before the session was seeded.
+const GAP_TITLE = 'Summary of earlier messages that this session has not seen in full:';
 function passGap(previous, interaction) {
   const gap = previous.interaction?.seed_gap;
   if (!gap || !interaction?.native_branch) return;
   const summary = digest(interaction.history_summary);
   if (summary !== gap.summary) {
-    const text = summaryText(interaction, 'Summary of earlier messages that this session has not seen in full:');
+    const text = summaryText(interaction, GAP_TITLE);
     interaction.runtime_context = [text, interaction.runtime_context].filter(Boolean).join('\n\n');
   }
   const covered = Number.isInteger(gap.needs) && interaction.history_position?.summarised >= gap.needs;
   if (summary === gap.summary || !covered) interaction.seed_gap = {...gap, summary};
 }
+
+// The stored session of a conversation can be gone or unreadable: a damaged
+// file, a record that a move had to set aside (ADR 0108). DeepTutor keeps the
+// conversation itself and sends it with every request, so a new session takes
+// over from there. Only the tool results of earlier turns are lost.
+function seedAgain(interaction) {
+  if (interaction.seeded) return; // The lost session was this request's own.
+  const gap = summaryText(interaction, GAP_TITLE), context = interaction.runtime_context;
+  // passGap wrote this for the old session. The seed brings its own summary.
+  if (gap && context?.startsWith(gap)) interaction.runtime_context = context.slice(gap.length).replace(/^\n\n/, '');
+  delete interaction.seed_gap;
+  seedBranch(interaction);
+}
+// Another process may still hold the session, as while a Host is replaced.
+// It is whole then: the turn fails, and trying again finds everything.
+const inUse = cause => cause?.name === 'SessionAlreadyOwnedError';
 
 // Stop must always free the conversation. A healthy Host settles a stopped
 // turn within a second or two; after this grace the task is closed locally
@@ -317,7 +335,18 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
         check();
       }
       if (closed || task.status !== 'queued') return;
-      const previous = await workspaces.events(task.session_id);
+      const previous = await workspaces.events(task.session_id).catch(async cause => {
+        check();
+        if (!task.interaction?.native_branch || inUse(cause)) throw cause;
+        // A workspace that is not there refuses this too. The task then keeps
+        // its session, which may be whole on a drive that is not connected.
+        const result = await workspaces.createSession({ workspace_id: task.workspace_id, title: task.source });
+        console.warn('Stored conversation cannot be opened; a new session continues it:', task.session_id, cause?.code ?? cause?.name, safeMessage(cause?.message));
+        check();
+        seedAgain(task.interaction);
+        task.session_id = result.session.id; await save();
+        return workspaces.events(task.session_id);
+      });
       check();
       task.start_seq = previous.next_seq;
       delete task.end_seq;

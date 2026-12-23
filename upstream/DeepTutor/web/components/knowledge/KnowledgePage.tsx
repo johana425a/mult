@@ -14,6 +14,7 @@ import { useTranslation } from "react-i18next";
 import { Loader2 } from "lucide-react";
 import { useKnowledgeBases } from "@/hooks/useKnowledgeBases";
 import { updateRagProviderMode } from "@/features/knowledge/api/engines";
+import KbImportReport, { worthTelling } from "./KbImportReport";
 import KnowledgeHome, { type KnowledgeHomeSection } from "./KnowledgeHome";
 import {
   decodeResourceSegment,
@@ -21,6 +22,7 @@ import {
 } from "@/lib/resource-routes";
 import type {
   IndexingLLMSelection,
+  KnowledgeImportReport,
   LinkedFolderInfo,
   SyncFolderResponse,
 } from "@/features/knowledge/model/types";
@@ -113,6 +115,11 @@ export default function KnowledgePage() {
   const [homeSection, setHomeSection] =
     useState<KnowledgeHomeSection>(initialHomeSection);
   const [createOpen, setCreateOpen] = useState(false);
+  // The last upload, until the learner closes the notice or uploads again.
+  const [imported, setImported] = useState<{
+    kb: string;
+    report?: KnowledgeImportReport;
+  } | null>(null);
   const [kiwixOpen, setKiwixOpen] = useState(false);
   const [createPreset, setCreatePreset] = useState<{
     mode: "new" | "link";
@@ -252,7 +259,9 @@ export default function KnowledgePage() {
     }) => {
       try {
         const result = await createKb(params);
-        openKb(result.id || `account:kb:${params.name}`);
+        const created = result.id || `account:kb:${params.name}`;
+        setImported({ kb: created, report: result.import_report });
+        openKb(created);
       } catch (err) {
         setError(calmActionError(err, "action"));
         throw err;
@@ -310,7 +319,8 @@ export default function KnowledgePage() {
   const handleUpload = useCallback(
     async (kbName: string, files: File[], destSubdir?: string) => {
       try {
-        await uploadFiles(kbName, files, undefined, destSubdir);
+        const result = await uploadFiles(kbName, files, undefined, destSubdir);
+        setImported({ kb: kbName, report: result.import_report });
       } catch (err) {
         setError(calmActionError(err, "action"));
         throw err;
@@ -417,6 +427,16 @@ export default function KnowledgePage() {
           </div>
         </div>
       )}
+
+      {view === "kb" &&
+      selectedKb &&
+      imported?.kb === knowledgeBaseRef(selectedKb) &&
+      worthTelling(imported.report) ? (
+        <KbImportReport
+          report={imported.report}
+          onClose={() => setImported(null)}
+        />
+      ) : null}
 
       {loading ? (
         <div className="flex flex-1 items-center justify-center">

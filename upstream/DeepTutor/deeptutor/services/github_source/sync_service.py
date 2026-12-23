@@ -50,6 +50,7 @@ class GitHubSourceSyncService(BaseSourceSyncService):
                         source=source,
                         base_dir=base_dir,
                         client=self._client,
+                        priority="background",
                     )
                 except Exception as exc:
                     manager.update_github_source_state(

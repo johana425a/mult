@@ -121,7 +121,10 @@ function responsesRequest(shape, messages, body, settings) {
         output: typeof message.content === 'string' ? message.content : JSON.stringify(message.content) });
     }
   });
-  const request = { model: shape.model, instructions: rules.join('\n\n') || null, input, ...settings, stream: true };
+  const text = rules.join('\n\n');
+  // Some models read `instructions` behind the input and never keep them (ADR 0107).
+  if (text && shape.rules_in_input) input.unshift({ role: 'developer', content: [{ type: 'input_text', text }] });
+  const request = { model: shape.model, instructions: shape.rules_in_input ? null : text || null, input, ...settings, stream: true };
   if (body.tools?.length) {
     request.tools = body.tools.map(tool => tool.type === 'function' ? tool.function : tool).filter(tool => tool?.name)
       .map(tool => ({ type: 'function', name: tool.name, description: tool.description || '', parameters: tool.parameters ?? {} }));

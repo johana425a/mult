@@ -2047,7 +2047,8 @@ export function AssistantActivity({
               isStreaming={isStreaming}
             />
           ) : null}
-          {loadFailed || !(hasProcess || hasTrace) ? (
+          {/* Only while open: its dot would go on moving in the closed fold. */}
+          {open && (loadFailed || !(hasProcess || hasTrace)) ? (
             <TraceLoadingRow failed={loadFailed} onRetry={() => void toggleTrace(true)} />
           ) : null}
         </ActivityFold>

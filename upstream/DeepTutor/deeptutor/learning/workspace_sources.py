@@ -479,7 +479,9 @@ class _Text:
             request["document_sha256"] = self.sha256
         answer = await _ask_reader(self.metadata, **request)
         if not answer.get("ok"):
-            raise ValueError(await asyncio.to_thread(_refusal, self.metadata, answer))
+            refused = ValueError(await asyncio.to_thread(_refusal, self.metadata, answer))
+            refused.retryable = bool((answer.get("error") or {}).get("retryable"))
+            raise refused
         workspace_id = self.metadata["workspace_id"]
         if answer.get("workspace_id", workspace_id) != workspace_id or answer.get("path") != path:
             raise ValueError("workspace_document_identity_mismatch")
@@ -710,14 +712,14 @@ async def reading_progress(
         if metadata.get("locator"):  # One place is read when it is needed.
             return whole_documents.Progress("ready")
         progress = await whole_documents.progress_of(
-            *await _way_to_read(metadata), whole=whole, wait=wait
+            *await way_to_read(metadata), whole=whole, wait=wait
         )
     except Exception as error:
         progress = whole_documents.Progress("failed", error=str(error))
     return replace(progress, error=failure_code(progress.error)) if progress.error else progress
 
 
-async def _way_to_read(metadata: dict[str, Any]) -> tuple[Any, Any, Any]:
+async def way_to_read(metadata: dict[str, Any]) -> tuple[Any, Any, Any]:
     """What :mod:`~deeptutor.learning.whole_documents` has to know about a document."""
     looks = await asyncio.to_thread(_looks_of, metadata)
     return (
@@ -729,7 +731,7 @@ async def _way_to_read(metadata: dict[str, Any]) -> tuple[Any, Any, Any]:
 
 async def _whole_document(metadata: dict[str, Any], *, limit: int, wait: float) -> dict[str, Any]:
     """All of a document, or evenly spread parts that fit into *limit* characters."""
-    document = await whole_documents.text_of(*await _way_to_read(metadata), wait=wait)
+    document = await whole_documents.text_of(*await way_to_read(metadata), wait=wait)
     if metadata.get("document_sha256", document["sha256"]) != document["sha256"]:
         raise ValueError("workspace_document_changed_reselect_source")
     if limit and sum(len(row["text"]) + _HEADER_CHARS for row in document["units"]) > limit:

@@ -13,6 +13,7 @@ import { KeptThoughts, countOn } from './kept_thoughts.mjs';
 import { RequestLimits } from './model_limits.mjs';
 import { postJson } from './model_network.mjs';
 import { providerRequest } from './model_requests.mjs';
+import { connectionName, modelSeats, takeSeat } from './model_seats.mjs';
 
 export const PLAN_VERSION = 1;
 const LIFETIME_MS = 86_400_000, MOST_OPEN = 1024;
@@ -66,13 +67,13 @@ const withoutStatus = request => ({ ...request, input: request.input.map(item =>
 }) });
 
 export class ModelConnections {
-  #open = new Map(); #keys = new Map(); #limits = new RequestLimits(); #thoughts = new KeptThoughts();
+  #seatOf = new WeakMap(); #open = new Map(); #keys = new Map(); #limits = new RequestLimits(); #thoughts = new KeptThoughts();
   #noFormat = new Set(); #noNamedTool = new Set(); #noStatus = new Set(); #responses = new Map();
   /** Whether a model's service marks the end of its answers. */
   #marksEnd = new Map();
 
   /** `readCalls` asks the backend, the one place that reads and repairs tool calls. */
-  constructor({ readCalls, post = postJson, limits, retry } = {}) { Object.assign(this, { readCalls, post, times: limits, retry }); }
+  constructor({ readCalls, post = postJson, limits, retry, seats = modelSeats() } = {}) { Object.assign(this, { readCalls, post, times: limits, retry, seats }); }
 
   /** Keep the plan of one execution. */
   open(id, guard, plan) {
@@ -166,10 +167,14 @@ export class ModelConnections {
       const ready = path === '/responses' && this.#noStatus.has(model) ? withoutStatus(request) : request;
       try {
         const response = await this.#limits.send(plan.base_url, ready, extras, sent => this.#post(plan, path, sent, both));
-        const { ended, ...answer } = await read(response, out, { ...this.times, abort: () => stalled.abort() });
-        if (this.#brokeOff(model, ended)) throw new ProviderError('The stream ended before the answer was complete', { network: true });
-        if (answer.finish === 'content_filter') throw new ProviderError(DECLINED, { status: 400 });
-        return answer;
+        const seat = this.#seatOf.get(response);
+        try {
+          const { ended, ...answer } = await read(response, out, { ...this.times, abort: () => stalled.abort() });
+          if (this.#brokeOff(model, ended)) throw new ProviderError('The stream ended before the answer was complete', { network: true });
+          if (answer.finish === 'content_filter') throw new ProviderError(DECLINED, { status: 400 });
+          seat.release('answered');
+          return answer;
+        } catch (error) { seat.release(signal?.aborted ? undefined : error); throw error; }
       } catch (error) {
         signal?.throwIfAborted();
         // Each of these is learned once, so none can repeat.
@@ -195,8 +200,14 @@ export class ModelConnections {
     const keys = this.#keys.get(id);
     for (let left = Math.max(2, plan.keys.length); ; left -= 1) {
       const key = keys.next();
-      try { return await this.post(plan.base_url + path, { headers: { ...plan.headers, Authorization: `Bearer ${key}` }, body, network: plan.network, signal }); }
-      catch (error) {
+      // The learner waits for this answer: it takes its seat at once.
+      const seat = await takeSeat(this.seats, connectionName(plan.base_url, key), { priority: 'now', model: body.model, signal });
+      try {
+        const response = await this.post(plan.base_url + path, { headers: { ...plan.headers, Authorization: `Bearer ${key}` }, body, network: plan.network, signal });
+        this.#seatOf.set(response, seat);
+        return response;
+      } catch (error) {
+        seat.release(error);
         if (error?.status !== 429) throw error;
         keys.limited(key);
         if (left <= 1) throw error;
