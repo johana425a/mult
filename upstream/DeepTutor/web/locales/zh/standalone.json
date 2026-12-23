@@ -898,5 +898,8 @@
   "Destination already contains a knowledge base named '{{title}}'.": "那个位置已经有一个叫“{{title}}”的知识库。",
   "Destination ID is reserved by an earlier knowledge-base move.": "那个位置以前有过同名的知识库，后来移走了，旧链接还指向它。请换一个位置。",
   "This knowledge base is shared with other accounts. Remove those grants before moving it.": "这个知识库共享给了别的账号。请先取消共享，再移动。",
-  "This knowledge base ID is reserved by an earlier move.": "以前有过同名的知识库，后来移到了别处，旧链接还指向它。请换个名字。"
+  "This knowledge base ID is reserved by an earlier move.": "以前有过同名的知识库，后来移到了别处，旧链接还指向它。请换个名字。",
+  "The list of knowledge bases cannot be read at the moment. Try again.": "知识库列表现在读不出来。请再试一次。",
+  "Workspace data is busy. Wait for active requests and tasks before retrying.": "别的操作正在使用这些数据。请等它结束，再试一次。",
+  "Restore this workspace before changing its data.": "这个工作区已归档。请先恢复它，再改动里面的内容。"
 }

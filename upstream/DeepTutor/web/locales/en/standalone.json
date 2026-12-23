@@ -898,5 +898,8 @@
   "Destination already contains a knowledge base named '{{title}}'.": "Destination already contains a knowledge base named '{{title}}'.",
   "Destination ID is reserved by an earlier knowledge-base move.": "Destination ID is reserved by an earlier knowledge-base move.",
   "This knowledge base is shared with other accounts. Remove those grants before moving it.": "This knowledge base is shared with other accounts. Remove those grants before moving it.",
-  "This knowledge base ID is reserved by an earlier move.": "This knowledge base ID is reserved by an earlier move."
+  "This knowledge base ID is reserved by an earlier move.": "This knowledge base ID is reserved by an earlier move.",
+  "The list of knowledge bases cannot be read at the moment. Try again.": "The list of knowledge bases cannot be read at the moment. Try again.",
+  "Workspace data is busy. Wait for active requests and tasks before retrying.": "Workspace data is busy. Wait for active requests and tasks before retrying.",
+  "Restore this workspace before changing its data.": "Restore this workspace before changing its data."
 }

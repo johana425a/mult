@@ -1,4 +1,5 @@
 """A knowledge base can be moved to another workspace and back again (ADR 0034)."""
+import json
 from pathlib import Path
 import sys
 import threading
@@ -12,11 +13,13 @@ from deeptutor.knowledge.manager import KnowledgeBaseManager  # noqa: E402
 from deeptutor.multi_user import grants, paths  # noqa: E402
 from deeptutor.multi_user.context import reset_current_user, set_current_user  # noqa: E402
 from deeptutor.multi_user.knowledge_access import current_kb_manager, resolve_kb  # noqa: E402
+from deeptutor.services.config.catalog_lock import CatalogUnreadable  # noqa: E402
 from deeptutor.services.workspace import (  # noqa: E402
     ContentWorkspaceService,
     WorkspaceError,
     kb_move,
 )
+from deeptutor.services.workspace.activity import data_activity  # noqa: E402
 from deeptutor.services.workspace.context import workspace_context  # noqa: E402
 from deeptutor.services.workspace.kb_move import move_kb, preview_kb_move  # noqa: E402
 from deeptutor.services.workspace.knowledge import move_aliases, qualified_kb_id  # noqa: E402
@@ -119,3 +122,21 @@ def test_the_place_that_it_left_is_not_given_to_another_one():
         move_kb(other_id, "")
     assert text_of(qualified_kb_id("生化")) == "酶"
     assert text_of(other_id) == "另一份"
+
+
+def test_what_keeps_it_where_it_is_can_be_said_in_chinese():
+    target = ContentWorkspaceService().create_workspace("研究")["workspace_id"]
+    make("生化", "酶")
+    with workspace_context(target):
+        make("生化", "另一份")
+    source = qualified_kb_id("生化")
+    reasons = {*preview_kb_move(source, "")["blockers"]}
+    reasons |= {*preview_kb_move(source, target)["blockers"]}
+    with data_activity(), pytest.raises(WorkspaceError) as busy:
+        move_kb(source, target)
+    reasons |= {str(busy.value), str(CatalogUnreadable())}
+
+    locale = ROOT / "upstream/DeepTutor/web/locales/zh/standalone.json"
+    known = json.loads(locale.read_text("utf-8"))
+    assert len(reasons) == 4
+    assert [reason for reason in reasons if reason.replace("生化", "{{title}}") not in known] == []
