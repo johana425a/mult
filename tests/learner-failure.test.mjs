@@ -486,4 +486,10 @@ test('the names of a provider failure reach the page (tests/fixtures/model_failu
   const full = classifyTurnFailure({ code: 'start_turn_rejected', cause: 'disk_full', retryable: true });
   assert.deepEqual([full.kind, full.autoRetry], ['disk_full', false]);
   assert.match(learnerFailureCopy({ kind: full.kind, language: 'zh' }).text, /硬盘满了/);
+  for (const [rejection, kind, words] of [['workspace_folder_missing', 'folder_missing', /接上它所在的磁盘/],
+    ['workspace_folder_read_only', 'folder_read_only', /写保护/]]) {
+    const refused = classifyTurnFailure({ reason: 'start_turn_rejected', rejection, retryable: true });
+    assert.deepEqual([refused.kind, refused.autoRetry], [kind, false]);
+    assert.match(learnerFailureCopy({ kind: refused.kind, language: 'zh' }).text, words);
+  }
 });

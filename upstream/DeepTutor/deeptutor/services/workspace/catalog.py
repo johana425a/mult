@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any
 import uuid
 
 from deeptutor.multi_user.context import get_current_user
+from deeptutor.services.workspace.identity import carried_workspace_id
 from deeptutor.services.workspace.models import WorkspaceBinding, WorkspaceError
 from deeptutor.utils.secret_files import ensure_private_directory
 
@@ -423,7 +424,8 @@ class WorkspaceCatalogMixin:
         root = Path(path).expanduser().resolve() if path else self._managed_root() / workspace_id
         self._assert_allowed_root(root)
         if path:
-            if root in self._retired_paths():
+            moved = self._retired_paths().get(root)
+            if moved and Path(moved["path"]).is_dir():
                 raise WorkspaceError("This workspace moved. Open its new location to continue.")
             if not root.is_dir():
                 raise WorkspaceError("The selected workspace folder does not exist.")
@@ -435,6 +437,15 @@ class WorkspaceCatalogMixin:
                 return self.update_workspace(
                     row["workspace_id"], name=name, archived=False, resources=resources
                 )
+        if path and (carried := carried_workspace_id(root)):
+            former = next((row for row in self._catalog() if row["workspace_id"] == carried), None)
+            if former is None and not self._is_registered(carried):
+                # From another computer, or from before the app was installed anew.
+                workspace_id = carried
+            elif former and former["kind"] == "workspace" and not Path(former["path"]).is_dir():
+                self._ensure_ready(WorkspaceBinding(carried, root, name))
+                self._follow_folder(carried, root, name)
+                return self.update_workspace(carried, archived=False, resources=resources)
         binding = WorkspaceBinding(workspace_id, root, name)
         self._ensure_ready(binding)
         saved = self._save_registration(
@@ -455,6 +466,36 @@ class WorkspaceCatalogMixin:
         return next(
             row for row in self.list_workspaces() if row["workspace_id"] == saved["workspace_id"]
         )
+
+    def _is_registered(self, workspace_id: str) -> bool:
+        """Also for another account of this installation."""
+        with self._catalog_connection() as conn:
+            return bool(
+                conn.execute("SELECT 1 FROM workspaces WHERE id = ?", (workspace_id,)).fetchone()
+            )
+
+    def _follow_folder(self, workspace_id: str, root: Path, name: str) -> None:
+        """The folder of a registered workspace was moved outside the app."""
+        with self._catalog_connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = json.loads(
+                conn.execute(
+                    "SELECT payload FROM workspaces WHERE id = ?", (workspace_id,)
+                ).fetchone()[0]
+            )
+            before = row["path"]
+            # A folder is offered under its own name: that must not undo a chosen one.
+            if name != root.name[:100] or row["display_name"] == Path(before).name:
+                row["display_name"] = name
+            row.update(
+                path=str(root),
+                follows_root=False,
+                previous_paths=[*(p for p in row.get("previous_paths", []) if p != str(root)), before],
+            )
+            conn.execute(
+                "UPDATE workspaces SET payload = ? WHERE id = ?",
+                (json.dumps(row, ensure_ascii=False), workspace_id),
+            )
 
     def update_workspace(
         self,

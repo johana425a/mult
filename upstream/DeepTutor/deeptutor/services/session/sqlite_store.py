@@ -679,6 +679,28 @@ class SQLiteSessionStore:
             migrated += 1
         return migrated
 
+    def adopt_conversations(self, workspace_id: str) -> int:
+        """Conversations belong to the workspace in whose folder they lie.
+
+        A copied folder still names the workspace of the original. Every new
+        question in such a conversation was refused.
+        """
+        foreign = (
+            "json_valid(preferences_json) "
+            "AND json_type(preferences_json, '$.workspace_id') IS NOT NULL "
+            "AND json_extract(preferences_json, '$.workspace_id') IS NOT ?"
+        )
+        with self._connect() as conn:
+            if not conn.execute(
+                f"SELECT 1 FROM sessions WHERE {foreign} LIMIT 1", (workspace_id,)
+            ).fetchone():
+                return 0
+            return conn.execute(
+                "UPDATE sessions SET preferences_json = "
+                f"json_set(preferences_json, '$.workspace_id', ?) WHERE {foreign}",
+                (workspace_id, workspace_id),
+            ).rowcount
+
     def _migrate_workspace_preferences_sync(self) -> int:
         """Run the idempotent data migration under the cross-process lock."""
 
@@ -5128,13 +5150,25 @@ class SQLiteSessionStore:
 
 
 _instances: dict[str, SQLiteSessionStore] = {}
+_adopted: set[tuple[str, str]] = set()
 
 
 def get_sqlite_session_store() -> SQLiteSessionStore:
+    from deeptutor.services.workspace.context import get_workspace_scope
+
     db_path = get_path_service().get_chat_history_db().resolve()
     key = str(db_path)
     if key not in _instances:
         _instances[key] = SQLiteSessionStore(db_path=db_path)
+    scope = get_workspace_scope()
+    if (
+        scope is not None
+        and scope.workspace_id
+        and (key, scope.workspace_id) not in _adopted
+        and db_path.is_relative_to(scope.content_root)
+    ):
+        _instances[key].adopt_conversations(scope.workspace_id)
+        _adopted.add((key, scope.workspace_id))
     return _instances[key]
 
 
