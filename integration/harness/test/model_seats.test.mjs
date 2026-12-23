@@ -94,7 +94,10 @@ test('on a local model the learner goes first, and the work that gave way is ask
   const open = [];
   // Ollama's own port tells the Host that this program answers one after another.
   let provider;
-  try { provider = await serve(t, async (req, res) => { const text = await body(req); res.on('close', () => { res.gone = !res.writableFinished; }); open.push({ res, text }); }, 11434); }
+  try { provider = await serve(t, async (req, res) => { const text = await body(req);
+    // It does not say how much its model holds (ollama_window.mjs).
+    if (req.url.startsWith('/api/')) { res.writeHead(404); res.end(); return; }
+    res.on('close', () => { res.gone = !res.writableFinished; }); open.push({ res, text }); }, 11434); }
   catch { t.skip('port 11434 is in use'); return; }
   const seats = modelSeats({ quietMs: 50 }), ask = await relayed(t, provider, seats);
   const behind = ask(BEHIND);

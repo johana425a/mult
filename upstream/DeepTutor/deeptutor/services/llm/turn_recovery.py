@@ -611,6 +611,7 @@ SURFACE_TOOL_UNAVAILABLE = "surface_tool_unavailable"
 HARNESS_UNAVAILABLE = "harness_unavailable"
 INPUT_REQUIRED = "input_required"
 CONTENT_TOO_LONG = "content_too_long"
+WINDOW_TOO_SMALL = "model_window_too_small"
 MODEL_NOT_FOUND = "model_not_found"
 MODEL_REQUIRED = "model_selection_required"
 CERTIFICATE_REFUSED = "model_tls_failed"
@@ -633,6 +634,8 @@ CAUSE_RETRYABLE: dict[str, bool] = {
     INPUT_REQUIRED: False,
     # The Host already shortened the conversation; the message itself is too long.
     CONTENT_TOO_LONG: False,
+    # The learner gives the model on this computer a larger window, then retries.
+    WINDOW_TOO_SMALL: True,
     # The learner corrects the model settings, then retries the same question.
     MODEL_NOT_FOUND: True,
     # The learner chooses a model, then sends the same message.
@@ -669,6 +672,7 @@ _CAUSE_ALIASES: dict[str, str] = {
     CONTENT_TOO_LONG: CONTENT_TOO_LONG,
     "context_window_exceeded": CONTENT_TOO_LONG,
     "model_context_exceeded": CONTENT_TOO_LONG,
+    WINDOW_TOO_SMALL: WINDOW_TOO_SMALL,
     MODEL_NOT_FOUND: MODEL_NOT_FOUND,
     MODEL_REQUIRED: MODEL_REQUIRED,
     # The chosen model disappeared, or cannot run a turn, after it was admitted.
@@ -726,6 +730,11 @@ _CAUSE_MESSAGES: dict[str, dict[str, str]] = {
         "en": "This is more text than the current model can read at once. Send it in smaller parts, attach it as a file, or choose a model with a larger context; your question and conversation are kept.",
         "zh": "这次的内容超过了当前模型一次能读的长度。请分成几段发送、作为文件附上，或者换一个上下文更长的模型；你的问题和聊天记录都还在。",
         "ja": "現在のモデルが一度に読める長さを超えています。分けて送るか、ファイルとして添付するか、より長い文脈に対応したモデルを選んでください。質問と会話は残っています。",
+    },
+    WINDOW_TOO_SMALL: {
+        "en": "The context length of the current model is too small for DeepSteam. If the model runs on this computer (Ollama, LM Studio), raise its context length to 32K or more in the settings of that program, then send again; otherwise choose a model with a larger context. Your question and conversation are kept.",
+        "zh": "当前模型的上下文长度太小，DeepSteam 用不了。如果模型在这台电脑上运行（Ollama、LM Studio），请在那个程序的设置里把上下文长度（Context length）调到 32K 或更大，然后重新发送；否则请换一个上下文更长的模型。你的问题和聊天记录都还在。",
+        "ja": "現在のモデルのコンテキスト長が小さすぎて、DeepSteam では使えません。このコンピューターで動くモデル（Ollama、LM Studio）なら、そのプログラムの設定でコンテキスト長（Context length）を 32K 以上にしてから、もう一度送ってください。それ以外の場合は、より長い文脈に対応したモデルを選んでください。質問と会話は残っています。",
     },
     MODEL_NOT_FOUND: {
         "en": "The provider does not offer the selected model. Check the model name and address in model settings, or choose another model, then press Retry; your question is saved.",
@@ -873,6 +882,8 @@ def cause_of(exc: BaseException | None = None, *, code: Any = "", text: Any = ""
     candidates = [str(code or ""), *_codes_of(exc)]
     for candidate in candidates:
         cause = normalize_cause(candidate)
+        if cause == CONTENT_TOO_LONG and WINDOW_TOO_SMALL in f"{text or ''} {failure_text(exc)}".lower():
+            return WINDOW_TOO_SMALL  # The library of the Host has one code for both.
         if cause:
             return cause
     if is_disk_full(exc):
@@ -1159,6 +1170,7 @@ _CONTEXT_LIMITS = tuple(
     for pattern in (
         r"maximum context length(?: of| is)?\s*\(?([\d,]+)",
         r"\bn_ctx\W{1,5}([\d,]+)",
+        r"context length of only ([\d,]+)",
         r"(?:maximum (?:prompt|model|allowed input) length|maximum number of tokens allowed|configured limit"
         r"|context (?:length|window|size)|token limit|exceeds the limit)(?: of| is|:)?\s*\(?([\d,]+)",
         r"input length should be \[\d+,\s*([\d,]+)\]",

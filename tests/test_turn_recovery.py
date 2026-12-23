@@ -1130,7 +1130,7 @@ class ModelAdapterFailureTests(ProviderBaseTests):
             (_HTTPError("Rate limit reached", 429), "model_rate_or_quota_limit", recovery.TRANSIENT, ""),
             (_HTTPError("not found", 404), "model_not_found", None, recovery.MODEL_NOT_FOUND),
             (_HTTPError("Model Not Exist", 400), "model_not_found", None, recovery.MODEL_NOT_FOUND),
-            (_HTTPError("maximum context length is 8192 tokens", 400), "model_context_exceeded", recovery.REJECTED, ""),
+            (_HTTPError("maximum context length is 8192 tokens", 400), "model_window_too_small", recovery.REJECTED, recovery.WINDOW_TOO_SMALL),
             (_HTTPError("bad tool", 400), "model_request_rejected", recovery.REJECTED, ""),
             (_HTTPError("Bad gateway", 502), "model_connection_interrupted", recovery.TRANSIENT, ""),
             (_HTTPError("web server is returning an unknown error", 520), "model_connection_interrupted", recovery.TRANSIENT, ""),

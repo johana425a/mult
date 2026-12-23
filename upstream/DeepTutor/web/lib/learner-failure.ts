@@ -66,6 +66,7 @@ export type LearnerFailureKind =
   | "model_needed"
   /** The message itself is longer than the selected model can read. */
   | "too_long"
+  | "window_small"
   /** The selected model reads text only and the message has a picture. */
   | "image_unsupported"
   /** The certificate of the model service was refused (clock, proxy, security software). */
@@ -215,6 +216,7 @@ const CODE_KINDS: Record<string, LearnerFailureKind> = {
   context_window_exceeded: "too_long",
   model_context_exceeded: "too_long",
   content_too_long: "too_long",
+  model_window_too_small: "window_small",
   image_input_unsupported: "image_unsupported",
   model_vision_unsupported: "image_unsupported",
   model_not_found: "model_missing",
@@ -289,6 +291,7 @@ const SELF_EXPLAINED_KINDS = new Set<LearnerFailureKind>([
   "model_missing",
   "model_needed",
   "too_long",
+  "window_small",
   "image_unsupported",
   "disk_full",
   "folder_missing",
@@ -314,6 +317,7 @@ const SPECIFIC_SUBMISSION_KINDS = new Set<LearnerFailureKind>([
   "model_missing",
   "model_needed",
   "too_long",
+  "window_small",
   "image_unsupported",
   "disk_full",
   "folder_missing",
@@ -376,6 +380,7 @@ function kindFromProse(text: string): [string, LearnerFailureKind] | null {
   if (lower.includes("certificate could not be verified")) return ["model_tls_failed", "unverified"];
   if (lower.includes("model service could not be reached")) return ["model_unreachable", "unreachable"];
   if (lower.includes("safety check declined")) return ["model_declined", "declined"];
+  if (lower.includes("model_window_too_small")) return ["model_window_too_small", "window_small"];
   if (lower.includes("exceeds the context window")) return ["model_context_exceeded", "too_long"];
   if (lower.includes("could not accept this request as sent")) return ["model_request_rejected", "rejected"];
   if (lower.includes("model selection changed or expired")) return ["model_configuration_changed", "setup_changed"];
@@ -569,6 +574,10 @@ const LEAD: Record<LearnerFailureKind, Pair> = {
   too_long: {
     zh: "这次的内容超过了当前模型一次能读的长度。分成几段发送、作为文件附上，或者换一个上下文更长的模型就好，你的问题已经保留。",
     en: "This is more text than the current model can read at once. Send it in parts, attach it as a file, or pick a model with a larger context; your question is kept.",
+  },
+  window_small: {
+    zh: "当前模型的上下文长度太小，DeepSteam 用不了。如果模型在这台电脑上运行（Ollama、LM Studio），在那个程序的设置里把上下文长度（Context length）调到 32K 或更大，再点“重新发送”；否则换一个上下文更长的模型。你的问题已经保留。",
+    en: "The context length of the current model is too small for DeepSteam. If the model runs on this computer (Ollama, LM Studio), raise its context length to 32K or more in the settings of that program, then send again; otherwise pick a model with a larger context. Your question is kept.",
   },
   image_unsupported: {
     zh: "当前模型只能读文字，看不了图片。换一个支持图片的模型，或者去掉图片再问就好，你的问题已经保留。",

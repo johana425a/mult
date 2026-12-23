@@ -882,6 +882,7 @@
   "The model connection was interrupted. Check the network or proxy and retry; the selected model has not been changed.": "The connection to the model service was interrupted. Check your network or proxy, then try again.",
   "The saved model selection changed or expired. Select the intended model again.": "The saved model selection changed or expired. Select the intended model again.",
   "The request exceeds the context window of the selected model. Its maximum context length is {{count}} tokens.": "The request is too long for the selected model, which reads at most {{count}} tokens at a time. Choose a smaller part of the material, or a model with a larger context.",
+  "The context length of this model is too small. Raise it to 32K or more in the program that runs the model, such as Ollama or LM Studio, or choose another model.": "The context length of this model is too small. Raise it to 32K or more in the program that runs the model, such as Ollama or LM Studio, or choose another model.",
   "First choose a file above and press “Use the current reading range”.": "First choose a file above and press “Use the current reading range”.",
   "First choose a material.": "First choose a material.",
   "Now write what you want to learn.": "Now write what you want to learn.",

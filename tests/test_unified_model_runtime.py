@@ -458,7 +458,7 @@ async def test_only_the_host_is_told_about_an_oversized_request(runtime):
 
     async def refuse(**kwargs):
         sent.append(kwargs)
-        return LLMResponse("Error: This model's maximum context length is 1000 tokens.", finish_reason='error')
+        return LLMResponse("Error: This model's maximum context length is 100000 tokens.", finish_reason='error')
     provider.chat_stream = refuse
     long = [{'role': role, 'content': 'x' * 4000} for role in ('user', 'assistant', 'user', 'assistant', 'user')]
     for surface, calls in (('workspace', 1), ('classroom', 2)):

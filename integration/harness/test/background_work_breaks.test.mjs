@@ -203,7 +203,8 @@ test('the failures of the Host\'s own model functions are understood as they are
     [answered(503, 'overloaded'), 'waiting', 'model_overloaded', 1, 'later'],
     [new ProviderError('socket hang up', { network: true }), 'waiting', 'model_connection_interrupted', 1],
     [answered(404, 'The model `x` does not exist'), 'failed', 'model_not_found'],
-    [answered(400, 'maximum context length is 8000 tokens'), 'failed', 'model_context_exceeded'],
+    [answered(400, 'maximum context length is 80000 tokens'), 'failed', 'model_context_exceeded'],
+    [answered(400, 'maximum context length is 8000 tokens'), 'failed', 'model_window_too_small'],
   ];
   for (const [error, state, name, wait, code = 'connection'] of cases) for (const thrown of ['error', 'details']) {
     // Inside the Host the function throws; a runner outside sends the same words over HTTP.

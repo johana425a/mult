@@ -132,6 +132,7 @@ const CODED_FAILURES: Record<string, string> = {
   SOURCE_CONTEXT_LIMIT: 'This material is too long for the selected model in one lesson. Choose a smaller part of it, or a model with a larger context.',
   OUTPUT_LIMIT: 'The selected model reached its answer limit before the lesson was complete. Choose a smaller part of the material, or another model.',
   model_context_unavailable: 'The context size of this model is not known. Enter it in the model settings, then generate again.',
+  MODEL_WINDOW_TOO_SMALL: 'The context length of this model is too small. Raise it to 32K or more in the program that runs the model, such as Ollama or LM Studio, or choose another model.',
   MODEL_NOT_FOUND: 'The provider does not offer the selected model. Check its name and address in model settings.',
   MODEL_DECLINED: "The model's safety check declined this content. Word the question differently or choose another model.",
   MODEL_UNREACHABLE: 'The model service could not be reached. Check the network, and whether your proxy, VPN or the model on this computer is running.',

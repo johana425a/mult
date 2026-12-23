@@ -14,6 +14,7 @@ import { deploymentProtectedPaths } from './deployment_policy.mjs';
 import { executionError } from './execution_errors.mjs';
 import { answerModelRequest, ModelConnections } from './model_connections.mjs';
 import { relayModelRequest } from './model_relay.mjs';
+import { windowNow } from './ollama_window.mjs';
 import { modelSeats, tellAsked, WORK_HEADER, workOf } from './model_seats.mjs';
 import { createBackgroundWork, fail } from './background_work.mjs';
 import { backgroundWorkRequest } from './background_work_http.mjs';
@@ -62,7 +63,8 @@ const host = await createHost({ seats, profile, sessions: join(profile, 'session
     if (selected.connection) connections.open(selected.model, selected.api_key, selected.connection);
     return { provider: selected.provider, model: selected.model, route_id: selected.route_id,
       base_url: selected.connection ? `http://127.0.0.1:${port}${MODEL_PATH}` : selected.base_url, vision_verified: selected.vision_verified, vision_supported: selected.vision_supported,
-      context_window: selected.context_window, max_output_tokens: selected.max_output_tokens,
+      context_window: selected.connection ? await windowNow(selected.connection, selected.context_window, signal) : selected.context_window,
+      max_output_tokens: selected.max_output_tokens,
       context_window_source: selected.context_window_source,
       resolved_model: selected.resolved_model, llm_selection: selected.llm_selection ?? llm_selection,
       search_route: selected.search_route,

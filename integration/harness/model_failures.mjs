@@ -29,6 +29,7 @@ export const isCertificateCode = code => CERTIFICATE.test(code ?? '');
 const CONTEXT_LIMITS = [
   /maximum context length(?: of| is)?\s*\(?([\d,]+)/i,
   /\bn_ctx\W{1,5}([\d,]+)/i,
+  /context length of only ([\d,]+)/i,
   /(?:maximum (?:prompt|model|allowed input) length|maximum number of tokens allowed|configured limit|context (?:length|window|size)|token limit|exceeds the limit)(?: of| is|:)?\s*\(?([\d,]+)/i,
   /input length should be \[\d+,\s*([\d,]+)\]/i,
   /([\d,]+)(?: tokens?)? maximum\b/i,
@@ -58,6 +59,10 @@ const TOO_LONG = new RegExp('prompt (?:exceeds max length|超长)|(?:prompt_|tot
 const tooLong = text => TOO_LONG.test(text) || any(text, ['context length', 'context_length', 'context window', 'maximum context', 'too many tokens',
   'prompt is too long', 'too large', 'too long', '413'])
   && !any(text, ['image', 'vision', 'multimodal', 'multi-modal', 'picture']);
+/** The rules and tools of DeepSteam alone need about 10,000 tokens. */
+const SMALL_WINDOW = 16_000;
+/** Ollama, LM Studio and llama.cpp, where the learner sets the size. The same as in integration/model_failures.py. */
+const SET_BY_THE_LEARNER = ['larger context length', 'try increasing it', 'model_window_too_small'];
 /** What the learner's agent gets; it contains 'safety check declined', which names this failure in every text. */
 export const DECLINED = "MODEL_DECLINED: The model's safety check declined this content. Word the question differently or choose another model.";
 /** A provider's safety check, not a fault of the request, stopped the answer: DeepSeek, Alibaba Cloud, OpenAI (the second
@@ -164,9 +169,10 @@ export function failureDetails(error) {
       'MODEL_NOT_FOUND: The provider does not offer the selected model. Check its name and address in model settings.');
   if (status === 413 || [null, 400, 422].includes(status) && tooLong(words)) {
     // The Host recognizes "exceeds the context window" and shortens the conversation before it asks again.
-    const limit = statedContextLimit(words);
-    return details('model_context_exceeded', 'request', status || 400, 'The request exceeds the context window of the selected model.'
-      + (limit ? ` Its maximum context length is ${limit} tokens.` : ''));
+    const limit = statedContextLimit(words), small = limit ? limit < SMALL_WINDOW : any(words, SET_BY_THE_LEARNER);
+    return details(small ? 'model_window_too_small' : 'model_context_exceeded', 'request', status || 400,
+      (small ? 'MODEL_WINDOW_TOO_SMALL: ' : '') + 'The request exceeds the context window of the selected model.' + (limit ? ` Its maximum context length is ${limit} tokens.` : '')
+      + (small ? ' Give it a larger one in the program that runs it, such as Ollama or LM Studio, or choose another model.' : ''));
   }
   if ([400, 413, 422].includes(status) || any(words, ['invalid_request', 'invalid request', 'context_length_exceeded', 'could not accept this request']))
     return details('model_request_rejected', 'request', [400, 413, 422].includes(status) ? status : 400,

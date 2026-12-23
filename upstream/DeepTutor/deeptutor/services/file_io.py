@@ -96,14 +96,36 @@ def file_identity(path: Path) -> tuple[int, int] | None:
     return found.st_dev, found.st_ino
 
 
-_DATABASE_HELD = (sqlite3.SQLITE_CANTOPEN, sqlite3.SQLITE_READONLY)
 _DATABASE_WAIT_SECONDS = 4.0
-# SQLite repeats on its own for about 1.4 s, on Windows only.
-_SLOW_OPEN_SECONDS = 1.0
+# ERROR_SHARING_VIOLATION and ERROR_LOCK_VIOLATION.
+_HELD_ON_WINDOWS = (32, 33)
 
 
-def _database_held(exc: sqlite3.Error) -> bool:
-    return getattr(exc, "sqlite_errorcode", 0) & 0xFF in _DATABASE_HELD
+def _held_by_another_program(path: Path) -> bool:
+    """Whether SQLite could not write to the file now. Only Windows lets a program keep others out.
+
+    SQLite does not say it: when the other program lets others read, it opens
+    the file for reading, and the first write fails.
+    """
+    if os.name != "nt":
+        # Closing a second handle would also end the locks of SQLite's own there.
+        return False
+    import _winapi
+
+    try:
+        handle = _winapi.CreateFile(
+            str(path),
+            _winapi.GENERIC_READ | _winapi.GENERIC_WRITE,
+            1 | 2,  # FILE_SHARE_READ and FILE_SHARE_WRITE, like SQLite
+            _winapi.NULL,
+            _winapi.OPEN_EXISTING,
+            0,
+            _winapi.NULL,
+        )
+    except OSError as exc:
+        return exc.winerror in _HELD_ON_WINDOWS
+    _winapi.CloseHandle(handle)
+    return False
 
 
 def _read_only_address(path: Path) -> str:
@@ -116,28 +138,13 @@ def _read_only_address(path: Path) -> str:
     return f"file://{location if location.startswith('/') else '/' + location}?mode=ro"
 
 
-def _takes_writes(connection: sqlite3.Connection) -> bool:
-    """Try a write and take it back. ``BEGIN IMMEDIATE`` alone passes on a read-only file."""
-    version = connection.execute("PRAGMA user_version").fetchone()[0]
-    try:
-        connection.execute("BEGIN IMMEDIATE")
-        connection.execute(f"PRAGMA user_version = {version}")
-    except sqlite3.OperationalError as exc:
-        return not _database_held(exc)
-    finally:
-        connection.rollback()
-    return True
-
-
 def open_database(
     path: Path | str, *, read_only: bool = False, **options: Any
 ) -> sqlite3.Connection:
     """``sqlite3.connect`` that waits while another program holds the file.
 
-    After its own repeats SQLite gives up, or it opens the file for reading
-    only when the other program lets others read, and then the first write
-    fails. A slow opening is therefore checked for writing too. A file that
-    stays read-only is still handed out, for reading.
+    A file that stays held is handed out as SQLite opens it: for reading, or
+    not at all.
     """
     path = Path(path)
     address: Path | str = path
@@ -146,29 +153,20 @@ def open_database(
     started = time.monotonic()
     delay = 0.2
     while True:
-        attempt = time.monotonic()
-        connection = None
-        try:
-            connection = sqlite3.connect(address, **options)
-            connection.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
-            quick = time.monotonic() - attempt < _SLOW_OPEN_SECONDS
-            ready = quick or read_only or _takes_writes(connection)
-            failure = None
-        except sqlite3.Error as exc:
-            if connection is not None:
-                connection.close()
-            if not _database_held(exc):
-                raise
-            ready, failure = False, exc
-        if ready:
-            return connection
-        # A file that is not there is no held file: its folder is gone.
-        if time.monotonic() - started > _DATABASE_WAIT_SECONDS or not path.is_file():
-            if failure is not None:
-                raise failure
-            return connection
-        if failure is None:
-            connection.close()
+        patient = time.monotonic() - started <= _DATABASE_WAIT_SECONDS
+        if read_only or not patient or not _held_by_another_program(path):
+            connection = None
+            try:
+                connection = sqlite3.connect(address, **options)
+                connection.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
+                return connection
+            except sqlite3.Error as exc:
+                if connection is not None:
+                    connection.close()
+                # A file that is not there is no held file: its folder is gone.
+                held = getattr(exc, "sqlite_errorcode", 0) & 0xFF == sqlite3.SQLITE_CANTOPEN
+                if not (held and patient and path.is_file()):
+                    raise
         time.sleep(delay)
         delay = min(delay * 2, 1.6)
 
