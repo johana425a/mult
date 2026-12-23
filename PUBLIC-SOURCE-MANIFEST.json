@@ -9460,9 +9460,9 @@
     },
     {
       "path": "tests/test_word_drafts.py",
-      "bytes": 12994,
-      "sha256": "9578be1192ad73fdbdd3178ab3569f8c32d56084501c2e6a63e74b9543a69ab2",
-      "git_blob_sha": "a3896d132ccc32a1f2868a25b5df5ba4dd48eaaa"
+      "bytes": 13271,
+      "sha256": "fbef1ef2c17e34bc2f61faca00330d9030e5d0e9e6d5d0bc738cf682b38870bd",
+      "git_blob_sha": "92ecf6efc46af9eaec525aeaf48a650e363e73ba"
     },
     {
       "path": "tests/test_word_export_formulas.py",
