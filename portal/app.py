@@ -200,10 +200,15 @@ async def healthy(url):
         return False
 
 
+# A filmed lesson that only some builds carry; the page offers it only where it is.
+DEMO_VIDEO = ROOT / 'reports' / 'demo-lesson-video.mp4'
+
+
 @app.get('/api/status')
 async def status():
     dt, om = await asyncio.gather(healthy(DT_URL + '/api/auth/status'), healthy(OM_URL + '/api/health'))
-    return {'services': {'deeptutor': {'ok': dt, 'entry': 'learning'}, 'openmaic': {'ok': om, 'entry': 'classroom'}}, 'counts': {table: len(store.list(table)) for table in ('materials', 'lessons', 'attempts')}}
+    return {'services': {'deeptutor': {'ok': dt, 'entry': 'learning'}, 'openmaic': {'ok': om, 'entry': 'classroom'}}, 'counts': {table: len(store.list(table)) for table in ('materials', 'lessons', 'attempts')},
+            'example_video': DEMO_VIDEO.is_file()}
 
 
 def material_public(item, full=False):
@@ -552,10 +557,9 @@ async def demo_material():
 
 @app.get('/api/demo-video')
 async def demo_video():
-    path = ROOT / 'reports' / 'demo-lesson-video.mp4'
-    if not path.is_file():
+    if not DEMO_VIDEO.is_file():
         raise HTTPException(404, 'The demo video has not been generated yet.')
-    return FileResponse(path, media_type='video/mp4', headers={'Content-Disposition': 'inline; filename="demo-lesson-video.mp4"'})
+    return FileResponse(DEMO_VIDEO, media_type='video/mp4', headers={'Content-Disposition': 'inline; filename="demo-lesson-video.mp4"'})
 
 
 @app.get('/api/settings')
