@@ -200,3 +200,29 @@ def test_a_picture_is_described_as_long_as_the_model_writes(monkeypatch, tmp_pat
     monkeypatch.setattr('integration.model_image_verification.require_verified_image_config', lambda _config: None)
     assert asyncio.run(captions.caption_material_media('m', store=store, llm_config=NS())) == 1
     assert kept == {'a.png': '12 words'}
+
+
+def test_a_figure_that_nobody_saw_is_reported_with_the_reason(monkeypatch, tmp_path):
+    from deeptutor.capabilities.reading.figure_view import ViewFigureTool
+    from deeptutor.services.llm import client, config
+    from deeptutor.services.rag.pipelines.llamaindex import config as limits
+
+    async def refuse(*_, **__):
+        raise RuntimeError('Error code: 429 - rate limit reached')
+
+    async def silence(*_, **__):
+        await asyncio.sleep(5)
+
+    (tmp_path / 'a.png').write_bytes(b'picture')
+    store = NS(media_items=lambda _id: [{'name': 'a.png', 'locator': 1, 'caption': '图 1 酶的结构'}], media_path=lambda _id, name: tmp_path / name,
+               manifest=lambda _id: NS(unit='page', unit_count=3, revision='1', filename='书.pdf'))
+    monkeypatch.setattr(ViewFigureTool, '_store', staticmethod(lambda: store))
+    monkeypatch.setattr(ViewFigureTool, '_material_id', staticmethod(lambda _kwargs: 'm'))
+    monkeypatch.setattr(config, 'get_llm_config', lambda: NS())
+    monkeypatch.setattr('integration.model_image_verification.require_verified_image_config', lambda *_: None)
+    monkeypatch.setattr(limits, 'image_description_limits', lambda: (1, .1))
+    for answer, reason in ((refuse, 'service is busy'), (silence, 'was interrupted')):
+        monkeypatch.setattr(client, 'LLMClient', lambda *_, answer=answer, **__: NS(supports_multimodal_images=lambda: True, complete=answer))
+        result = asyncio.run(ViewFigureTool().execute(name='a.png'))
+        assert not result.success and '图 1 酶的结构' in result.content
+        assert reason in result.content.lower(), result.content

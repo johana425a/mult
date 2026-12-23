@@ -3,6 +3,7 @@
 A scripted model answers through the real loop, parser and report writer.
 """
 import asyncio
+import base64
 import functools
 import inspect
 import json
@@ -255,6 +256,13 @@ async def ask_for_a_quiz(monkeypatch, tmp_path, config, message, metadata, made=
 async def test_a_request_to_change_first_is_answered_in_the_conversation(monkeypatch, tmp_path, config, message, files, said):
     stream, asked = await ask_for_a_quiz(monkeypatch, tmp_path, config, message, attached(**files))
     assert said in text_of(stream) and not asked
+
+
+@pytest.mark.parametrize('content', [b'%PDF-1.4 cut off', b'no paper'])
+async def test_a_paper_that_the_parser_refuses_too_is_named(monkeypatch, tmp_path, content):
+    paper = Attachment(type='pdf', filename='试卷.pdf', mime_type='application/pdf', base64=base64.b64encode(content).decode())
+    stream, asked = await ask_for_a_quiz(monkeypatch, tmp_path, {'mode': 'mimic'}, '照这份试卷出题', attached(试卷=None), attachments=[paper])
+    assert '没能读出来' in text_of(stream) and not asked
 
 
 async def test_a_paper_that_was_partly_read_is_still_used(monkeypatch, tmp_path):

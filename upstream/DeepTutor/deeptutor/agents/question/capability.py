@@ -233,7 +233,7 @@ class DeepQuestionCapability(TurnCapability):
             build_question_runtime_config,
         )
         from deeptutor.services.config import load_config_with_main
-        from deeptutor.services.parsing.engines.mineru.config import MinerUError
+        from deeptutor.services.parsing import ParserError
 
         if i18n is None:
             i18n = StatusI18n(self.name, context.language, module="question")
@@ -334,7 +334,7 @@ class DeepQuestionCapability(TurnCapability):
                             output_dir=output_dir,
                             progress_callback=_parse_progress,
                         )
-            except MinerUError as exc:
+            except ParserError as exc:
                 logger.warning("Exam paper could not be parsed: %s", exc)
                 await self._decline(stream, unreadable_paper)
                 return
@@ -365,7 +365,7 @@ class DeepQuestionCapability(TurnCapability):
                     paper_mode="parsed",
                     output_dir=output_dir,
                 )
-            except MinerUError as exc:
+            except ParserError as exc:
                 logger.warning("Exam paper could not be parsed: %s", exc)
                 await self._decline(stream, unreadable_paper)
                 return

@@ -27,7 +27,7 @@ from deeptutor.agents.question.pipeline import (
     _VALID_QUESTION_TYPES,
     QuizTemplate,
 )
-from deeptutor.services.parsing import get_parse_service
+from deeptutor.services.parsing import ParserError, get_parse_service
 from deeptutor.tools.question.question_extractor import extract_questions_from_paper
 
 logger = logging.getLogger(__name__)
@@ -76,7 +76,7 @@ async def parse_exam_paper_to_templates(
     inclusion in the final ``stream.result`` envelope. ``progress_callback``
     is a plain sync callable invoked from the parser worker thread with live
     parsing progress lines (upload mode only — the parsed path has nothing to
-    report). Raises :class:`MinerUError` (a ``RuntimeError``) when parsing or
+    report). Raises :class:`ParserError` (a ``RuntimeError``) when parsing or
     extraction fails — the caller emits a user-facing error.
     """
     return await asyncio.to_thread(
@@ -119,10 +119,10 @@ def _parse_sync(
             output_dir=None if questions_dir == working_dir else str(questions_dir),
         )
         if not ok:
-            raise RuntimeError("Failed to extract questions from parsed exam")
+            raise ParserError("Failed to extract questions from parsed exam")
         json_files = list(questions_dir.glob("*_questions.json"))
     if not json_files:
-        raise RuntimeError("Question extraction output not found")
+        raise ParserError("Question extraction output not found")
 
     with json_files[0].open(encoding="utf-8") as fh:
         payload = json.load(fh)
