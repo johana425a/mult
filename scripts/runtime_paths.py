@@ -29,6 +29,12 @@ def node_executable() -> Path:
     return _first_file(candidates) or candidates[0]
 
 
+def node_options() -> list[str]:
+    """What a Node program of ours loads first: it waits for files that a virus scanner has open."""
+    patient = ROOT / "scripts" / "patient_files.cjs"
+    return ["--require", str(patient)] if patient.is_file() else []
+
+
 def python_executable(service: str = "portal") -> Path:
     candidates = [ROOT / "runtime" / "python" / "python.exe",
                   ROOT / "runtime" / (service + "-venv") / "Scripts" / "python.exe"]

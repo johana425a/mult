@@ -37,6 +37,14 @@ class PortableRuntimeTests(unittest.TestCase):
             self.assertEqual(runtime_paths.python_executable("deeptutor"), python)
             self.assertEqual(runtime_paths.browser_executable(), chrome)
 
+    def test_node_programs_wait_for_files_that_are_open_elsewhere(self):
+        with patch.object(runtime_paths, "ROOT", self.root.resolve()):
+            # An installation without the file still starts, as it did before.
+            self.assertEqual(runtime_paths.node_options(), [])
+            patient = self.file("scripts/patient_files.cjs")
+            self.assertEqual(runtime_paths.node_options(), ["--require", str(patient)])
+        self.assertEqual(runtime_paths.node_options()[-1], str(runtime_paths.ROOT / "scripts" / "patient_files.cjs"))
+
     def test_missing_browser_reports_repair_without_download(self):
         with patch.object(runtime_paths, "ROOT", self.root), patch.dict(
                 runtime_paths.os.environ, {}, clear=True):

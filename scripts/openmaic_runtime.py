@@ -14,7 +14,7 @@ from urllib.request import ProxyHandler, build_opener
 import psutil
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from runtime_paths import node_executable
+from runtime_paths import node_executable, node_options
 from runtime_lifecycle import process_rows, record_child, serialized, terminate_owned
 from storage_paths import select_storage
 
@@ -134,13 +134,13 @@ def start(dev: bool = False, *, coordinated=False) -> dict:
         raise RuntimeError("OpenMAIC dependencies are not installed")
     if not dev and (STANDALONE / "server.js").is_file():
         mode, cwd = "standalone", STANDALONE
-        args = [str(NODE), str(STANDALONE / "server.js")]
+        args = [str(NODE), *node_options(), str(STANDALONE / "server.js")]
     else:
         if not NEXT.exists():
             raise RuntimeError("OpenMAIC dependencies are not installed")
         mode = "dev" if dev or not (SOURCE / ".next" / "BUILD_ID").exists() else "start"
         cwd = SOURCE
-        args = [str(NODE), str(NEXT), mode, "--hostname", "127.0.0.1", "--port", "3793"]
+        args = [str(NODE), *node_options(), str(NEXT), mode, "--hostname", "127.0.0.1", "--port", "3793"]
     STORAGE.prepare(STORAGE.logs, STATE.parent)
     with (STORAGE.logs / "openmaic.stdout.log").open("ab") as stdout, \
          (STORAGE.logs / "openmaic.stderr.log").open("ab") as stderr:
