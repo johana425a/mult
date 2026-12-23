@@ -22,9 +22,9 @@
     },
     {
       "path": ".github/ci/backend_tests.py",
-      "bytes": 9381,
-      "sha256": "13989cf22ddf7f85c0cd1d86e738f46e93d3a0b37510f0e3d87a14a67a1dea83",
-      "git_blob_sha": "5c55ffd6939e06dcaf49bd80f0ca97e16fd5051c"
+      "bytes": 10025,
+      "sha256": "0e328a8d5509c95b5fbbd37f8a26c3ff21d0542eee8e9722601ce2786f20be38",
+      "git_blob_sha": "1356af0ac8ea42bf578d77e7668fcc35ad9e26c2"
     },
     {
       "path": ".github/ci/feature_probe.py",
@@ -6784,9 +6784,9 @@
     },
     {
       "path": "tests/chat-controls-source.test.mjs",
-      "bytes": 26587,
-      "sha256": "9f1ca8c14367942191012e0abcb06747d6a5e208f43912cb5bf62490adbaa220",
-      "git_blob_sha": "f681b66e02b405947cc21a44ef6ed16c7bc9ab5e"
+      "bytes": 26775,
+      "sha256": "eaa9e0767f11a517328f15ad1a0fba46c8aafed400f50d04452161c84eff408e",
+      "git_blob_sha": "cc244826d9eb079308dfb5c08072a8e8d9b7b7b8"
     },
     {
       "path": "tests/chat-controls.test.cjs",
@@ -6796,15 +6796,15 @@
     },
     {
       "path": "tests/chat-user-journeys.test.mjs",
-      "bytes": 60744,
-      "sha256": "a1457e4ad8231d6f42022f64c65dd187da75b7632d98cba00c5754a20a5baeee",
-      "git_blob_sha": "7522e65fd189cd0729cab2db45f78f88d3ae9341"
+      "bytes": 60950,
+      "sha256": "be11265f35728e27cc365e83fa816dd1d3f93ca45f740c3cf7501c4eeecff0cf",
+      "git_blob_sha": "b9688abccf8f7379715c41ce0f94bab3d3b6e368"
     },
     {
       "path": "tests/classroom-retry.test.mjs",
-      "bytes": 3430,
-      "sha256": "54957998922319501a55e5f44beb386878168d81c99b68dd78a09073bd21c414",
-      "git_blob_sha": "ecab1099b86a7addbab49c914065cef5fa256fb1"
+      "bytes": 3465,
+      "sha256": "0e135d0794a7be2161e107ce7a80243e79c7f8f8a3215fc947924e7b6a70128d",
+      "git_blob_sha": "31c8504eab329ae107b24e375f2905e5185a28dc"
     },
     {
       "path": "tests/companion-browser.test.mjs",
@@ -6892,9 +6892,9 @@
     },
     {
       "path": "tests/learner-failure.test.mjs",
-      "bytes": 27293,
-      "sha256": "1ff50553344aea929219b759183ad17c0b09d04c9ac190bf97a039842edcf901",
-      "git_blob_sha": "9f3b4784186da1b946a26150211ce02237be2c56"
+      "bytes": 27368,
+      "sha256": "0bed0949220c8ecd98b4c1b74e22d8485fc0f015c3b2d4a2d4d84991fed231af",
+      "git_blob_sha": "ce297d1bf029628b3795bba42aaa47bd1b045b79"
     },
     {
       "path": "tests/management-agent.test.mjs",
