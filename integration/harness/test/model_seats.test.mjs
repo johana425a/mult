@@ -6,7 +6,7 @@ import { ModelConnections } from '../model_connections.mjs';
 import { relayModelRequest } from '../model_relay.mjs';
 import { connectionName, modelSeats, seatedStream, workOf } from '../model_seats.mjs';
 
-const KEY = 'sk-provider-secret-key', BEHIND = { priority: 'background', what: 'book' };
+const KEY = 'sk-provider-secret-key', HERE = 'https://api.example.com#1', BEHIND = { priority: 'background', what: 'book' };
 async function serve(t, handler, port = 0) {
   const server = createServer(handler);
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', resolve); });
@@ -23,6 +23,9 @@ async function relayed(t, provider, seats) {
     headers: { 'x-deepsteam-envelope': Buffer.from(JSON.stringify({ url: provider + '/v1/chat/completions', method: 'POST', headers: [['Authorization', `Bearer ${KEY}`]],
       network: { proxy: null, verify: true }, ...(work ? { work } : {}) })).toString('base64') } });
 }
+const PLAIN = { body: {}, extras: [], output: { field: 'max_tokens', room: 0 }, temperature: true };
+const plan = (provider, model = 'some-model') => ({ version: 1, base_url: provider + '/v1', keys: [KEY], headers: {}, longest_answer: null, fallback: null,
+  shape: { protocol: 'chat', model, steps: { plain: PLAIN, tools: PLAIN, question: PLAIN } } });
 const until = async (what, limit = Date.now() + 5000) => { while (!what()) { assert.ok(Date.now() < limit, 'waited too long'); await new Promise(resolve => setTimeout(resolve, 5)); } };
 const body = async req => { let raw = ''; for await (const part of req) raw += part; return raw; };
 
@@ -55,10 +58,8 @@ test('a refusal of the chat holds back the work behind it, and the reason is pas
   let asked = 0, reply = [429, { 'Retry-After': '40' }, '{"error":{"message":"Rate limit reached"}}'];
   const provider = await serve(t, (req, res) => { req.resume(); asked += 1; const [status, headers, text] = reply; res.writeHead(status, headers); res.end(text); });
   const seats = modelSeats(), ask = await relayed(t, provider, seats);
-  const plain = { body: {}, extras: [], output: { field: 'max_tokens', room: 0 }, temperature: true };
   const connections = new ModelConnections({ seats, retry: { delays: [] } });
-  await assert.rejects(connections.ask({ version: 1, base_url: provider + '/v1', keys: [KEY], headers: {}, longest_answer: null, fallback: null,
-    shape: { protocol: 'chat', model: 'some-model', steps: { plain, tools: plain, question: plain } } }, { messages: [{ role: 'user', content: 'Hello' }] }), { code: 'model_rate_or_quota_limit' });
+  await assert.rejects(connections.ask(plan(provider), { messages: [{ role: 'user', content: 'Hello' }] }), { code: 'model_rate_or_quota_limit' });
   const before = asked, refused = await ask(BEHIND);
   assert.deepEqual([refused.status, refused.headers.get('x-deepsteam-relay'), asked], [429, 'answered', before]);
   assert.ok(Number(refused.headers.get('retry-after')) > 30);
@@ -139,6 +140,58 @@ test('a service that answers one request at once: the question goes through, and
   await until(() => open.length === 1); assert.match(open[0].text, /book/);
   open[0].res.end('{"behind":true}'); assert.deepEqual(await (await again).json(), { behind: true });
   await until(() => seats.list().length === 0);
+});
+
+test('a service that answers one request at once: two questions of the learner take turns', async t => {
+  const open = [], refused = [];
+  const provider = await serve(t, async (req, res) => {
+    const text = await body(req);
+    if (open.length) { refused.push(text); res.writeHead(429); res.end('{"error":{"code":"1302","message":"您当前使用该API的并发数过高，请降低并发，或联系客服增加限额。"}}'); return; }
+    open.push({ res, text }); res.on('close', () => { open.length = 0; });
+  });
+  const seats = modelSeats({ quietMs: 50 }), ask = await relayed(t, provider, seats), waiting = () => seats.list().filter(entry => entry.waiting).length;
+  const connections = new ModelConnections({ seats, retry: { delays: [] } }), chat = (model, signal) => connections.ask(plan(provider, model), { messages: [{ role: 'user', content: 'Hi' }] }, { signal });
+  const answer = `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: 'Yes' }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`;
+  const first = ask(); await until(() => open.length === 1);
+  // Refused once, which shows the limit. The rest of the time it waits and does not use up its attempts.
+  const second = chat('second'); await until(() => waiting() === 1);
+  // A question that is stopped meanwhile leaves the line, and one behind it keeps its place.
+  const stopped = new AbortController(), third = chat('third', stopped.signal), fourth = ask(undefined, { model: 'fourth' }); await until(() => waiting() === 3);
+  const behind = ask(BEHIND, { model: 'book' }); await until(() => waiting() === 4);
+  stopped.abort(); await assert.rejects(third, { name: 'AbortError' }); assert.equal(waiting(), 3);
+  open[0].res.end('{}'); await first;
+  await until(() => open.length === 1); assert.match(open[0].text, /second/); open[0].res.end(answer); assert.equal((await second).finish, 'stop');
+  await until(() => open.length === 1); assert.match(open[0].text, /fourth/);
+  assert.equal(refused.length, 1);
+  open[0].res.end('{}'); await fourth;
+  await until(() => open.length === 1); assert.match(open[0].text, /book/); open[0].res.end('{}'); await behind;
+  await until(() => seats.list().length === 0);
+});
+
+test('a limit per minute does not send away a question that waits for its turn', async () => {
+  const seats = modelSeats(), full = Object.assign(new Error('max concurrency: 1'), { again: 'soon', scope: 'connection', full: true });
+  const first = await seats.acquire(HERE), refused = await seats.acquire(HERE); refused.release(full);
+  const waits = seats.acquire(HERE), behind = seats.acquire(HERE, { priority: 'background', what: 'book' }).catch(error => error.name);
+  first.release(Object.assign(new Error('Rate limit reached'), { again: 'later', scope: 'connection' }));
+  (await waits).release('answered');
+  assert.equal(await behind, 'Error');
+});
+
+test('nobody waits for ever, nor for a limit from before the account was put right', async () => {
+  const seats = modelSeats({ turnMs: 60 }), full = Object.assign(new Error('max concurrency: 1'), { again: 'soon', scope: 'connection', full: true });
+  // As long as no limit was seen, any number of questions goes out at once.
+  const free = Array.from({ length: 6 }, () => seats.acquire(HERE));
+  assert.equal(seats.list().filter(entry => entry.waiting).length, 0);
+  for (const seat of await Promise.all(free)) seat.release('answered');
+  const first = await seats.acquire(HERE); (await seats.acquire(HERE)).release(full);
+  let late = false; const second = seats.acquire(HERE).then(seat => { late = true; return seat; });
+  await new Promise(resolve => setImmediate(resolve)); assert.equal(late, false);
+  // After the longest time that a model thinks, the provider decides.
+  (await second).release(full);
+  const third = seats.acquire(HERE); seats.open(HERE);
+  assert.equal(seats.list().filter(entry => entry.waiting).length, 0);
+  (await third).release('answered'); first.release('answered');
+  assert.deepEqual(seats.list(), []);
 });
 
 test('leaving gives the seat back, also while waiting for it', async t => {

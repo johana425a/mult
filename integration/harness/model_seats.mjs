@@ -1,9 +1,9 @@
 /** Every request to a model provider takes a seat first (ADR 0104).
  *
  * The chat, the features of the backend and the work behind the screens use the
- * same connections. What the learner does now never waits. Work behind the
- * screens keeps a place free for it, and does not ask while a provider refuses,
- * so that it cannot use up the limit that the next question needs.
+ * same connections. What the learner does now never waits for work behind the
+ * screens. That keeps a place free for it, and does not ask while a provider
+ * refuses, so that it cannot use up the limit that the next question needs.
  *
  * A request that does not say what it is for counts as "now": a feature that
  * forgets to name itself behaves as before and is never held back.
