@@ -128,6 +128,10 @@ async def _one(step: str, work: ledger.Work) -> Any:
                 begun = audit.begin_audit(layer, key, asked["budget"])
                 if not begun["parts"]:
                     await on_event({"stage": "done", "no_doc": True})
+                else:
+                    await on_event(
+                        {"stage": "chunked", "chunks": begun["parts"], "left": begun["left"]}
+                    )
                 return begun
             case "update":
                 await update.update_records(
