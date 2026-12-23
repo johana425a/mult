@@ -90,6 +90,16 @@ test('the tool answers in lines, one for each step, and asks for a look at the u
   assert.equal(calculate(example).at(-1).name, 'Km');
 });
 
+test('a quotient in mmol/L is told when its units cancel', () => {
+  const check = units => CALCULATE_TOOL.output.render({ units, steps: ['ln(2)'] }, { results: [] })[0].text;
+  for (const [units, named] of [['ATP、ADP、Pi：mmol/L；T：K', 'mmol/L'], ['c in µmol·L⁻¹', 'µmol·L⁻¹'], ['K⁺ (mM), T (K)', 'mM']]) {
+    assert.ok(check(units).startsWith(`Not ready to answer: your units say ${named}, but`), units);
+  }
+  for (const units of ['ATP：mol/L（由 mmol/L 换算）', 'T: K; R: kJ/(mol·K)', 'v: mmol/min', 'none', undefined]) {
+    assert.ok(check(units).startsWith('Check before you answer: concentrations inside a logarithm are in mol/L'), units);
+  }
+});
+
 test('the units come before the formulas, because a model fills in the fields in their order', () => {
   assert.deepEqual(Object.keys(CALCULATE_TOOL.parameters), ['units', 'steps']);
   assert.ok(Object.values(CALCULATE_TOOL.parameters).every(field => field.required));
