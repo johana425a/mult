@@ -177,7 +177,7 @@ export function courseHandoffHref(payload: CourseHandoffPayload): string {
       // conversation that belongs to this course, rather than only the empty
       // index honouring the context that sent the learner here.
       return payload.ref_id
-        ? scopedUrl(`${readingCollectionRoute(payload.ref_id, "")}?course=${course}`)
+        ? scopedUrl(`${readingCollectionRoute(payload.ref_id, null)}?course=${course}`)
         : scopedUrl(`${READING_HOME}?course=${course}`);
     case "mastery_path":
       // The study route, not the path overview: the overview has no composer,

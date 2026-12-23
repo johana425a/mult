@@ -139,7 +139,7 @@ export function LearningDashboard() {
                 {todos.books.map(book => (
                   <LearningCard
                     key={`${book.content_workspace_id}:${book.id}`}
-                    href={scopedUrl(bookRoute(book.id, null, ""), book.content_workspace_id || "")}
+                    href={scopedUrl(bookRoute(book.id, null, null), book.content_workspace_id || "")}
                     title={book.title}
                     icon={<BookOpen size={19} />}
                     subtitle={

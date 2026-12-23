@@ -29,6 +29,18 @@ describe("Learning journal overview", () => {
     expect(screen.getAllByRole("listitem").map((el) => el.textContent)).toEqual(["NewerSecond", "OlderFirst"]);
     expect(screen.queryByRole("textbox")).toBeNull();
   });
+  it("shows a moment on the learner's clock and in their language", async () => {
+    document.documentElement.lang = "zh";
+    vi.mocked(getLearningJournal).mockResolvedValue({ ...empty,
+      records: [{ id: "r", title: "Enzymes", insight: "Km", created_at: "2026-12-23T05:35:09Z" }, { id: "x", title: "Old", insight: "?", created_at: "unknown" }],
+    });
+    const { container } = render(<LearningJournalPanel />);
+    await screen.findByText("Enzymes");
+    const shown = [...container.querySelectorAll("time")].map((el) => el.textContent);
+    expect(shown).toEqual([new Date("2026-12-23T05:35:09Z").toLocaleString("zh", { dateStyle: "medium", timeStyle: "short" })]);
+    expect(shown[0]).toMatch(/^2026年12月2[234]日 \d{1,2}:\d{2}$/);
+    document.documentElement.lang = "";
+  });
   it("explains an empty journal and retries failed reads", async () => {
     vi.mocked(getLearningJournal).mockRejectedValueOnce(new Error("409")).mockResolvedValue(empty);
     render(<LearningJournalPanel />);
