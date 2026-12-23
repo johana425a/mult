@@ -478,7 +478,7 @@ def place_label(place: Sequence[str], *, chinese: bool = False) -> str:
         return ""
     value = place[1] if place[0] in {"sheet", "section"} else place[1].replace("-", "–")
     label = _PLACES[place[0]][chinese].format(value)
-    if len(place) > 2:
+    if len(place) > 2 and place[0] == "sheet":
         label += (f" 第 {place[2]} 行" if chinese else f" rows {place[2]}").replace("-", "–")
     return label
 
@@ -518,10 +518,11 @@ def run_label(places: Sequence[Sequence[str]], *, chinese: bool = False) -> str:
     if runs and tuple(first[:-1]) == tuple(last[:-1]):
         ends = f"{first[-1].split('-')[0]}-{last[-1].split('-')[-1]}"
         return place_label((*first[:-1], ends) if first != last else first, chinese=chinese)
-    if first[0] == last[0] and first[1].isdigit() and last[1].isdigit():
+    if first[0] == last[0] in _MANY and first[1].isdigit() and last[1].isdigit():
         run = range(int(first[1]), int(last[1]) + 1)
         return places_label(((first[0], str(number)) for number in run), chinese=chinese)
-    return places_label(places, chinese=chinese)
+    ends = dict.fromkeys(place_label(place, chinese=chinese) for place in (first, last))
+    return " – ".join(filter(None, ends))
 
 
 def render_lesson_brief(

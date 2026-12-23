@@ -288,7 +288,9 @@ def place_of(locator: Mapping[str, Any]) -> tuple[str, ...]:
             row = _span(locator, "row", "row_end") if key == "sheet" else ""
             return (key, str(locator[key]), row) if row else (key, str(locator[key]))
     if locator.get("section"):
-        return ("section", str(locator["section"]))
+        # Every chapter can end with a "Summary". The number tells them apart.
+        number = (str(locator["unit"]),) if locator.get("unit") else ()
+        return ("section", str(locator["section"]), *number)
     for kind, first, last in (
         ("lines", "line_start", "line_end"),
         ("paragraphs", "paragraph", "paragraph_end"),
@@ -339,8 +341,8 @@ def chunks_between(
     manifest: CorpusManifest, key: str, first: Iterable[str], last: Iterable[str]
 ) -> list[Chunk]:
     """One document from its *first* to its *last* place; nothing when it has no such places."""
-    source = next((document.source_id for document in manifest.documents if document.key == key), "")
-    there = by_place(chunk for chunk in manifest.chunks if chunk.source_id == source)
+    own = {document.source_id for document in manifest.documents if document.key == key}
+    there = by_place(chunk for chunk in manifest.chunks if chunk.source_id in own)
     places = [place for place, _ in there]
     try:
         run = there[places.index(tuple(first)) : places.index(tuple(last)) + 1]

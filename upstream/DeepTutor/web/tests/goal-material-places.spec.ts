@@ -14,6 +14,7 @@ import { initI18n } from '@/i18n/init'
 import { materialsTakeLong, tellWhenRead } from '@/lib/goal-materials'
 import type { TopicSource, TopicSourceKind } from '@/lib/learning-api'
 import { placeOfBookSource, placeOfMaterial } from '@/lib/material-places'
+import type { PlaceInMaterial } from '@/lib/reading-place'
 
 initI18n('en')
 const source = (kind: TopicSourceKind, id: string, metadata: Record<string, unknown> = { content_workspace_id: 'w1' }): TopicSource => ({
@@ -24,6 +25,7 @@ const at = async (kind: TopicSourceKind, id: string, metadata?: Record<string, u
   return 'route' in place ? place.route : place
 }
 const reply = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status })
+const there = (...first: string[]): PlaceInMaterial => ({ name: '', label: '', first, last: first })
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -61,27 +63,53 @@ it('opens a document of the reading library in the reader', async () => {
   expect(apiFetch.mock.calls[0][0]).toContain('dt_workspace=w1')
 })
 
+it('opens it in the reader at the page that was asked for', async () => {
+  const own = { workspace_id: 'rw_1', title: 'Enzymes', updated_at: 1, tabs: [{ material: { material_id: 'rm_1' } }] }
+  const document = source('workspace_file', 'rm_1', { content_workspace_id: 'w1', material_id: 'rm_1', path: 'Enzymes' })
+  const left = vi.fn()
+  apiFetch.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (!url.includes('/position')) return reply({ workspaces: [own] })
+    left(url, JSON.parse(String(init?.body)))
+    return reply({ locator: 1, source_anchor: '', percentage: 0, updated_at: 1 })
+  })
+  const route = { route: '/learning/reading/rw_1?dt_workspace=w1' }
+  expect(await placeOfMaterial('p1', document, there('page', '91'))).toEqual(route)
+  expect(left).toHaveBeenLastCalledWith('/api/reading/materials/rm_1/position?dt_workspace=w1', { locator: 91, source_anchor: '' })
+  // The chapter of an e-book has a name, and its number beside it.
+  expect(await placeOfMaterial('p1', document, there('section', 'Summary', '8'))).toEqual(route)
+  expect(left).toHaveBeenLastCalledWith(expect.anything(), { locator: 8, source_anchor: '' })
+  left.mockClear()
+  expect(await placeOfMaterial('p1', document)).toEqual(route)
+  expect(await placeOfMaterial('p1', document, there('lines', '12-40'))).toEqual(route)
+  expect(left).not.toHaveBeenCalled()
+  // The page may be gone. The document is still worth opening.
+  apiFetch.mockImplementation(async (url: string) => url.includes('/position') ? reply({ detail: 'out of range' }, 400) : reply({ workspaces: [own] }))
+  expect(await placeOfMaterial('p1', document, there('page', '91'))).toEqual(route)
+})
+
 it('shows a file of a folder beside the goal, or says why it is not there', async () => {
   const file = { workspace_id: 'here', path: 'a.pdf' }
   apiFetch.mockResolvedValueOnce(reply({ item: { filename: 'a.pdf', mime_type: 'application/pdf', url: '/files/a.pdf', size_bytes: 7 } }))
   expect(await at('workspace_file', 'a.pdf', file)).toEqual({ file: { filename: 'a.pdf', mimeType: 'application/pdf', url: '/files/a.pdf', size: 7 } })
   expect(apiFetch).toHaveBeenCalledWith(expect.stringContaining('/api/mastery-paths/topics/p1/sources/source_1/open'), { method: 'POST' })
   apiFetch.mockResolvedValueOnce(reply({ item: { filename: 'a.pdf', mime_type: 'application/pdf', url: '/files/a.pdf', size_bytes: 7 } }))
-  expect(await placeOfMaterial('p1', source('workspace_file', 'a.pdf', file), 12)).toMatchObject({ file: { url: '/files/a.pdf', page: 12 } })
+  expect(await placeOfMaterial('p1', source('workspace_file', 'a.pdf', file), there('page', '12'))).toMatchObject({ file: { url: '/files/a.pdf', page: 12 } })
   apiFetch.mockResolvedValueOnce(reply({ detail: { code: 'workspace_document_gone' } }, 404))
   await expect(at('workspace_file', 'a.pdf', file)).rejects.toThrow(/cannot be found/)
 })
 
 it('opens what a book was written from in the same way', async () => {
   apiFetch.mockResolvedValueOnce(reply({ item: { filename: 'a.pdf', mime_type: 'application/pdf', url: '/files/a.pdf', size_bytes: 7 } }))
-  expect(await placeOfBookSource('b1', 'book-source-0', 12)).toEqual({
+  expect(await placeOfBookSource('b1', 'book-source-0', there('page', '12'))).toEqual({
     file: { filename: 'a.pdf', mimeType: 'application/pdf', url: '/files/a.pdf', size: 7, page: 12 },
   })
   expect(apiFetch).toHaveBeenCalledWith(expect.stringContaining('/api/books/b1/sources/book-source-0/open'), { method: 'POST' })
   const own = { workspace_id: 'rw_1', title: 'Enzymes', updated_at: 1, tabs: [{ material: { material_id: 'rm_1' } }] }
   apiFetch.mockResolvedValueOnce(reply({ reading: { material_id: 'rm_1', title: 'Enzymes', workspace_id: 'w1' } }))
   apiFetch.mockResolvedValueOnce(reply({ workspaces: [own] }))
-  expect(await placeOfBookSource('b1', 'book-source-1', 3)).toEqual({ route: '/learning/reading/rw_1?dt_workspace=w1' })
+  apiFetch.mockResolvedValueOnce(reply({ locator: 3, source_anchor: '', percentage: 0, updated_at: 1 }))
+  expect(await placeOfBookSource('b1', 'book-source-1', there('page', '3'))).toEqual({ route: '/learning/reading/rw_1?dt_workspace=w1' })
+  expect(apiFetch).toHaveBeenLastCalledWith('/api/reading/materials/rm_1/position?dt_workspace=w1', expect.objectContaining({ body: expect.stringContaining('"locator":3') }))
   apiFetch.mockResolvedValueOnce(reply({ detail: { code: 'workspace_document_gone' } }, 404))
   await expect(placeOfBookSource('b1', 'book-source-0')).rejects.toThrow(/cannot be found/)
 })

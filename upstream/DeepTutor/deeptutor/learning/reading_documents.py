@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from collections import Counter
 from functools import lru_cache
 import hashlib
 import io
@@ -134,12 +135,7 @@ def _rows_of(root: str, material_id: str, _version: str) -> tuple[dict[str, Any]
     manifest = store.manifest(material_id)
     if manifest.unit == "segment":
         return tuple(_spoken(store.iter_units(material_id), unit_timestamps(store, manifest)))
-    names: dict[int, str] = {}
-    if manifest.unit not in {"page", "slide"}:
-        for entry in store.outline(material_id):
-            # A line of the text that stands in for a heading is not one.
-            if entry.title.strip() and not entry.synthesised:
-                names.setdefault(entry.locator, " ".join(entry.title.split())[:200])
+    names = {} if manifest.unit in {"page", "slide"} else _names(store.outline(material_id))
     pictures: dict[int, list[str]] = {}
     for item in store.media_items(material_id):
         pictures.setdefault(int(item.get("locator") or 0), []).append(str(item["name"]))
@@ -168,6 +164,26 @@ def _rows_of(root: str, material_id: str, _version: str) -> tuple[dict[str, Any]
                 }
             )
     return tuple(rows)
+
+
+def _names(outline: Any) -> dict[int, str]:
+    """The heading of each unit. One that several chapters have goes by its chapter too."""
+    # A line of the text that stands in for a heading is not one.
+    entries = [
+        (entry.locator, entry.level, title[:200])
+        for entry in outline
+        if not entry.synthesised and (title := " ".join(entry.title.split()))
+    ]
+    often = Counter(title for _, _, title in entries)
+    names: dict[int, str] = {}
+    above: list[tuple[int, str]] = []
+    for locator, level, title in entries:
+        while above and above[-1][0] >= level:
+            above.pop()
+        chapter = above[-1][1] if above and often[title] > 1 else ""
+        names.setdefault(locator, f"{chapter} · {title}"[-200:] if chapter else title)
+        above.append((level, title))
+    return names
 
 
 def _parts(text: str) -> list[str]:

@@ -24,7 +24,7 @@ import type {
   SourcePlace,
   Spine,
 } from "@/lib/book-types";
-import { pageOf } from "@/lib/reading-place";
+import { unitOf } from "@/lib/reading-place";
 import LinesTextarea from "@/shared/ui/LinesTextarea";
 import Tooltip from "@/shared/ui/Tooltip";
 import { PlacesOfBook, WrittenFrom } from "./WrittenFrom";
@@ -162,14 +162,14 @@ function newChapter(title: string, places: SourcePlace[]): Chapter {
 
 /** Where a chapter from *place* belongs: behind the one with the pages before it. */
 function seatFor(place: SourcePlace, chapters: Chapter[]): number {
-  const page = pageOf(place);
-  const pages = chapters.map((chapter) =>
+  const unit = unitOf(place);
+  const units = chapters.map((chapter) =>
     (chapter.places ?? [])
       .filter(({ material }) => material === place.material)
-      .map((other) => pageOf(other) ?? 0),
+      .map((other) => unitOf(other) ?? 0),
   );
-  if (!page || !pages.some((there) => there.length)) return chapters.length;
-  return pages.findLastIndex((there) => there.some((other) => other < page)) + 1;
+  if (!unit || !units.some((there) => there.length)) return chapters.length;
+  return units.findLastIndex((there) => there.some((other) => other < unit)) + 1;
 }
 
 export interface SpineEditorProps {

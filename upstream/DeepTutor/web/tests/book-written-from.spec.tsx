@@ -47,7 +47,7 @@ it('opens the first of the pages that a chapter is written from', async () => {
   ])
   fireEvent.click(screen.getByRole('button', { name: 'Open Biochemistry.pdf · Page 20' }))
   await waitFor(() => expect(push).toHaveBeenCalledWith(expect.stringContaining('/learning/reading/rw_1')))
-  expect(place).toHaveBeenCalledWith('b1', 's0', 20)
+  expect(place).toHaveBeenCalledWith('b1', 's0', pages(20, 20))
   // A file opens beside the book.
   place.mockResolvedValue({ file: { filename: 'Notes.pdf', mimeType: 'application/pdf', url: '/files/n', size: 1, page: 3 } })
   fireEvent.click(screen.getByRole('button', { name: 'Open Notes.pdf · Page 3' }))

@@ -6,7 +6,6 @@ import { PlaceChips } from '@/components/learning/PlaceChips'
 import { useOpenMaterial } from '@/components/learning/useOpenMaterial'
 import type { ObjectivePlace } from '@/lib/learning-api'
 import { placeOfMaterial } from '@/lib/material-places'
-import { pageOf } from '@/lib/reading-place'
 
 /** The pages that a knowledge point is taught from. */
 export function TaughtFrom({ pathId, places }: { pathId: string; places: ObjectivePlace[] }) {
@@ -19,9 +18,7 @@ export function TaughtFrom({ pathId, places }: { pathId: string; places: Objecti
       <PlaceChips
         places={places}
         opening={opening}
-        onOpen={place => () =>
-          void open(place, () => placeOfMaterial(pathId, place.source, pageOf(place)))
-        }
+        onOpen={place => () => void open(place, () => placeOfMaterial(pathId, place.source, place))}
       />
       {preview}
     </div>

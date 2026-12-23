@@ -7,7 +7,6 @@ import { useOpenMaterial } from '@/components/learning/useOpenMaterial'
 import type { Block, Page, SourceAnchor, SourcePlace } from '@/lib/book-types'
 import { knowledgeBaseName } from '@/lib/knowledge-helpers'
 import { placeOfBookSource } from '@/lib/material-places'
-import { pageOf } from '@/lib/reading-place'
 
 interface PlacesProps {
   bookId: string
@@ -27,7 +26,7 @@ export function PlacesOfBook({ bookId, places, shared = false }: PlacesProps) {
         onOpen={place =>
           shared || !place.source_id
             ? undefined
-            : () => void open(place, () => placeOfBookSource(bookId, place.source_id, pageOf(place)))
+            : () => void open(place, () => placeOfBookSource(bookId, place.source_id, place))
         }
       />
       {preview}
