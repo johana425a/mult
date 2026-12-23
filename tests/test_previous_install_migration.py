@@ -150,7 +150,9 @@ def build_old_install(base: Path) -> Path:
     write(profile / "workspace-folders.json", json.dumps({"schema": 1, "folders": [str(content), "E:\\Notes"]}))
     write(profile / "storage" / "workspaces.json", json.dumps({"ws_main": {"path": str(content), "title": "DeepSteam"}}))
     write(profile / "sessions" / "s1.jsonl",
-          json.dumps({"type": "header", "cwd": str(content)}) + "\n" + json.dumps({"type": "text", "text": "hello"}) + "\n")
+          json.dumps({"type": "header", "cwd": str(content)}) + "\n" + json.dumps({"type": "text", "text": "hello"}) + "\n"
+          # From a PDF or a web page. For Python these end a line, for JSON they do not.
+          + json.dumps({"type": "file", "text": "one\u2028two\x85three", "path": str(content / "plot.png")}, ensure_ascii=False) + "\n")
     write(profile / "mcp-servers.json", json.dumps({"servers": {"notes": {
         "command": str(old / "extensions" / "notes" / "server.js"), "env": {"NOTES_API_KEY": "plain-mcp-key", "MODE": "x"}}}}))
     write(old / "extensions" / "registry.json",
@@ -280,8 +282,10 @@ class PreviousInstallMigrationTests(unittest.TestCase):
         self.assertFalse((harness / "control-token").exists())  # the new install makes its own
         folders = json.loads((harness / "profile" / "workspace-folders.json").read_text())["folders"]
         self.assertEqual([Path(folders[0]).resolve(), folders[1]], [(new_data / "deeptutor").resolve(), "E:\\Notes"])
-        header = json.loads((harness / "profile" / "sessions" / "s1.jsonl").read_text().splitlines()[0])
+        header, _text, shown = map(json.loads, (harness / "profile" / "sessions" / "s1.jsonl").read_text("utf-8").rstrip("\n").split("\n"))
         self.assertEqual(Path(header["cwd"]).resolve(), (new_data / "deeptutor").resolve())
+        self.assertEqual(Path(shown["path"]).resolve(), (new_data / "deeptutor" / "plot.png").resolve())
+        self.assertEqual(shown["text"], "one\u2028two\x85three")
         servers = json.loads((harness / "profile" / "mcp-servers.json").read_text())["servers"]["notes"]
         self.assertEqual(servers["env"], {"NOTES_API_KEY": "", "MODE": "x"})
         self.assertEqual(Path(servers["command"]).resolve(), (self.new / "extensions" / "notes" / "server.js").resolve())

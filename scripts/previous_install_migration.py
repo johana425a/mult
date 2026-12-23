@@ -875,17 +875,15 @@ def adjust_jsonl_file(path: Path, paths: PathMap) -> bool:
         return False
     if not paths.mentions(raw):
         return False
-    lines, changed = [], False
-    for line in raw.splitlines(keepends=True):
-        body = line.rstrip("\r\n")
-        moved = paths.text(body) if body.lstrip()[:1] in "{[" else None
+    # Not splitlines(): it also ends a line at characters such as U+2028,
+    # which texts from PDF files and web pages hold.
+    lines, changed = raw.split("\n"), False
+    for index, line in enumerate(lines):
+        moved = paths.text(line) if line.lstrip()[:1] in "{[" else None
         if moved is not None:
-            lines.append(moved + line[len(body):])
-            changed = True
-        else:
-            lines.append(line)
+            lines[index], changed = moved, True
     if changed:
-        path.write_text("".join(lines), encoding="utf-8")
+        path.write_text("\n".join(lines), encoding="utf-8", newline="\n")
     return changed
 
 
