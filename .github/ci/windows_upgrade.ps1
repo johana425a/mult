@@ -1,13 +1,16 @@
 # Upgrade test: install an older DeepSteam, give it learner data, install the new candidate
 # beside it, open the new version once and check that the data came over and the older
-# installation is unchanged. Windows PowerShell 5.1 compatible; ASCII only.
+# installation is unchanged. With -Interrupt the move is disturbed part-way (see
+# upgrade_interrupt.py), the new version is used, closed and opened again, and nothing written
+# in it may be missing afterwards. Windows PowerShell 5.1 compatible; ASCII only.
 # No model credentials exist here; the saved connection key is a fixed fake.
 param(
     [Parameter(Mandatory = $true)][string]$OldSetup,
     [Parameter(Mandatory = $true)][string]$NewSetup,
     [Parameter(Mandatory = $true)][string]$Work,
     [string]$OldRoot = 'D:\i\DeepSteam',
-    [string]$NewRoot = 'D:\i\DeepSteam-new'
+    [string]$NewRoot = 'D:\i\DeepSteam-new',
+    [ValidateSet('', 'changed', 'killed')][string]$Interrupt = ''
 )
 $ErrorActionPreference = 'Stop'
 $results = [ordered]@{}
@@ -65,6 +68,31 @@ function Stop-Install([string]$Root, [string]$Label) {
     if ($left.Count) { throw ('still listening: ' + ($left -join ', ')) }
 }
 
+function Get-MoveState {
+    try { return (Get-Content -LiteralPath (Join-Path $NewRoot 'data\.previous-install\journal.json') -Raw | ConvertFrom-Json).state } catch { return '' }
+}
+
+function Open-NewDesktop {
+    Start-Process -FilePath (Join-Path $NewRoot 'DeepSteam.exe') -WorkingDirectory $NewRoot | Out-Null
+}
+
+# Waits until the move has ended and the new version answers; returns the move's state.
+function Wait-NewVersion {
+    $journal = Join-Path $NewRoot 'data\.previous-install\journal.json'
+    $deadline = (Get-Date).AddMinutes(20)
+    $state = ''
+    while ((Get-Date) -lt $deadline) {
+        Start-Sleep -Seconds 5
+        $state = Get-MoveState
+        if (@('done', 'partial', 'skipped', 'none') -contains $state -and (Test-Up 3791) -and (Test-Up 8011)) { break }
+    }
+    Write-Host "  journal state: $state"
+    if (Test-Path -LiteralPath $journal) { Get-Content -LiteralPath $journal -Raw | Write-Host }
+    if (-not ((Test-Up 3791) -and (Test-Up 8011))) { throw "the new version did not finish starting (move state '$state')" }
+    Start-Sleep -Seconds 20   # backend first-start work (workspace rebind) settles
+    return $state
+}
+
 $oldPython = Join-Path $OldRoot 'runtime\python\python.exe'
 $newPython = Join-Path $NewRoot 'runtime\python\python.exe'
 try {
@@ -82,6 +110,10 @@ try {
     Step 'learner data in the older version' {
         $code = Invoke-Logged $oldPython @('-I', '-B', (Join-Path $here 'upgrade_seed.py'), $OldRoot, (Join-Path $Work 'expected.json')) 'seed' 300
         if ($code -ne 0) { throw "seed exit $code" }
+        if ($Interrupt) {
+            $code = Invoke-Logged $oldPython @('-I', '-B', (Join-Path $here 'upgrade_interrupt.py'), 'prepare', (Join-Path $Work 'expected.json')) 'prepare' 300
+            if ($code -ne 0) { throw "prepare exit $code" }
+        }
         $state = (Get-Content -LiteralPath (Join-Path $Work 'expected.json') -Raw | ConvertFrom-Json).state_root
         $code = Invoke-Logged $oldPython @('-I', '-B', (Join-Path $here 'upgrade_verify.py'), 'hash', $state, (Join-Path $Work 'before.json')) 'hash-old' 300
         if ($code -ne 0) { throw "hash exit $code" }
@@ -92,58 +124,88 @@ try {
         Get-Content -LiteralPath (Join-Path $NewRoot '.deepsteam-installed') | Write-Host
         if (Test-Path -LiteralPath (Join-Path $NewRoot 'data\.previous-install\journal.json')) { throw 'the installer must leave the move to the first launch' }
     }
-    Step 'first launch of the new desktop' {
-        $desktop = Join-Path $NewRoot 'DeepSteam.exe'
-        Start-Process -FilePath $desktop -WorkingDirectory $NewRoot | Out-Null
-        $journal = Join-Path $NewRoot 'data\.previous-install\journal.json'
-        $deadline = (Get-Date).AddMinutes(20)
-        $state = ''
-        while ((Get-Date) -lt $deadline) {
-            Start-Sleep -Seconds 5
-            if (Test-Path -LiteralPath $journal) {
-                try { $state = (Get-Content -LiteralPath $journal -Raw | ConvertFrom-Json).state } catch { }
-            }
-            if (@('done', 'partial', 'skipped', 'none') -contains $state -and (Test-Up 3791) -and (Test-Up 8011)) { break }
+    if ($Interrupt) {
+        $helper = Join-Path $here 'upgrade_interrupt.py'
+        $expectedFile = Join-Path $Work 'expected.json'
+        Step "first launch, the move is interrupted ($Interrupt)" {
+            $answer = Join-Path $Work 'interrupt.json'
+            $disturb = Start-Process -FilePath $newPython -PassThru -NoNewWindow -ArgumentList @('-I', '-B', $helper, 'interrupt', $Interrupt, $NewRoot, $expectedFile, $answer) `
+                -RedirectStandardOutput (Join-Path $Work 'interrupt.out.txt') -RedirectStandardError (Join-Path $Work 'interrupt.err.txt')
+            $null = $disturb.Handle
+            Start-Sleep -Seconds 3   # the helper watches before the move begins
+            Open-NewDesktop
+            if (-not $disturb.WaitForExit(1200 * 1000)) { try { $disturb.Kill() } catch { }; throw 'the helper did not end' }
+            foreach ($log in 'interrupt.out.txt', 'interrupt.err.txt') { Get-Content -LiteralPath (Join-Path $Work $log) | ForEach-Object { Write-Host "  | $_" } }
+            if (-not (Get-Content -LiteralPath $answer -Raw | ConvertFrom-Json).interrupted) { throw 'the move was not interrupted, so this run proves nothing' }
         }
-        Write-Host "  journal state: $state"
-        if (Test-Path -LiteralPath $journal) { Get-Content -LiteralPath $journal -Raw | Write-Host }
-        if ($state -ne 'done') { throw "the move did not finish (state '$state')" }
-        $deadline = (Get-Date).AddMinutes(10)
-        while ((Get-Date) -lt $deadline -and -not ((Test-Up 3791) -and (Test-Up 8011))) { Start-Sleep -Seconds 5 }
-        if (-not ((Test-Up 3791) -and (Test-Up 8011))) { throw 'the new version did not finish starting' }
-        Start-Sleep -Seconds 20   # backend first-start work (workspace rebind) settles
-    }
-    Step 'data checks' {
-        $code = Invoke-Logged $newPython @('-I', '-B', (Join-Path $here 'upgrade_verify.py'), 'check', $NewRoot,
-            (Join-Path $Work 'expected.json'), (Join-Path $Work 'before.json'), (Join-Path $Work 'upgrade-report.json')) 'verify' 300
-        if ($code -ne 0) { throw "verify exit $code" }
-    } -Continue
-    # ADR 0025: the open window starts a service again when its process ends.
-    Step 'a service that ends comes back' {
-        $events = Join-Path $NewRoot 'logs\desktop\startup-events.jsonl'
-        $deadline = (Get-Date).AddMinutes(3)
-        while ((Get-Date) -lt $deadline -and -not ((Test-Path -LiteralPath $events) -and (Select-String -LiteralPath $events -Pattern '"page_loaded"' -Quiet))) { Start-Sleep -Seconds 2 }
-        if (-not (Test-Path -LiteralPath $events)) { throw 'the desktop wrote no event log' }
-        foreach ($port in 8011, 3791) {
-            $before = (Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction Stop | Select-Object -First 1).OwningProcess
-            Stop-Process -Id $before -Force
-            $ended = Get-Date
-            $after = $null
-            $url = if ($port -eq 8011) { 'http://127.0.0.1:8011/api/auth/status' } else { 'http://127.0.0.1:3791/api/status' }
-            while (((Get-Date) - $ended).TotalSeconds -lt 180) {
-                Start-Sleep -Milliseconds 500
-                $after = (Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue | Select-Object -First 1).OwningProcess
-                if ($after -and $after -ne $before) {
-                    try { if ((Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 5).StatusCode -eq 200) { break } } catch { }
-                }
+        Step 'the new version is used and closed' {
+            # Either the new version opens, or it stops with a message until the move can go on.
+            $events = Join-Path $NewRoot 'logs\desktop\startup-events.jsonl'
+            $deadline = (Get-Date).AddMinutes(10)
+            $stopped = $false
+            while ((Get-Date) -lt $deadline -and -not ((Test-Up 3791) -and (Test-Up 8011)) -and -not $stopped) {
+                Start-Sleep -Seconds 2
+                $stopped = (Test-Path -LiteralPath $events) -and (Select-String -LiteralPath $events -Pattern '"phase":"service_start"' -Quiet)
+            }
+            if (Test-Path -LiteralPath $events) { Get-Content -LiteralPath $events | ForEach-Object { Write-Host "  | $_" } }
+            Write-Host ("  move state: {0}" -f (Get-MoveState))
+            if ((Test-Up 3791) -and (Test-Up 8011)) {
+                Start-Sleep -Seconds 20
+                $code = Invoke-Logged $newPython @('-I', '-B', $helper, 'use', $NewRoot, $expectedFile) 'use' 300
+                if ($code -ne 0) { throw "use exit $code" }
+            } elseif ($stopped) {
+                Write-Host '  the new version did not open: it waits until the move can go on'
+            } else { throw 'the new version neither opened nor said why' }
+            Stop-Install $NewRoot 'stop-first'
+        }
+        Step 'second launch' {
+            Open-NewDesktop
+            $state = Wait-NewVersion
+            if (@('done', 'partial', 'skipped') -notcontains $state) { throw "the move did not end (state '$state')" }
+        }
+        Step 'data checks' {
+            $code = Invoke-Logged $newPython @('-I', '-B', $helper, 'check', $NewRoot,
+                $expectedFile, (Join-Path $Work 'before.json'), (Join-Path $Work 'upgrade-report.json')) 'verify' 300
+            if ($code -ne 0) { throw "verify exit $code" }
+        } -Continue
+    } else {
+        Step 'first launch of the new desktop' {
+            Open-NewDesktop
+            $state = Wait-NewVersion
+            if ($state -ne 'done') { throw "the move did not finish (state '$state')" }
+        }
+        Step 'data checks' {
+            $code = Invoke-Logged $newPython @('-I', '-B', (Join-Path $here 'upgrade_verify.py'), 'check', $NewRoot,
+                (Join-Path $Work 'expected.json'), (Join-Path $Work 'before.json'), (Join-Path $Work 'upgrade-report.json')) 'verify' 300
+            if ($code -ne 0) { throw "verify exit $code" }
+        } -Continue
+        # ADR 0025: the open window starts a service again when its process ends.
+        Step 'a service that ends comes back' {
+            $events = Join-Path $NewRoot 'logs\desktop\startup-events.jsonl'
+            $deadline = (Get-Date).AddMinutes(3)
+            while ((Get-Date) -lt $deadline -and -not ((Test-Path -LiteralPath $events) -and (Select-String -LiteralPath $events -Pattern '"page_loaded"' -Quiet))) { Start-Sleep -Seconds 2 }
+            if (-not (Test-Path -LiteralPath $events)) { throw 'the desktop wrote no event log' }
+            foreach ($port in 8011, 3791) {
+                $before = (Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction Stop | Select-Object -First 1).OwningProcess
+                Stop-Process -Id $before -Force
+                $ended = Get-Date
                 $after = $null
+                $url = if ($port -eq 8011) { 'http://127.0.0.1:8011/api/auth/status' } else { 'http://127.0.0.1:3791/api/status' }
+                while (((Get-Date) - $ended).TotalSeconds -lt 180) {
+                    Start-Sleep -Milliseconds 500
+                    $after = (Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue | Select-Object -First 1).OwningProcess
+                    if ($after -and $after -ne $before) {
+                        try { if ((Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 5).StatusCode -eq 200) { break } } catch { }
+                    }
+                    $after = $null
+                }
+                Get-Content -LiteralPath $events | Select-Object -Last 4 | ForEach-Object { Write-Host "  | $_" }
+                if (-not $after) { throw "port $port did not come back" }
+                Write-Host ("  port {0}: pid {1} ended, pid {2} answers after {3:n1}s" -f $port, $before, $after, ((Get-Date) - $ended).TotalSeconds)
+                Start-Sleep -Seconds 10
             }
-            Get-Content -LiteralPath $events | Select-Object -Last 4 | ForEach-Object { Write-Host "  | $_" }
-            if (-not $after) { throw "port $port did not come back" }
-            Write-Host ("  port {0}: pid {1} ended, pid {2} answers after {3:n1}s" -f $port, $before, $after, ((Get-Date) - $ended).TotalSeconds)
-            Start-Sleep -Seconds 10
-        }
-    } -Continue
+        } -Continue
+    }
 } catch {
     $failed = $true
 } finally {

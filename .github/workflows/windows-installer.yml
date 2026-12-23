@@ -259,7 +259,7 @@ jobs:
           & .\.github\ci\windows_compare.ps1 -Before $before.FullName -After $after.FullName
 
   upgrade:
-    name: Upgrade from ${{ matrix.old }} keeps learner data
+    name: Upgrade from ${{ matrix.old }} keeps learner data${{ matrix.interrupt && format(' (move {0})', matrix.interrupt) }}
     needs: [package]
     if: ${{ always() && !inputs.compare_run && (needs.package.result == 'success' || inputs.reuse_run) }}
     runs-on: windows-latest
@@ -276,6 +276,21 @@ jobs:
             new_root: D:\i\DeepSteam-new
           # A learner's r11.7 often lies in the folder its installer named after itself.
           - old: r11.7
+            tag: r11.7
+            name: DeepSteam-Setup-2026.12.21-r11.7-x64.exe
+            sha256: 5ea00157ecd57222acd2d87b1c3b98ba446e2b715d3c055d8527ba23878f48c5
+            old_root: D:\i\DeepSteam-r11.7
+            new_root: D:\i\DeepSteam
+          # The first-launch move is interrupted: an old file changes meanwhile, or its process ends.
+          - old: r11.7
+            interrupt: changed
+            tag: r11.7
+            name: DeepSteam-Setup-2026.12.21-r11.7-x64.exe
+            sha256: 5ea00157ecd57222acd2d87b1c3b98ba446e2b715d3c055d8527ba23878f48c5
+            old_root: D:\i\DeepSteam-r11.7
+            new_root: D:\i\DeepSteam
+          - old: r11.7
+            interrupt: killed
             tag: r11.7
             name: DeepSteam-Setup-2026.12.21-r11.7-x64.exe
             sha256: 5ea00157ecd57222acd2d87b1c3b98ba446e2b715d3c055d8527ba23878f48c5
@@ -321,12 +336,12 @@ jobs:
         run: |
           $setup = Get-ChildItem D:\ci\setup -Filter *.exe | Select-Object -First 1
           & .\.github\ci\windows_upgrade.ps1 -OldSetup "D:\ci\old\$env:OLD_NAME" -NewSetup $setup.FullName -Work D:\ci\upgrade `
-            -OldRoot '${{ matrix.old_root }}' -NewRoot '${{ matrix.new_root }}'
+            -OldRoot '${{ matrix.old_root }}' -NewRoot '${{ matrix.new_root }}' -Interrupt '${{ matrix.interrupt }}'
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: upgrade-logs-${{ matrix.old }}
+          name: upgrade-logs-${{ matrix.old }}${{ matrix.interrupt && format('-{0}', matrix.interrupt) }}
           path: D:\ci\upgrade
           retention-days: 7
 

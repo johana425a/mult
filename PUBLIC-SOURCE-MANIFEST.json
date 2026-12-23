@@ -12,7 +12,7 @@
     "PACKAGE-MANIFEST.json",
     "PUBLIC-SOURCE-MANIFEST.json"
   ],
-  "file_count": 12697,
+  "file_count": 12699,
   "files": [
     {
       "path": ".gitattributes",
@@ -51,16 +51,28 @@
       "git_blob_sha": "c860a0e6183cd60873f05f2bd0c500d263b59d20"
     },
     {
+      "path": ".github/ci/upgrade_interrupt.py",
+      "bytes": 9148,
+      "sha256": "90abc22279e1bd305003cfcfa24d39711d03a920e05576779dd590f5f4eff744",
+      "git_blob_sha": "43511342425366bc10188574b900ddbe1c3bf533"
+    },
+    {
+      "path": ".github/ci/upgrade_rows.py",
+      "bytes": 879,
+      "sha256": "b9c79c85fd57744bafbfe4cb23d11e00acd3c8aaeb2f7f46b7c2a5df53a005e9",
+      "git_blob_sha": "82fd38032436b44ef08c45c209a2bc77739131e4"
+    },
+    {
       "path": ".github/ci/upgrade_seed.py",
-      "bytes": 7160,
-      "sha256": "08b9d7b6ce0889f7f463945eb10c78e77440d9dc520d6fcd5523d877e1fa440e",
-      "git_blob_sha": "fbf94c7d59c4e53dcfbf40b9d439e3a471dbb589"
+      "bytes": 6520,
+      "sha256": "b89d48a999ff587895446f19cf5ae54de60a4a02ac2e10f89665bec0c96cccad",
+      "git_blob_sha": "8dd14f06b03d429da9df9dc6a4c487bff31f11d4"
     },
     {
       "path": ".github/ci/upgrade_verify.py",
-      "bytes": 8790,
-      "sha256": "cb32dd0ad2ed3985d4cd7462fa5c1195c85f4b27ae089392eb9db40e4413dbb3",
-      "git_blob_sha": "d063b5b723ba3a8e905cb91f12bcd31f228a0986"
+      "bytes": 9202,
+      "sha256": "faa11b09039b0e345ffcae68b9c1033b6755237388349f5e465680b6fe0f67cf",
+      "git_blob_sha": "3c57f1f5fe921877049867c4468422421af34141"
     },
     {
       "path": ".github/ci/windows_build.py",
@@ -94,9 +106,9 @@
     },
     {
       "path": ".github/ci/windows_upgrade.ps1",
-      "bytes": 9954,
-      "sha256": "36acf68594abc3c87515c28b25e8e42d29fa352666f7461cd54db13170ea57f8",
-      "git_blob_sha": "890583c439226104f148b7db44091cc513196ae5"
+      "bytes": 13729,
+      "sha256": "a785f6cb1727c7c2440a23c1b557374ef2a0589da0898b3353c27774c3ff13ce",
+      "git_blob_sha": "b7a9a7266bc6f1065ab86b9c9fd5f1d8087f4d55"
     },
     {
       "path": ".github/workflows/backend-tests.yml",
@@ -106,9 +118,9 @@
     },
     {
       "path": ".github/workflows/windows-installer.yml",
-      "bytes": 19777,
-      "sha256": "44920451c4f6365a60e6fd8c4185ce15a7f78e0d2841899b58fce9cff749565b",
-      "git_blob_sha": "c58e531cc3fe9579ae1bb7a6efc28f5253dea93a"
+      "bytes": 20642,
+      "sha256": "84436d2f544285c1dd5aa966176e460388585fadd484c11133a1eed005742c81",
+      "git_blob_sha": "eb0b41a601731f89dd2ac72cc798b31378f32fae"
     },
     {
       "path": ".gitignore",
