@@ -1,28 +1,45 @@
-"""
-Optional RAG lookup helper for block generators.
+"""What the sources of a book say, for the block that is being written.
 
-If the block context has libraries and ``rag_enabled``, ask each of them once
-and return both the synthesised text and a list of ``SourceAnchor`` objects.
-Failures are swallowed silently – RAG is treated as "nice to have" by every
-generator.
+First what the book has already read: the materials with their pages, and what
+was found in its knowledge bases when it was planned. Those that have more than
+that are asked again when it says little about the block. A failure is swallowed:
+a block can be written without its sources, and its metadata says so.
 """
 
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from itertools import zip_longest
 import logging
+from typing import TYPE_CHECKING
 
-from ..evidence import excerpt_of, source_text
+from deeptutor.utils.passages import shares, tokens_in
+
+from ..evidence import ChapterSources, Passage, room_for, within
 from ..models import SourceAnchor
+from ._prompts import get_book_prompt, load_book_prompts
+
+if TYPE_CHECKING:
+    from .base import BlockContext
 
 logger = logging.getLogger(__name__)
+
+#: Sources for a text of some length, and for a short block such as a callout.
+TEXT_TOKENS = 5_000
+SHORT_TOKENS = 2_500
+_MAX_SEARCHED = 6
 
 
 @dataclass
 class RagLookup:
+    """What the sources say about one thing."""
+
     text: str = ""
+    #: Out of what the book has read.
+    passages: list[Passage] = field(default_factory=list)
+    #: Out of a search in the knowledge bases.
     anchors: list[SourceAnchor] = field(default_factory=list)
     used: bool = False
 
@@ -31,7 +48,7 @@ def _coerce_anchors(sources: list[dict] | None) -> list[SourceAnchor]:
     if not sources:
         return []
     anchors: list[SourceAnchor] = []
-    for src in sources[:6]:
+    for src in sources[:_MAX_SEARCHED]:
         if not isinstance(src, dict):
             continue
         ref = src.get("id") or src.get("doc_id") or src.get("path") or src.get("source") or ""
@@ -47,58 +64,46 @@ def _coerce_anchors(sources: list[dict] | None) -> list[SourceAnchor]:
     return anchors
 
 
-async def optional_rag_lookup(*, query: str, ctx) -> RagLookup:
-    """Cheap, best-effort retrieval helper for block generators.
-
-    Lookup order (BookEngine v2):
-
-    1. Local exploration chunks attached to ``ctx`` (free, deterministic).
-    2. Live ``rag_search`` against every library of the book (network round-trip).
-
-    Returns an empty ``RagLookup`` if neither path produced anything; failures
-    are swallowed silently because every generator treats RAG as optional.
-    """
+async def optional_rag_lookup(
+    *, query: str, ctx: BlockContext, room: int = TEXT_TOKENS
+) -> RagLookup:
+    """What the sources of the book say about *query*, in about *room* tokens."""
     if not query.strip():
         return RagLookup()
-
-    # ── Step 1: try the cached exploration sweep first ───────────────
-    local_chunks = []
-    try:
-        local_chunks = ctx.relevant_chunks(query, limit=4)
-    except AttributeError:
-        local_chunks = []
-    except Exception as exc:  # noqa: BLE001
-        logger.debug(f"relevant_chunks failed: {exc}")
-        local_chunks = []
-
-    if local_chunks:
-        local_chunks = [chunk for chunk in local_chunks if source_text(chunk)]
-        text = "\n\n".join(f"- {excerpt_of(c, limit=1200, query=query)}" for c in local_chunks)
-        anchors = [
-            SourceAnchor(
-                kind=c.source or "kb",
-                kb_name=str(c.kb_name or "")[:120],
-                ref=str(c.ref or c.chunk_id or "")[:200],
-                snippet=excerpt_of(c, limit=300, query=query),
-            )
-            for c in local_chunks
+    room = room_for(room)
+    passages: list[Passage] = []
+    if ctx.sources:
+        passages = await asyncio.to_thread(ctx.sources.passages, query, room=room)
+    searched = RagLookup()
+    left = room - sum(tokens_in(passage.text) for passage in passages)
+    if left * 2 > room and (bases := ctx.searched_bases):
+        searched = await _search(query, bases, left)
+        # It was asked for this very thing. What the plan of the book had found
+        # in the same knowledge bases says the same once more, or less.
+        asked = {anchor.kb_name for anchor in searched.anchors}
+        passages = [
+            passage
+            for passage in passages
+            if passage.chunk.source != "kb" or passage.chunk.kb_name[:120] not in asked
         ]
-        if text or anchors:
-            return RagLookup(text=text, anchors=anchors, used=True)
+    text = "\n\n".join(filter(None, [*(passage.text for passage in passages), searched.text]))
+    return RagLookup(text=text, passages=passages, anchors=searched.anchors, used=bool(text))
 
-    # ── Step 2: fall back to a live RAG call ─────────────────────────
-    if not ctx.rag_enabled or not ctx.knowledge_bases:
-        return RagLookup()
+
+async def _search(query: str, knowledge_bases: list[str], room: int) -> RagLookup:
+    """Ask every knowledge base of the book at once."""
     from deeptutor.agents._shared.turn_knowledge import turn_knowledge
 
     # Only what ``rag_search`` can read. The evidence of a PageIndex library is
     # gathered once, by SourceExplorer's own agent loop.
-    libraries = (await turn_knowledge(ctx.knowledge_bases)).searched
+    libraries = (await turn_knowledge(knowledge_bases)).searched
     rows = await asyncio.gather(*(_ask_library(query, name) for name in libraries))
     found = _on_subject(query, [row for row in rows if row.used])
+    given = shares([tokens_in(row.text) for row in found], room)
+    texts = [within(row.text, limit, query) for row, limit in zip(found, given, strict=True)]
     in_turn = zip_longest(*(row.anchors for row in found))
     return RagLookup(
-        text="\n\n".join(row.text for row in found if row.text),
+        text="\n\n".join(filter(None, texts)),
         anchors=[anchor for turn in in_turn for anchor in turn if anchor],
         used=bool(found),
     )
@@ -156,4 +161,52 @@ async def _ask_library(query: str, kb_name: str) -> RagLookup:
     )
 
 
-__all__ = ["RagLookup", "optional_rag_lookup"]
+def told(found: RagLookup, language: str) -> str:
+    """*found* as a prompt has it, with the rules for its use; empty when there is nothing."""
+    if not found.text:
+        return ""
+    prompts = load_book_prompts("sources", language)
+    return get_book_prompt(prompts, "passages").format(passages=found.text) + "\n\n"
+
+
+async def noted(
+    sources: ChapterSources | None, *, about: str = "", room: int, language: str
+) -> str:
+    """What the materials say on the pages of the chapter, as a prompt has it.
+
+    The passages of a knowledge base have no notes. Then it is the summary of
+    what was found there for the whole book.
+    """
+    if sources is None:
+        return ""
+    lines = await asyncio.to_thread(sources.notes, about=about, room=room_for(room))
+    prompts = load_book_prompts("sources", language)
+    if lines:
+        text = get_book_prompt(prompts, "notes").format(notes="\n".join(lines))
+    elif sources.summary:
+        text = get_book_prompt(prompts, "summary").format(summary=sources.summary)
+    else:
+        return ""
+    return text + "\n\n"
+
+
+def came_from(ctx: BlockContext, found: Iterable[RagLookup]) -> list[SourceAnchor]:
+    """Where all of *found* stands, each place once: the pages first, in their order."""
+    rows = list(found)
+    passages = [passage for row in rows for passage in row.passages]
+    anchors = ctx.sources.anchors(passages) if ctx.sources else []
+    searched: dict[tuple[str, str], SourceAnchor] = {}
+    for anchor in (anchor for row in rows for anchor in row.anchors):
+        searched.setdefault((anchor.kb_name, anchor.ref), anchor)
+    return [*anchors, *list(searched.values())[:_MAX_SEARCHED]]
+
+
+__all__ = [
+    "SHORT_TOKENS",
+    "TEXT_TOKENS",
+    "RagLookup",
+    "came_from",
+    "noted",
+    "optional_rag_lookup",
+    "told",
+]

@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { nameFromContent } from "@/lib/book-block-words";
 import type { Block, BlockType, BlockStatus } from "@/lib/book-types";
 import Tooltip from "@/shared/ui/Tooltip";
 
@@ -94,14 +95,10 @@ export function shortLabel(
 ): string {
   const title = (block.title || "").trim();
   if (title) return title;
-  const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
-  const focus = text(block.params?.focus);
-  if (focus) return focus;
-  // A callout carries the heading that the page shows above it.
-  const heading = text(block.payload?.label);
-  if (heading) return heading;
+  const name = nameFromContent(block.params, block.payload);
+  if (name) return name;
   const part = [block.params?.role, block.params?.variant]
-    .map((name) => PART_LABEL_EN[text(name)])
+    .map((word) => PART_LABEL_EN[String(word ?? "").trim()])
     .find(Boolean);
   return part ? `${fallback} · ${t(part)}` : fallback;
 }

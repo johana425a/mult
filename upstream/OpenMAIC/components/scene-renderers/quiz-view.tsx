@@ -6,6 +6,7 @@ import { answerIncludesOption } from '@/lib/quiz/grading';
 import {
   PieChart,
   CheckCircle2,
+  CircleMinus,
   XCircle,
   RotateCcw,
   ChevronRight,
@@ -22,7 +23,13 @@ import { createLogger } from '@/lib/logger';
 const log = createLogger('QuizView');
 import type { QuizQuestion } from '@/lib/types/stage';
 import { SpeechButton } from '@/components/audio/speech-button';
-import { gradeChoiceQuestions, isShortAnswer, type QuestionResult } from '@/lib/quiz/grading';
+import {
+  gradeChoiceQuestions,
+  isShortAnswer,
+  quizVerdict,
+  type QuestionResult,
+  type QuizVerdict,
+} from '@/lib/quiz/grading';
 import { renderQuizMathText } from '@/lib/quiz/math-text';
 import { writeDraftRecovery } from '@/lib/quiz/persistence';
 import { flushQuizEvidence, reportQuizEvidence } from '@/lib/deepsteam/quiz-evidence';
@@ -520,6 +527,7 @@ function QuestionCard({
   const { t } = useI18n();
   const isReview = !!result;
   const pts = question.points ?? 1;
+  const verdict = result ? quizVerdict(result, pts) : null;
 
   return (
     <motion.div
@@ -529,11 +537,11 @@ function QuestionCard({
       className={cn(
         'bg-white dark:bg-gray-800 rounded-2xl border p-5 relative overflow-hidden',
         !isReview && 'border-gray-150 dark:border-gray-700 shadow-sm',
-        isReview &&
-          result.status === 'correct' &&
+        verdict === 'correct' &&
           'border-emerald-200 dark:border-emerald-800 shadow-sm shadow-emerald-50 dark:shadow-emerald-900/20',
-        isReview &&
-          result.status === 'incorrect' &&
+        verdict === 'partial' &&
+          'border-amber-200 dark:border-amber-800 shadow-sm shadow-amber-50 dark:shadow-amber-900/20',
+        verdict === 'incorrect' &&
           'border-red-200 dark:border-red-800 shadow-sm shadow-red-50 dark:shadow-red-900/20',
       )}
     >
@@ -542,8 +550,9 @@ function QuestionCard({
         className={cn(
           'absolute left-0 top-0 bottom-0 w-1 rounded-l-2xl',
           !isReview && 'bg-violet-400',
-          isReview && result.status === 'correct' && 'bg-emerald-400',
-          isReview && result.status === 'incorrect' && 'bg-red-400',
+          verdict === 'correct' && 'bg-emerald-400',
+          verdict === 'partial' && 'bg-amber-400',
+          verdict === 'incorrect' && 'bg-red-400',
         )}
       />
 
@@ -555,11 +564,11 @@ function QuestionCard({
               'w-7 h-7 rounded-lg flex items-center justify-center text-xs font-bold shrink-0',
               !isReview &&
                 'bg-violet-100 dark:bg-violet-900/50 text-violet-600 dark:text-violet-400',
-              isReview &&
-                result.status === 'correct' &&
+              verdict === 'correct' &&
                 'bg-emerald-100 dark:bg-emerald-900/50 text-emerald-600 dark:text-emerald-400',
-              isReview &&
-                result.status === 'incorrect' &&
+              verdict === 'partial' &&
+                'bg-amber-100 dark:bg-amber-900/50 text-amber-600 dark:text-amber-400',
+              verdict === 'incorrect' &&
                 'bg-red-100 dark:bg-red-900/50 text-red-600 dark:text-red-400',
             )}
           >
@@ -582,8 +591,15 @@ function QuestionCard({
         </div>
         {isReview && (
           <div className="shrink-0 ml-2">
-            {result.status === 'correct' && <CheckCircle2 className="w-6 h-6 text-emerald-500" />}
-            {result.status === 'incorrect' && <XCircle className="w-6 h-6 text-red-400" />}
+            {verdict === 'correct' && <CheckCircle2 className="w-6 h-6 text-emerald-500" />}
+            {verdict === 'partial' && (
+              <CircleMinus
+                role="img"
+                aria-label={t('quiz.partial')}
+                className="w-6 h-6 text-amber-500"
+              />
+            )}
+            {verdict === 'incorrect' && <XCircle className="w-6 h-6 text-red-400" />}
           </div>
         )}
       </div>
@@ -605,16 +621,20 @@ function QuestionCard({
 function ScoreBanner({
   score,
   total,
+  questions,
   results,
 }: {
   score: number;
   total: number;
+  questions: QuizQuestion[];
   results: QuestionResult[];
 }) {
   const { t } = useI18n();
   const pct = total > 0 ? Math.round((score / total) * 100) : 0;
-  const correctCount = results.filter((r) => r.status === 'correct').length;
-  const incorrectCount = results.filter((r) => r.status === 'incorrect').length;
+  const pointsOf = new Map(questions.map((q) => [q.id, q.points ?? 1]));
+  const verdicts = results.map((r) => quizVerdict(r, pointsOf.get(r.questionId)));
+  const count = (verdict: QuizVerdict) => verdicts.filter((item) => item === verdict).length;
+  const partialCount = count('partial');
 
   const color = pct >= 80 ? 'emerald' : pct >= 60 ? 'amber' : 'red';
   const colorMap = {
@@ -654,10 +674,15 @@ function ScoreBanner({
           </div>
           <div className="flex gap-3 mt-3 text-xs">
             <span className="flex items-center gap-1">
-              <CheckCircle2 className="w-3.5 h-3.5" /> {correctCount} {t('quiz.correct')}
+              <CheckCircle2 className="w-3.5 h-3.5" /> {count('correct')} {t('quiz.correct')}
             </span>
+            {partialCount > 0 && (
+              <span className="flex items-center gap-1">
+                <CircleMinus className="w-3.5 h-3.5" /> {partialCount} {t('quiz.partial')}
+              </span>
+            )}
             <span className="flex items-center gap-1">
-              <XCircle className="w-3.5 h-3.5" /> {incorrectCount} {t('quiz.incorrect')}
+              <XCircle className="w-3.5 h-3.5" /> {count('incorrect')} {t('quiz.incorrect')}
             </span>
           </div>
         </div>
@@ -1084,7 +1109,12 @@ export function QuizView({ questions, sceneId, stageId }: QuizViewProps) {
 
             {/* Results */}
             <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
-              <ScoreBanner score={earnedScore} total={totalPoints} results={results} />
+              <ScoreBanner
+                score={earnedScore}
+                total={totalPoints}
+                questions={questions}
+                results={results}
+              />
 
               {questions.map((q, i) => {
                 const r = resultMap[q.id];

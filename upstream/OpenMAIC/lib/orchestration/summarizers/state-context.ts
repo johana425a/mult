@@ -2,6 +2,7 @@ import type { StatelessChatRequest } from '@/lib/types/chat';
 import { buildWhiteboardConflicts } from './whiteboard-conflicts';
 import { type CodeLine, createCodeRenderBudget, renderCodeLines } from './code-line-budget';
 import { otherSceneContext, selectSourceExcerpt } from '@/lib/source-material';
+import { quizVerdict } from '@/lib/quiz/grading';
 
 // ==================== Element Summarization ====================
 
@@ -203,8 +204,8 @@ export function buildStateContext(storeState: StatelessChatRequest['storeState']
             const studentAnswer = Array.isArray(ans) ? ans.join(', ') : (ans ?? '');
             const correctAnswer =
               Array.isArray(q.answer) && q.answer.length > 0 ? q.answer.join(', ') : '(open-ended)';
-            const verdict = r ? r.status.toUpperCase() : 'UNGRADED';
             const points = q.points ?? 1;
+            const verdict = r ? quizVerdict(r, points).toUpperCase() : 'UNGRADED';
             const earned = r?.earned ?? 0;
             const entry: string[] = [
               `  ${i + 1}. [${q.type}] ${q.question}`,

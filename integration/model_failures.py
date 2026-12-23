@@ -2,10 +2,24 @@
 from __future__ import annotations
 import asyncio
 import logging
+import re
 import time
 import uuid
 
 log = logging.getLogger(__name__)
+
+
+#: Contains 'safety check declined', which names this failure in every text.
+DECLINED = "MODEL_DECLINED: The model's safety check declined this content. Word the question differently or choose another model."
+# DeepSeek, Alibaba Cloud, OpenAI, Azure OpenAI; the last one is ours.
+_DECLINED_WORDS = ('content exists risk','data_inspection_failed','datainspectionfailed','may contain inappropriate content',
+                   'potentially violating our usage policy','content management policy','content_policy_violation','content_filter',
+                   'safety check declined')
+
+
+def is_declined(words):
+    """Whether a provider's safety check, not a fault of the request, stopped the answer."""
+    return any(item in words for item in _DECLINED_WORDS)
 
 
 def failure_details(exc):
@@ -24,7 +38,11 @@ def failure_details(exc):
     if isinstance(exc,HTTPException): status=exc.status_code
     code,phase,retryable='model_execution_failed','model',False
     message='The model request did not complete. Retry once; if it persists, use the diagnostic reference.'
-    if status in (401,403) or any(x in words for x in ('login expired','sign in','sign-in','authentication required')):
+    if 'spending_limit_reached' in words:
+        # The learner's own limit (services/llm/spending_limit.py): nothing was asked.
+        status=402;code='spending_limit_reached';phase='configuration'
+        message="SPENDING_LIMIT_REACHED: The month's model cost has reached the limit in the settings."
+    elif status in (401,403) or any(x in words for x in ('login expired','sign in','sign-in','authentication required')):
         status=status or 401; code='model_authentication_required'; phase='authentication'
         message='The selected model account needs authorization. Reconnect it in model settings.'
     elif any(x in words for x in ('certificate_verify_failed','tls certificate verification failed')) or 'sslcertverificationerror' in names:
@@ -33,10 +51,15 @@ def failure_details(exc):
     elif status in (402,429) or any(x in words for x in ('usage quota exceeded','insufficient quota','insufficient balance','credit balance','rate limit')):
         code='model_rate_or_quota_limit';phase='provider'
         # A plain rate limit clears by itself; an exhausted quota does not.
-        retryable=status!=402 and not any(x in words for x in ('quota','balance','billing','余额'))
+        retryable=status!=402 and (is_passing_quota(words) or not any(x in words for x in ('quota','balance','billing','余额')))
         status=429
         message=('The model service is busy. Wait a moment and try again.' if retryable else
                  'The selected provider reports a usage limit for this account. Check that account quota.')
+    elif is_declined(words):
+        # The same words are declined again; the Host leaves out what was
+        # declined before it asks the next question (declined_history.mjs).
+        status=400;code='model_declined';phase='request'
+        message=DECLINED
     elif status==404 or status in (400,422) and is_missing_model(words):
         # Only the name and the address in the settings can be wrong here.
         code='model_not_found';phase='configuration'
@@ -52,18 +75,53 @@ def failure_details(exc):
         status=status if status in (400,413,422) else 400
         code='model_request_rejected';phase='request'
         message='The model could not accept this request as sent. It was not retried unchanged.'
-    elif status in (500,503,529) or status is None and any(x in words for x in ('overloaded','server is busy','server_error','api_error','internal server error','had an error')):
+    elif status in (500,503,529) or status is None and any(x in words for x in ('overloaded','server is busy','server_error','api_error','internal server error','server error','temporarily unavailable','had an error')):
         # The provider itself answered: nothing is wrong with the connection.
         # An error inside a stream that has begun carries no status, only these words.
         status=status or 503;code='model_overloaded';phase='provider';retryable=True
         message='The model service is overloaded right now. Wait a moment and try again.'
-    elif status in (408,502,504,520,522,524) or any(x in names+' '+words for x in ('connecterror','connectionerror','connection failed','connection error','connection reset','peer closed connection','transport request failed','remoteprotocolerror','connecttimeout','readtimeout','timed out','timeout','stream stalled')):
+    elif status in (408,502,504,520,522,524) or any(x in names+' '+words for x in ('connecterror','connectionerror','connection failed','connection error','connection reset','connection refused','connection aborted','connection attempts failed','peer closed connection','transport request failed','remoteprotocolerror','connecttimeout','readtimeout','timed out','timeout','stream stalled')):
         status=status or 502;code='model_connection_interrupted';phase='connection';retryable=True
         message='The model connection was interrupted. Check the network or proxy and retry; the selected model has not been changed.'
     elif status==409:
         phase='configuration';message='The saved model selection changed or expired. Select the intended model again.'
     status=status or 502
-    return {'code':code,'status':status,'phase':phase,'retryable':retryable,'message':message}
+    hint=retry_after_hint(exc)
+    if hint is None and retryable:hint=stated_wait(words)
+    # What other work may conclude from it (ADR 0104): when the same request can
+    # succeed, and what else on this connection or model will fail the same way.
+    return {'code':code,'status':status,'phase':phase,'retryable':retryable,'message':message,
+            'again':AGAIN.get(code,'later' if retryable else 'never'),'scope':SCOPE.get(code,'request'),
+            **({'retry_after_ms':round(hint*1000)} if hint is not None else {})}
+
+
+#: The same tables as in integration/harness/model_failures.mjs.
+AGAIN={'model_connection_interrupted':'soon'}
+SCOPE={'model_authentication_required':'connection','model_tls_failed':'connection','model_rate_or_quota_limit':'connection',
+       'spending_limit_reached':'connection',
+       'model_connection_interrupted':'connection','model_not_found':'model','model_overloaded':'model'}
+
+
+_WAIT=re.compile(r'(?:retry|try again) in (?:(\d+)h)?(?:(\d+)m(?!s))?(?:(\d+(?:\.\d+)?)(ms|s)\b)?')
+
+
+def stated_wait(words):
+    """Seconds that the text itself asks to wait: "Please retry in 34.2s", "try again in 7m12s"."""
+    for hours,minutes,number,unit in _WAIT.findall(words):
+        if hours or minutes or number:
+            return int(hours or 0)*3600+int(minutes or 0)*60+float(number or 0)/(1000 if unit=='ms' else 1)
+    return None
+
+
+def is_passing_quota(words):
+    """Gemini calls its limit per minute a quota too, in the words of an empty account.
+
+    Only the name of the limit tells them apart. Without a name, a stated wait
+    does; with one it does not, because Gemini states half a minute even when
+    the allowance of the day is used up.
+    """
+    if 'perday' in words or 'per day' in words:return False
+    return 'perminute' in words or stated_wait(words) is not None
 
 
 class ModelExecutionFailure(RuntimeError):
@@ -116,7 +174,7 @@ async def invoke_with_recovery(call,*,on_content=None,on_reasoning=None,delays=(
         try:
             response=await call(content,reasoning)
             if response.finish_reason=='error':
-                raise RuntimeError(response.content or 'Model execution failed')
+                raise RuntimeError(response.content or 'Model execution failed') from getattr(response,'failure',None)
             return response
         except asyncio.CancelledError:raise
         except Exception as exc:
@@ -126,11 +184,11 @@ async def invoke_with_recovery(call,*,on_content=None,on_reasoning=None,delays=(
             log.warning('Model failure trace=%s code=%s status=%s attempt=%s partial=%s',trace,details['code'],details['status'],attempt+1,delivered)
             if (details['retryable'] and not delivered and attempt<len(delays)
                     and time.monotonic()-started<=RETRY_WINDOW_S):
-                hint=retry_after_hint(exc)
-                if hint is None or hint<=MAX_RETRY_AFTER_SECONDS:
+                hint=details.get('retry_after_ms',0)/1000
+                if hint<=MAX_RETRY_AFTER_SECONDS:
                     # Honour the provider's Retry-After (429/503) when it is
                     # longer than our own short backoff.
-                    await asyncio.sleep(max(delays[attempt],hint or 0));continue
+                    await asyncio.sleep(max(delays[attempt],hint));continue
             if delivered:
                 details['message']+=' A partial response was retained; it was not automatically replayed.'
             raise ModelExecutionFailure(details) from exc

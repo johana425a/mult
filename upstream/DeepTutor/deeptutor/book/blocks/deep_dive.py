@@ -15,8 +15,9 @@ from typing import Any
 from deeptutor.utils.model_replies import first_value, words
 
 from ..models import BlockType, SourceAnchor
-from ._llm_writer import llm_json
+from ._llm_writer import llm_json, metadata_of
 from ._prompts import get_book_prompt, load_book_prompts
+from ._rag_helpers import SHORT_TOKENS, noted
 from .base import BlockContext, BlockGenerator, GenerationFailure
 
 
@@ -36,8 +37,9 @@ class DeepDiveGenerator(BlockGenerator):
             chapter_title=chapter_title,
             chapter_summary=chapter_summary or none_label,
         )
+        notes = await noted(ctx.sources, room=SHORT_TOKENS, language=ctx.language)
         data = await llm_json(
-            user_prompt=user_prompt + ctx.emphasis(),
+            user_prompt=ctx.request(user_prompt, told=notes),
             system_prompt=get_book_prompt(prompts, "system"),
             max_tokens=500,
             temperature=0.4,
@@ -68,7 +70,7 @@ class DeepDiveGenerator(BlockGenerator):
         return (
             {"suggestions": suggestions},
             [],
-            data.get("_metadata") if isinstance(data.get("_metadata"), dict) else {},
+            metadata_of(data),
         )
 
 

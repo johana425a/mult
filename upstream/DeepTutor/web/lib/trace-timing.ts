@@ -59,6 +59,8 @@ export function getTurnDurationSeconds(
   for (const event of events) {
     const ts = event.timestamp;
     if (typeof ts !== "number") continue;
+    // The title of a new conversation is written after the answer.
+    if (event.type === "session_meta") continue;
     if (ts < min) min = ts;
     if (ts > max) max = ts;
   }

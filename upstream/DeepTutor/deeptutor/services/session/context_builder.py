@@ -592,10 +592,11 @@ class ContextBuilder:
         stored_summary = str(session.get("compressed_summary", "") or "").strip()
         summary_up_to_msg_id = int(session.get("summary_up_to_msg_id", 0) or 0)
         # Branch guard: the watermark must sit on this turn's ancestor chain.
-        # After an edit-branch switch it may point into a sibling branch — the
-        # stored summary would then carry content this branch never saw.
+        # After an edit-branch switch it may point into a sibling branch, and a
+        # deleted turn sets it to 0 — the stored summary would then carry
+        # content that this conversation does not hold (any more).
         # Discard both and rebuild from this branch's own messages.
-        if summary_up_to_msg_id > 0 and not any(
+        if not summary_up_to_msg_id or not any(
             int(item.get("id", 0) or 0) == summary_up_to_msg_id for item in messages
         ):
             stored_summary = ""
@@ -652,10 +653,7 @@ class ContextBuilder:
             older_transcript = format_messages_as_transcript(older_unsummarized)
             if older_transcript:
                 merge_parts.append(f"Older turns to fold in:\n{older_transcript}")
-        if not merge_parts and recent_messages:
-            merge_parts.append(format_messages_as_transcript(recent_messages))
 
-        summarize_ok = True
         replay_request = None
         if (
             previous_model_turn
@@ -674,29 +672,32 @@ class ContextBuilder:
                 ],
                 "tools": previous_model_turn.get("tools"),
             }
-        try:
-            new_summary, events = await self._summarize(
-                session_id=session_id,
-                language=language,
-                source_text="\n\n".join(part for part in merge_parts if part.strip()),
-                summary_budget=summary_budget,
-                on_event=on_event,
-                **({"replay_request": replay_request} if replay_request else {}),
-            )
-        except Exception:
-            summarize_ok = False
-            new_summary = ""
-            events = []
+        # The newest exchange can be longer than the budget on its own. Then no
+        # turn is left out and there is nothing to summarize: the model was
+        # asked again before every answer, and the summary of an exchange that
+        # is sent whole anyway went into the other branches as well.
+        left_out_up_to = int(older_unsummarized[-1].get("id", 0) or 0) if older_unsummarized else 0
+        new_summary = ""
+        events: list[StreamEvent] = []
+        if left_out_up_to:
+            try:
+                new_summary, events = await self._summarize(
+                    session_id=session_id,
+                    language=language,
+                    source_text="\n\n".join(part for part in merge_parts if part.strip()),
+                    summary_budget=summary_budget,
+                    on_event=on_event,
+                    **({"replay_request": replay_request} if replay_request else {}),
+                )
+            except Exception as exc:
+                logger.warning("The older turns could not be summarized: %s", type(exc).__name__)
 
-        if summarize_ok and new_summary:
+        if new_summary:
             # Advance the watermark only on a successful summarize — never
             # past turns that were not actually folded in.
-            up_to_msg_id = summary_up_to_msg_id
-            if prefix_messages:
-                up_to_msg_id = max(summary_up_to_msg_id, int(prefix_messages[-1].get("id", 0) or 0))
-            await self.store.update_summary(session_id, new_summary, up_to_msg_id)
+            await self.store.update_summary(session_id, new_summary, left_out_up_to)
             stored_summary = new_summary
-            summary_up_to_msg_id = up_to_msg_id
+            summary_up_to_msg_id = left_out_up_to
             retained_rows = recent_messages
         else:
             # Degrade for this turn only: keep the stale summary and as many

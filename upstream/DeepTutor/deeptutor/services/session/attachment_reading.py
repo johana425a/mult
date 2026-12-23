@@ -262,7 +262,22 @@ async def to_the_end(kept: str, name: str, path: str) -> str:
         text = with_pictures((await _text_of(file_source(path, name[:200]))).text, kept)
     else:
         text = await asyncio.to_thread(_extracted, path, name) + kept[cut.end() :]
-    return text if text and text.startswith(kept[: cut.start()]) else kept
+    return _read_on(kept[: cut.start()], text) or kept
+
+
+def _read_on(before: str, text: str) -> str:
+    """*before* and what follows it in *text*, the same file read to its end.
+
+    An update of DeepSteam may read a file a little differently: 10⁶ was 106. The
+    two are then joined at the last words that both have. ``""`` without any.
+    """
+    if text.startswith(before):
+        return text
+    for end in range(len(before), max(0, len(before) - 5_000), -50):
+        words = before[max(0, end - 60) : end]
+        if words.strip() and text.count(words) == 1:
+            return before[:end] + text[text.index(words) + len(words) :]
+    return ""
 
 
 def _extracted(path: str, name: str) -> str:

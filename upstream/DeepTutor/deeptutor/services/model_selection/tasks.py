@@ -29,7 +29,7 @@ provider that no longer works — none of that is worth failing a title over.
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from copy import deepcopy
 from dataclasses import dataclass
 from enum import StrEnum
@@ -97,6 +97,16 @@ TASK_KINDS: tuple[TaskKindSpec, ...] = (
     TaskKindSpec(TaskKind.READING_GUIDANCE, "reading"),
     TaskKindSpec(TaskKind.READING_QUIZ, "reading"),
 )
+
+# DeepSteam: nobody waits for these (ADR 0104). The learner clicked for the others.
+_BEHIND_THE_SCREEN = frozenset({
+    TaskKind.SESSION_TITLE,
+    TaskKind.CHAT_STARTERS,
+    TaskKind.CHAT_ASK_HINT,
+    TaskKind.MASTERY_ASK_HINT,
+    TaskKind.MASTERY_GOAL_NAME,
+    TaskKind.READING_ASK_HINT,
+})
 
 # The three ways a task model can be chosen, global or per kind. A fourth state
 # exists only per kind and is spelled by the *absence* of an override: follow
@@ -246,19 +256,22 @@ def task_llm_scope(
     settings page can list every call that runs on a task model; a new call
     site with no kind to name is a new :class:`TaskKind` member.
     """
+    from integration.host_transport import model_work
+
     config = _task_config(kind)
-    if config is None:
-        with conversation_llm_scope(conversation):
-            yield None
-        return
+    with model_work(str(kind)) if kind in _BEHIND_THE_SCREEN else nullcontext():
+        if config is None:
+            with conversation_llm_scope(conversation):
+                yield None
+            return
 
-    from deeptutor.services.llm import config as llm_config_module
+        from deeptutor.services.llm import config as llm_config_module
 
-    token = llm_config_module.set_scoped_llm_config(config)
-    try:
-        yield config
-    finally:
-        llm_config_module.reset_scoped_llm_config(token)
+        token = llm_config_module.set_scoped_llm_config(config)
+        try:
+            yield config
+        finally:
+            llm_config_module.reset_scoped_llm_config(token)
 
 
 __all__ = [

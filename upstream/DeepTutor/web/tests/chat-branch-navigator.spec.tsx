@@ -73,6 +73,20 @@ describe('editing a sent question', () => {
     }
     expect(field.closest('[data-turn-key]')).toHaveClass('w-full')
   })
+
+  it('keeps the words in the box until they are sent', async () => {
+    // An answer was still being written: the box closed, and the words were gone.
+    const onEditMessage = vi.fn(async () => false)
+    renderList({ onEditMessage })
+    await userEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    await userEvent.type(screen.getByDisplayValue('Edited question'), ' again{Enter}')
+    expect(onEditMessage).toHaveBeenLastCalledWith(3, 'Edited question again')
+    expect(screen.getByDisplayValue('Edited question again')).toBeVisible()
+
+    onEditMessage.mockResolvedValue(true)
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(screen.queryByDisplayValue('Edited question again')).toBeNull()
+  })
 })
 
 describe('branch navigator discoverability (#1410)', () => {

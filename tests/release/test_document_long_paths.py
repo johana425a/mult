@@ -88,6 +88,7 @@ class DocumentLongPathTests(unittest.TestCase):
         class Junction:
             st_mode = 0o040755
             st_file_attributes = 0x400
+            st_reparse_tag = 0xA0000003
         with patch.object(Path, 'lstat', return_value=Junction()):
             result = reader.handle_request({'root': str(self.root), 'path': relative})
             self.assertEqual(result['error']['code'], 'PATH_REPARSE_POINT')

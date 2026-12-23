@@ -2885,6 +2885,11 @@
       },
       "DailyUsage": {
         "properties": {
+          "cost_usd": {
+            "default": 0,
+            "title": "Cost Usd",
+            "type": "number"
+          },
           "date": {
             "title": "Date",
             "type": "string"
@@ -6402,6 +6407,11 @@
             "title": "Completion Tokens",
             "type": "integer"
           },
+          "cost_usd": {
+            "default": 0,
+            "title": "Cost Usd",
+            "type": "number"
+          },
           "duration_seconds": {
             "default": 0,
             "title": "Duration Seconds",
@@ -6416,6 +6426,11 @@
             "default": "",
             "title": "Model",
             "type": "string"
+          },
+          "priced_calls": {
+            "default": 0,
+            "title": "Priced Calls",
+            "type": "integer"
           },
           "prompt_tokens": {
             "default": 0,
@@ -12545,6 +12560,22 @@
             "title": "Models",
             "type": "array"
           },
+          "month_cost_usd": {
+            "default": 0,
+            "title": "Month Cost Usd",
+            "type": "number"
+          },
+          "monthly_limit_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Monthly Limit Usd"
+          },
           "sessions": {
             "title": "Sessions",
             "type": "integer"
@@ -12626,6 +12657,11 @@
             "title": "Completion Tokens",
             "type": "integer"
           },
+          "cost_usd": {
+            "default": 0,
+            "title": "Cost Usd",
+            "type": "number"
+          },
           "duration_seconds": {
             "default": 0,
             "title": "Duration Seconds",
@@ -12634,6 +12670,11 @@
           "estimated_calls": {
             "default": 0,
             "title": "Estimated Calls",
+            "type": "integer"
+          },
+          "priced_calls": {
+            "default": 0,
+            "title": "Priced Calls",
             "type": "integer"
           },
           "prompt_tokens": {
@@ -16204,7 +16245,7 @@
     },
     "/api/books/estimate-basis": {
       "get": {
-        "description": "Per-chapter generation cost, keyed by content type.\n\nThe spine editor sums this over whatever chapters currently exist, so the\nestimate stays live while the user edits without a request per keystroke —\nand stays honest, because the numbers come from the same templates the\narchitect plans from.",
+        "description": "Per-chapter generation cost, keyed by content type.\n\nThe spine editor sums this over whatever chapters currently exist, so the\nestimate stays live while the user edits without a request per keystroke —\nand stays honest, because the numbers come from the same templates the\narchitect plans from. *chapter_length* is the one of the proposal, \"600-800\".",
         "operationId": "estimate_basis_api_books_estimate_basis_get",
         "parameters": [
           {
@@ -16214,6 +16255,26 @@
             "schema": {
               "default": "standard",
               "title": "Depth",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "language",
+            "required": false,
+            "schema": {
+              "default": "en",
+              "title": "Language",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "chapter_length",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Chapter Length",
               "type": "string"
             }
           },
@@ -31167,7 +31228,7 @@
     },
     "/api/memory/runs/start": {
       "post": {
-        "description": "Start one consolidator mode and return a run handle.\n\nThe run survives client disconnects; reconnect via\n``GET /runs/{id}/events?since=N``.",
+        "description": "Start one consolidator mode and return a run handle.\n\nThe run survives client disconnects and a restart of the app; reconnect\nvia ``GET /runs/{id}/events?since=N``. When another run still writes the\ndocument, this one waits for its turn.",
         "operationId": "start_run_api_memory_runs_start_post",
         "parameters": [
           {

@@ -281,7 +281,9 @@ async def _request_codex(
     on_content_delta: Callable[[str], Awaitable[None]] | None = None,
     on_provider_event: Callable[[str, dict[str, Any]], None] | None = None,
 ) -> tuple[str, list[ToolCallRequest], str]:
-    async with httpx.AsyncClient(timeout=httpx.Timeout(60.0,connect=10.0), verify=verify) as client:
+    from integration.host_transport import model_http_client
+
+    async with model_http_client(timeout=httpx.Timeout(60.0,connect=10.0), verify=verify) as client:
         async with client.stream("POST", url, headers=headers, json=body) as response:
             if response.status_code != 200:
                 raw = await response.aread()

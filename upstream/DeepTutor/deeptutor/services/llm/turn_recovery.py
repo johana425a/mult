@@ -76,6 +76,11 @@ _TRANSIENT_CODES = frozenset(
         "econnrefused",
         "epipe",
         "model_overloaded",
+        # The names of the Host's own library.
+        "rate_limit",
+        "server",
+        "timeout",
+        "empty_response",
         "server_shutdown",
         "worker_lost",
         "lease_lost",
@@ -101,9 +106,19 @@ _AUTH_CODES = frozenset(
         # The Host's names for a refused key or a missing sign-in.
         "auth",
         "invalid_credential",
+        "account_token_invalid",
+        "missing_credential",
     }
 )
-_QUOTA_CODES = frozenset({"insufficient_quota", "insufficient_balance", "billing_hard_limit_reached"})
+_QUOTA_CODES = frozenset(
+    {
+        "insufficient_quota",
+        "insufficient_balance",
+        "billing_hard_limit_reached",
+        "quota",
+        "account_quota",
+    }
+)
 
 _AUTH_MARKERS = (
     "login expired",
@@ -547,6 +562,9 @@ INPUT_REQUIRED = "input_required"
 CONTENT_TOO_LONG = "content_too_long"
 MODEL_NOT_FOUND = "model_not_found"
 MODEL_REQUIRED = "model_selection_required"
+CERTIFICATE_REFUSED = "model_tls_failed"
+SPENDING_LIMIT = "spending_limit_reached"
+MODEL_DECLINED = "model_declined"
 
 CAUSE_RETRYABLE: dict[str, bool] = {
     # The material changed under the request: retrying the same request
@@ -565,6 +583,11 @@ CAUSE_RETRYABLE: dict[str, bool] = {
     MODEL_NOT_FOUND: True,
     # The learner chooses a model, then sends the same message.
     MODEL_REQUIRED: True,
+    # The learner corrects the clock or the proxy, or raises the limit, then retries.
+    CERTIFICATE_REFUSED: True,
+    SPENDING_LIMIT: True,
+    # The learner chooses another model, then retries; the same model declines again.
+    MODEL_DECLINED: True,
 }
 CAUSE_CODES = frozenset(CAUSE_RETRYABLE)
 
@@ -585,12 +608,16 @@ _CAUSE_ALIASES: dict[str, str] = {
     INPUT_REQUIRED: INPUT_REQUIRED,
     CONTENT_TOO_LONG: CONTENT_TOO_LONG,
     "context_window_exceeded": CONTENT_TOO_LONG,
+    "model_context_exceeded": CONTENT_TOO_LONG,
     MODEL_NOT_FOUND: MODEL_NOT_FOUND,
     MODEL_REQUIRED: MODEL_REQUIRED,
     # The chosen model disappeared, or cannot run a turn, after it was admitted.
     "model_selection_unavailable": MODEL_REQUIRED,
     "model_not_allowed": MODEL_REQUIRED,
     "model_tools_unsupported": MODEL_REQUIRED,
+    CERTIFICATE_REFUSED: CERTIFICATE_REFUSED,
+    SPENDING_LIMIT: SPENDING_LIMIT,
+    MODEL_DECLINED: MODEL_DECLINED,
 }
 #: Codes whose cause may still be retried inside the turn (a Host that is
 #: briefly restarting). Every other named cause ends the attempt at once:
@@ -645,6 +672,21 @@ _CAUSE_MESSAGES: dict[str, dict[str, str]] = {
         "en": "No model is ready for this conversation. Choose a model, or connect one in Settings, then send your message again; its text is kept.",
         "zh": "这个对话还没有可用的模型。请先选择一个模型，或到「设置」里连接一个，然后重新发送；消息内容已经保留。",
         "ja": "この会話で使えるモデルがありません。モデルを選ぶか、「設定」で接続してから、もう一度送信してください。メッセージの内容は残っています。",
+    },
+    CERTIFICATE_REFUSED: {
+        "en": "The secure connection to the model could not be verified. Check this computer's date and time and its proxy or security software, then press Retry; your question is saved.",
+        "zh": "和模型服务的安全连接没有通过验证。请检查电脑的日期和时间，以及代理或安全软件，然后点「重试」；你的问题已经保存。",
+        "ja": "モデルとの安全な接続を確認できませんでした。パソコンの日付と時刻、プロキシやセキュリティソフトを確認してから「再試行」を押してください。質問は保存されています。",
+    },
+    SPENDING_LIMIT: {
+        "en": "This month's model cost has reached the limit you set. Raise the limit under Usage statistics in Settings, or choose a model without a list price, then press Retry; your question is saved.",
+        "zh": "这个月的模型花费已经到了你设定的上限。请在「设置」的用量统计里调高上限，或者换一个没有标价的模型，然后点「重试」；你的问题已经保存。",
+        "ja": "今月のモデル利用額が、設定した上限に達しました。「設定」の使用量統計で上限を上げるか、価格表にないモデルを選んでから「再試行」を押してください。質問は保存されています。",
+    },
+    MODEL_DECLINED: {
+        "en": "The model's safety check stopped this answer, and the same words will probably be stopped again. Word the question differently, or choose another model and press Retry; your question is saved.",
+        "zh": "模型的安全检查拦下了这次回答，用同样的说法再问，多半还会被拦下。换个说法再问，或者换一个模型后点「重试」；你的问题已经保存。",
+        "ja": "モデルの安全確認が、この回答を止めました。同じ言い方では、また止められる可能性が高いです。言い方を変えて質問するか、別のモデルを選んでから「再試行」を押してください。質問は保存されています。",
     },
 }
 _CAUSE_SAFE = frozenset(text for group in _CAUSE_MESSAGES.values() for text in group.values())

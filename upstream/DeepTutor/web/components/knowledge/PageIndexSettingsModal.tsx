@@ -9,6 +9,7 @@ import {
   updatePageIndexConfig,
   type PageIndexConfig,
 } from "@/features/knowledge/api/engines";
+import { settingsErrorText } from "@/lib/learner-copy";
 
 interface PageIndexSettingsModalProps {
   isOpen: boolean;
@@ -47,7 +48,7 @@ export function PageIndexConfigForm({
       })
       .catch((err) => {
         if (cancelled) return;
-        const message = err instanceof Error ? err.message : String(err);
+        const message = settingsErrorText(err, "load");
         setError(message);
         onError?.(message);
       })
@@ -72,7 +73,7 @@ export function PageIndexConfigForm({
       onChanged?.();
       return true;
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      const message = settingsErrorText(err, "save");
       setError(message);
       onError?.(message);
       return false;

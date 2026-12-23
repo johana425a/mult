@@ -17,6 +17,7 @@ from deeptutor.services.generation_http import (
 )
 from deeptutor.services.videogen.base import BaseVideogenAdapter, ProgressFn
 from deeptutor.services.videogen.config import VideogenConfig
+from integration.host_transport import model_http_client
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +63,7 @@ class DashScopeVideogenAdapter(BaseVideogenAdapter):
         submit_url = join_api_path(config.base_url, _SUBMIT_PATH)
         logger.debug("DashScope video submit url=%s model=%s", submit_url, config.model)
         try:
-            async with httpx.AsyncClient(timeout=config.request_timeout) as client:
+            async with model_http_client(timeout=config.request_timeout) as client:
                 resp = await client.post(
                     submit_url, headers=self._headers(config), json=self._payload(prompt, config)
                 )
@@ -82,7 +83,7 @@ class DashScopeVideogenAdapter(BaseVideogenAdapter):
         await self._notify(progress, f"Submitted DashScope video task (id={task_id}).")
         headers = self._headers(config)
         try:
-            async with httpx.AsyncClient(timeout=config.request_timeout) as client:
+            async with model_http_client(timeout=config.request_timeout) as client:
                 video_url = await self._poll(client, config, headers, task_id, progress)
                 await self._notify(progress, "Downloading rendered DashScope video...")
                 resp = await client.get(video_url)

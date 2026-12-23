@@ -57,7 +57,9 @@ rules_svg: |
     `marker-end="url(#arrow)"`), `class="leader"` (dashed leader line).
   - Color ramp on a `<g>` or shape: one of `c-gray c-blue c-teal c-coral c-pink
     c-purple c-green c-amber c-red`. It sets the shape's fill+stroke AND the color
-    of contained `<text>`, in both light and dark mode. Use 2-3 ramps max; gray
+    of contained `<text>`, in both light and dark mode. A curve or a line (path /
+    line / polyline) takes the stroke only; a path that ends in Z is filled too.
+    Set the stroke-width yourself. Use 2-3 ramps max; gray
     for neutral/structural/start/end. Prefer purple/teal/coral for generic
     categories; reserve blue/green/amber/red for info/success/warning/error.
   - Pattern: put a `c-*` ramp on a `<g>` wrapping the shape + its `<text>`; the

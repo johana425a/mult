@@ -12,8 +12,8 @@ BookEngine v2 architecture
 The architect runs in two layers:
 
 1. **LLM layer (``SectionArchitect.plan_blocks_async``)** — best effort. Calls
-   one LLM with the chapter spec and (optionally) the cached
-   ``ExplorationReport`` summary. The LLM returns a JSON ``blocks`` list with
+   one LLM with the chapter spec and the notes on the pages of the materials that
+   the chapter is written from. The LLM returns a JSON ``blocks`` list with
    ``type``, ``focus``, ``transition_in``, and free-form ``params``. We
    validate / clip / coerce, then return.
 
@@ -31,24 +31,46 @@ every importer in the codebase.
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
 
 from deeptutor.agents.math_animator.availability import manim_available
-from deeptutor.utils.model_replies import first_value, whole_number, words
+from deeptutor.utils.model_replies import first_value, passage, whole_number, words
 
 from ..blocks._llm_writer import llm_json
 from ..blocks._prompts import get_book_prompt, load_book_prompts
+from ..blocks._rag_helpers import noted
+from ..brief import BookBrief
+from ..evidence import ChapterSources
+from ..failures import model_failure
+from ..lengths import Length, longest_in_one_go, says_a_number
 from ..models import (
     Block,
     BlockStatus,
     BlockType,
     Chapter,
     ContentType,
-    ExplorationReport,
     depth_scale,
 )
 
 logger = logging.getLogger(__name__)
+
+#: What the notes on the pages of a chapter may take of the request.
+_NOTES_TOKENS = 6_000
+
+#: The plan of a dozen blocks, each with its title and all that it covers.
+_PLAN_TOKENS = 4_000
+
+#: What a block covers reaches its writer whole. Cut off after 240 characters, the
+#: last concepts of a brief were never explained.
+_FOCUS_CHARS = 1_200
+
+#: What a reader reads in a row. Its length is the length of the chapter.
+PROSE_BLOCKS = {BlockType.SECTION, BlockType.TEXT}
+#: The share of a block of prose for which the plan names no length.
+_USUAL_TARGET = {BlockType.SECTION: 1700, BlockType.TEXT: 300}
+#: A piece of prose shorter than this is no block of its own.
+SHORTEST_BLOCK = 200
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -195,6 +217,7 @@ def _build_block(
     chapter: Chapter,
     *,
     depth: str | None = None,
+    title: str = "",
 ) -> Block:
     block_type, params = runnable_block(block_type, params)
     transition_in = params.pop("transition_in", "")
@@ -209,7 +232,6 @@ def _build_block(
         "chapter_title": chapter.title,
         "chapter_summary": chapter.summary,
         "objectives": chapter.learning_objectives,
-        "anchors": [a.model_dump() for a in chapter.source_anchors],
         **params,
     }
     metadata: dict[str, Any] = {}
@@ -218,6 +240,7 @@ def _build_block(
     return Block(
         type=block_type,
         status=BlockStatus.PENDING,
+        title=title,
         params=full_params,
         metadata=metadata,
     )
@@ -249,6 +272,80 @@ def _static_plan(
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# What the learner asked for
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def _as_asked(
+    blocks: list[Block], brief: BookBrief, *, wanted: Length | None, runs_on: bool = False
+) -> list[Block]:
+    """*blocks* in the length that the learner *wanted* for the chapter (ADR 0109).
+
+    The parts share one length. Each of them used to have its own from the template,
+    and a chapter of "600 to 800 characters" came out with 3,000.
+    """
+    if not wanted and not runs_on:
+        return blocks
+    for block in blocks:
+        # The sentences between the blocks are text too, and a story has none.
+        block.metadata.pop("transition_in", None)
+        if runs_on and not _is_heading_of(brief.request, block):
+            block.title = ""
+    if wanted:
+        blocks = _with_few_texts(blocks, max(1, wanted.goal // SHORTEST_BLOCK))
+    prose = [block for block in blocks if block.type in PROSE_BLOCKS]
+    whole = sum(_target_of(block) for block in prose)
+    for block in prose:
+        if runs_on:
+            block.params["runs_on"] = True
+        if not wanted:
+            continue
+        share = wanted.share(wanted.goal * _target_of(block) / whole)
+        block.params.update(length=share.row, target_words=share.goal)
+        if share.goal > longest_in_one_go(brief.language, runs_on=runs_on):
+            # Only a section can be written in several parts.
+            block.type = BlockType.SECTION
+    return blocks
+
+
+def _is_heading_of(request: str, block: Block) -> bool:
+    """Whether the learner wrote the title of *block* as a heading inside the chapter.
+
+    A story gets no other headings. Words of the running text do not count: only a
+    line of its own, with or without a number, or words in quotation marks.
+    """
+    title = block.title.strip()
+    if not title or title in str(block.params.get("chapter_title") or ""):
+        return False
+    words_of_it = re.escape(title)
+    line = rf"^\W*(?:\w{{1,5}}[\s.,:、．：)）]+)?{words_of_it}\W*$"
+    quoted = rf"[「『“\"《]{words_of_it}[」』”\"》]"
+    return re.search(f"{line}|{quoted}", request, re.MULTILINE) is not None
+
+
+def _target_of(block: Block) -> int:
+    return block.params.get("target_words") or _USUAL_TARGET[block.type]
+
+
+def _with_few_texts(blocks: list[Block], most: int) -> list[Block]:
+    """*blocks* with at most *most* pieces of prose. Nothing that was planned gets lost."""
+    kept: list[Block] = []
+    prose: list[Block] = []
+    for block in blocks:
+        if block.type not in PROSE_BLOCKS:
+            kept.append(block)
+        elif len(prose) < most:
+            kept.append(block)
+            prose.append(block)
+        else:
+            last = prose[-1]
+            both = (last.params.get("focus"), block.params.get("focus"))
+            last.params["focus"] = "\n".join(filter(None, both))
+            last.params["target_words"] = _target_of(last) + _target_of(block)
+    return kept
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # LLM layer
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -269,43 +366,57 @@ PLANNABLE_BLOCK_TYPES = frozenset(
 )
 
 
+#: What a chapter may contain unless the reader leaves something out. The templates
+#: have no short text, but the model plans one where it fits: without it here, the
+#: page offered every kind but that one and what the text was to explain was lost.
 PLANNER_DEFAULT_BLOCK_TYPES = frozenset(
     block_type for template in _TEMPLATES_V2.values() for block_type, _params in template
-)
+) | {BlockType.TEXT}
 
 
 _ALLOWED_LLM_TYPES = PLANNABLE_BLOCK_TYPES
 
+#: A section that stands in for a short text.
+_SHORT_SECTION_WORDS = 350
 
-def _architect_prompts(language: str) -> tuple[str, str]:
+
+def _architect_prompts(language: str, allowed: set[BlockType] | None = None) -> tuple[str, str]:
     """Return (system_prompt, user_template) for the SectionArchitect.
 
     The catalog block list and design principles live in
     ``deeptutor/book/prompts/{en,zh}/page_planner.yaml`` so they can be
-    iterated on without touching python.
+    iterated on without touching python. Kinds that the reader left out are not
+    offered: a plan that uses them would lose what it put there.
     """
     bundle = load_book_prompts("page_planner", language)
     catalog = get_book_prompt(bundle, "block_catalog")
-    system_prompt = get_book_prompt(bundle, "architect_system").replace("{block_catalog}", catalog)
+    offered = _offered(catalog, allowed)
+    if offered != catalog:
+        offered += get_book_prompt(bundle, "only_these")
+    system_prompt = get_book_prompt(bundle, "architect_system").replace("{block_catalog}", offered)
     user_template = get_book_prompt(bundle, "architect_user")
     return system_prompt, user_template
 
 
-def _architect_user_prompt(
-    *,
-    chapter: Chapter,
-    language: str,
-    exploration_summary: str,
-    user_template: str,
-) -> str:
+_CATALOG_ENTRY = re.compile(r"^- \*\*(\w+)\*\*.*\n(?:[ \t]+\S.*\n)*", re.MULTILINE)
+
+
+def _offered(catalog: str, allowed: set[BlockType] | None) -> str:
+    """*catalog* without the kinds of blocks that the reader left out."""
+    return _CATALOG_ENTRY.sub(
+        lambda entry: entry[0] if _is_allowed(BlockType(entry[1]), allowed) else "", catalog
+    )
+
+
+def _architect_user_prompt(*, chapter: Chapter, language: str, user_template: str) -> str:
     none_label = "(无)" if language == "zh" else "(none)"
     objs = "\n".join(f"- {o}" for o in chapter.learning_objectives) or none_label
     return user_template.format(
         chapter_title=chapter.title,
         chapter_summary=chapter.summary or none_label,
+        author_notes=chapter.author_notes or none_label,
         content_type=chapter.content_type.value,
         objectives_block=objs,
-        exploration_summary=exploration_summary or none_label,
     )
 
 
@@ -336,49 +447,63 @@ class SectionArchitect:
         *,
         depth: str | None = None,
         allowed: set[BlockType] | None = None,
+        brief: BookBrief | None = None,
     ) -> list[Block]:
         """Static-template plan. Always succeeds."""
-        return _static_plan(chapter, phase=self.phase, depth=depth, allowed=allowed)
+        blocks = _static_plan(chapter, phase=self.phase, depth=depth, allowed=allowed)
+        return _as_asked(blocks, brief, wanted=brief.length) if brief else blocks
 
     # ── Async (LLM-first) ────────────────────────────────────────────
     async def plan_blocks_async(
         self,
         chapter: Chapter,
         *,
-        exploration: ExplorationReport | None = None,
+        sources: ChapterSources | None = None,
         language: str = "en",
         depth: str | None = None,
         allowed: set[BlockType] | None = None,
+        brief: BookBrief | None = None,
     ) -> list[Block]:
+        brief = brief or BookBrief(language=language)
         if not self.llm_enabled:
-            return self.plan_blocks(chapter, depth=depth, allowed=allowed)
+            return self.plan_blocks(chapter, depth=depth, allowed=allowed, brief=brief)
 
         try:
-            system_prompt, user_template = _architect_prompts(language)
+            system_prompt, user_template = _architect_prompts(language, allowed)
+            notes = await noted(sources, room=_NOTES_TOKENS, language=language)
             # ``llm_json`` rather than ``llm_text`` + a parse: it retries once
             # with thinking turned down when the first response is all hidden
             # tokens and no JSON, which is what silently dropped whole chapter
             # plans back to the static planner (#1316).
             payload = await llm_json(
-                user_prompt=_architect_user_prompt(
-                    chapter=chapter,
-                    language=language,
-                    exploration_summary=(exploration.summary if exploration else ""),
-                    user_template=user_template,
+                user_prompt=brief.for_plan()
+                + notes
+                + _architect_user_prompt(
+                    chapter=chapter, language=language, user_template=user_template
                 ),
                 system_prompt=system_prompt,
-                max_tokens=1200,
+                max_tokens=_PLAN_TOKENS,
                 temperature=0.6,
                 language=language,
                 expected_key="blocks",
             )
         except Exception as exc:
+            if (failure := model_failure(exc)) and failure.lasting:
+                # The chapter cannot be written now either. With the fixed plan it
+                # would keep that plan once the reader has paid or changed the key.
+                raise
             logger.warning(f"SectionArchitect LLM failed → fallback static: {exc}")
-            return self.plan_blocks(chapter, depth=depth, allowed=allowed)
+            return self.plan_blocks(chapter, depth=depth, allowed=allowed, brief=brief)
 
         items = payload.get("blocks")
         if not isinstance(items, list) or not items:
-            return self.plan_blocks(chapter, depth=depth, allowed=allowed)
+            return self.plan_blocks(chapter, depth=depth, allowed=allowed, brief=brief)
+
+        # This chapter alone may be wanted longer or shorter than the others.
+        runs_on = bool(brief.request) and payload.get("runs_on") in (True, "true", "True")
+        wanted = brief.length
+        if says_a_number(brief.request):
+            wanted = Length.read(payload.get("chapter_length")) or wanted
 
         blocks: list[Block] = []
         for raw_item in items[:12]:
@@ -389,31 +514,29 @@ class SectionArchitect:
             )
             if block_type is None or block_type not in _ALLOWED_LLM_TYPES:
                 continue
+            params = _safe_dict(raw_item.get("params"))
+            if block_type == BlockType.TEXT and not _is_allowed(block_type, allowed):
+                # Prose is always welcome, and nothing else explains this part.
+                block_type = BlockType.SECTION
+                params.setdefault("target_words", _SHORT_SECTION_WORDS)
             if not _is_allowed(block_type, allowed):
                 continue
 
-            params = _safe_dict(raw_item.get("params"))
-            if raw_item.get("transition_in"):
-                params["transition_in"] = str(raw_item["transition_in"])[:240]
-            if raw_item.get("focus"):
-                params["focus"] = str(raw_item["focus"])[:240]
-            blocks.append(_build_block(block_type, params, chapter, depth=depth))
+            if transition := passage(raw_item.get("transition_in"), 400):
+                params["transition_in"] = transition
+            if focus := _whole_focus(raw_item.get("focus"), params.get("focus")):
+                params["focus"] = focus
+            title = words(first_value(raw_item, ("title", "heading", "标题")), 80)
+            blocks.append(_build_block(block_type, params, chapter, depth=depth, title=title))
 
-        if not blocks:
-            if allowed is not None:
-                return [
-                    _build_block(
-                        BlockType.SECTION,
-                        {"role": "core", "target_words": 1700},
-                        chapter,
-                        depth=depth,
-                    )
-                ]
-            return self.plan_blocks(chapter, depth=depth)
+        if not blocks and allowed is None:
+            return self.plan_blocks(chapter, depth=depth, brief=brief)
 
         # Coverage guarantee: ensure at least one SECTION block, otherwise we
-        # silently lose chapter prose. Inject one at the front if missing.
-        if self.phase >= 1 and not any(b.type == BlockType.SECTION for b in blocks):
+        # silently lose chapter prose. Inject one at the front if missing. A chapter
+        # that is to be short, or one running text, may consist of a TEXT alone.
+        enough = PROSE_BLOCKS if wanted or runs_on else {BlockType.SECTION}
+        if not any(b.type in enough for b in blocks):
             blocks.insert(
                 0,
                 _build_block(
@@ -424,7 +547,15 @@ class SectionArchitect:
                 ),
             )
 
-        return blocks
+        return _as_asked(blocks, brief, wanted=wanted, runs_on=runs_on)
+
+
+def _whole_focus(focus: Any, highlight: Any) -> str:
+    """What a block covers, with what a picture is to bring out if that is said apart."""
+    focus, highlight = passage(focus, _FOCUS_CHARS), passage(highlight, _FOCUS_CHARS)
+    if not focus or not highlight or highlight in focus:
+        return focus or highlight
+    return f"{focus}\n{highlight}"
 
 
 _BLOCK_TYPE_NAMES = {

@@ -38,6 +38,7 @@ import re
 from typing import Any
 
 from deeptutor.agents._shared.capability_result import emit_capability_result
+from deeptutor.agents._shared.json_output import first_json_object
 from deeptutor.agents._shared.read_through import NOTES_PROTOCOL, read_through
 from deeptutor.agents._shared.tool_composition import (
     ToolMountFlags,
@@ -92,7 +93,6 @@ from deeptutor.runtime.stream_bus import StreamBus
 from deeptutor.services.config import parse_language
 from deeptutor.services.config.loader import get_capability_params
 from deeptutor.services.llm import get_llm_config, prepare_multimodal_messages
-from deeptutor.services.llm.provider_core.tool_arguments import preserve_latex_escapes
 from deeptutor.services.llm.reasoning_params import SHORT_REPLY
 from deeptutor.services.llm.request_compat import is_stream_options_unsupported
 from deeptutor.services.practice.importing import listed_options
@@ -100,7 +100,7 @@ from deeptutor.services.prompt import get_prompt_manager
 from deeptutor.services.prompt.language import append_language_directive
 from deeptutor.services.sandbox import exec_capability_available
 from deeptutor.utils.json_parser import parse_json_response
-from deeptutor.utils.latex_text import loads_with_latex, restore_latex
+from deeptutor.utils.latex_text import loads_with_latex
 from deeptutor.utils.second_look import look_again
 from deeptutor.agents.question.plan_contract import (
     TYPE_ALIASES, QuizGenerationError, QuizPlanningError, plan_payload, plan_issues,
@@ -1762,30 +1762,9 @@ class QuestionPipeline:
             return parsed
         # Strip a single fenced block if the model wrapped the JSON
         fence = re.search(r"```(?:json)?\s*(.*?)```", text, re.DOTALL)
-        if fence:
-            unwrapped = cls._first_json_object(fence.group(1).strip())
-            if unwrapped:
-                return unwrapped
+        unwrapped = first_json_object(fence.group(1)) if fence else None
         # No fence, or the wrapped object's own fences cut the match short.
-        return cls._first_json_object(text)
-
-    @staticmethod
-    def _first_json_object(text: str) -> dict[str, Any]:
-        try:
-            parsed = loads_with_latex(text)
-        except json.JSONDecodeError:
-            # First JSON object only; trailing brace-prose must not extend the slice.
-            parsed = None
-            for source in (text, preserve_latex_escapes(text)):
-                start = source.find("{")
-                if start == -1:
-                    return {}
-                try:
-                    parsed, _end = json.JSONDecoder().raw_decode(source[start:])
-                except json.JSONDecodeError:
-                    continue
-                break
-        return restore_latex(parsed) if isinstance(parsed, dict) else {}
+        return unwrapped or first_json_object(text) or {}
 
     @classmethod
     def _normalize_quiz_payload(
@@ -2614,15 +2593,8 @@ class _ExploreLoopHost(_BaseLoopHost):
                 new_message["content"] = summary
             summarized.append(new_message)
 
-        return DispatchOutcome(
-            sources=outcome.sources,
-            tool_messages=summarized,
-            terminate=outcome.terminate,
-            terminate_payload=outcome.terminate_payload,
-            pause=outcome.pause,
-            pause_payload=outcome.pause_payload,
-            pause_tool_call_id=outcome.pause_tool_call_id,
-        )
+        # The rest goes along, such as the pictures of pages that were opened.
+        return replace(outcome, tool_messages=summarized)
 
     def build_iteration_trace_meta(self, iteration: int) -> tuple[dict[str, Any], dict[str, Any]]:
         iter_call_id = new_call_id(f"quiz-explore-iter-{iteration}")

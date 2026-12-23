@@ -5,9 +5,11 @@ Knowledge Base Manager
 Manages multiple knowledge bases and provides utilities for accessing them.
 """
 
+from collections.abc import Callable
 from contextlib import contextmanager
 from copy import deepcopy
 from datetime import datetime, timedelta
+from functools import wraps
 import hashlib
 import json
 import logging
@@ -15,7 +17,6 @@ import os
 from pathlib import Path
 import shutil
 import stat
-import sys
 from threading import RLock
 import time
 from typing import Any
@@ -34,6 +35,12 @@ from deeptutor.knowledge.kb_types import (
 )
 from deeptutor.knowledge.manifest import iter_kb_documents
 from deeptutor.knowledge.naming import validate_knowledge_base_name
+from deeptutor.services.config.catalog_lock import (
+    CatalogUnreadable,
+    catalog_lock,
+    read_catalog,
+    read_catalog_for_change,
+)
 from deeptutor.services.file_io import atomic_write_json
 from deeptutor.services.rag.factory import (
     DEFAULT_PROVIDER,
@@ -87,6 +94,11 @@ _ORPHAN_PRUNE_GRACE_SECONDS = 60
 # Normal indexing writes kb_config.json, which invalidates the snapshot at once.
 _CATALOG_CACHE_SECONDS = 2.0
 
+# Files are prepared by this process. A state saved before it started belongs
+# to work that has ended, whether its end was saved or not. Accepted work that
+# goes on after a restart (ADR 0104) saves its own state when it begins again.
+_STARTED_AT = datetime.now()
+
 
 def _entry_updated_after(kb_entry: dict | None, cutoff: datetime) -> bool:
     """Return True when the entry's ``updated_at`` is strictly after ``cutoff``.
@@ -120,28 +132,6 @@ def _detect_provider_from_versions(versions: list[dict[str, Any]]) -> str:
         if provider != DEFAULT_PROVIDER:
             return provider
     return DEFAULT_PROVIDER
-
-
-# Cross-platform file locking. Writers no longer take locks — every JSON
-# write in this module goes through ``atomic_write_json`` (temp file +
-# ``os.replace``), so readers always see a complete previous or new file.
-@contextmanager
-def file_lock_shared(file_handle):
-    """Acquire a shared (read) lock on a file - cross-platform."""
-    if sys.platform == "win32":
-        # msvcrt has no shared lock: LK_NBLCK is exclusive and mandatory, so a
-        # second concurrent reader failed at once, read the catalog as empty,
-        # and the next status update saved that over kb_config.json. Writers
-        # replace the file atomically, so a reader needs no lock here.
-        yield
-    else:
-        import fcntl
-
-        fcntl.flock(file_handle.fileno(), fcntl.LOCK_SH)
-        try:
-            yield
-        finally:
-            fcntl.flock(file_handle.fileno(), fcntl.LOCK_UN)
 
 
 def _get_embedding_fingerprint() -> tuple[str, int] | None:
@@ -319,8 +309,24 @@ def _reconcile_embedding_flags(knowledge_bases: dict, base_dir: Path | None = No
     return changed
 
 
+def _catalog_writer(method):
+    """Run a method that changes the list of knowledge bases in one transaction."""
+
+    @wraps(method)
+    def alone(self, *args, **kwargs):
+        with self.catalog_transaction():
+            return method(self, *args, **kwargs)
+
+    return alone
+
+
 class KnowledgeBaseManager:
-    """Manager for knowledge bases"""
+    """Manager for knowledge bases
+
+    ``config`` belongs to the running :meth:`catalog_transaction`. Whoever only
+    reads takes :meth:`_load_config`: a reader that replaced ``config`` would
+    take a change away between its making and its saving.
+    """
 
     def __init__(self, base_dir="./data/knowledge_bases"):
         self.base_dir = Path(base_dir)
@@ -331,6 +337,7 @@ class KnowledgeBaseManager:
         self._catalog_lock = RLock()
         self._config_cache = None
         self._info_cache: dict[tuple, tuple] = {}
+        self.config: dict[str, Any] = {"knowledge_bases": {}}
         self.config = self._load_config()
 
         # PocketBase sync — enabled when integrations.pocketbase_url is set.
@@ -339,6 +346,16 @@ class KnowledgeBaseManager:
         from deeptutor.services.pocketbase_client import is_pocketbase_enabled
 
         self._pb_enabled = is_pocketbase_enabled()
+
+    @contextmanager
+    def catalog_transaction(self):
+        """Load the newest list and keep other changes out until this one is saved.
+
+        Raises ``CatalogUnreadable`` rather than change a list that nobody knows.
+        """
+        with self._catalog_lock, catalog_lock(self.config_file):
+            self.config = self._current_config(read_catalog_for_change)
+            yield self.config
 
     def _catalog_revision(self) -> tuple:
         from deeptutor.multi_user.context import get_current_user_or_none
@@ -360,6 +377,14 @@ class KnowledgeBaseManager:
         )
 
     def _load_config(self) -> dict:
+        """The list for reading; as it was last known while the file cannot be read."""
+        try:
+            return self._current_config(read_catalog)
+        except CatalogUnreadable as exc:
+            logger.warning("Error loading config: %s (%r)", exc, exc.__cause__)
+            return deepcopy(self.config)
+
+    def _current_config(self, read: Callable[[Path], dict]) -> dict:
         # The registry is atomic; one stat detects writes by other processes.
         # Single-flight the expensive reconciliation on slow volumes (#1711).
         with self._catalog_lock:
@@ -367,103 +392,106 @@ class KnowledgeBaseManager:
             cached = self._config_cache
             if cached and cached[0] == revision and time.monotonic() < cached[1]:
                 return deepcopy(cached[2])
-            config = self._read_and_reconcile_config()
+            config, changed = self._read_and_reconcile_config(read)
+            if changed:
+                # Others may have saved since this was read. What was read then
+                # must not be written over it: check the newest list and save that.
+                with catalog_lock(self.config_file):
+                    config, changed = self._read_and_reconcile_config(read)
+                    if changed:
+                        try:
+                            atomic_write_json(self.config_file, config)
+                        except Exception as save_err:
+                            logger.warning(f"Failed to persist normalized KB config: {save_err}")
+                    revision = self._catalog_revision()
             self._config_cache = (
-                self._catalog_revision(),
+                revision,
                 time.monotonic() + _CATALOG_CACHE_SECONDS,
                 deepcopy(config),
             )
             return config
 
-    def _read_and_reconcile_config(self) -> dict:
-        """Load knowledge base configuration from the canonical kb_config.json file."""
-        if self.config_file.exists():
-            try:
-                with open(self.config_file, encoding="utf-8") as f:
-                    with file_lock_shared(f):
-                        content = f.read()
-                        if not content.strip():
-                            # Empty file, return default
-                            return {"knowledge_bases": {}}
-                        config = json.loads(content)
+    def _read_and_reconcile_config(self, read: Callable[[Path], dict]) -> tuple[dict, bool]:
+        """The saved list checked against the folders, and whether that changed it."""
+        config = read(self.config_file)
+        config.setdefault("knowledge_bases", {})
+        # Migration: remove old "default" field if present. The next save keeps it out.
+        config.pop("default", None)
+        as_saved = deepcopy(config)
+        try:
+            return config, self._reconcile(config["knowledge_bases"])
+        except Exception as exc:
+            # One folder that cannot be looked at must not empty the list.
+            logger.warning("Could not check the knowledge bases against their folders: %s", exc)
+            return as_saved, False
 
-                # Ensure knowledge_bases key exists
-                if "knowledge_bases" not in config:
-                    config["knowledge_bases"] = {}
+    def _reconcile(self, knowledge_bases: dict) -> bool:
+        """Bring the entries in line with the folders; True when an entry changed."""
+        # Migration: normalize unknown/removed providers to the default
+        # and mark them for rebuild. Known non-default providers are
+        # first-class engines and must be preserved.
+        config_changed = False
+        for kb_name, kb_entry in knowledge_bases.items():
+            if not isinstance(kb_entry, dict):
+                continue
 
-                # Migration: remove old "default" field if present
-                if "default" in config:
-                    del config["default"]
-                    # Note: Don't save during load to avoid recursion issues
-                    # The next _save_config() call will persist this change
+            # Connected KBs (Obsidian vaults, linked indexes) are
+            # pointers with no index pipeline — none of the
+            # provider/embedding normalization below applies. Leave
+            # their type/external pointer untouched.
+            if is_connected_kb(kb_entry):
+                continue
 
-                # Migration: normalize unknown/removed providers to the default
-                # and mark them for rebuild. Known non-default providers are
-                # first-class engines and must be preserved.
-                knowledge_bases = config.get("knowledge_bases", {})
-                config_changed = False
-                for kb_name, kb_entry in knowledge_bases.items():
-                    if not isinstance(kb_entry, dict):
-                        continue
+            raw_provider = kb_entry.get("rag_provider")
+            provider = normalize_provider_name(raw_provider)
+            if kb_entry.get("rag_provider") != provider:
+                kb_entry["rag_provider"] = provider
+                config_changed = True
 
-                    # Connected KBs (Obsidian vaults, linked indexes) are
-                    # pointers with no index pipeline — none of the
-                    # provider/embedding normalization below applies. Leave
-                    # their type/external pointer untouched.
-                    if is_connected_kb(kb_entry):
-                        continue
-
-                    raw_provider = kb_entry.get("rag_provider")
-                    provider = normalize_provider_name(raw_provider)
-                    if kb_entry.get("rag_provider") != provider:
-                        kb_entry["rag_provider"] = provider
-                        config_changed = True
-
-                    raw_provider_text = str(raw_provider or "").strip().lower()
-                    if raw_provider_text and raw_provider_text not in KNOWN_PROVIDERS:
-                        if not kb_entry.get("needs_reindex", False):
-                            kb_entry["needs_reindex"] = True
-                            config_changed = True
-
-                    kb_dir = self.base_dir / kb_name
-                    legacy_storage = kb_dir / "rag_storage"
-                    has_llamaindex_index = has_ready_provider_index(kb_dir, DEFAULT_PROVIDER)
-                    if (
-                        provider == DEFAULT_PROVIDER
-                        and legacy_storage.exists()
-                        and legacy_storage.is_dir()
-                        and not has_llamaindex_index
-                    ):
-                        if not kb_entry.get("needs_reindex", False):
-                            kb_entry["needs_reindex"] = True
-                            config_changed = True
-                        if kb_entry.get("status") == "ready":
-                            kb_entry["status"] = "needs_reindex"
-                            config_changed = True
-
-                if _reconcile_embedding_flags(knowledge_bases, self.base_dir):
+            raw_provider_text = str(raw_provider or "").strip().lower()
+            if raw_provider_text and raw_provider_text not in KNOWN_PROVIDERS:
+                if not kb_entry.get("needs_reindex", False):
+                    kb_entry["needs_reindex"] = True
                     config_changed = True
 
-                if config_changed:
-                    try:
-                        atomic_write_json(self.config_file, config)
-                    except Exception as save_err:
-                        logger.warning(f"Failed to persist normalized KB config: {save_err}")
+            kb_dir = self.base_dir / kb_name
+            legacy_storage = kb_dir / "rag_storage"
+            has_llamaindex_index = has_ready_provider_index(kb_dir, DEFAULT_PROVIDER)
+            progress = kb_entry.get("progress")
+            if (
+                kb_entry.get("status") in {"initializing", "processing"}
+                and not _entry_updated_after(kb_entry, _STARTED_AT)
+                and not (isinstance(progress, dict) and progress.get("stage") == "error")
+                and has_ready_provider_index(kb_dir, provider)
+            ):
+                # Its page shows it as ready (see ``get_info``); a move and
+                # the tutor go by what is saved here.
+                kb_entry["status"] = "ready"
+                kb_entry.pop("progress", None)
+                config_changed = True
+            if (
+                provider == DEFAULT_PROVIDER
+                and legacy_storage.exists()
+                and legacy_storage.is_dir()
+                and not has_llamaindex_index
+            ):
+                if not kb_entry.get("needs_reindex", False):
+                    kb_entry["needs_reindex"] = True
+                    config_changed = True
+                if kb_entry.get("status") == "ready":
+                    kb_entry["status"] = "needs_reindex"
+                    config_changed = True
 
-                return config
-            except (json.JSONDecodeError, Exception) as e:
-                logger.warning(f"Error loading config: {e}")
-                return {"knowledge_bases": {}}
-        return {"knowledge_bases": {}}
+        return _reconcile_embedding_flags(knowledge_bases, self.base_dir) or config_changed
 
     def _save_config(self):
-        """Save knowledge base configuration.
+        """Save ``config``, inside the :meth:`catalog_transaction` that loaded it.
 
         Written via temp-file + ``os.replace`` so concurrent readers only
         ever see the previous or the new file — ``open(..., "w")`` used to
         truncate the config before the lock was even acquired.
         """
-        with self._catalog_lock:
+        with self._catalog_lock, catalog_lock(self.config_file):
             atomic_write_json(self.config_file, self.config)
             self._config_cache = None
             self._info_cache.clear()
@@ -497,6 +525,7 @@ class KnowledgeBaseManager:
         except Exception as exc:
             logger.debug(f"PocketBase KB sync failed for '{name}': {exc}")
 
+    @_catalog_writer
     def update_kb_status(
         self,
         name: str,
@@ -521,12 +550,6 @@ class KnowledgeBaseManager:
                 - file_name: Current file being processed
                 - error: Error message (if status is "error")
         """
-        # Reload config to get latest state
-        self.config = self._load_config()
-
-        if "knowledge_bases" not in self.config:
-            self.config["knowledge_bases"] = {}
-
         if name not in self.config["knowledge_bases"]:
             # Auto-register if not exists
             self.config["knowledge_bases"][name] = {
@@ -632,14 +655,12 @@ class KnowledgeBaseManager:
         which additionally probes every index version on disk — and parses a
         provider's docstore to do it.
         """
-        self.config = self._load_config()
-        entry = self.config.get("knowledge_bases", {}).get(name)
+        entry = self._load_config().get("knowledge_bases", {}).get(name)
         return dict(entry) if isinstance(entry, dict) else None
 
     def get_kb_status(self, name: str) -> dict | None:
         """Get status and progress for a knowledge base."""
-        self.config = self._load_config()
-        kb_config = self.config.get("knowledge_bases", {}).get(name)
+        kb_config = self._load_config().get("knowledge_bases", {}).get(name)
         if not kb_config:
             return None
         return {
@@ -649,9 +670,14 @@ class KnowledgeBaseManager:
         }
 
     def list_knowledge_bases(self) -> list[str]:
-        with self._catalog_lock:
+        try:
             return self._list_knowledge_bases()
+        except CatalogUnreadable:
+            # The names last seen. Nothing is pruned or added before the list
+            # can be read again.
+            return sorted(self._load_config()["knowledge_bases"])
 
+    @_catalog_writer
     def _list_knowledge_bases(self) -> list[str]:
         """List all available knowledge bases.
 
@@ -662,9 +688,6 @@ class KnowledgeBaseManager:
         3. Scans the directory for existing KBs not yet registered
         4. Auto-registers discovered KBs with valid raw/index structure
         """
-        # Always reload config from file to ensure we have the latest data
-        self.config = self._load_config()
-
         config_kbs = self.config.get("knowledge_bases", {})
         kb_list: set[str] = set()
         config_changed = False
@@ -836,6 +859,7 @@ class KnowledgeBaseManager:
 
         logger.info(f"Auto-registered KB '{name}' to kb_config.json")
 
+    @_catalog_writer
     def register_knowledge_base(self, name: str, description: str = "", set_default: bool = False):
         """Register a knowledge base"""
         name = validate_knowledge_base_name(name)
@@ -844,17 +868,15 @@ class KnowledgeBaseManager:
         if not kb_dir.exists():
             raise ValueError(f"Knowledge base directory does not exist: {kb_dir}")
 
-        if "knowledge_bases" not in self.config:
-            self.config["knowledge_bases"] = {}
-
         self.config["knowledge_bases"][name] = {"path": name, "description": description}
 
         # Only set default if explicitly requested
         if set_default:
-            self.set_default(name)
+            self.config.setdefault("defaults", {})["default_kb"] = name
 
         self._save_config()
 
+    @_catalog_writer
     def register_connected_entry(self, name: str, entry: dict) -> bool:
         """Adopt an already-built connected-KB entry under this manager.
 
@@ -874,7 +896,6 @@ class KnowledgeBaseManager:
             raise ValueError(f"Not a connected knowledge base entry: {name}")
         _assert_move_id_available(self.base_dir, name)
 
-        self.config = self._load_config()
         knowledge_bases = self.config.setdefault("knowledge_bases", {})
         if name in knowledge_bases:
             return False
@@ -882,6 +903,7 @@ class KnowledgeBaseManager:
         self._save_config()
         return True
 
+    @_catalog_writer
     def register_obsidian_vault(self, name: str, vault_path: str, description: str = "") -> dict:
         """Register a connected Obsidian vault as a pointer-type KB.
 
@@ -896,7 +918,6 @@ class KnowledgeBaseManager:
         if not vault.is_dir():
             raise ValueError(f"Vault path is not a directory: {vault_path}")
 
-        self.config = self._load_config()
         knowledge_bases = self.config.setdefault("knowledge_bases", {})
         if name in knowledge_bases:
             raise ValueError(f"A knowledge base named '{name}' already exists.")
@@ -915,6 +936,7 @@ class KnowledgeBaseManager:
         self._save_config()
         return entry
 
+    @_catalog_writer
     def register_linked_kb(
         self,
         name: str,
@@ -941,7 +963,6 @@ class KnowledgeBaseManager:
         if not folder.is_dir():
             raise ValueError(f"Folder path is not a directory: {external_path}")
 
-        self.config = self._load_config()
         knowledge_bases = self.config.setdefault("knowledge_bases", {})
         if name in knowledge_bases:
             raise ValueError(f"A knowledge base named '{name}' already exists.")
@@ -968,6 +989,7 @@ class KnowledgeBaseManager:
         self._save_config()
         return entry
 
+    @_catalog_writer
     def register_subagent_connection(
         self,
         name: str,
@@ -991,7 +1013,6 @@ class KnowledgeBaseManager:
                 raise ValueError(f"Working directory is not a directory: {cwd}")
             resolved_cwd = str(folder.resolve())
 
-        self.config = self._load_config()
         knowledge_bases = self.config.setdefault("knowledge_bases", {})
         if name in knowledge_bases:
             raise ValueError(f"A knowledge base named '{name}' already exists.")
@@ -1011,6 +1032,7 @@ class KnowledgeBaseManager:
         self._save_config()
         return entry
 
+    @_catalog_writer
     def register_lightrag_server_kb(
         self,
         name: str,
@@ -1036,7 +1058,6 @@ class KnowledgeBaseManager:
         if not server_url:
             raise ValueError("LightRAG server URL is required.")
 
-        self.config = self._load_config()
         knowledge_bases = self.config.setdefault("knowledge_bases", {})
         if name in knowledge_bases:
             raise ValueError(f"A knowledge base named '{name}' already exists.")
@@ -1061,6 +1082,7 @@ class KnowledgeBaseManager:
         self._save_config()
         return entry
 
+    @_catalog_writer
     def register_marginnote4_kb(
         self,
         name: str,
@@ -1081,7 +1103,6 @@ class KnowledgeBaseManager:
         name = validate_knowledge_base_name(name)
         _assert_move_id_available(self.base_dir, name)
 
-        self.config = self._load_config()
         knowledge_bases = self.config.setdefault("knowledge_bases", {})
         if name in knowledge_bases:
             raise ValueError(f"A knowledge base named '{name}' already exists.")
@@ -1134,6 +1155,7 @@ class KnowledgeBaseManager:
                 return other_name
         return None
 
+    @_catalog_writer
     def register_ima_kb(
         self,
         name: str,
@@ -1168,7 +1190,6 @@ class KnowledgeBaseManager:
         if not knowledge_base_id:
             raise ValueError("IMA knowledge base ID is required.")
 
-        self.config = self._load_config()
         knowledge_bases = self.config.setdefault("knowledge_bases", {})
         if name in knowledge_bases:
             raise ValueError(f"A knowledge base named '{name}' already exists.")
@@ -1192,6 +1213,7 @@ class KnowledgeBaseManager:
         self._save_config()
         return entry
 
+    @_catalog_writer
     def register_weknora_kb(
         self,
         name: str,
@@ -1212,7 +1234,6 @@ class KnowledgeBaseManager:
         if not api_key:
             raise ValueError("A WeKnora API key is required.")
 
-        self.config = self._load_config()
         knowledge_bases = self.config.setdefault("knowledge_bases", {})
         if name in knowledge_bases:
             raise ValueError(f"A knowledge base named '{name}' already exists.")
@@ -1235,6 +1256,7 @@ class KnowledgeBaseManager:
         self._save_config()
         return entry
 
+    @_catalog_writer
     def register_kiwix_kb(
         self,
         name: str,
@@ -1253,7 +1275,6 @@ class KnowledgeBaseManager:
         name = validate_knowledge_base_name(name)
         server_url = normalize_base_url(server_url)
         zim_name = validate_zim_name(zim_name)
-        self.config = self._load_config()
         bases = self.config.setdefault("knowledge_bases", {})
         if name in bases:
             raise ValueError(f"A knowledge base named '{name}' already exists.")
@@ -1282,13 +1303,13 @@ class KnowledgeBaseManager:
         ``base_dir`` — resolve them to their external pointer so callers that
         ask for "where is this KB's data" reach the right place.
         """
-        self.config = self._load_config()
+        config = self._load_config()
         if name is None:
-            name = self.config.get("default")
+            name = config.get("default")
             if name is None:
                 raise ValueError("No default knowledge base set")
 
-        entry = self.config.get("knowledge_bases", {}).get(name, {})
+        entry = config.get("knowledge_bases", {}).get(name, {})
         external = external_root_of(entry)
         if external:
             folder = Path(external).expanduser()
@@ -1310,7 +1331,7 @@ class KnowledgeBaseManager:
             resolve_storage_dir_for_read,
         )
 
-        entry = self.config.get("knowledge_bases", {}).get(name or kb_dir.name, {})
+        entry = self._load_config().get("knowledge_bases", {}).get(name or kb_dir.name, {})
         if entry.get("embedding_selection") and binding_status(entry)[0] != "ready":
             raise ValueError(
                 "The bound embedding model is unavailable or changed. Check this knowledge base's model settings."
@@ -1409,8 +1430,7 @@ class KnowledgeBaseManager:
                 return {}
 
         # First, try kb_config.json (authoritative source)
-        self.config = self._load_config()
-        kb_config = self.config.get("knowledge_bases", {}).get(kb_name, {})
+        kb_config = self._load_config().get("knowledge_bases", {}).get(kb_name, {})
 
         if kb_config:
             # Build metadata from config
@@ -1508,8 +1528,7 @@ class KnowledgeBaseManager:
                 avoids rescanning the knowledge-base list for every item.
         """
         # Reload config to get latest status
-        if refresh_config:
-            self.config = self._load_config()
+        config = self._load_config() if refresh_config else self.config
 
         resolved_default = default_name
         if resolved_default is None:
@@ -1520,7 +1539,7 @@ class KnowledgeBaseManager:
             raise ValueError("No knowledge base name provided and no default set")
 
         # Get config from kb_config.json (authoritative source)
-        kb_config = self.config.get("knowledge_bases", {}).get(kb_name, {})
+        kb_config = config.get("knowledge_bases", {}).get(kb_name, {})
 
         # Connected KBs live outside ``base_dir``; resolve to their external
         # pointer so the on-disk stats/index-version scan below reflect reality.
@@ -1814,8 +1833,7 @@ class KnowledgeBaseManager:
         # the latter prunes orphan entries (dir missing) as a side effect, so
         # calling it here would race-delete the entry we are about to clean up
         # and then raise "not found" on the now-empty config.
-        self.config = self._load_config()
-        config_kbs = self.config.get("knowledge_bases", {})
+        config_kbs = self._load_config().get("knowledge_bases", {})
         if name not in config_kbs and not (self.base_dir / name).exists():
             raise ValueError(f"Knowledge base not found: {name}")
 
@@ -1885,16 +1903,11 @@ class KnowledgeBaseManager:
                 f"KB directory '{kb_dir}' missing on disk; cleaning up orphaned config entry."
             )
 
-        # Remove from config
-        if name in self.config.get("knowledge_bases", {}):
-            del self.config["knowledge_bases"][name]
-
-        # Update default if this was the default
-        if self.config.get("default") == name:
-            remaining = [n for n in self.config.get("knowledge_bases", {}).keys() if n != name]
-            self.config["default"] = sorted(remaining)[0] if remaining else None
-
-        self._save_config()
+        # Remove from the newest config. Removing the files can take a while, and
+        # what others saved during that time stays.
+        with self.catalog_transaction() as config:
+            config["knowledge_bases"].pop(name, None)
+            self._save_config()
         return True
 
     def _delete_marginnote4_store(self, name: str, entry: dict) -> None:

@@ -5,8 +5,9 @@ import { ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useTranslation } from 'react-i18next'
 import { SettingsPageHeader } from '@/components/settings/shared'
-import { fetchUsageStatistics, usageYear, UsageStatisticsError, type UsageFailureCode, type UsageStatistics } from '@/lib/usage-statistics'
+import { fetchUsageStatistics, usageCost, usageYear, UsageStatisticsError, type UsageFailureCode, type UsageStatistics } from '@/lib/usage-statistics'
 import { usageProviderName } from '@/lib/provider-branding'
+import SpendingLimit from '../components/SpendingLimit'
 import UsageActivity from '../components/UsageActivity'
 import { interfaceLocale } from '@/lib/datetime'
 
@@ -132,12 +133,13 @@ export default function UsageSettingsSection() {
           {error && <p className="text-xs text-[var(--muted-foreground)]">
             {t('Showing the last successfully loaded data.')}
           </p>}
-          <dl className="grid grid-cols-2 gap-x-6 gap-y-5 sm:grid-cols-4">
+          <dl className="grid grid-cols-2 gap-x-6 gap-y-5 sm:grid-cols-5">
             {[
               [t('Total tokens'), knownTotals ? n(stats?.total_tokens) : '—'],
               [t('Input tokens'), knownTotals ? n(stats?.prompt_tokens) : '—'],
               [t('Output tokens'), knownTotals ? n(stats?.completion_tokens) : '—'],
               [t('Cache hit rate'), percent(stats?.cache_hit_rate)],
+              [t('Cost'), usageCost(stats)],
             ].map(([label, value]) => (
               <div key={label}>
                 <dt className="mb-1.5 text-xs text-[var(--muted-foreground)]">{label}</dt>
@@ -148,6 +150,16 @@ export default function UsageSettingsSection() {
           {(stats?.estimated_calls ?? 0) > 0 && <p className="text-xs text-[var(--muted-foreground)]">
             {t('Totals include estimates for {{calls}} calls. Estimated amounts are approximate.', { calls: n(stats?.estimated_calls) })}
           </p>}
+          {stats && stats.total_calls > 0 && <p className="text-xs text-[var(--muted-foreground)]">
+            {stats.priced_calls < stats.total_calls
+              ? t("Cost follows the providers' list prices. {{calls}} calls have no known price and are not included.", { calls: n(stats.total_calls - stats.priced_calls) })
+              : t("Cost follows the providers' list prices; the provider's bill decides.")}
+          </p>}
+          {year === currentYear && <SpendingLimit
+            spent={visible.month_cost_usd}
+            limit={visible.monthly_limit_usd ?? null}
+            onSaved={() => setRevision(value => value + 1)}
+          />}
           <UsageActivity
             key={year}
             days={visible.days}
@@ -167,7 +179,7 @@ export default function UsageSettingsSection() {
             </div>
             {models.length ? (
               <div className="overflow-x-auto rounded-xl border border-[var(--border)]">
-                <table className="w-full min-w-[720px] text-xs tabular-nums">
+                <table className="w-full min-w-[780px] text-xs tabular-nums">
                   <thead>
                     <tr className="border-b border-[var(--border)] bg-[var(--muted)]/40 text-[11px] text-[var(--muted-foreground)]">
                       {[
@@ -175,6 +187,7 @@ export default function UsageSettingsSection() {
                         t('Total tokens'),
                         t('Input tokens'),
                         t('Output tokens'),
+                        t('Cost'),
                         t('Cache hit rate'),
                         t('LLM calls'),
                         t('TTFT'),
@@ -217,6 +230,7 @@ export default function UsageSettingsSection() {
                         </td>
                         <td className="px-3 py-3 text-right">{n(model.prompt_tokens)}</td>
                         <td className="px-3 py-3 text-right">{n(model.completion_tokens)}</td>
+                        <td className="px-3 py-3 text-right">{usageCost(model)}</td>
                         <td className="px-3 py-3 text-right">{percent(model.cache_hit_rate)}</td>
                         <td className="px-3 py-3 text-right">{n(model.total_calls)}</td>
                         <td className="whitespace-nowrap px-3 py-3 text-right">

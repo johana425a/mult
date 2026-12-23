@@ -1,9 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { initI18n } from "@/i18n/init";
 import {
   startMasteryReview,
   type StartMasteryReviewPorts,
 } from "@/lib/mastery-review-start";
+
+initI18n("zh");
 
 function ports(overrides: Partial<StartMasteryReviewPorts> = {}) {
   const calls: string[] = [];
@@ -35,8 +38,7 @@ describe("startMasteryReview", () => {
       "focus",
       "navigate",
     ]);
-    expect(String(vi.mocked(value.prompt).mock.calls[0][0])).toContain("呼吸");
-    expect(String(vi.mocked(value.prompt).mock.calls[0][0])).not.toContain("mastery_quiz");
+    expect(value.prompt).toHaveBeenCalledWith("考我「呼吸」，先出一道选择题。");
     expect(String(vi.mocked(value.navigate).mock.calls[0][0])).toContain("draft=");
   });
 });

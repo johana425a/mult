@@ -876,7 +876,7 @@ export interface paths {
      *     The spine editor sums this over whatever chapters currently exist, so the
      *     estimate stays live while the user edits without a request per keystroke —
      *     and stays honest, because the numbers come from the same templates the
-     *     architect plans from.
+     *     architect plans from. *chapter_length* is the one of the proposal, "600-800".
      */
     readonly get: operations["estimate_basis_api_books_estimate_basis_get"];
     readonly put?: never;
@@ -4244,8 +4244,9 @@ export interface paths {
      * Start Run
      * @description Start one consolidator mode and return a run handle.
      *
-     *     The run survives client disconnects; reconnect via
-     *     ``GET /runs/{id}/events?since=N``.
+     *     The run survives client disconnects and a restart of the app; reconnect
+     *     via ``GET /runs/{id}/events?since=N``. When another run still writes the
+     *     document, this one waits for its turn.
      */
     readonly post: operations["start_run_api_memory_runs_start_post"];
     readonly delete?: never;
@@ -12417,6 +12418,11 @@ export interface components {
     };
     /** DailyUsage */
     readonly DailyUsage: {
+      /**
+       * Cost Usd
+       * @default 0
+       */
+      readonly cost_usd: number;
       /** Date */
       readonly date: string;
       /**
@@ -14079,6 +14085,11 @@ export interface components {
        */
       readonly completion_tokens: number;
       /**
+       * Cost Usd
+       * @default 0
+       */
+      readonly cost_usd: number;
+      /**
        * Duration Seconds
        * @default 0
        */
@@ -14093,6 +14104,11 @@ export interface components {
        * @default
        */
       readonly model: string;
+      /**
+       * Priced Calls
+       * @default 0
+       */
+      readonly priced_calls: number;
       /**
        * Prompt Tokens
        * @default 0
@@ -16789,6 +16805,13 @@ export interface components {
       readonly days: readonly components["schemas"]["DailyUsage"][];
       /** Models */
       readonly models: readonly components["schemas"]["ModelUsage"][];
+      /**
+       * Month Cost Usd
+       * @default 0
+       */
+      readonly month_cost_usd: number;
+      /** Monthly Limit Usd */
+      readonly monthly_limit_usd?: number | null;
       /** Sessions */
       readonly sessions: number;
       /** Timezone */
@@ -16833,6 +16856,11 @@ export interface components {
        */
       readonly completion_tokens: number;
       /**
+       * Cost Usd
+       * @default 0
+       */
+      readonly cost_usd: number;
+      /**
        * Duration Seconds
        * @default 0
        */
@@ -16842,6 +16870,11 @@ export interface components {
        * @default 0
        */
       readonly estimated_calls: number;
+      /**
+       * Priced Calls
+       * @default 0
+       */
+      readonly priced_calls: number;
       /**
        * Prompt Tokens
        * @default 0
@@ -19609,7 +19642,9 @@ export interface operations {
   readonly estimate_basis_api_books_estimate_basis_get: {
     readonly parameters: {
       readonly query?: {
+        readonly chapter_length?: string;
         readonly depth?: string;
+        readonly language?: string;
       };
       readonly header?: {
         readonly Authorization?: string | null;

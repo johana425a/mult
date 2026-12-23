@@ -39,7 +39,7 @@ import { findModelById } from '@/lib/ai/model-aliases';
 import { getThinkingConfigKey } from '@/lib/ai/thinking-config';
 import type { ProviderId } from '@/lib/ai/providers';
 import type { ThinkingConfig } from '@/lib/types/provider';
-import { PDF_PROVIDERS, selectablePdfProviders } from '@/lib/pdf/constants';
+import { documentReaderName, isDocumentReaderReady, selectablePdfProviders } from '@/lib/pdf/constants';
 import type { PDFProviderId } from '@/lib/pdf/types';
 import { ASR_PROVIDERS, TTS_PROVIDERS } from '@/lib/audio/constants';
 import type {
@@ -475,7 +475,6 @@ export function CourseModelConfigPanel({}) {
   };
 
   // ── Media display helpers ──
-  const pdfProvider = PDF_PROVIDERS[pdfProviderId];
   const webSearchDisplayName = webSearchProviderId
     ? getWebSearchProviderDisplayName(webSearchProviderId, t)
     : '';
@@ -535,7 +534,7 @@ export function CourseModelConfigPanel({}) {
       case 'doc-parse':
         return {
           following: true,
-          mediaLines: [pdfProvider?.name ?? pdfProviderId, asrEnabled ? asrModelName : null].filter(
+          mediaLines: [documentReaderName(pdfProviderId, t), asrEnabled ? asrModelName : null].filter(
             (v): v is string => !!v,
           ),
           allOff: false,
@@ -1123,11 +1122,7 @@ function Inspector(props: {
                   {selectablePdfProviders()
                     .filter((provider) => {
                       const cfg = props.pdf.providersConfig[provider.id];
-                      const hasCredentials =
-                        !!cfg?.apiKey || (!!cfg?.accessKeyId && !!cfg?.accessKeySecret);
-                      const available =
-                        !provider.requiresApiKey || hasCredentials || !!cfg?.isServerConfigured;
-                      const usable = available && cfg?.enabled !== false;
+                      const usable = isDocumentReaderReady(provider.id, cfg) && cfg?.enabled !== false;
                       return (
                         usable ||
                         // Keep unavailable selections as a muted row so SelectValue is not blank.
@@ -1136,11 +1131,7 @@ function Inspector(props: {
                     })
                     .map((provider) => {
                       const cfg = props.pdf.providersConfig[provider.id];
-                      const hasCredentials =
-                        !!cfg?.apiKey || (!!cfg?.accessKeyId && !!cfg?.accessKeySecret);
-                      const available =
-                        !provider.requiresApiKey || hasCredentials || !!cfg?.isServerConfigured;
-                      const usable = available && cfg?.enabled !== false;
+                      const usable = isDocumentReaderReady(provider.id, cfg) && cfg?.enabled !== false;
                       return (
                         <SelectItem
                           key={provider.id}
@@ -1149,8 +1140,8 @@ function Inspector(props: {
                           className="text-[11px]"
                         >
                           {usable
-                            ? provider.name
-                            : `${provider.name} · ${t(`${cm}.optionInvalid`)}`}
+                            ? documentReaderName(provider.id, t)
+                            : `${documentReaderName(provider.id, t)} · ${t(`${cm}.optionInvalid`)}`}
                         </SelectItem>
                       );
                     })}

@@ -1,4 +1,4 @@
-"""Authenticated, same-origin Office document preview as a paginated PDF."""
+"""Authenticated, same-origin preview of a document: an Office file as a PDF, any other as text."""
 
 from __future__ import annotations
 
@@ -6,10 +6,11 @@ import asyncio
 from contextlib import nullcontext
 from pathlib import Path
 import re
+import tempfile
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile
-from fastapi.responses import Response
+from fastapi.responses import PlainTextResponse, Response
 
 from deeptutor.api.utils.http_headers import content_disposition
 from deeptutor.multi_user.paths import get_current_path_service
@@ -24,6 +25,11 @@ from deeptutor.services.office_preview import (
 )
 from deeptutor.services.workspace.context import workspace_context
 from deeptutor.services.workspace.models import WorkspaceError
+from deeptutor.utils.document_extractor import (
+    MAX_PREVIEW_CHARS,
+    DocumentExtractionError,
+    extract_text_from_path_isolated,
+)
 
 router = APIRouter()
 
@@ -203,3 +209,45 @@ async def preview_office_upload(file: UploadFile = File(...)) -> Response:
     finally:
         await file.close()
     return await _pdf_response(data, filename, _cache_dir())
+
+
+async def _text_response(path: Path, filename: str) -> Response:
+    try:
+        text = await extract_text_from_path_isolated(
+            path, filename_hint=filename, max_bytes=None, max_chars=MAX_PREVIEW_CHARS, timeout=60.0
+        )
+    except DocumentExtractionError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except TimeoutError as exc:
+        raise HTTPException(status_code=504, detail="The preview took too long") from exc
+    except OSError as exc:
+        raise HTTPException(status_code=404, detail="Preview source not found") from exc
+    return PlainTextResponse(text, headers={"Cache-Control": "private, no-store"})
+
+
+@router.get("/text")
+async def preview_source_text(source: str, request: Request) -> Response:
+    """The text of a file URL that this same authenticated user could open.
+
+    DeepSteam: a book or a presentation has no other preview, and the page knows
+    the text of a chat attachment only after the conversation was opened again.
+    """
+    path, filename, _cache = _source_path(source, request)
+    return await _text_response(path, filename)
+
+
+@router.post("/text")
+async def preview_upload_text(file: UploadFile = File(...)) -> Response:
+    """The text of an attachment that has no file URL yet."""
+    _assert_surface("chat")
+    filename = Path(file.filename or "file").name
+    try:
+        data = await file.read(MAX_OFFICE_BYTES + 1)
+    finally:
+        await file.close()
+    if len(data) > MAX_OFFICE_BYTES:
+        raise HTTPException(status_code=413, detail="The file is too large for a preview")
+    with tempfile.TemporaryDirectory(prefix="preview-") as folder:
+        path = Path(folder) / f"file{Path(filename).suffix}"
+        await asyncio.to_thread(path.write_bytes, data)
+        return await _text_response(path, filename)

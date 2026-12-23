@@ -13,6 +13,7 @@ from openai.resources.responses import AsyncResponses
 import pytest
 
 from deeptutor.services.llm import capabilities
+from deeptutor.services.llm.openai_models import openai_output_limit
 from deeptutor.services.llm.provider_core.azure_openai_provider import AzureOpenAIProvider
 from deeptutor.services.llm.provider_core.openai_compat_provider import OpenAICompatProvider
 from deeptutor.services.provider_registry import find_by_name
@@ -90,7 +91,9 @@ def test_a_setting_the_protocol_does_not_have_is_left_out():
     reply = ask(provider('openai', responses), stop=['\n\n'], parallel_tool_calls=False, max_completion_tokens=900)
     assert reply.content == '{"title": "Glycolysis"}'
     [request] = responses.sent
-    assert 'stop' not in request and request['parallel_tool_calls'] is False and request['max_output_tokens'] == 900
+    assert 'stop' not in request and request['parallel_tool_calls'] is False
+    # OpenAI counts the thinking as output: the 900 are for the answer itself.
+    assert request['max_output_tokens'] == openai_output_limit('gpt-6-luna', 'low', 900) > 900
 
 
 def test_an_ordinary_answer_has_no_format():

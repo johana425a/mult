@@ -43,6 +43,7 @@ from deeptutor.learning.topic_materials import (  # noqa: E402
     render_topic_manifest,
 )
 from deeptutor.learning.workspace_sources import render_units  # noqa: E402
+from deeptutor.tools.source_pages import source_places  # noqa: E402
 
 CHOLESTEROL = (
     "胆固醇以中性脂的形式分布在双层脂膜内，对维持生物膜的流动性有重要作用。在相变温度以上，"
@@ -52,6 +53,15 @@ CHOLESTEROL = (
 ENZYME = (
     "米氏常数是反应速率达到最大反应速率一半时的底物浓度，它是酶的特征常数，与酶的浓度无关。"
     "竞争性抑制剂使表观米氏常数增大，而最大反应速率不变。"
+)
+ENGLISH = (
+    "Cholesterol sits between the fatty acid chains. Above the transition temperature it restrains "
+    "their motion and lowers the fluidity of the membrane; below it, cholesterol keeps the chains "
+    "from packing into a gel."
+)
+JAPANESE = (
+    "コレステロールは脂肪酸鎖の間に入り込む。相転移温度より高いときは脂肪酸鎖の運動を抑えて"
+    "膜の流動性を下げ、低いときは鎖が密に並ぶのを防いで流動性を保つ。"
 )
 LESSON = (
     "胆固醇夹在脂肪酸链之间。高温时它抑制脂肪酸链的运动，降低膜的流动性；低温时它阻止膜脂"
@@ -228,6 +238,13 @@ class TheBrief(unittest.IsolatedAsyncioTestCase):
         _, shown = await self.brief(self.context({"wf-1": book}))
         self.assertIn("NO TEXTBOOK EVIDENCE", shown)
 
+    async def test_a_page_reads_as_one_excerpt(self):
+        page = "\n\n".join([CHOLESTEROL * 5, "胆固醇的含量因膜而异。" * 60, ENZYME * 6])
+        _, shown = await self.brief(self.context({"wf-1": textbook({12: page})}), "胆固醇")
+        self.assertEqual(shown.count(", page 12"), shown.count("[excerpt "))
+        self.assertEqual(shown.count("[excerpt 1]"), 1)
+        self.assertNotIn("[excerpt 2]", shown)
+
     async def test_a_short_material_is_given_whole(self):
         # A chat the learner chose words the objective in its own way. The
         # tutor read "no evidence" and told them that it said nothing about it.
@@ -283,6 +300,41 @@ class TheBrief(unittest.IsolatedAsyncioTestCase):
             context = self.context({"wf-1": textbook({30: ENZYME})}, language=language)
             await self.brief(context, "米氏常数")
             self.assertTrue(L.source_note(context, LESSON).startswith(words))
+
+    async def test_a_textbook_in_another_language_is_no_missing_textbook(self):
+        for name, passage in (("MBOC.pdf", ENGLISH), ("細胞の分子生物学.pdf", JAPANESE)):
+            with self.subTest(name):
+                await self.a_foreign_textbook(name, passage)
+
+    async def a_foreign_textbook(self, name, passage):
+        # The words of a Chinese objective never stand in a book of another language.
+        pages = {page: f"{passage} Section {page}. " * 9 for page in range(10, 20)}
+        context = self.context({"wf-1": textbook(pages, name)})
+        _, shown = await self.brief(context)
+        self.assertNotIn("NO TEXTBOOK EVIDENCE", shown)
+        self.assertIn(f"- {name} (written in another language: look up its own terms", shown)
+        # What the tutor opened of it is named, and not called the model's own knowledge.
+        text = context.metadata["mastery_topic_source_index"]["wf-1"]
+        opened, details = source_places(text, "12-14")
+        MasteryLoopCapability().after_tools(context, SimpleNamespace(
+            tool_messages=[{"tool_call_id": "c1", "name": "read_source", "content": opened}],
+            tool_metadata_by_id={"c1": {**details, "source_id": "wf-1"}},
+            sources_by_id={},
+        ))
+        note = L.source_note(context, LESSON)
+        self.assertEqual(note.splitlines()[0], f"- {name} · 第 12–14 页")
+        self.assertIn("语言不同", note)
+        self.assertNotIn("通用知识", note)
+
+    async def test_a_document_that_was_opened_during_the_turn_is_named_by_its_path(self):
+        context = self.context({})
+        MasteryLoopCapability().after_tools(context, SimpleNamespace(
+            tool_messages=[{"tool_call_id": "c1", "name": "read_source",
+                            "content": textbook({12: CHOLESTEROL}, "膜.pdf")}],
+            tool_metadata_by_id={"c1": {"source_id": "wf-2", "source_path": "膜.pdf"}},
+            sources_by_id={},
+        ))
+        self.assertIn("- 膜.pdf · 第 12 页", L.source_note(context, LESSON))
 
     async def test_what_the_tutor_reads_in_the_turn_counts_too(self):
         book = textbook({12: CHOLESTEROL})

@@ -46,10 +46,18 @@ it('says what a file costs, how far it is, and why it cannot be used', () => {
   // The parts of a Word file are no pages.
   expect(said({ state: 'reading', format: 'docx', units_read: 1, unit_count: 4 })).toBe('Being read · 25%')
   expect(said({ state: 'reading' })).toBe('Being read')
+  const base = { format: 'documents', units_read: 3, unit_count: 12 }
+  expect(said({ state: 'reading', ...base, seconds_left: 130 })).toBe('Being read · 3 of 12 documents · about 2 min left')
   expect(said({ state: 'failed', error: 'workspace_document_locked' })).toMatch(/protected with a password/)
   expect(said({ state: 'failed', error: 'workspace_document_gone' })).toMatch(/cannot be found/)
   expect(said({ state: 'failed', error: 'Traceback (most recent call last)' })).toMatch(/could not be read just now/)
   expect(said({ state: 'failed', ...scan })).toBe('Only the first 36 of 300 pages could be read.')
+  // Its reading ended before the document did (issue 62).
+  expect(said({ units_read: 40, unit_count: 120 })).toBe('Only the first 40 of 120 pages could be read.')
+  expect(said({ units_read: 120, unit_count: 120 })).toBeUndefined()
+  // It is no file that has to be taken out: a search still finds something in it.
+  expect(said({ state: 'failed', ...base, error: 'workspace_document_locked' })).toMatch(/^None of its documents/)
+  expect(isUnusable(row({ state: 'failed', ...base }))).toBe(false)
   expect(said({ empty: true })).toBe('This file has no text to read.')
   expect(said({ empty: true, pictures: true })).toMatch(/Only its pictures/)
 })
@@ -93,6 +101,32 @@ it('asks until a file is read, also while the local service starts again', async
     whole: true,
     sources: [{ kind: 'workspace_file', source_id: 'a.pdf', label: 'a.pdf', metadata: file.metadata }],
   })
+})
+
+it('asks about all knowledge bases together until each of them is read', async () => {
+  const base = (name: string): TopicSourceInput => ({ kind: 'knowledge_base', source_id: name, label: name })
+  const files = [base('large'), file, base('small')]
+  apiFetch
+    .mockResolvedValueOnce(answer(row({ state: 'reading' }), row({}), row({})))
+    .mockResolvedValueOnce(answer(row({}), row({})))
+  const read = followMaterials(files, { whole: true, pathId: 'p1', goal: 'enzymes' })
+  await vi.runAllTimersAsync()
+  await read
+  const asked = apiFetch.mock.calls.map(([, init]) => JSON.parse(init.body))
+  // Alone, the large one would get the room of the small one and read more than is used.
+  expect(asked.map(({ sources }) => sources.map(({ label }: TopicSourceInput) => label)))
+    .toEqual([['large', 'a.pdf', 'small'], ['large', 'small']])
+  expect(asked[1]).toMatchObject({ path_id: 'p1', goal: 'enzymes', whole: true })
+
+  apiFetch.mockResolvedValue(answer(row({}), row({})))
+  const { rerender } = renderHook(
+    ({ items }) => useMaterialProgress(items, true, 'p1'),
+    { initialProps: { items: [{ key: 'large', source: files[0] }] } }
+  )
+  await act(() => vi.runAllTimersAsync())
+  rerender({ items: [{ key: 'large', source: files[0] }, { key: 'small', source: files[2] }] })
+  await act(() => vi.runAllTimersAsync())
+  expect(JSON.parse(apiFetch.mock.lastCall?.[1].body).sources).toHaveLength(2)
 })
 
 it('only looks at a long file while the learner is choosing, and stops when they leave', async () => {

@@ -1,0 +1,56 @@
+# 简体中文: what the app itself writes into a book. See ../fixed_words.py.
+
+guide:
+  chapter_title: 本书导览
+  chapter_summary: 自动生成的概念图与章节索引，作为本书的入口。
+  objectives:
+  - 了解整本书的章节脉络
+  - 掌握各章之间的概念依赖关系
+  - 选择最合适的阅读顺序
+  intro_title: 如何阅读这本书
+  intro_body: 下方的概念图展示了各章之间的依赖关系；再下方是 {chapters} 个章节的入口。你可以按从上到下的顺序阅读，也可以根据自己的兴趣或先验知识选择切入点。
+  untitled_book: 本书
+  concept_map_title: 概念图
+  chapter_index_title: 章节索引
+  chapter_index_heading: '## 章节索引'
+  deep_dive_title: '{topic}（深入）'
+  deep_dive_objective: 深入理解{topic}
+  deep_dive_summary: 从「{parent}」这一章展开，深入讲一个主题。
+  sources_partly: 这些资料太长，没有全部读完，用的是从头到尾均匀选取的部分：{names}。
+  sources_unread: 这些资料没能读出来，书里没有用到：{names}。
+  sources_beside: 知识库里有 {count} 份文件没有通读：{names}。
+  sources_skimmed: 规划章节时，这些内容只看了标题，没有通读：{names}。
+  sources_left_out: 资料里的这些页没有放进任何一章：{names}。
+  sources_pictures: 资料里有 {count} 处图、表格或公式没有看过原样，书中相关的内容只依据文字。
+  comma: 、
+  pasted_text: 你贴进来的文字
+callout:
+  key_idea: 核心要点
+  common_pitfall: 常见误区
+  warning: 注意
+  insight: 深入理解
+  connection: 联系
+  summary: 小结
+  tip: 小提示
+export:
+  takeaway: 要点
+  answer: 答案
+  front: 正面
+  back: 背面
+  sources: 来源
+  general: 你的资料里没有讲到这一章，内容来自模型的通用知识。
+  comma: 、
+  chapters: 章节
+  note: 提示
+  untitled_book: 未命名书籍
+  untitled_chapter: 未命名章节
+  not_generated: （本章尚未生成。）
+  separator: ：
+  figure: 图
+  interactive: 互动图
+  animation: 动画
+  source_code: '{kind}的源代码'
+  omitted: （此处有{kind}，只能在应用里打开。）
+  'true': 对
+  'false': 错
+unwritten: 这一小节这次没有写成。重新生成这一块就能补上。

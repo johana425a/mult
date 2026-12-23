@@ -5,15 +5,16 @@ SpineSynthesizer
 Stage 2 of the BookEngine pipeline (replaces the legacy ``SpineAgent``).
 
 Implements a multi-round **Draft → Critique → Revise** reasoning loop driven
-by an ``ExplorationReport`` produced by ``SourceExplorer``. The synthesiser
-emits *both* a chapter ``Spine`` AND a directed ``ConceptGraph`` in a single
-shot so the two stay in sync.
+by the notes on all of the learner's materials (:mod:`..materials`) and by an
+``ExplorationReport`` produced by ``SourceExplorer``. The synthesiser emits
+*both* a chapter ``Spine`` AND a directed ``ConceptGraph`` in a single shot so
+the two stay in sync. Every chapter names the pages that it is written from.
 
 Pipeline (default ``max_rounds=2``):
 
 1. **Draft** — one LLM call that produces ``{concept_graph, chapters}``.
 2. **Critique** — second LLM call that checks coverage / ordering / cycles
-   and returns ``{issues, verdict}``.
+   and returns ``{issues, verdict}``. It hears which pages no chapter uses.
 3. **Revise** — third LLM call that incorporates the critique.
 
 If the critique or the revision fails, the draft stands. If the draft itself
@@ -22,15 +23,18 @@ made-up "Overview" chapter as if it were the outline they asked for (ADR 0043).
 
 After the LLM rounds, deterministic post-processing applies:
 
-- **Topological sort** of chapters by ``covers`` + concept-graph dependencies.
-- **Cycle removal** in the concept graph (drops the lowest-rationale edge).
 - **Coverage padding** — concepts with no covering chapter are attached to
   the most relevant existing chapter (Jaccard over labels).
+
+The chapters stay in the order in which the model wrote them. They used to be
+sorted by the ``depends_on`` edges of the concept graph. "A depends_on B" can be
+read both ways, models write both, and one that turned the edges round turned
+the whole book round: its first chapter came last (ADR 0099).
 """
 
 from __future__ import annotations
 
-from collections import defaultdict
+import asyncio
 from collections.abc import Awaitable, Callable
 import logging
 import re
@@ -47,8 +51,10 @@ from deeptutor.utils.model_replies import (
     words,
 )
 
+from ..chapter_map import with_root
 from ..errors import OutlineUnavailable
 from ..evidence import balanced_slice, excerpt_of
+from ..materials import BookMaterials
 from ..models import (
     BookProposal,
     Chapter,
@@ -57,7 +63,6 @@ from ..models import (
     ConceptNode,
     ContentType,
     ExplorationReport,
-    SourceAnchor,
     Spine,
 )
 
@@ -65,7 +70,10 @@ logger = logging.getLogger(__name__)
 
 # The longest draft the critique and the revision get to see. They always see
 # all of it: a revision of half an outline is an outline without its last half.
-_WHOLE_DRAFT_CHARS = 24_000
+_WHOLE_DRAFT_CHARS = 80_000
+
+# What one chapter takes in the reply, with its concepts and their links.
+_TOKENS_PER_CHAPTER = 1_500
 
 _CHAPTER_NUMBER = re.compile(
     r"^\s*(?:第\s*[\d一二三四五六七八九十]{1,3}\s*[章节讲课]|chapter\s+\d{1,2}|\d{1,2}\s*[.、)）:：])\s*[:：.、\-–—]?\s*",
@@ -106,6 +114,17 @@ def _title_of(row: dict[str, Any]) -> str:
     )
 
 
+def _completed_from(draft: dict[str, Any], revised: dict[str, Any]) -> dict[str, Any]:
+    """What a revision does not mention, the pages or the notes of a chapter, stays as it was."""
+    named = {_title_of(row).casefold(): row for row in draft["chapters"]}
+    for row in revised["chapters"]:
+        before = named.get(_title_of(row).casefold(), {})
+        if not row.get("source_pages"):
+            row["source_pages"] = before.get("source_pages") or []
+        row.setdefault("author_notes", before.get("author_notes"))
+    return revised
+
+
 def _clip(text: str, limit: int) -> str:
     text = (text or "").strip()
     if len(text) <= limit:
@@ -125,7 +144,9 @@ _FALLBACK_SYSTEM = (
     'Output JSON with keys {"concept_graph": {"nodes":[...], "edges":[...]}, '
     '"chapters": [...]}.'
 )
-_FALLBACK_USER = "Proposal:\n{proposal_block}\n\nExploration:\n{exploration_summary}"
+_FALLBACK_USER = (
+    "Proposal:\n{proposal_block}\n\n{materials_block}\n\nExploration:\n{exploration_summary}"
+)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -160,6 +181,7 @@ class SpineSynthesizer(BaseAgent):
             binding=binding,
         )
         self.max_rounds = max(1, max_rounds)
+        self._room = 0
 
     # ------------------------------------------------------------------ #
     # Public API
@@ -175,9 +197,16 @@ class SpineSynthesizer(BaseAgent):
         book_id: str,
         proposal: BookProposal,
         exploration: ExplorationReport | None,
+        materials: BookMaterials | None = None,
+        request: str = "",
         on_round: Callable[[str, dict[str, Any]], Awaitable[None] | None] | None = None,
     ) -> Spine:
-        proposal_block = self._render_proposal(proposal)
+        proposal_block = self._render_proposal(proposal, request)
+        self._room = 4_000 + _TOKENS_PER_CHAPTER * proposal.estimated_chapters
+        materials_block = "(none)"
+        if materials:
+            about = f"{proposal.title} {proposal.description} {proposal.scope}"
+            materials_block = await asyncio.to_thread(materials.told, about=about) or "(none)"
         exploration_summary = (exploration.summary if exploration else "") or "(none)"
         candidate_concepts_text = (
             ", ".join(exploration.candidate_concepts)
@@ -189,6 +218,7 @@ class SpineSynthesizer(BaseAgent):
         # ── Round 1: Draft ─────────────────────────────────────────────
         draft = await self._draft(
             proposal_block=proposal_block,
+            materials_block=materials_block,
             exploration_summary=exploration_summary,
             candidate_concepts_text=candidate_concepts_text,
             chunks_block=chunks_block,
@@ -206,8 +236,10 @@ class SpineSynthesizer(BaseAgent):
                 break
             critique = await self._critique(
                 proposal_block=proposal_block,
+                materials_block=materials_block,
                 exploration_summary=exploration_summary,
                 draft=current,
+                loose_ends=self._loose_ends(current, materials),
             )
             if on_round:
                 await _maybe_await(on_round(f"critique_{round_idx}", critique))
@@ -219,6 +251,7 @@ class SpineSynthesizer(BaseAgent):
 
             revised = await self._revise(
                 proposal_block=proposal_block,
+                materials_block=materials_block,
                 draft=current,
                 critique=critique,
             )
@@ -227,7 +260,7 @@ class SpineSynthesizer(BaseAgent):
             if len(revised.get("chapters") or []) * 2 >= len(current["chapters"]):
                 if not isinstance(revised.get("concept_graph"), dict):
                     revised["concept_graph"] = current.get("concept_graph")
-                current = revised
+                current = _completed_from(current, revised)
                 if on_round:
                     await _maybe_await(on_round(f"revise_{round_idx}", current))
 
@@ -236,8 +269,16 @@ class SpineSynthesizer(BaseAgent):
             proposal=proposal,
             payload=current,
             exploration=exploration,
+            materials=materials,
         )
         return spine
+
+    def _loose_ends(self, outline: dict[str, Any], materials: BookMaterials | None) -> str:
+        if not materials:
+            return "(none)"
+        graph = self._coerce_graph(outline.get("concept_graph"))
+        chapters = self._coerce_chapters(outline["chapters"], graph, materials)
+        return materials.loose_ends(chapters) or "(none)"
 
     # ------------------------------------------------------------------ #
     # Round helpers
@@ -247,6 +288,7 @@ class SpineSynthesizer(BaseAgent):
         self,
         *,
         proposal_block: str,
+        materials_block: str,
         exploration_summary: str,
         candidate_concepts_text: str,
         chunks_block: str,
@@ -255,6 +297,7 @@ class SpineSynthesizer(BaseAgent):
         user_template = self.get_prompt("draft_user") or _FALLBACK_USER
         user_prompt = user_template.format(
             proposal_block=proposal_block,
+            materials_block=materials_block,
             exploration_summary=exploration_summary,
             candidate_concepts=candidate_concepts_text,
             chunks_block=chunks_block,
@@ -271,8 +314,10 @@ class SpineSynthesizer(BaseAgent):
         self,
         *,
         proposal_block: str,
+        materials_block: str,
         exploration_summary: str,
         draft: dict[str, Any],
+        loose_ends: str,
     ) -> dict[str, Any]:
         system_prompt = self.get_prompt("critique_system")
         user_template = self.get_prompt("critique_user")
@@ -280,8 +325,10 @@ class SpineSynthesizer(BaseAgent):
             return {"issues": [], "verdict": "ok"}
         user_prompt = user_template.format(
             proposal_block=proposal_block,
+            materials_block=materials_block,
             exploration_summary=exploration_summary,
             draft_block=_safe_json(draft),
+            loose_ends=loose_ends,
         )
         try:
             return await self._ask(
@@ -299,6 +346,7 @@ class SpineSynthesizer(BaseAgent):
         self,
         *,
         proposal_block: str,
+        materials_block: str,
         draft: dict[str, Any],
         critique: dict[str, Any],
     ) -> dict[str, Any]:
@@ -308,6 +356,7 @@ class SpineSynthesizer(BaseAgent):
             return {}
         user_prompt = user_template.format(
             proposal_block=proposal_block,
+            materials_block=materials_block,
             critique_block=_clip(_safe_json(critique), 2400),
             draft_block=_safe_json(draft),
         )
@@ -346,6 +395,7 @@ class SpineSynthesizer(BaseAgent):
                 user_prompt=user_prompt,
                 system_prompt=system_prompt,
                 response_format={"type": "json_object"},
+                max_tokens=max(self.get_max_tokens(), self._room),
                 stage=stage,
                 reasoning_effort=reasoning_effort,
                 outcome=outcome,
@@ -371,24 +421,21 @@ class SpineSynthesizer(BaseAgent):
         proposal: BookProposal,
         payload: dict[str, Any],
         exploration: ExplorationReport | None,
+        materials: BookMaterials | None = None,
     ) -> Spine:
         raw_graph = self._coerce_graph(payload.get("concept_graph"))
         chapters_raw = payload.get("chapters")
-        chapters = self._coerce_chapters(chapters_raw, raw_graph)
+        chapters = self._coerce_chapters(chapters_raw, raw_graph, materials)
 
         if not chapters:
             raise OutlineUnavailable("The model wrote no outline that could be read.")
 
-        # ── Validation passes (uses the raw LLM concept graph) ────────
-        raw_graph = _remove_cycles(raw_graph)
-        chapters = _topological_sort(chapters, raw_graph)
         raw_graph = _ensure_full_coverage(chapters, raw_graph)
 
         for idx, chapter in enumerate(chapters):
             chapter.order = idx
 
         # ── Build a chapter-level mind map for the Overview page ──────
-        # The raw concept graph served its purpose (topological ordering).
         # The user-facing graph should map 1-to-1 with chapters so the
         # Overview concept map reads like a mind map of the book.
         chapter_map = _build_chapter_map(
@@ -402,6 +449,7 @@ class SpineSynthesizer(BaseAgent):
             chapters=chapters,
             concept_graph=chapter_map,
             exploration_summary=(exploration.summary if exploration else ""),
+            left_out=materials.left_out(chapters) if materials else [],
         )
 
     # ------------------------------------------------------------------ #
@@ -470,7 +518,9 @@ class SpineSynthesizer(BaseAgent):
         return ConceptGraph(nodes=nodes, edges=edges)
 
     @staticmethod
-    def _coerce_chapters(raw: Any, graph: ConceptGraph) -> list[Chapter]:
+    def _coerce_chapters(
+        raw: Any, graph: ConceptGraph, materials: BookMaterials | None = None
+    ) -> list[Chapter]:
         if not isinstance(raw, list):
             return []
         node_ids = {n.id for n in graph.nodes}
@@ -489,21 +539,6 @@ class SpineSynthesizer(BaseAgent):
                 "rows",
             )
             objectives = [text for text in (words(o, 200) for o in objectives_raw) if text][:6]
-
-            anchors_raw = item.get("source_anchors") or []
-            anchors: list[SourceAnchor] = []
-            if isinstance(anchors_raw, list):
-                for anchor_item in anchors_raw[:6]:
-                    if not isinstance(anchor_item, dict):
-                        continue
-                    anchors.append(
-                        SourceAnchor(
-                            kind=_clip(str(anchor_item.get("kind") or "manual"), 32),
-                            kb_name=_clip(str(anchor_item.get("kb_name") or ""), 120),
-                            ref=_clip(str(anchor_item.get("ref") or ""), 200),
-                            snippet=_clip(str(anchor_item.get("snippet") or ""), 300),
-                        )
-                    )
 
             content_type = ContentType.THEORY
             try:
@@ -535,9 +570,10 @@ class SpineSynthesizer(BaseAgent):
                 title=title,
                 learning_objectives=objectives,
                 content_type=content_type,
-                source_anchors=anchors,
+                places=materials.places(item.get("source_pages")) if materials else [],
                 prerequisites=prerequisites,
                 summary=words(first_value(item, ("summary", "description", "摘要")), 400),
+                author_notes=words(first_value(item, ("author_notes", "写作要求")), 600),
             )
             # Stash covered concept ids on the chapter (extra="allow" enabled).
             chapter.__pydantic_extra__ = chapter.__pydantic_extra__ or {}
@@ -550,9 +586,11 @@ class SpineSynthesizer(BaseAgent):
     # ------------------------------------------------------------------ #
 
     @staticmethod
-    def _render_proposal(proposal: BookProposal) -> str:
+    def _render_proposal(proposal: BookProposal, request: str = "") -> str:
+        words_of_the_learner = request.strip()
         return (
-            f"title: {proposal.title}\n"
+            (f"learner_request: {words_of_the_learner}\n" if words_of_the_learner else "")
+            + f"title: {proposal.title}\n"
             f"description: {proposal.description}\n"
             f"scope: {proposal.scope}\n"
             f"target_level: {proposal.target_level}\n"
@@ -562,12 +600,16 @@ class SpineSynthesizer(BaseAgent):
 
     @staticmethod
     def _render_chunks(exploration: ExplorationReport | None) -> str:
-        if not exploration or not exploration.chunks:
-            return "(no exploration evidence)"
+        """What a search has found, and passages of materials that nobody took notes on."""
+        chunks = [
+            chunk
+            for chunk in (exploration.chunks if exploration else ())
+            if chunk.place is None or exploration.skimmed
+        ]
         return "\n".join(
             f"- [{chunk.kb_name or chunk.source}] {excerpt_of(chunk, limit=280)}"
-            for chunk in balanced_slice(exploration.chunks, limit=18)
-        )
+            for chunk in balanced_slice(chunks, limit=18)
+        ) or "(none)"
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -585,9 +627,11 @@ def _build_chapter_map(
 
     Edges come from two sources (merged, deduplicated):
     1. Concept-graph ``depends_on`` edges — lifted to chapter level via the
-       ``covers`` mapping (chapter A covers prerequisite concept, chapter B
-       covers dependent concept → edge A→B).
+       ``covers`` mapping.
     2. Explicit ``prerequisites`` on each chapter (matched by title).
+
+    Both lead from the earlier chapter to the later one. That is the order the
+    reader meets them in, whichever way round the model has written the edge.
 
     If multiple root chapters exist (no incoming edges) and a *book_title* is
     given, a virtual root node is added to form a connected tree, giving the
@@ -625,164 +669,31 @@ def _build_chapter_map(
         )
 
     # ── Edges: concept-graph dependencies lifted to chapter level ─────
+    place = {node.id: idx for idx, node in enumerate(nodes)}
     seen_edges: set[tuple[str, str]] = set()
     edges: list[ConceptEdge] = []
 
-    for edge in raw_graph.edges:
-        if edge.relation != "depends_on":
-            continue
-        src_slug = concept_to_slug.get(edge.src)
-        dst_slug = concept_to_slug.get(edge.dst)
-        if not src_slug or not dst_slug or src_slug == dst_slug:
-            continue
-        pair = (src_slug, dst_slug)
-        if pair in seen_edges:
-            continue
-        seen_edges.add(pair)
+    def lead(one: str | None, other: str | None, rationale: str = "") -> None:
+        if not one or not other or one == other:
+            return
+        earlier, later = sorted((one, other), key=place.__getitem__)
+        if (earlier, later) in seen_edges:
+            return
+        seen_edges.add((earlier, later))
         edges.append(
-            ConceptEdge(src=src_slug, dst=dst_slug, relation="depends_on", rationale=edge.rationale)
+            ConceptEdge(src=earlier, dst=later, relation="depends_on", rationale=rationale)
         )
+
+    for edge in raw_graph.edges:
+        if edge.relation == "depends_on":
+            lead(concept_to_slug.get(edge.src), concept_to_slug.get(edge.dst), edge.rationale)
 
     # ── Edges: explicit prerequisite titles ───────────────────────────
     for ch in chapters:
-        dst_slug = slug_of.get(ch.id)
-        if not dst_slug:
-            continue
         for prereq_title in ch.prerequisites:
-            src_slug = title_to_slug.get(prereq_title.strip().lower())
-            if not src_slug or src_slug == dst_slug:
-                continue
-            pair = (src_slug, dst_slug)
-            if pair in seen_edges:
-                continue
-            seen_edges.add(pair)
-            edges.append(
-                ConceptEdge(src=src_slug, dst=dst_slug, relation="depends_on", rationale="")
-            )
+            lead(title_to_slug.get(prereq_title.strip().lower()), slug_of.get(ch.id))
 
-    # ── Virtual root for disconnected graphs ──────────────────────────
-    incoming = {e.dst for e in edges}
-    roots = [n for n in nodes if n.id not in incoming]
-    if len(roots) > 1 and book_title:
-        root_slug = _slug(book_title) or "book"
-        if root_slug in {n.id for n in nodes}:
-            root_slug = f"{root_slug}_root"
-        root_node = ConceptNode(
-            id=root_slug,
-            label=book_title,
-            description="",
-            weight=1.0,
-        )
-        nodes.insert(0, root_node)
-        for rn in roots:
-            edges.append(ConceptEdge(src=root_slug, dst=rn.id, relation="related", rationale=""))
-
-    return ConceptGraph(nodes=nodes, edges=edges)
-
-
-def _remove_cycles(graph: ConceptGraph) -> ConceptGraph:
-    """Drop the weakest ``depends_on`` edge in any detected cycle."""
-    if not graph.edges:
-        return graph
-
-    edges = [e for e in graph.edges]
-    node_ids = {n.id for n in graph.nodes}
-
-    def _find_cycle(active_edges: list[ConceptEdge]) -> list[str] | None:
-        adj: dict[str, list[str]] = defaultdict(list)
-        for e in active_edges:
-            if e.relation == "depends_on":
-                adj[e.src].append(e.dst)
-        color: dict[str, int] = {n: 0 for n in node_ids}
-        stack: list[str] = []
-
-        def dfs(node: str) -> list[str] | None:
-            color[node] = 1
-            stack.append(node)
-            for nxt in adj.get(node, []):
-                if color.get(nxt) == 1:
-                    idx = stack.index(nxt)
-                    return stack[idx:] + [nxt]
-                if color.get(nxt) == 0:
-                    cyc = dfs(nxt)
-                    if cyc:
-                        return cyc
-            stack.pop()
-            color[node] = 2
-            return None
-
-        for n in list(node_ids):
-            if color.get(n) == 0:
-                cyc = dfs(n)
-                if cyc:
-                    return cyc
-        return None
-
-    safety = 0
-    while safety < 20:
-        cycle = _find_cycle(edges)
-        if cycle is None:
-            break
-        cycle_pairs = set(zip(cycle, cycle[1:]))
-        candidates = [e for e in edges if (e.src, e.dst) in cycle_pairs]
-        if not candidates:
-            break
-        # Drop the edge with the least rationale (proxy for confidence).
-        weakest = min(candidates, key=lambda e: len(e.rationale or ""))
-        edges.remove(weakest)
-        logger.debug(f"SpineSynthesizer dropped cycle edge {weakest.src}→{weakest.dst}")
-        safety += 1
-
-    return ConceptGraph(nodes=graph.nodes, edges=edges)
-
-
-def _topological_sort(chapters: list[Chapter], graph: ConceptGraph) -> list[Chapter]:
-    """Re-order chapters so that ``covers`` follow concept-graph dependencies.
-
-    Falls back to original order on any inconsistency.
-    """
-    if not chapters or not graph.nodes:
-        return chapters
-
-    # Map each concept id → first chapter index that covers it.
-    chapter_of: dict[str, int] = {}
-    for idx, chapter in enumerate(chapters):
-        covers = (chapter.__pydantic_extra__ or {}).get("covers") or []
-        for nid in covers:
-            chapter_of.setdefault(nid, idx)
-
-    # Build chapter-level dependency graph.
-    n = len(chapters)
-    chapter_adj: dict[int, set[int]] = defaultdict(set)
-    indeg: dict[int, int] = {i: 0 for i in range(n)}
-    for edge in graph.edges:
-        if edge.relation != "depends_on":
-            continue
-        src_idx = chapter_of.get(edge.src)
-        dst_idx = chapter_of.get(edge.dst)
-        if src_idx is None or dst_idx is None or src_idx == dst_idx:
-            continue
-        if dst_idx in chapter_adj[src_idx]:
-            continue
-        chapter_adj[src_idx].add(dst_idx)
-        indeg[dst_idx] += 1
-
-    # Kahn — break ties by original order to keep author intent.
-    ready = sorted([i for i in range(n) if indeg[i] == 0])
-    ordered: list[int] = []
-    while ready:
-        i = ready.pop(0)
-        ordered.append(i)
-        for j in sorted(chapter_adj[i]):
-            indeg[j] -= 1
-            if indeg[j] == 0:
-                ready.append(j)
-                ready.sort()
-
-    if len(ordered) != n:
-        # Cycle in chapter graph → bail out, keep original order.
-        return chapters
-    return [chapters[i] for i in ordered]
+    return with_root(ConceptGraph(nodes=nodes, edges=edges), book_title)
 
 
 def _ensure_full_coverage(chapters: list[Chapter], graph: ConceptGraph) -> ConceptGraph:

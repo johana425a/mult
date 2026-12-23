@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { settingsErrorText } from "@/lib/learner-copy";
 import {
   listImaKnowledgeBases,
   probeImaKnowledgeBase,
@@ -206,7 +207,7 @@ export function useImaConnection({
           ...current,
           status: current.knowledgeBases.length > 0 ? "ready" : "error",
         }));
-        onError(error instanceof Error ? error.message : String(error));
+        onError(settingsErrorText(error));
       }
     },
     [
@@ -266,7 +267,7 @@ export function useImaConnection({
         manualVerification: null,
       }));
       setManualProbe(null);
-      onError(error instanceof Error ? error.message : String(error));
+      onError(settingsErrorText(error));
     }
   }, [
     credentialsReady,

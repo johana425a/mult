@@ -28,6 +28,8 @@ import time
 from .agents.page_planner import SectionArchitect, runnable_block
 from .blocks.base import BlockContext, get_block_registry
 from .blocks.text import generate_bridge_text
+from .brief import BookBrief
+from .evidence import ChapterSources
 from .model_selection import current_book_model
 from .models import (
     Block,
@@ -35,7 +37,7 @@ from .models import (
     BlockType,
     Book,
     Chapter,
-    ExplorationReport,
+    ContentType,
     Page,
     PageStatus,
     SourceAnchor,
@@ -110,32 +112,35 @@ def _settle_version(block: Block) -> None:
         block.error = ""
 
 
-def systemic_failure_reason(page: Page) -> str:
-    """Why *page* looks like a provider/account failure — ``""`` if it doesn't.
+def _failures(page: Page) -> list[dict[str, Any]]:
+    failed = (block for block in page.blocks if block.status == BlockStatus.ERROR)
+    return [(block.metadata or {}).get("failure") or {} for block in failed]
+
+
+def systemic_failure(page: Page) -> dict[str, Any]:
+    """Why the next page would fail like *page* did — empty if it wouldn't.
 
     Lets the engine's breaker tell "this chapter didn't work" apart from
-    "nothing is going to work until the user fixes their setup", and hands back
-    a reason concrete enough to show the reader ("rate_limit: 429 …") instead
-    of a bare page-level tally.
+    "nothing is going to work until the user fixes their setup". It is the
+    ``failure`` of one of the blocks, with the sentence for the reader.
     """
-    failed = [b for b in page.blocks if b.status == BlockStatus.ERROR]
-    if not failed:
-        return ""
-
-    systemic = [
-        b
-        for b in failed
-        if str((b.metadata or {}).get("failure", {}).get("kind", "")) in SYSTEMIC_FAILURE_KINDS
-    ]
+    failures = _failures(page)
+    if lasting := next((row for row in failures if row.get("lasting")), None):
+        # Whatever else the page has was written before the account ran empty.
+        return lasting
+    systemic = [row for row in failures if row.get("kind") in SYSTEMIC_FAILURE_KINDS]
     # A single flaky block is normal; a page that is *mostly* provider errors
     # means the next page will hit the same wall.
-    if len(systemic) * 2 < len(failed):
-        return ""
+    if page.status != PageStatus.ERROR or not systemic or len(systemic) * 2 < len(failures):
+        return {}
+    return systemic[0]
 
-    failure = (systemic[0].metadata or {}).get("failure", {})
-    kind = str(failure.get("kind") or "provider_error")
-    message = str(failure.get("message") or "").strip()
-    return f"{kind}: {message}" if message else kind
+
+def waits_for_the_model(page: Page) -> bool:
+    """Whether a readable page still lacks parts that the provider did not deliver."""
+    return page.status == PageStatus.PARTIAL and any(
+        row.get("kind") in SYSTEMIC_FAILURE_KINDS for row in _failures(page)
+    )
 
 
 @dataclass
@@ -202,7 +207,6 @@ class BookCompiler:
         knowledge_bases: list[str] | None = None,
         language: str = "en",
         depth: str | None = None,
-        exploration: ExplorationReport | None = None,
     ) -> Page:
         """Plan (if needed) and generate every block on *page*."""
         await stream.book_event(
@@ -216,13 +220,7 @@ class BookCompiler:
             stage=STAGE_COMPILATION,
         )
 
-        # Lazy-load the exploration report from disk if the caller didn't pass
-        # one in. This keeps the compiler usable from background workers.
-        if exploration is None:
-            try:
-                exploration = self.storage.load_exploration(book_id)
-            except Exception as exc:  # noqa: BLE001
-                logger.debug(f"load_exploration({book_id}) skipped: {exc}")
+        sources, brief = await self._read_for(book_id, chapter, language)
 
         await self._plan_if_needed(
             book_id,
@@ -231,7 +229,8 @@ class BookCompiler:
             stream,
             language=language,
             depth=depth,
-            exploration=exploration,
+            sources=sources,
+            brief=brief,
         )
 
         page.status = PageStatus.GENERATING
@@ -245,7 +244,8 @@ class BookCompiler:
             language=language,
             knowledge_bases=knowledge_bases or [],
             rag_enabled=self.options.rag_enabled,
-            exploration=exploration,
+            sources=sources,
+            brief=brief,
         )
 
         sem = asyncio.Semaphore(max(1, self.options.block_concurrency))
@@ -303,6 +303,48 @@ class BookCompiler:
         )
         return page
 
+    async def _read_for(
+        self, book_id: str, chapter: Chapter, language: str
+    ) -> tuple[ChapterSources, BookBrief]:
+        """What *chapter* is written from, and how the learner wants it.
+
+        A long textbook takes a moment to open.
+        """
+
+        def load() -> tuple[ChapterSources, BookBrief]:
+            try:
+                report = self.storage.load_exploration(book_id)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("The sources of %s could not be opened: %s", book_id, exc)
+                report = None
+            return (
+                ChapterSources(report, chapter, language=language),
+                self._brief_for(book_id, chapter, language),
+            )
+
+        return await asyncio.to_thread(load)
+
+    def _brief_for(self, book_id: str, chapter: Chapter, language: str) -> BookBrief:
+        book, inputs = self.storage.load_book(book_id), self.storage.load_inputs(book_id)
+        spine = self.storage.load_spine(book_id)
+        proposal = book.proposal if book else None
+        chapters = [
+            row
+            for row in (spine.chapters if spine else [])
+            if row.content_type != ContentType.OVERVIEW
+        ]
+        at = next((at for at, row in enumerate(chapters) if row.id == chapter.id), 0)
+        before = chapters[at - 1].page_ids if at else []
+        return BookBrief.of(
+            chapter,
+            language=language,
+            request=inputs.user_intent if inputs else "",
+            level=proposal.target_level if proposal else "",
+            length=proposal.chapter_length if proposal else None,
+            chapters=chapters,
+            page_before=self.storage.load_page(book_id, before[0]) if before else None,
+        )
+
     # ── Block-level helpers ──────────────────────────────────────────────
 
     def _save(self, page: Page, block: Block | None = None, *, finalize: bool = False) -> None:
@@ -326,6 +368,7 @@ class BookCompiler:
         block used to go straight to the generator: a block of a book made from
         files was written again without those files.
         """
+        sources, brief = await self._read_for(book.id, chapter, book.language)
         await self._generate_with_retry(
             self.registry.get(block.type),
             BlockContext(
@@ -336,7 +379,8 @@ class BookCompiler:
                 language=book.language,
                 knowledge_bases=book.knowledge_bases,
                 rag_enabled=self.options.rag_enabled,
-                exploration=self.storage.load_exploration(book.id),
+                sources=sources,
+                brief=brief,
             ),
             block,
         )
@@ -522,7 +566,8 @@ class BookCompiler:
         *,
         language: str = "en",
         depth: str | None = None,
-        exploration: ExplorationReport | None = None,
+        sources: ChapterSources | None = None,
+        brief: BookBrief | None = None,
     ) -> None:
         if is_planned(page):
             return
@@ -540,10 +585,11 @@ class BookCompiler:
         )
         planned = await self.architect.plan_blocks_async(
             chapter,
-            exploration=exploration,
+            sources=sources,
             language=language,
             depth=depth,
             allowed=allowed,
+            brief=brief,
         )
         page.blocks = planned
         self.storage.refresh_page(page, planned=True)

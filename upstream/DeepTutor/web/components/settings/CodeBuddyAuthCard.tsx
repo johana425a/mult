@@ -1,5 +1,6 @@
 "use client";
 
+import { settingsErrorText } from "@/lib/learner-copy";
 import Tooltip from "@/shared/ui/Tooltip";
 import {
   CheckCircle2,
@@ -34,7 +35,7 @@ export function CodeBuddyAuthCard() {
       setRequestError("");
       setStatus(await getCodeBuddyAuthStatus());
     } catch (error) {
-      setRequestError(error instanceof Error ? error.message : String(error));
+      setRequestError(settingsErrorText(error));
     } finally {
       setLoading(false);
     }
@@ -64,7 +65,7 @@ export function CodeBuddyAuthCard() {
       }
     } catch (error) {
       popup?.close();
-      setRequestError(error instanceof Error ? error.message : String(error));
+      setRequestError(settingsErrorText(error));
     } finally {
       setWorking(false);
     }
@@ -75,7 +76,7 @@ export function CodeBuddyAuthCard() {
     try {
       setStatus(await cancelCodeBuddyLogin());
     } catch (error) {
-      setRequestError(error instanceof Error ? error.message : String(error));
+      setRequestError(settingsErrorText(error));
     } finally {
       setWorking(false);
     }
@@ -87,7 +88,7 @@ export function CodeBuddyAuthCard() {
     try {
       setStatus(await logoutCodeBuddy());
     } catch (error) {
-      setRequestError(error instanceof Error ? error.message : String(error));
+      setRequestError(settingsErrorText(error));
     } finally {
       setWorking(false);
     }

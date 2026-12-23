@@ -103,6 +103,8 @@ async function readStatus(response: Response): Promise<AppUpdateStatus> {
 export interface DeepSteamVersion {
   deepsteam_version: string;
   engine_version: string;
+  /** Where the source, the release notes and new versions are. */
+  repository?: string;
 }
 
 export async function fetchDeepSteamVersion(

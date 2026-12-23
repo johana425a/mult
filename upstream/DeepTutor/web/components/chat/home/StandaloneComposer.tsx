@@ -19,7 +19,6 @@
 
 import { ResourceReuseContext, useResourceReusePolicy } from "./ResourceReuse";
 import { retainedKnowledgeBases } from "@/lib/resource-reuse";
-import { knowledgeBaseRef } from "@/lib/knowledge-helpers";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { MessageSquare } from "lucide-react";
@@ -39,12 +38,10 @@ import {
   type SelectedBookReference,
 } from "@/lib/book-references";
 import {
-  attachmentRejectionText,
-  fileToPendingAttachment,
   overlongPasteAsFile,
-  selectAttachmentFiles,
   type PendingAttachment,
 } from "@/features/chat/controllers/pending-attachments";
+import { useAttachmentFiles } from "@/features/chat/controllers/useAttachmentFiles";
 import { REPLY_LEFT_ATTACHMENTS } from "@/lib/ask-user-state";
 import { notify } from "@/lib/notifications";
 import {
@@ -265,11 +262,18 @@ function StandaloneComposerImpl({
 
   // ── Composer local state ──────────────────────────────────────
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
-  const attachmentLimits = useAttachmentLimits();
-  const [attachmentError, setAttachmentError] = useState<string | null>(null);
-  const attachmentErrorTimer = useRef<ReturnType<typeof setTimeout> | null>(
-    null,
-  );
+  const { addFiles, attachmentError, readingFiles } = useAttachmentFiles({
+    attachedBytes: attachments.reduce(
+      (total, item) => total + (item.size ?? 0),
+      0,
+    ),
+    limits: useAttachmentLimits(),
+    onRead: useCallback(
+      (read: PendingAttachment[]) =>
+        setAttachments((prev) => [...prev, ...read]),
+      [],
+    ),
+  });
   const [dragging, setDragging] = useState(false);
   const [capMenuOpen, setCapMenuOpen] = useState(false);
   const resourceReuse = useResourceReusePolicy("standalone");
@@ -416,50 +420,12 @@ function StandaloneComposerImpl({
   }, [capMenuOpen, spaceMenuOpen]);
 
   // ── Attachment helpers ────────────────────────────────────────
-  const showAttachmentError = useCallback((message: string) => {
-    setAttachmentError(message);
-    if (attachmentErrorTimer.current) {
-      clearTimeout(attachmentErrorTimer.current);
-    }
-    attachmentErrorTimer.current = setTimeout(() => {
-      setAttachmentError(null);
-      attachmentErrorTimer.current = null;
-    }, 8000);
-  }, []);
-
-  const fileToAttachment = fileToPendingAttachment;
-
-  const filterAndReportFiles = useCallback(
-    (files: File[]): File[] => {
-      const { accepted, rejected } = selectAttachmentFiles(
-        files,
-        attachments.reduce((total, item) => total + (item.size ?? 0), 0),
-        attachmentLimits,
-      );
-      if (rejected.length) {
-        showAttachmentError(attachmentRejectionText(rejected[0], t));
-      }
-      return accepted;
-    },
-    [attachments, attachmentLimits, showAttachmentError, t],
-  );
-
-  const handleAddFiles = useCallback(
-    async (files: File[]) => {
-      const accepted = filterAndReportFiles(files);
-      if (!accepted.length) return;
-      const next = await Promise.all(accepted.map(fileToAttachment));
-      setAttachments((prev) => [...prev, ...next]);
-    },
-    [fileToAttachment, filterAndReportFiles],
-  );
-
   const removeAttachment = useCallback((index: number) => {
     setAttachments((prev) => prev.filter((_, i) => i !== index));
   }, []);
 
   const handlePaste = useCallback(
-    async (event: React.ClipboardEvent) => {
+    (event: React.ClipboardEvent) => {
       const items = Array.from(event.clipboardData.items);
       const files = items
         .filter((item) => item.kind === "file")
@@ -478,11 +444,8 @@ function StandaloneComposerImpl({
         event.preventDefault();
         files.push(longText);
       }
-      const accepted = filterAndReportFiles(files);
-      if (!accepted.length) return;
+      if (!addFiles(files)) return;
       event.preventDefault();
-      const next = await Promise.all(accepted.map(fileToAttachment));
-      setAttachments((prev) => [...prev, ...next]);
       if (longText) {
         notify(
           t(
@@ -492,7 +455,7 @@ function StandaloneComposerImpl({
         );
       }
     },
-    [attachments, fileToAttachment, filterAndReportFiles, t],
+    [addFiles, attachments, t],
   );
 
   // ── Drag-and-drop on the composer surface ─────────────────────
@@ -516,43 +479,17 @@ function StandaloneComposerImpl({
     e.stopPropagation();
   }, []);
   const handleDrop = useCallback(
-    async (e: React.DragEvent) => {
+    (e: React.DragEvent) => {
       e.preventDefault();
       e.stopPropagation();
       dragCounter.current = 0;
       setDragging(false);
-      await handleAddFiles(Array.from(e.dataTransfer.files));
+      addFiles(Array.from(e.dataTransfer.files));
     },
-    [handleAddFiles],
+    [addFiles],
   );
 
   // ── Picker handlers ───────────────────────────────────────────
-  // PageIndex-OSS bases are mutually exclusive — the engine answers from one
-  // index at a time, so picking a second silently dropped the first.
-  const handleToggleKB = useCallback(
-    (name: string) => {
-      const providerOf = (kbName: string) => {
-        const kb = knowledgeBases.find((item) => knowledgeBaseRef(item) === kbName);
-        return (
-          (kb?.metadata?.rag_provider as string | undefined) ||
-          (kb?.statistics?.rag_provider as string | undefined) ||
-          ""
-        );
-      };
-      if (selectedKnowledgeBases.includes(name)) {
-        applyKnowledgeBases(selectedKnowledgeBases.filter((kb) => kb !== name));
-        return;
-      }
-      const kept =
-        providerOf(name) === "pageindex-oss"
-          ? selectedKnowledgeBases.filter(
-              (kb) => providerOf(kb) !== "pageindex-oss",
-            )
-          : selectedKnowledgeBases;
-      applyKnowledgeBases([...kept, name]);
-    },
-    [applyKnowledgeBases, knowledgeBases, selectedKnowledgeBases],
-  );
 
   // The selected agent lives *in* `selectedKnowledgeBases` — one list reaches
   // the backend, and an agent is a member of it — so there is no second piece
@@ -564,6 +501,14 @@ function StandaloneComposerImpl({
   const selectedKbOnly = useMemo(
     () => selectedKnowledgeBases.filter((name) => !agentNameSet.has(name)),
     [agentNameSet, selectedKnowledgeBases],
+  );
+  const handleKnowledgeBasesChange = useCallback(
+    (refs: string[]) =>
+      applyKnowledgeBases([
+        ...selectedKnowledgeBases.filter((name) => agentNameSet.has(name)),
+        ...refs,
+      ]),
+    [agentNameSet, applyKnowledgeBases, selectedKnowledgeBases],
   );
   const handleSelectAgent = useCallback(
     (name: string | null) => {
@@ -794,7 +739,7 @@ function StandaloneComposerImpl({
             value={quizConfig}
             onChange={setQuizConfig}
             papers={attachments.map((item) => item.filename)}
-            onAddPapers={handleAddFiles}
+            onAddPapers={addFiles}
             onRemovePaper={removeAttachment}
           />
         </CapabilityConfigCard>
@@ -837,6 +782,7 @@ function StandaloneComposerImpl({
         contextBudget={contextBudget ?? null}
         attachments={attachments}
         attachmentError={attachmentError}
+        readingFiles={readingFiles}
         activeCap={activeCap}
         knowledgeBases={kbOptions}
         connectedAgents={agentOptions}
@@ -877,7 +823,7 @@ function StandaloneComposerImpl({
         capabilities={resolvedCapabilities}
         onSetCapMenuOpen={setCapMenuOpen}
         onSetSpaceMenuOpen={setSpaceMenuOpen}
-        onToggleKB={handleToggleKB}
+        onKnowledgeBasesChange={handleKnowledgeBasesChange}
         onSelectLLM={applyLLMSelection}
         onSelectNotebookPicker={() => setShowNotebookPicker(true)}
         onSelectBookPicker={() => setShowBookPicker(true)}
@@ -901,7 +847,7 @@ function StandaloneComposerImpl({
         onDragOver={handleDragOver}
         onDrop={handleDrop}
         onPaste={handlePaste}
-        onAddFiles={handleAddFiles}
+        onAddFiles={addFiles}
         onSelectCapability={selectCapability}
         showCapabilityChip={showCapabilityChip}
         onCancelStreaming={onCancelStreaming}

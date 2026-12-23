@@ -27,7 +27,7 @@ export async function conversation({ window, declared = window, failSummaries = 
     const input = JSON.parse(raw);
     const summary = words(input.messages.at(-1)).includes('compaction engine');
     const tokens = Math.ceil(raw.length / 4);
-    const request = { turn, model: input.model, summary, tokens, text: input.messages.map(words).join('\n'), tools: input.tools };
+    const request = { turn, model: input.model, summary, tokens, text: input.messages.map(words).join('\n'), tools: input.tools, messages: input.messages };
     requests.push(request);
     if (tokens + (input.max_tokens ?? input.max_completion_tokens) > limits.window || (summary && failSummaries)) {
       request.refused = true;
@@ -54,11 +54,11 @@ export async function conversation({ window, declared = window, failSummaries = 
       runWithCredentials: callback => requestCredential.run({ apiKey: 'fixture-no-secret' }, callback) }),
     resolveWorkspaceMetadata: async () => null });
   const { workspace } = await host.workspaces.register({ path: folder, name: 'Fixture' });
-  return { requests, limits, folder, host, async ask(text) {
+  return { requests, limits, folder, host, async ask(text, more = {}) {
     turn += 1;
     const { task } = await host.tasks.create({ owner: 'fixture', source: 'chat', surface: 'chat', task_key: `turn-${turn}`,
       workspace_id: workspace.id, conversation_id: 'fixture', text,
-      interaction: { surface: 'chat', context_ref: `turn-${turn}`, tools: [], output_dir: join(folder, 'outputs'), system_prompt: 'Teach.', images: [] } });
+      interaction: { surface: 'chat', context_ref: `turn-${turn}`, tools: [], output_dir: join(folder, 'outputs'), system_prompt: 'Teach.', images: [], ...more } });
     for (const end = Date.now() + 30000; Date.now() < end;) {
       const { task: state, events } = await host.tasks.get(task.id, 'fixture');
       if (['completed', 'failed', 'cancelled'].includes(state.status)) return { state, events, sent: requests.filter(item => item.turn === turn) };

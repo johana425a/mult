@@ -76,18 +76,19 @@ def _truncate(value: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
-def _coerce_ids(raw: Any) -> tuple[list[int], list[str]]:
-    """Parse the model's ``entry_ids`` into ints, reporting what was junk.
+def _coerce_ids(raw: Any) -> tuple[list[int], str]:
+    """Parse the model's ``entry_ids`` into ints, with a sentence about the others.
 
     Models hand back ``[3, "4", "id-5"]`` often enough that silently
-    dropping the bad ones would make a partial file look complete.
+    dropping the bad ones would make a partial file look complete. The same
+    goes for the ids beyond what one call takes.
     """
     if raw is None:
-        return [], []
+        return [], ""
     if isinstance(raw, (int, str)):
         raw = [raw]
     if not isinstance(raw, (list, tuple)):
-        return [], [str(raw)]
+        raw = [str(raw)]
     ids: list[int] = []
     rejected: list[str] = []
     for item in raw:
@@ -101,7 +102,13 @@ def _coerce_ids(raw: Any) -> tuple[list[int], list[str]]:
             continue
         if value not in ids:
             ids.append(value)
-    return ids[:MAX_ENTRY_IDS], rejected
+    notes = [f"Ignored non-numeric ids: {', '.join(rejected[:5])}."] if rejected else []
+    if len(ids) > MAX_ENTRY_IDS:
+        notes.append(
+            f"One call takes {MAX_ENTRY_IDS} ids. The {len(ids) - MAX_ENTRY_IDS} after "
+            f"{ids[MAX_ENTRY_IDS - 1]} were not used: call again with those."
+        )
+    return ids[:MAX_ENTRY_IDS], " ".join(notes)
 
 
 def _render_entry(entry: dict[str, Any]) -> str:
@@ -190,6 +197,7 @@ async def _list(
     category: str,
     search: str,
     limit: int,
+    offset: int,
 ) -> QuestionBankOutcome:
     mode = (filter_mode or "all").strip().lower()
     if mode not in FILTERS:
@@ -215,6 +223,7 @@ async def _list(
         category_id = int(match["id"])
 
     capped = max(1, min(int(limit or DEFAULT_LIST_LIMIT), MAX_LIST_LIMIT))
+    skipped = max(0, int(offset or 0))
     result = await store.list_notebook_entries(
         category_id=category_id,
         uncategorized=mode == "uncategorized",
@@ -222,6 +231,7 @@ async def _list(
         is_correct=False if mode == "wrong" else None,
         search=search or "",
         limit=capped,
+        offset=skipped,
     )
     items = list(result.get("items") or [])
     total = int(result.get("total") or 0)
@@ -229,8 +239,10 @@ async def _list(
         return QuestionBankOutcome(
             ok=True,
             action="list",
-            text="No question-bank entries match that filter.",
-            summary={"count": 0, "total": 0, "filter": mode},
+            text=f"That was the last of {total} entries."
+            if total
+            else "No question-bank entries match that filter.",
+            summary={"count": 0, "total": total, "filter": mode},
         )
 
     header = f"Question bank — {mode}"
@@ -241,8 +253,11 @@ async def _list(
     header += f" ({len(items)} of {total}):"
     lines = [header, ""]
     lines.extend(_render_entry(entry) for entry in items)
-    if total > len(items):
-        lines.append(f"\n... {total - len(items)} more; raise `limit` or narrow with `search`.")
+    listed = skipped + len(items)
+    if total > listed:
+        lines.append(
+            f"\n... {total - listed} more; go on with offset={listed}, or narrow with `search`."
+        )
     lines.append(
         "\nThe number in [brackets] is the entry id — pass those ids to "
         "`organize` to file them into a category."
@@ -284,7 +299,7 @@ async def _organize(
             action=action,
             error="`category` is required — the name of the set to file these questions under.",
         )
-    ids, rejected = _coerce_ids(entry_ids)
+    ids, not_used = _coerce_ids(entry_ids)
     if not ids:
         return QuestionBankOutcome(
             ok=False,
@@ -316,8 +331,8 @@ async def _organize(
         parts.append(
             f"{len(ids) - changed} skipped (already filed there, or no longer in the bank)."
         )
-    if rejected:
-        parts.append(f"Ignored non-numeric ids: {', '.join(rejected[:5])}.")
+    if not_used:
+        parts.append(not_used)
     parts.append("The learner sees this immediately under Learning Space → Question Bank.")
     return QuestionBankOutcome(
         ok=True,
@@ -335,7 +350,7 @@ async def _organize(
 
 
 async def _bookmark(store: Any, *, entry_ids: Any, bookmarked: bool) -> QuestionBankOutcome:
-    ids, rejected = _coerce_ids(entry_ids)
+    ids, not_used = _coerce_ids(entry_ids)
     if not ids:
         return QuestionBankOutcome(
             ok=False,
@@ -351,8 +366,8 @@ async def _bookmark(store: Any, *, entry_ids: Any, bookmarked: bool) -> Question
             logger.warning("question_bank: bookmark failed for entry %s", entry_id, exc_info=True)
     verb = "bookmarked" if bookmarked else "un-bookmarked"
     text = f"{updated} of {len(ids)} question(s) {verb}."
-    if rejected:
-        text += f" Ignored non-numeric ids: {', '.join(rejected[:5])}."
+    if not_used:
+        text += f" {not_used}"
     return QuestionBankOutcome(
         ok=updated > 0,
         action="bookmark",
@@ -478,6 +493,7 @@ async def run_question_bank(
     entry_ids: Any = None,
     bookmarked: bool = True,
     limit: int = DEFAULT_LIST_LIMIT,
+    offset: int = 0,
     question: str = "",
     user_answer: str = "",
     correct_answer: str = "",
@@ -505,6 +521,7 @@ async def run_question_bank(
                 category=category,
                 search=search,
                 limit=limit,
+                offset=offset,
             )
         if verb in {"organize", "unfile"}:
             return await _organize(

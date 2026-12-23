@@ -1278,6 +1278,9 @@ class HarnessBridge:
         else:
             dispatch = {'route_id': selected['execution_id'], 'provider': 'deepsteam-custom',
                         'model': provider['model'], 'base_url': provider['base_url'], 'api_key': provider['api_key']}
+            if 'host_connection' in selected:
+                # The Host calls the provider itself (ADR 0100). It holds keys: memory only.
+                dispatch['connection'] = selected['host_connection']
         return {**dispatch, 'resolved_model': public, 'llm_selection': selected.get('selection', llm_selection),
                 'vision_verified': public.get('capabilities', {}).get('vision_verified') is True,
                 'vision_supported': public.get('capabilities', {}).get('vision') is True,

@@ -56,6 +56,18 @@ STEP_CARD_TOOLS: tuple[str, ...] = ("mastery_quiz", "mastery_explain")
 # "restate" is an explain card with a restatement prompt.
 ACTION_TOOLS.setdefault("restate", "mastery_explain")
 
+OUTLINE_TOOLS: tuple[str, ...] = (
+    *BASE_TOOLS,
+    *SHARED_TOOLS,
+    "mastery_materials",
+    "mastery_build",
+    "mastery_revise",
+    *WORKSPACE_READ_TOOLS,
+)
+
+#: The two honest ways past a stuck objective. Neither gives credit.
+PAST_AN_OBJECTIVE: tuple[str, ...] = ("mastery_defer_objective", "mastery_repair_question")
+
 
 @dataclass(frozen=True)
 class MasteryTurnPolicy:
@@ -119,6 +131,34 @@ def tools_for_actions(actions: tuple[str, ...]) -> tuple[str, ...]:
     return tuple(tools)
 
 
+def mode_tools(policy: MasteryTurnPolicy) -> tuple[str, ...]:
+    """What any step of this sitting can offer, always in the same order.
+
+    The tutor is given the definitions of all of them with its fixed rules
+    (ADR 0110). Those rules open every request, so this list may depend on the
+    mode, never on the step: another list would mean reading the whole
+    conversation again at the full price. ``offered_tools`` stays the authority
+    on what the present step has.
+    """
+    if policy.mode == "outline":
+        # Without an outline, a study sitting also shows the two opening cards.
+        return tuple(dict.fromkeys((*OUTLINE_TOOLS, *policy.follow_up_tools)))
+    return tuple(
+        dict.fromkeys(
+            (
+                *BASE_TOOLS,
+                *SHARED_TOOLS,
+                *STEP_CARD_TOOLS,
+                *ACTION_TOOLS.values(),
+                "mastery_grade",
+                "mastery_micro_drill_result",
+                *WORKSPACE_READ_TOOLS,
+                *PAST_AN_OBJECTIVE,
+            )
+        )
+    )
+
+
 def resolve_mastery_policy(
     progress: LearningProgress,
     *,
@@ -141,13 +181,7 @@ def resolve_mastery_policy(
             objective_name="",
             pending_action="",
             allowed_actions=(),
-            allowed_tools=(
-                *BASE_TOOLS,
-                *SHARED_TOOLS,
-                "mastery_build",
-                "mastery_revise",
-                *WORKSPACE_READ_TOOLS,
-            ),
+            allowed_tools=OUTLINE_TOOLS,
             coverage=coverage,
             brief_hash=brief_hash,
             # Built in a study sitting, the outline can be started right away.
@@ -179,8 +213,7 @@ def resolve_mastery_policy(
         # The learner may answer the drill in the conversation.
         tools.append("mastery_micro_drill_result")
     tools += WORKSPACE_READ_TOOLS
-    # The two honest ways past a stuck objective. Neither gives credit.
-    tools += ["mastery_defer_objective", "mastery_repair_question"]
+    tools += PAST_AN_OBJECTIVE
     return MasteryTurnPolicy(
         state_id=control.state_id,
         mode=control.mode,
@@ -199,9 +232,12 @@ def resolve_mastery_policy(
 __all__ = [
     "BASE_TOOLS",
     "MasteryTurnPolicy",
+    "OUTLINE_TOOLS",
+    "PAST_AN_OBJECTIVE",
     "SHARED_TOOLS",
     "STEP_CARD_TOOLS",
     "WORKSPACE_READ_TOOLS",
+    "mode_tools",
     "resolve_mastery_policy",
     "tools_for_actions",
 ]

@@ -25,6 +25,7 @@ from deeptutor.services.voice.base import (
 )
 from deeptutor.services.voice.config import STTConfig, TTSConfig
 from deeptutor.services.voice.options import is_qwen_audio_tts
+from integration.host_transport import model_http_client
 
 _TTS_PATH = "services/aigc/multimodal-generation/generation"
 _QWEN_AUDIO_TTS_PATH = "services/audio/tts/SpeechSynthesizer"
@@ -160,7 +161,7 @@ class DashScopeTTSAdapter(BaseTTSAdapter):
         }
 
         try:
-            async with httpx.AsyncClient(timeout=config.request_timeout) as client:
+            async with model_http_client(timeout=config.request_timeout) as client:
                 resp = await client.post(url, headers=headers, json=payload)
                 _provider_error(resp, "DashScope TTS")
                 data = self._json_object(resp)
@@ -281,7 +282,8 @@ class DashScopeSTTAdapter(BaseSTTAdapter):
         if self._is_canonical_wav(audio):
             return audio
         with tempfile.TemporaryDirectory(prefix="deeptutor-dashscope-stt-") as directory:
-            source = Path(directory) / f"audio.{source_suffix}"
+            # A WAV of another kind is converted, too: ffmpeg refuses to write into its own source.
+            source = Path(directory) / f"source.{source_suffix}"
             target = Path(directory) / "audio.wav"
             source.write_bytes(audio)
             try:
@@ -404,7 +406,8 @@ class DashScopeSTTAdapter(BaseSTTAdapter):
             )
         )
 
-        texts: list[str] = []
+        #: What was heard so far, by sentence. A sentence is sent again and again while it grows.
+        heard: dict[Any, str] = {}
         while True:
             message = await websocket.receive()
             message_type = getattr(message, "type", None)
@@ -418,29 +421,25 @@ class DashScopeSTTAdapter(BaseSTTAdapter):
             header = data.get("header") or {}
             event = header.get("event")
             if event == "result-generated":
-                texts.extend(self._sentence_texts((data.get("payload") or {}).get("output")))
+                self._hear((data.get("payload") or {}).get("output"), heard)
             elif event == "task-failed":
                 code = header.get("error_code") or "unknown"
                 detail = header.get("error_message") or "no detail provided"
                 raise VoiceProviderError(f"DashScope STT failed ({code}): {detail}")
             elif event == "task-finished":
-                texts.extend(self._sentence_texts((data.get("payload") or {}).get("output")))
+                self._hear((data.get("payload") or {}).get("output"), heard)
                 break
-        return "".join(texts).strip()
+        return "".join(heard.values()).strip()
 
     @staticmethod
-    def _sentence_texts(output: Any) -> list[str]:
-        if isinstance(output, dict):
-            sentence = output.get("sentence")
-            values = sentence if isinstance(sentence, list) else [sentence]
-            return [
-                text
-                for item in values
-                if isinstance(item, dict)
-                for text in [item.get("text")]
-                if isinstance(text, str)
-            ]
-        return []
+    def _hear(output: Any, heard: dict[Any, str]) -> None:
+        sentence = output.get("sentence") if isinstance(output, dict) else None
+        for item in sentence if isinstance(sentence, list) else [sentence]:
+            if not isinstance(item, dict) or item.get("heartbeat"):
+                continue
+            text, begin = item.get("text"), item.get("begin_time")
+            if isinstance(text, str):
+                heard[len(heard) if begin is None else ("from", begin)] = text
 
     @staticmethod
     def _require_started(message: Any, task_id: str) -> None:

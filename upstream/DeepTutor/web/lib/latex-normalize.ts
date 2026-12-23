@@ -31,10 +31,11 @@ import {
   plausibleDollarBody,
   plausibleMathBody,
 } from "./latex-plausible";
-import { keeper, MASK, maskCodeBlocks, maskSpans } from "./markdown-code";
+import { keeper, MASK, maskCodeBlocks, type MaskedText, maskSpans } from "./markdown-code";
 
 const INLINE_CODE_SPAN_RE = /(`+)([^`\n]+?)\1/g;
 const INLINE_MATH_RE = /\$(?!\s)(?:\\.|[^$\n])*?(?<!\s)\$/g;
+const BRACKETED_MATH_RE = /\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)/g;
 
 /** A code span whose contents are a formula, not code. */
 function backtickedLatex(inner: string, mathContext: boolean): string | null {
@@ -263,18 +264,14 @@ function wrapBareLatexInLine(line: string): string {
 // stray dollars
 // ---------------------------------------------------------------------------
 
-/**
- * Escape every `$` that is not delimiting a formula.
- *
- * remark-math pairs dollar signs greedily across a line, so "$5 and $10"
- * renders as the formula "5 and " with both dollars consumed. Left alone that
- * is silent data loss, and it only bites the messages that happen to take the
- * rich renderer — which is why it reads as random.
- */
-function escapeStrayDollars(text: string): { text: string; hasFormula: boolean } {
+/** Rewrite each formula between dollar signs, and each `$` that delimits none. */
+function mapDollars(
+  text: string,
+  formula: (body: string, sign: "$" | "$$") => string,
+  stray: string,
+): string {
   let out = "";
   let i = 0;
-  let hasFormula = false;
 
   while (i < text.length) {
     const ch = text[i];
@@ -298,7 +295,7 @@ function escapeStrayDollars(text: string): { text: string; hasFormula: boolean }
         out += text.slice(i);
         break;
       }
-      out += text.slice(i, close + 2);
+      out += formula(text.slice(i + 2, close), "$$");
       i = close + 2;
       continue;
     }
@@ -318,17 +315,48 @@ function escapeStrayDollars(text: string): { text: string; hasFormula: boolean }
 
     const body = text.slice(i + 1, close);
     if (!plausibleDollarBody(body, text.slice(close + 1, close + 2))) {
-      out += "\\$";
+      out += stray;
       i += 1;
       continue;
     }
 
-    out += `$${body.trim()}$`;
+    out += formula(body, "$");
     i = close + 1;
-    hasFormula = true;
   }
 
-  return { text: out, hasFormula };
+  return out;
+}
+
+/**
+ * Escape every `$` that is not delimiting a formula.
+ *
+ * remark-math pairs dollar signs greedily across a line, so "$5 and $10"
+ * renders as the formula "5 and " with both dollars consumed. Left alone that
+ * is silent data loss, and it only bites the messages that happen to take the
+ * rich renderer — which is why it reads as random.
+ */
+function escapeStrayDollars(text: string): { text: string; hasFormula: boolean } {
+  let hasFormula = false;
+  const escaped = mapDollars(
+    text,
+    (body, sign) => {
+      if (sign === "$$") return `$$${body}$$`;
+      hasFormula = true;
+      return `$${body.trim()}$`;
+    },
+    "\\$",
+  );
+  return { text: escaped, hasFormula };
+}
+
+/** Put the formulas out of reach of a repair that is for prose. Code is masked before. */
+export function maskFormulas(content: string, label: string): MaskedText {
+  const dollars = keeper(label);
+  const brackets = maskSpans(content, BRACKETED_MATH_RE, `${label}_BRACKETS`);
+  return {
+    masked: mapDollars(brackets.masked, (body, sign) => dollars.keep(sign + body + sign), "$"),
+    restore: (value) => brackets.restore(dollars.restore(value)),
+  };
 }
 
 // ---------------------------------------------------------------------------

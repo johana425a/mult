@@ -14,6 +14,7 @@ Pydantic models that describe the persistent state of a Book:
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from enum import Enum
 import time
 from typing import Any
@@ -21,6 +22,7 @@ import uuid
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from deeptutor.learning.models import SourcePlace
 from deeptutor.utils.plain_math import PlainLine
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -175,6 +177,36 @@ class ChatMessageSnapshot(BaseModel):
     created_at: float = 0.0
 
 
+class SelectedText(BaseModel):
+    """The text of a chosen material that is no file: a notebook, a chat, a goal, a book."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    id: str
+    name: str = ""
+    text: str = ""
+
+
+class ReadBase(BaseModel):
+    """What a book has of a knowledge base: its documents, read like the chosen files."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    ref: str
+    #: How many of them it has from their first page to their last.
+    read: int = 0
+    #: The rest, which only a search reaches: pictures, unread scans, too many documents.
+    others: list[str] = Field(default_factory=list)
+
+
+def is_from_base(row: dict[str, Any]) -> bool:
+    """Whether a row of ``source_refs`` is a document out of a knowledge base.
+
+    Nobody chose it by itself: the base was chosen, or a row that is there too.
+    """
+    return row.get("kind") == "workspace_file" and bool((row.get("metadata") or {}).get("kb_name"))
+
+
 class BookInputs(BaseModel):
     """Four-source input snapshot captured when the book is created."""
 
@@ -183,7 +215,9 @@ class BookInputs(BaseModel):
     source_refs: list[dict[str, Any]] = Field(default_factory=list)
     source_mode: str = "general"
     source_context: str = ""
-    # None is a legacy snapshot; new snapshots separate readable evidence from warnings.
+    # The materials beside the files, each for itself. None in books made before ADR 0099:
+    # those have all of them in one string, and even older ones only the text with warnings.
+    texts: list[SelectedText] | None = None
     grounded_source_context: str | None = None
     # DeepSteam: names only, explicitly not evidence from unread documents.
     source_inventory: dict[str, Any] = Field(default_factory=dict)
@@ -193,10 +227,17 @@ class BookInputs(BaseModel):
     chat_history: list[ChatMessageSnapshot] = Field(default_factory=list)
     notebook_refs: list[NotebookRef] = Field(default_factory=list)
     knowledge_bases: list[str] = Field(default_factory=list)
+    # Empty in books made before ADR 0099: those only searched their knowledge bases.
+    bases: list[ReadBase] = Field(default_factory=list)
     question_categories: list[int] = Field(default_factory=list)
     question_entries: list[int] = Field(default_factory=list)
     language: str = "en"
     captured_at: float = Field(default_factory=_now)
+
+    @property
+    def whole_bases(self) -> list[str]:
+        """The knowledge bases that a search has nothing to add to."""
+        return [base.ref for base in self.bases if base.read and not base.others]
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -214,6 +255,9 @@ class BookProposal(BaseModel):
     scope: str = ""
     target_level: str = ""
     estimated_chapters: int = 0
+    #: How long the text of a chapter is to be, ``[600, 800]`` in characters or words, when
+    #: the learner said so (ADR 0109). Without it the depth of the book decides.
+    chapter_length: list[int] | None = None
     rationale: str = ""
 
 
@@ -231,6 +275,26 @@ class SourceAnchor(BaseModel):
     kb_name: str = ""  # populated for KB-backed anchors
     ref: str = ""  # KB doc id, notebook record id, message id…
     snippet: str = ""  # short preview (≤300 chars)
+    #: The pages of a material, where it has any.
+    place: SourcePlace | None = None
+
+
+def by_material(places: Iterable[SourcePlace], comma: str = ", ") -> dict[str, str]:
+    """The places in each material: ``{"生化.pdf": "第 12–14 页、第 18 页"}``."""
+    labels: dict[str, list[str]] = {}
+    for place in places:
+        labels.setdefault(place.name, []).append(place.label)
+    return {name: comma.join(filter(None, there)) for name, there in labels.items()}
+
+
+class PageNote(BaseModel):
+    """What a few neighbouring pages of one material say, in the language of the book."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    place: SourcePlace
+    title: str = ""
+    text: str = ""
 
 
 class Chapter(BaseModel):
@@ -246,7 +310,11 @@ class Chapter(BaseModel):
     prerequisites: list[str] = Field(default_factory=list)  # other chapter ids
     page_ids: list[str] = Field(default_factory=list)
     summary: str = ""
+    #: What the learner's wishes ask of whoever writes it. It never stands in the book.
+    author_notes: str = ""
     order: int = 0
+    #: The pages of the materials that it is written from.
+    places: list[SourcePlace] = Field(default_factory=list)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -358,6 +426,8 @@ class Spine(BaseModel):
     # New (BookEngine v2): structural / source-grounding companions
     concept_graph: ConceptGraph = Field(default_factory=ConceptGraph)
     exploration_summary: str = ""
+    #: The pages of the materials that no chapter is written from, with their titles.
+    left_out: list[PageNote] = Field(default_factory=list)
 
     def chapter_by_id(self, chapter_id: str) -> Chapter | None:
         for chapter in self.chapters:
@@ -387,6 +457,8 @@ class SourceChunk(BaseModel):
     text: str = ""
     score: float = 0.0
     query: str = ""  # the query that surfaced this chunk
+    #: The page it stands on. Chunks of one material are in the order of its pages.
+    place: SourcePlace | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -411,6 +483,12 @@ class ExplorationReport(BaseModel):
     notes: list[str] = Field(default_factory=list)
     unseen_pictures: int = 0  # in the sources, and no model has looked at them
     unread_knowledge_bases: list[str] = Field(default_factory=list)
+    #: Read from their first document to their last: no block has to search them.
+    whole_bases: list[str] = Field(default_factory=list)
+    #: The materials from their first page to their last (ADR 0099).
+    page_notes: list[PageNote] = Field(default_factory=list)
+    #: The pages that the chapters were planned from by their headings alone.
+    skimmed: list[str] = Field(default_factory=list)
     created_at: float = Field(default_factory=_now)
 
 
@@ -570,6 +648,7 @@ __all__ = [
     "NotebookRef",
     "ChatSelection",
     "ChatMessageSnapshot",
+    "SelectedText",
     "BookInputs",
     "BookProposal",
     "SourceAnchor",
@@ -579,6 +658,7 @@ __all__ = [
     "ConceptGraph",
     "Spine",
     "SourceChunk",
+    "PageNote",
     "ExplorationReport",
     "Block",
     "LearningCaptureStatus",

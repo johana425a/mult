@@ -1502,6 +1502,7 @@ class LearningService:
             for module in tx.progress.modules:
                 for point in module.knowledge_points:
                     point.topic_source_ids = [ref for ref in point.topic_source_ids if ref in ids]
+                    point.places = [place for place in point.places if place.source_id in ids]
             tx.put_topic_sources(sources)
 
         progress, _ = self._store.mutate(path_id, change)

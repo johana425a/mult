@@ -30,6 +30,8 @@ export class BookApiError extends Error {
     public readonly status: number,
     public readonly code?: string,
     public readonly currentRevision?: number,
+    /** The server's own sentence, without the path and the status. */
+    public readonly detail: string = message,
   ) {
     super(message);
     this.name = "BookApiError";
@@ -90,6 +92,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       res.status,
       code,
       currentRevision,
+      detail,
     );
   }
   return (await res.json()) as T;
@@ -129,11 +132,20 @@ export const bookApi = {
    *
    * Fetched once; the spine editor sums it locally so the estimate stays live
    * while chapters are edited. The numbers derive from the same templates the
-   * architect plans from, so they cannot drift from reality.
+   * architect plans from, so they cannot drift from reality. `chapterLength`
+   * is the one of the proposal, "600-800".
    */
-  estimateBasis: (depth: BookDepth = "standard") =>
+  estimateBasis: (
+    depth: BookDepth = "standard",
+    language = "en",
+    chapterLength = "",
+  ) =>
     request<{ depth: string; basis: EstimateBasis }>(
-      `/books/estimate-basis?depth=${encodeURIComponent(depth)}`,
+      `/books/estimate-basis?${new URLSearchParams({
+        depth,
+        language,
+        chapter_length: chapterLength,
+      })}`,
     ),
   /**
    * Load a book.

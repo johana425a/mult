@@ -1,0 +1,56 @@
+# 日本語: what the app itself writes into a book. See ../fixed_words.py.
+
+guide:
+  chapter_title: この本の読み方
+  chapter_summary: 概念図と章の一覧をまとめた、自動で作られる案内のページです。
+  objectives:
+  - 本全体の章の構成をひと目でつかむ
+  - 章どうしの内容のつながりを知る
+  - 自分の目的に合う読み方を選ぶ
+  intro_title: この本の読み方
+  intro_body: 下の図は、各章の内容がどのようにつながっているかを示しています。その下には全{chapters}章の一覧があります。上から順に読むのがおすすめですが、気になる章から読み始めてもかまいません。
+  untitled_book: この本
+  concept_map_title: 概念図
+  chapter_index_title: 章の一覧
+  chapter_index_heading: '## 章の一覧'
+  deep_dive_title: '{topic}（詳しく）'
+  deep_dive_objective: '{topic}をさらに深く理解する'
+  deep_dive_summary: 「{parent}」の章から、一つのテーマを詳しく取り上げます。
+  sources_partly: 長すぎて全部は読めなかったため、全体から均等に選んだ部分だけを使っています：{names}。
+  sources_unread: 読み取れなかったため、この本では使っていません：{names}。
+  sources_beside: ナレッジベースの文書のうち{count}件は通読していません：{names}。
+  sources_skimmed: 章の構成を決めるとき、次の資料は見出しだけを見ました：{names}。
+  sources_left_out: どの章でも使っていない資料のページ：{names}。
+  sources_pictures: 資料にある図・表・数式のうち{count}か所は、元の見た目を確認していません。この本の関連する内容は文字の情報だけに基づいています。
+  comma: 、
+  pasted_text: 貼り付けた文章
+callout:
+  key_idea: 要点
+  common_pitfall: よくある誤解
+  warning: 注意
+  insight: さらに深く
+  connection: つながり
+  summary: まとめ
+  tip: ヒント
+export:
+  takeaway: 要点
+  answer: 答え
+  front: 表
+  back: 裏
+  sources: 出典
+  general: 選んだ資料にはこの章の内容がありません。モデルの一般的な知識で書かれています。
+  comma: 、
+  chapters: 章
+  note: メモ
+  untitled_book: 無題の本
+  untitled_chapter: 無題の章
+  not_generated: （この章はまだ作成されていません。）
+  separator: ：
+  figure: 図
+  interactive: 動かせる図
+  animation: アニメーション
+  source_code: '{kind}のソースコード'
+  omitted: （ここに{kind}があります。アプリの中でだけ開けます。）
+  'true': 正しい
+  'false': 誤り
+unwritten: この部分は今回書けませんでした。このブロックを作り直すと補えます。

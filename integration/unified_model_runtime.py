@@ -6,7 +6,7 @@ keys/endpoints, and a lost lease is an explicit error rather than a new default.
 from __future__ import annotations
 
 import asyncio
-from contextlib import nullcontext, suppress
+from contextlib import nullcontext
 from copy import deepcopy
 from dataclasses import dataclass
 import hmac
@@ -31,6 +31,8 @@ class ExecutionLease:
     guard: str
     created: float
     surface: str = 'chat'
+    #: The Host works with this one and records its calls (ADR 0101).
+    host: bool = False
 
 
 #: The Harness Host ends a response body that stays silent for 300 seconds. A
@@ -135,8 +137,15 @@ class UnifiedModelRuntime:
             raise HTTPException(503, {'code': 'model_execution_capacity', 'message': 'Too many model tasks are running. Retry shortly.'})
         key = 'dsexec_' + secrets.token_urlsafe(24)
         self.leases[key] = ExecutionLease(deepcopy(config), deepcopy(concrete), deepcopy(snapshot),
-            (self.user_loader or get_current_user)(), secrets.token_urlsafe(32), now, surface)
-        return self.execution(key)
+            (self.user_loader or get_current_user)(), secrets.token_urlsafe(32), now, surface,
+            host=prefer_harness and surface == 'workspace')
+        execution = self.execution(key)
+        if prefer_harness and surface == 'workspace':
+            from integration.model_connection import host_connection
+            # Only the authenticated portal asks this way, and hands it to the Host.
+            if plan := host_connection(config):
+                execution['host_connection'] = plan
+        return execution
 
     def lease(self, key):
         lease = self.leases.get(key)
@@ -236,13 +245,18 @@ class UnifiedModelRuntime:
     async def invoke(self, lease, body, *, on_content=None, on_reasoning=None):
         from deeptutor.multi_user.context import set_current_user, reset_current_user
         from deeptutor.services.llm.config import set_scoped_llm_config, reset_scoped_llm_config
-        from deeptutor.services.llm.provider_factory import borrow_runtime_provider
-        from deeptutor.services.llm.metrics import TurnUsage, current_usage
+        from deeptutor.services.llm.provider_factory import borrow_runtime_provider, load_library
+        from deeptutor.services.llm.metrics import TurnUsage, current_usage, measurement_active
         config = lease.config
         user_token = set_current_user(lease.user)
         config_token = set_scoped_llm_config(config)
         usage_token = current_usage.set(TurnUsage(source='deepsteam-' + lease.surface))
+        # The Host reports this call itself, under the id that the turn's history
+        # uses. A second record here had another id and counted every answer twice.
+        measured = measurement_active.set(lease.host or measurement_active.get())
         try:
+            if not self.provider_factory:
+                await load_library(config)
             provider_scope = (nullcontext(self.provider_factory(config)) if self.provider_factory
                               else borrow_runtime_provider(config))
             maximum = body.get('max_completion_tokens', body.get('max_tokens'))
@@ -279,6 +293,7 @@ class UnifiedModelRuntime:
             with provider_scope as provider:
                 return await invoke_with_recovery(request,on_content=on_content,on_reasoning=on_reasoning)
         finally:
+            measurement_active.reset(measured)
             current_usage.reset(usage_token)
             reset_scoped_llm_config(config_token)
             reset_current_user(user_token)
@@ -364,8 +379,10 @@ class UnifiedModelRuntime:
             finally:
                 if not task.done():
                     task.cancel()
-                with suppress(asyncio.CancelledError):
-                    await task
+                # Not `await task`: when the reader has gone, this is cancelled
+                # again and again, and each time would reach the task. The second
+                # one kept it from closing its connection, and the provider wrote on.
+                await asyncio.wait({task})
         return StreamingResponse(events(), media_type='text/event-stream', headers={'Cache-Control': 'no-store'})
 
 
@@ -511,6 +528,20 @@ def install_unified_model_routes(app, authenticate, *, runtime=None):
         body = await body_of(request, ('llm_selection', 'surface'))
         _, selection, snapshot = runtime.resolve(body.get('llm_selection'), body.get('surface', 'chat'))
         return {'selection': selection, 'resolved_model': snapshot, 'available': True}
+
+    @app.post('/api/contest/internal/model-read-calls')
+    async def read_calls(request: Request):
+        from integration.model_text_protocols import calls_for_host
+        authenticate(request)
+        body = await body_of(request, ('text', 'tools', 'calls'))
+        return calls_for_host(body.get('text') or '', body.get('tools') or [], body.get('calls') or [])
+
+    @app.post('/api/contest/internal/model-calls')
+    async def record_model_calls(request: Request):
+        from integration.model_usage import record_host_calls
+        authenticate(request)
+        body = await body_of(request, ('calls',))
+        return await asyncio.to_thread(record_host_calls, body.get('calls'), runtime)
 
     @app.post('/api/contest/internal/model/v1/chat/completions')
     async def complete(request: Request):

@@ -44,6 +44,7 @@ from deeptutor.utils.document_images import (
     extract_pptx_rich,
     image_index_from_name,
     ordered_pptx_slide_members,
+    read_office_units,
 )
 from deeptutor.utils.extracted_text import CUT
 
@@ -75,6 +76,8 @@ MAX_DOC_BYTES = 20 * 1024 * 1024
 MAX_TOTAL_DOC_BYTES = 25 * 1024 * 1024
 MAX_EXTRACTED_CHARS_PER_DOC = 200_000
 MAX_EXTRACTED_CHARS_TOTAL = 150_000
+#: What the page shows of a file as text: a whole textbook. It lets go of more than 8 MB.
+MAX_PREVIEW_CHARS = 2_000_000
 
 # Embedded images harvested from document attachments are emitted as extra
 # image-type records and injected into the LLM request. Per-document caps live
@@ -425,6 +428,8 @@ def _extract_pdf(data: bytes, filename: str) -> str:
             fitz = None
 
     if fitz is not None:
+        from scripts.workspace_document_reader import page_text as text_of
+
         try:
             with fitz.open(stream=data, filetype="pdf") as doc:
                 if doc.is_encrypted and not doc.authenticate(""):
@@ -434,7 +439,8 @@ def _extract_pdf(data: bytes, filename: str) -> str:
                         notice=PASSWORD_NOTICE,
                     )
                 pages = [
-                    f"--- Page {i} ---\n{page.get_text() or ''}" for i, page in enumerate(doc, 1)
+                    f"--- Page {i} ---\n{text_of(page, sort=False)}"
+                    for i, page in enumerate(doc, 1)
                 ]
             pdf_images = extract_pdf_images(data)
             if pdf_images.collection.images:
@@ -579,6 +585,15 @@ def _extract_docx(data: bytes, filename: str) -> str:
 
 
 def _extract_xlsx(data: bytes, filename: str) -> str:
+    read = read_office_units(data, ".xlsx")
+    if read is not None:
+        rows_of: dict[str, list[str]] = {}
+        for place, row in read[0]:
+            rows_of.setdefault(place["sheet"], []).append(row)
+        return "\n\n".join(
+            f"--- Sheet: {title} ---\n" + "\n".join(rows) for title, rows in rows_of.items()
+        )
+
     global load_workbook
     if load_workbook is _NOT_LOADED:
         try:

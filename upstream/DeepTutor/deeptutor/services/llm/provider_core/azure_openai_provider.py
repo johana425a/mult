@@ -28,7 +28,7 @@ from deeptutor.services.llm.request_limits import create_within_limits
 from deeptutor.services.llm.provider_core.openai_responses import (
     add_chat_settings,
     consume_sdk_stream,
-    convert_messages,
+    conversation_body,
     convert_tool_choice,
     convert_tools,
     parse_response_output,
@@ -149,13 +149,11 @@ class AzureOpenAIProvider(LLMProvider):
         tool_choice: str | dict[str, Any] | None,
     ) -> dict[str, Any]:
         deployment = model or self.default_model
-        instructions, input_items = convert_messages(self._sanitize_empty_content(messages))
         reasoning_effort = effort_with_tools(deployment, reasoning_effort, messages, tools, tool_choice)
 
         body: dict[str, Any] = {
             "model": deployment,
-            "instructions": instructions or None,
-            "input": input_items,
+            **conversation_body(self._sanitize_empty_content(messages), deployment),
             "max_output_tokens": openai_output_limit(deployment, reasoning_effort, max_tokens),
             "store": False,
             "stream": False,

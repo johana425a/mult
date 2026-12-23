@@ -5,22 +5,43 @@ The chat runtime consumes this module from two places:
 * the main chat page when a user picks pages via ``@book``;
 * the book reader side panel, which automatically references the current page.
 
+A mode without sources of its own gets the pages as one text with a limit
+(:func:`build_book_context`). A conversation that opens its sources gets every
+page whole, and the pages of the materials that it was written from beside it
+(:func:`book_texts`, ADR 0099).
+
 Keep this module pure and storage-backed only. It should not call an LLM or
-depend on FastAPI so it remains cheap to unit test and reuse.
+depend on FastAPI so it remains cheap to unit test and reuse. A long textbook
+takes a moment to load: call it off the event loop.
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass, field
+from functools import cached_property
+from itertools import islice
 import re
 from typing import Any, Iterable, Sequence
 
-from .models import Block, BlockStatus, BlockType, Book, Chapter, Page, Spine
+from .evidence import ChapterSources
+from .models import (
+    Block,
+    BlockStatus,
+    BlockType,
+    Book,
+    Chapter,
+    ExplorationReport,
+    Page,
+    by_material,
+)
 from .storage import BookStorage, get_book_storage
 
 DEFAULT_MAX_CONTEXT_CHARS = 32_000
 DEFAULT_MAX_PAGE_CHARS = 12_000
 DEFAULT_MAX_BLOCK_CHARS = 4_000
+#: How many pictures of the sources are listed for a question about a page.
+_MAX_PICTURES = 32
 
 _THINK_RE = re.compile(r"<think\b[^>]*>.*?</think>", re.IGNORECASE | re.DOTALL)
 
@@ -43,6 +64,18 @@ class BookContextResult:
     text: str = ""
     references: list[dict[str, Any]] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class BookText:
+    """A text that a conversation can open: a page of a book, or the original behind it."""
+
+    sid: str
+    kind: str
+    name: str
+    text: str
+    #: The pages of an original, such as "第 12–40 页".
+    place: str = ""
 
 
 def normalize_book_references(value: Any) -> list[NormalizedBookReference]:
@@ -112,63 +145,146 @@ def build_book_context(
             warnings.append(f"book_not_found:{ref.book_id}")
             continue
 
-        spine = store.load_spine(ref.book_id)
-        page_sections: list[str] = []
+        opened = _OpenBook(store, book)
+        pages: list[Page] = []
         for page_id in ref.page_ids:
             page = store.load_page(ref.book_id, page_id)
             if page is None:
                 warnings.append(f"page_not_found:{ref.book_id}:{page_id}")
-                continue
-            chapter = spine.chapter_by_id(page.chapter_id) if spine else None
-            page_text = _serialize_page(
-                book=book,
-                spine=spine,
-                chapter=chapter,
-                page=page,
-                page_char_limit=page_char_limit,
-                block_char_limit=block_char_limit,
-            )
-            if page_text:
-                page_sections.append(page_text)
-
+            else:
+                pages.append(page)
+        page_sections = [
+            opened.told(page, page_char_limit=page_char_limit, block_char_limit=block_char_limit)
+            for page in pages
+        ]
         if page_sections:
-            visual_inventory = _book_source_image_inventory(store, book.id)
-            sections.append(_serialize_book_header(book) + visual_inventory + "\n\n" + "\n\n".join(page_sections))
+            sections.append(opened.header(pages) + "\n\n" + "\n\n".join(page_sections))
 
     text = _clip("\n\n---\n\n".join(sections), max_chars)
     references = [ref.model_dump() for ref in refs]
     return BookContextResult(text=text, references=references, warnings=warnings)
 
 
-def _book_source_image_inventory(store: BookStorage, book_id: str) -> str:
-    """Let page QA retrieve original pixels instead of treating summaries as vision."""
-    load = getattr(store, 'load_inputs', None)
-    inputs = load(book_id) if callable(load) else None
-    references = getattr(inputs, 'source_refs', []) or []
-    lines = []
-    for source in references:
-        metadata = source.get('metadata') or {}
-        # The tool named below opens files of a workspace, not of the reading library.
-        if source.get('kind') != 'workspace_file' or metadata.get('material_id'):
+def page_source_id(book_id: str, page_id: str) -> str:
+    """Under which name a conversation opens a page of a book."""
+    return f"bk-{book_id}-{page_id}"
+
+
+def book_texts(
+    book_references: Any, *, originals: bool, storage: BookStorage | None = None
+) -> list[BookText]:
+    """The chosen pages, whole, each followed by the *originals* it was written from."""
+    store = storage or get_book_storage()
+    found: dict[str, BookText] = {}
+    for ref in normalize_book_references(book_references):
+        book = store.load_book(ref.book_id)
+        if book is None:
             continue
-        for unit in metadata.get('units') or []:
-            for asset in unit.get('assets') or []:
-                lines.append('Source image reference: ' + str({
-                    'workspace_id': metadata.get('content_workspace_id') or metadata.get('workspace_id'),
-                    'path': metadata.get('path'), 'document_sha256': metadata.get('document_sha256'),
-                    'asset_id': asset.get('id'), 'locator': asset.get('locator') or unit.get('locator')}))
-                if len(lines) >= 32:
-                    break
-            if len(lines) >= 32:
-                break
-        if len(lines) >= 32:
-            break
-    if not lines:
-        return ''
-    return ('\n[Source image inventory; pixels are not automatically attached to this book-page question. '
-        'Use workspace_document_image for the relevant original asset with the current verified model before '
-        'claiming visual details. Book text and prior source summaries do not prove the current page image was inspected. '
-        'This inventory is bounded; it is not a claim that the whole book was read.]\n' + '\n'.join(lines))
+        opened = _OpenBook(store, book)
+        for page_id in ref.page_ids:
+            page = store.load_page(book.id, page_id)
+            if page is None:
+                continue
+            name = " · ".join(filter(None, (_clean(book.title), _clean(page.title)))) or page.id
+            sid = page_source_id(book.id, page.id)
+            text = f"{opened.header([page])}\n\n{opened.told(page)}"
+            found[sid] = BookText(sid=sid, kind="book", name=name, text=text)
+            if originals and (sources := opened.sources_of(page)):
+                for at, original in enumerate(sources.originals()):
+                    sid = f"bo-{book.id}-{page.chapter_id}-{at}"
+                    found[sid] = BookText(
+                        sid=sid,
+                        kind="book_original",
+                        name=original.name,
+                        text=original.text,
+                        place=original.label,
+                    )
+    return list(found.values())
+
+
+class _OpenBook:
+    """A book as a conversation takes it along. What lies behind it is loaded once."""
+
+    def __init__(self, store: BookStorage, book: Book) -> None:
+        self._store = store
+        self._book = book
+        self._spine = store.load_spine(book.id)
+
+    def _chapter_of(self, page: Page) -> Chapter | None:
+        return self._spine.chapter_by_id(page.chapter_id) if self._spine else None
+
+    @cached_property
+    def _report(self) -> ExplorationReport | None:
+        return self._store.load_exploration(self._book.id)
+
+    def sources_of(self, page: Page) -> ChapterSources | None:
+        """The materials of the chapter, once the outline says which pages it is from."""
+        chapter = self._chapter_of(page)
+        if chapter is None or not chapter.places:
+            return None
+        return ChapterSources(self._report, chapter, language=self._book.language)
+
+    def told(self, page: Page, *, page_char_limit: int = 0, block_char_limit: int = 0) -> str:
+        """The words on *page*; a limit of 0 leaves nothing out."""
+        summary = self._spine.exploration_summary if self._spine else ""
+        return _serialize_page(
+            chapter=self._chapter_of(page),
+            page=page,
+            source_summary=summary,
+            page_char_limit=page_char_limit,
+            block_char_limit=block_char_limit,
+        )
+
+    def header(self, pages: Sequence[Page]) -> str:
+        """What *pages* belong to, and which pictures their sources have."""
+        lines = [
+            "Source image reference: "
+            + str(
+                {
+                    "workspace_id": about.get("content_workspace_id") or about.get("workspace_id"),
+                    "path": about.get("path"),
+                    "document_sha256": about.get("document_sha256"),
+                    "asset_id": asset.get("id"),
+                    "locator": asset.get("locator") or locator,
+                }
+            )
+            for about, locator, asset in islice(self._pictures(pages), _MAX_PICTURES)
+        ]
+        pictures = "\n".join([_ABOUT_PICTURES, *lines]) if lines else ""
+        return _serialize_book_header(self._book) + pictures
+
+    def _pictures(self, pages: Sequence[Page]) -> Iterator[tuple[dict, dict, dict]]:
+        """What is known about a file, the place in it, and the picture there."""
+        known = [self.sources_of(page) for page in pages]
+        found = (
+            (chunk.metadata, chunk.metadata.get("locator") or {}, asset)
+            for sources in filter(None, known)
+            for chunk, asset in sources.pictures()
+        )
+        if not all(known):  # The outline does not say what this page was written from.
+            found = self._every_picture()
+        # The tool named below opens only the files of a workspace.
+        return (row for row in found if not (row[0].get("material_id") or row[0].get("kb_name")))
+
+    def _every_picture(self) -> Iterator[tuple[dict, dict, dict]]:
+        load = getattr(self._store, "load_inputs", None)
+        inputs = load(self._book.id) if callable(load) else None
+        for source in getattr(inputs, "source_refs", None) or []:
+            if source.get("kind") != "workspace_file":
+                continue
+            about = source.get("metadata") or {}
+            for unit in about.get("units") or []:
+                for asset in unit.get("assets") or []:
+                    yield about, unit.get("locator") or {}, asset
+
+
+_ABOUT_PICTURES = (
+    "\n[Source image inventory; pixels are not automatically attached to this book-page question. "
+    "Use workspace_document_image for the relevant original asset with the current verified model "
+    "before claiming visual details. Book text and prior source summaries do not prove the current "
+    "page image was inspected. This inventory is bounded; it is not a claim that the whole book "
+    "was read.]"
+)
 
 
 def _serialize_book_header(book: Book) -> str:
@@ -182,10 +298,9 @@ def _serialize_book_header(book: Book) -> str:
 
 def _serialize_page(
     *,
-    book: Book,
-    spine: Spine | None,
     chapter: Chapter | None,
     page: Page,
+    source_summary: str,
     page_char_limit: int,
     block_char_limit: int,
 ) -> str:
@@ -202,8 +317,11 @@ def _serialize_page(
         lines.extend(f"- {_clip(_clean(obj), 300)}" for obj in objectives if _clean(obj))
     if page.status:
         lines.append(f"Page status: {getattr(page.status, 'value', page.status)}")
-    if spine and spine.exploration_summary:
-        lines.append(f"Book source summary: {_clip(_clean(spine.exploration_summary), 1000)}")
+    if chapter and chapter.places:
+        places = [f"{name} {there}".rstrip() for name, there in by_material(chapter.places).items()]
+        lines.append(f"Written from: {_clip('; '.join(places), 600)}")
+    if source_summary:
+        lines.append(f"Book source summary: {_clip(_clean(source_summary), 1000)}")
 
     block_texts = [
         serialized
@@ -241,6 +359,17 @@ def _serialize_block(block: Block, *, block_char_limit: int) -> str:
     if not body:
         return ""
     return _clip(f"{heading}\n{body}", block_char_limit)
+
+
+def prose_of(page: Page) -> str:
+    """What the reader has been told on *page* so far, without questions and pictures."""
+    texts = (
+        _payload_for_type(block.type.value, block.payload)
+        for block in page.blocks
+        if block.status == BlockStatus.READY
+        and block.type in {BlockType.SECTION, BlockType.TEXT, BlockType.CALLOUT}
+    )
+    return "\n\n".join(filter(None, texts))
 
 
 def _payload_for_type(block_type: str, payload: dict[str, Any]) -> str:
@@ -305,7 +434,7 @@ def _format_quiz(payload: dict[str, Any]) -> str:
     if not isinstance(questions, list):
         return _join_text_fields(payload, ("topic", "question", "explanation"))
     lines: list[str] = []
-    for idx, item in enumerate(questions[:8], start=1):
+    for idx, item in enumerate(questions, start=1):
         if not isinstance(item, dict):
             continue
         question = _clean(item.get("question"))
@@ -331,7 +460,7 @@ def _format_flash_cards(payload: dict[str, Any]) -> str:
     if not isinstance(cards, list):
         return ""
     lines: list[str] = []
-    for idx, item in enumerate(cards[:12], start=1):
+    for idx, item in enumerate(cards, start=1):
         if not isinstance(item, dict):
             continue
         front = _clean(item.get("front"))
@@ -348,7 +477,7 @@ def _format_timeline(payload: dict[str, Any]) -> str:
     if not isinstance(events, list):
         return ""
     lines: list[str] = []
-    for item in events[:10]:
+    for item in events:
         if not isinstance(item, dict):
             continue
         date = _clean(item.get("date"))
@@ -369,7 +498,7 @@ def _format_code(payload: dict[str, Any]) -> str:
     code = _clean(payload.get("code"))
     if code:
         language = _clean(payload.get("language")) or "code"
-        lines.append(f"Code ({language}):\n{_clip(code, 1200)}")
+        lines.append(f"Code ({language}):\n{code}")
     return "\n".join(lines)
 
 
@@ -378,7 +507,7 @@ def _format_deep_dive(payload: dict[str, Any]) -> str:
     if not isinstance(suggestions, list):
         return ""
     lines: list[str] = []
-    for item in suggestions[:6]:
+    for item in suggestions:
         if not isinstance(item, dict):
             continue
         topic = _clean(item.get("topic"))
@@ -393,7 +522,7 @@ def _format_visual_summary(payload: dict[str, Any]) -> str:
              _join_text_fields(payload, ("description", "summary", "caption", "chart_type"))]
     key_points = payload.get("key_points")
     if isinstance(key_points, list):
-        for point in key_points[:8]:
+        for point in key_points:
             if text := _clean(point):
                 lines.append(f"- {text}")
     return "\n".join(part for part in lines if part)
@@ -459,7 +588,11 @@ def _clip(text: str, limit: int) -> str:
 
 __all__ = [
     "BookContextResult",
+    "BookText",
     "NormalizedBookReference",
+    "book_texts",
     "build_book_context",
     "normalize_book_references",
+    "page_source_id",
+    "prose_of",
 ]

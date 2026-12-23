@@ -383,11 +383,11 @@ async def test_sub_topics_that_the_learner_added_are_researched(monkeypatch):
 PROSE = '酶依靠活性中心结合底物，再经过过渡态转化为产物，因此降低反应的活化能，速率显著提高，并受温度和酸碱度的影响。' * 2
 
 
-async def write_part(*replies, title='引言'):
+async def write_part(*replies, title='引言', share=None):
     model, stream = Model(*replies), StreamBus()
     body = await report_pipeline()._stream_report_step(
         system_prompt='s', user_prompt='u', protocol=research._PROTOCOL_REPORT_INTRO, stream=stream, client=model, label='x',
-        call_id_root='x', max_tokens=1000, expected_section_number=1, expected_title=title)
+        call_id_root='x', max_tokens=1000, expected_section_number=1, expected_title=title, share=share)
     assert text_of(stream) == body
     return body, model
 
@@ -432,6 +432,33 @@ async def test_a_part_that_stays_very_short_is_kept_in_the_end():
     assert body == '## 1. 引言\n\n证据不足。' and len(model.requests) == research.DEFAULT_REPORT_STEP_MAX_ATTEMPTS
     with pytest.raises(research.ReportPartError):
         await write_part('``INTRO``\n## 1. 引言\n')
+
+
+LONG, SHORT = '## 1. 引言\n\n' + PROSE, '## 1. 引言\n\n竞争性抑制使 Km 增大，Vmax 不变 [CIT-1-01]；非竞争性抑制使 Vmax 减小。'
+
+
+@pytest.mark.parametrize('second,kept', [
+    (SHORT, SHORT), ('## 1. 引言\n\n' + PROSE * 2, LONG), (('## 1. 引言\n\n竞争性抑制使', 'length'), LONG), ('', LONG), (ProviderError(400), LONG)])
+async def test_a_part_far_above_its_share_is_shortened_once(second, kept):
+    def reply(said):
+        return f'``INTRO``\n{said}' if isinstance(said, str) else said
+    body, model = await write_part(reply(LONG), reply(second), share=60)
+    assert body == kept
+    assert len(model.requests) == 2
+    before, asked = model.requests[1]['messages'][2:]
+    assert before['content'].endswith(LONG) and re.findall('约 ([0-9]+) 字', asked['content']) == ['98', '60']
+
+
+async def test_only_a_part_that_is_far_too_long_is_written_again():
+    for share in (None, 80, 100, 500):
+        assert (await write_part('``INTRO``\n' + LONG, share=share))[0] == LONG
+        assert len((await write_part('``INTRO``\n' + LONG, share=share))[1].requests) == 1
+
+
+@pytest.mark.parametrize('text,length', [
+    ('竞争性抑制使 Km 增大 [CIT-1-01, p3]。', 9), ('Km rises 3.5 fold (https://example.org/a-b).', 5), ('- **酶** | `x`', 2), ('', 0)])
+def test_a_length_is_counted_as_the_learner_counts_it(text, length):
+    assert research._word_count(text) == length
 
 
 async def test_the_conclusion_is_written_from_what_the_sections_say():
@@ -603,8 +630,9 @@ async def test_a_long_lecture_can_be_read_past_its_first_pages():
 async def test_a_length_that_was_asked_for_is_shared_out():
     pipeline, seen = report_pipeline(), []
 
-    async def step(*, user_prompt, **_kwargs):
+    async def step(*, user_prompt, share, **_kwargs):
         seen.append(user_prompt.splitlines()[-1])
+        assert f'部分约 {share} 字' in seen[-1]
         return ''
     pipeline._stream_report_step = step
     sections = [{'title': '抑制', 'block_ids': []}, {'title': '判断', 'block_ids': []}]
@@ -622,6 +650,14 @@ async def test_a_length_that_was_asked_for_is_shared_out():
 def test_only_a_length_that_was_asked_for_counts(topic, said, length):
     assert research._asked_length(topic, {'length': said, 'sections': []}) == length
     assert research._asked_length(topic, [{'title': 'x'}]) is None
+
+
+def test_a_length_stays_when_the_topic_was_put_in_other_words():
+    pipeline, plan = report_pipeline(), {'title': '酶', 'length': 800, 'sections': [{'title': '抑制'}]}
+    topic = '接下来我会重点研究酶的活性中心和两类抑制剂。'
+    assert pipeline._parse_report_outline(topic, plan, []).length is None
+    pipeline._wishes = '- 写一份约 800 字的报告：酶如何工作'
+    assert pipeline._parse_report_outline(topic, plan, []).length == 800
 
 
 async def test_a_search_that_is_switched_off_is_no_lookup(monkeypatch):

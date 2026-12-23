@@ -1465,6 +1465,7 @@ class ContinuedAnswerTests(JourneyCase):
         turn = await self.app.send("酶", capability="deep_research", config={"mode": "report", "depth": "quick"})
         self.outline, _ = await self.assertJourneyHealthy(turn["id"], status="completed", answer="大纲")
         self.outline_id = self.outline["assistant_message_id"]
+        self.outline_turn = turn["id"]
 
     async def confirm(self, step):
         self.cap.script(step)
@@ -1505,6 +1506,42 @@ class ContinuedAnswerTests(JourneyCase):
     async def test_an_ordinary_answer_has_no_continued_request(self):
         self.assertIsNone(await self.app.store.continued_answer("s", self.outline_id))
         self.assertIsNone(await self.app.store.continued_answer("s", 999))
+
+    async def test_a_report_is_deleted_with_its_question(self):
+        for _attempt in range(2):  # The second one follows the first, not the outline.
+            turn = await self.confirm(fail(_HTTPError("Unauthorized", 401), after=("写到一半",)))
+            await self.assertJourneyHealthy(turn["id"], status="failed", retryable=True)
+        question, *answers = [m["id"] for m in await self.app.store.get_messages("s")]
+        self.assertEqual(3, len(answers))
+        result = await self.app.store.delete_turn_by_message("s", question)
+        self.assertEqual([question, *answers], result["message_ids"])
+        self.assertEqual([], await self.app.store.get_messages("s"))
+        await self.assertNextSendWorks()
+
+    async def test_a_report_that_was_confirmed_later_belongs_to_its_outline(self):
+        """The learner asked something else before they confirmed the outline."""
+        store = self.app.store
+        self.cap.script(say("旁边的回答。"))
+        turn = await self.app.send("什么是别构？")
+        between, _ = await self.assertJourneyHealthy(turn["id"], status="completed", answer="旁边的回答。")
+        self.cap.script(hang("写到一半"))
+        turn = await self.app.send(
+            "酶的工作方式", capability="deep_research", persist_user_message=False,
+            parent_message_id=between["assistant_message_id"],
+            config={**self.CONFIRMED, "outline_origin": {"turn_id": self.outline_turn, "request": "酶"}},
+        )
+        await self.streamed(turn["id"], "写到一半")
+        question, _outline, second, _answer = [m["id"] for m in await store.get_messages("s")]
+        self.assertTrue((await store.delete_turn_by_message("s", question))["was_active"])
+        await self.app.service.cancel_turn(turn["id"], command_id="stop")
+        stopped, _ = await self.assertJourneyHealthy(turn["id"], status="cancelled")
+        report = stopped["assistant_message_id"]
+        self.assertEqual("酶", (await store.continued_answer("s", report))["question"]["content"])
+        # Each question takes what was written for it, and only that.
+        self.assertNotIn(report, (await store.delete_turn_by_message("s", second))["message_ids"])
+        self.assertEqual(["酶", "大纲", "写到一半"], [content for _role, content, _parent in await self.rows()])
+        self.assertIn(report, (await store.delete_turn_by_message("s", question))["message_ids"])
+        self.assertEqual([], await self.rows())
 
 
 class ProviderFailureTests(JourneyCase):

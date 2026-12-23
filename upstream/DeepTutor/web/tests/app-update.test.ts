@@ -165,7 +165,7 @@ test("only non-terminal jobs remain active", () => {
   assert.equal(updateJobIsActive("failed"), false);
 });
 
-test("sidebar presents the update state as a clickable status dot", () => {
+test("sidebar names DeepSteam, not the updates of the engine's own package", () => {
   const badge = readFileSync(
     path.join(process.cwd(), "components", "sidebar", "VersionBadge.tsx"),
     "utf8",
@@ -175,12 +175,9 @@ test("sidebar presents the update state as a clickable status dot", () => {
     "utf8",
   );
 
-  assert.match(badge, /subscribeAppUpdateStatus/);
-  assert.match(badge, /label: t\("Up to date"\)/);
-  assert.match(badge, /bg-amber-500/);
-  assert.match(badge, /bg-red-500/);
+  assert.match(badge, /fetchDeepSteamVersion/);
   assert.match(badge, /href="\/settings\/about"/);
-  assert.match(badge, /aria-label=\{state\.label/);
+  assert.doesNotMatch(badge, /AppUpdateStatus/);
   assert.doesNotMatch(badge, /displayTag/);
   assert.doesNotMatch(shell, /GitHubMarkLink/);
   assert.doesNotMatch(shell, /GITHUB_REPO_URL/);

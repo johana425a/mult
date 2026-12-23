@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -68,6 +69,14 @@ class PreviewRules(unittest.TestCase):
                     shown = rows[1]["metadata"]
                     self.assertEqual((shown["tool_metadata"] if nested else shown)[key], card)
                     self.assertEqual([r["type"] for r in rows], ["tool_result", "tool_result", "done"])
+
+    def test_a_report_still_says_which_outline_it_follows(self):
+        """Without a search, nothing else in its events told it from any other answer."""
+        confirmed = event("progress", confirmed_outline={"turn_id": "t1", "sub_topics": [{"title": "Km", "overview": ""}]})
+        rows, _ = self.preview([event("progress"), confirmed, event("stage_start"), event("result", response="ok"),
+                                event("done", status="completed")])
+        self.assertEqual([row["type"] for row in rows], ["progress", "result", "done"])
+        self.assertEqual(rows[0], confirmed)
 
     def test_a_large_result_is_returned_whole(self):
         quiz = {"response": LONG, "summary": {"questions": [{"question": "Km?"}] * 40}}
@@ -210,6 +219,27 @@ class StoredConversations(unittest.IsolatedAsyncioTestCase):
             shown = await self.reopened(message)
             self.assertLess(sum(row["type"] == "tool_call" for row in shown["events"]), 200)
             self.assertEqual(shown["trace"]["tool_calls"], 350)
+
+    async def test_the_title_written_after_an_answer_does_not_lengthen_it(self):
+        turn = [{**event("session"), "timestamp": 100.0}, {**event("content", "answer"), "timestamp": 103.0},
+                {**event("done"), "timestamp": 104.0}, {**event("session_meta", title="Membranes"), "timestamp": 150.0}]
+        trace = (await self.reopened(await self.turn_with(turn)))["trace"]
+        self.assertEqual((trace["started_at"], trace["ended_at"], trace["total"]), (100.0, 104.0, 4))
+
+    async def test_nor_does_it_with_pocketbase(self):
+        from deeptutor.services.session.pocketbase_store import PocketBaseSessionStore
+
+        rows = [SimpleNamespace(type=kind, seq=seq, event_timestamp=stamp) for seq, (kind, stamp) in enumerate(
+            [("session", 100.0), ("content", 103.0), ("done", 104.0), ("session_meta", 150.0)], 1)]
+
+        def get_list(_page, count, query_params):
+            newest_first = query_params["sort"] == "-seq"
+            return SimpleNamespace(items=sorted(rows, key=lambda row: row.seq, reverse=newest_first)[:count], total_items=4)
+
+        base = SimpleNamespace(collection=lambda _name: SimpleNamespace(get_list=get_list))
+        _, trace = PocketBaseSessionStore._trace_preview(
+            PocketBaseSessionStore.__new__(PocketBaseSessionStore), base, session_id="s", turn_id="turn1")
+        self.assertEqual((trace["started_at"], trace["ended_at"], trace["total"]), (100.0, 104.0, 4))
 
     async def test_a_message_older_than_turns_opens_its_whole_trace(self):
         events = [event("thinking", "plan"), *(tool(f"read-{n}", "x" * 40_000) for n in range(12)), event("done")]

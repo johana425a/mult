@@ -18,10 +18,18 @@ export interface PendingAttachment {
   mimeType?: string;
 }
 
+/** An attachment made from a file that this page has read. */
+export interface FileAttachment extends PendingAttachment {
+  type: "image" | "file";
+  base64: string;
+  size: number;
+}
+
 export type AttachmentRejectionReason =
   | "unsupported"
   | "too_large"
-  | "quota";
+  | "quota"
+  | "unreadable";
 
 export interface AttachmentRejection {
   name: string;
@@ -29,14 +37,33 @@ export interface AttachmentRejection {
   reason: AttachmentRejectionReason;
 }
 
-/** What the learner reads about a file that a composer did not take. */
+const REJECTION_TEXTS = {
+  too_large: "File too large: {{name}}",
+  quota: "Too many files, skipped some",
+  unreadable:
+    "{{name}} could not be read, so it was not attached. It may have been moved, be locked by another program, or exist only in the cloud.",
+} as const;
+
+/** A sentence names this many files; more would push the input box away. */
+const NAMED_FILES = 3;
+
+/** What the learner reads about the files that a composer did not take. */
 export function attachmentRejectionText(
-  { name, type, reason }: AttachmentRejection,
+  rejected: AttachmentRejection[],
   t: (key: string, values?: Record<string, string>) => string,
 ): string {
-  if (reason === "too_large") return t("File too large: {{name}}", { name });
-  if (reason === "quota") return t("Too many files, skipped some");
-  return t(unsupportedFileText({ name, type }), { name });
+  const namesByText = new Map<string, string[]>();
+  for (const { name, type, reason } of rejected) {
+    const text =
+      reason === "unsupported"
+        ? unsupportedFileText({ name, type })
+        : REJECTION_TEXTS[reason];
+    namesByText.set(text, [...(namesByText.get(text) ?? []), name]);
+  }
+  return Array.from(namesByText, ([text, names]) => {
+    const named = names.slice(0, NAMED_FILES).join(t("source list separator"));
+    return t(text, { name: names.length > NAMED_FILES ? `${named}…` : named });
+  }).join(" ");
 }
 
 export function selectAttachmentFiles(
@@ -72,7 +99,7 @@ export function selectAttachmentFiles(
 
 export async function fileToPendingAttachment(
   file: File,
-): Promise<PendingAttachment> {
+): Promise<FileAttachment> {
   const raw = await readFileAsDataUrl(file);
   const svg = isSvgFilename(file.name) || file.type === "image/svg+xml";
   const isImage = !svg && file.type.startsWith("image/");
@@ -84,6 +111,30 @@ export async function fileToPendingAttachment(
     size: file.size,
     mimeType: file.type || undefined,
   };
+}
+
+/**
+ * Read the files a learner chose.
+ *
+ * A file can be gone, locked, or still in the cloud when it is read. It is
+ * named in `rejected`, and the others are attached all the same.
+ */
+export async function readAttachmentFiles<T>(
+  files: File[],
+  read: (file: File) => Promise<T>,
+): Promise<{ attachments: T[]; rejected: AttachmentRejection[] }> {
+  const attachments: T[] = [];
+  const rejected: AttachmentRejection[] = [];
+  const results = await Promise.allSettled(files.map(read));
+  results.forEach((result, index) => {
+    if (result.status === "fulfilled") {
+      attachments.push(result.value);
+      return;
+    }
+    const { name, type } = files[index];
+    rejected.push({ name, type, reason: "unreadable" });
+  });
+  return { attachments, rejected };
 }
 
 /**

@@ -4,7 +4,8 @@ import { browserStorage } from "@/shared/storage";
 
 import { useCallback, useEffect, useState } from "react";
 
-import { apiFetch, apiUrl } from "@/lib/api";
+import { apiFetch, apiUrl, requestVoid } from "@/lib/api";
+import { doneOrTold } from "@/lib/done-or-told";
 
 // Three-state autoplay model:
 //   • global default — persisted per-user (Settings › Voice → ui.voice_autoplay)
@@ -93,18 +94,24 @@ export function useVoiceAutoplayPreference() {
   }, []);
 
   const setValue = useCallback(async (next: boolean) => {
-    setVal(next);
-    cachedGlobal = next;
-    if (typeof window !== "undefined") {
+    const show = (shown: boolean) => {
+      setVal(shown);
+      cachedGlobal = shown;
       window.dispatchEvent(
-        new CustomEvent(GLOBAL_EVENT, { detail: { value: next } }),
+        new CustomEvent(GLOBAL_EVENT, { detail: { value: shown } }),
       );
-    }
-    await apiFetch(apiUrl("/api/settings/voice-autoplay"), {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ voice_autoplay: next }),
-    });
+    };
+    show(next);
+    const saved = await doneOrTold(
+      () =>
+        requestVoid(apiUrl("/api/settings/voice-autoplay"), {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ voice_autoplay: next }),
+        }),
+      "save",
+    );
+    if (!saved) show(!next);
   }, []);
 
   return { value, setValue, loading };

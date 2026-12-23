@@ -7,12 +7,12 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 from pathlib import Path, PureWindowsPath
 import re
 
 import httpx
 
+from integration import document_reader_call as reader_call
 from integration.harness_bridge import HarnessError, HarnessTransport
 
 _ROOT = Path(__file__).resolve().parents[1]
@@ -293,10 +293,7 @@ async def load_workspace_dependencies() -> dict:
 
 
 def _runtime_paths():
-    # Installation-owned runtime, independent of ambient PATH and user site.
-    portable = _ROOT / 'runtime' / 'python' / 'python.exe'
-    development = _ROOT / 'runtime' / 'deeptutor-venv' / 'Scripts' / 'python.exe'
-    return (portable if portable.is_file() else development), _ROOT / 'scripts' / 'workspace_document_reader.py'
+    return reader_call.runtime_python(), _ROOT / 'scripts' / 'workspace_document_reader.py'
 
 
 async def read_managed_document(root: Path, path: str, action='read', **payload) -> dict:
@@ -312,48 +309,32 @@ parser enforces canonical/reparse boundaries and budgets in both entrypoints.
         trusted_root = Path(root)
         if not trusted_root.is_absolute():
             raise ValueError('document_root_invalid')
-        python, _ = _runtime_paths()
-        helper = _ROOT / 'scripts/document_job_worker.py'
-        if not python.is_file() or not helper.is_file():
-            return _failure('document_runtime_unavailable', 'Document not read: the installed reader is incomplete.')
-        allowed = {'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'PATH', 'PATHEXT', 'TEMP', 'TMP'}
-        environment = {key: value for key, value in os.environ.items() if key.upper() in allowed}
-        environment.update(PYTHONUTF8='1', PYTHONDONTWRITEBYTECODE='1', PYTHONNOUSERSITE='1')
-        try:
-            max_bytes = min(512 * 1024 * 1024, max(1024 * 1024, int(os.environ.get('EDUAGENT_DOCUMENT_MAX_BYTES', str(512 * 1024 * 1024)))))
-        except ValueError:
-            max_bytes = 512 * 1024 * 1024
-        environment['EDUAGENT_DOCUMENT_MAX_BYTES'] = str(max_bytes)
-        arguments = [str(python), '-I', '-B', str(helper)]
-        if os.environ.get('DEEPSTEAM_HARNESS_TEST_ROOT'):
-            arguments += ['--test-root', os.environ['DEEPSTEAM_HARNESS_TEST_ROOT']]
+        command = reader_call.command(_runtime_paths()[0])
+        if command is None:
+            return reader_call.unavailable()
+        interruptions = 0
         while True:
             process = await asyncio.create_subprocess_exec(
-                *arguments, stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
-                env=environment, **({'creationflags': 0x08000000} if os.name == 'nt' else {}),
+                *command, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL, **reader_call.options(),
             )
             try:
-                stdout, _ = await asyncio.wait_for(process.communicate(json.dumps(
-                    {**request, 'action': action, 'root': str(trusted_root)}, ensure_ascii=False,
-                ).encode('utf-8')), timeout=35)
-            except (asyncio.CancelledError, asyncio.TimeoutError):
+                output, _ = await asyncio.wait_for(process.communicate(reader_call.question(
+                    {**request, 'action': action, 'root': str(trusted_root)})), timeout=reader_call.ANSWER_SECONDS)
+            except asyncio.TimeoutError:
+                interruptions += 1
+                if interruptions == reader_call.INTERRUPTIONS:
+                    return reader_call.interrupted()
+                continue
+            finally:
                 if process.returncode is None:
                     process.kill()  # Only the short waiter, not its detached queue.
-                await process.wait()
-                raise
-            if len(stdout) > 24 * 1024 * 1024:
-                return _failure('document_result_limit', 'The document result exceeds the reading limit. Reduce the page range.')
-            result = json.loads(stdout)
-            if not isinstance(result, dict):
-                raise ValueError('document_result_invalid')
-            if action != 'read' or result.get('status') not in {'queued', 'running'}:
+                    await process.wait()
+            interruptions = 0
+            result = reader_call.answer(process.returncode, output)
+            if action != 'read' or not reader_call.under_way(result):
                 return result
             request['job_id'] = result['job_id']
             await asyncio.sleep(.25)
-    except asyncio.CancelledError:
-        raise
-    except asyncio.TimeoutError:
-        return _failure('document_connection_interrupted', 'The document connection was interrupted. The task is retained; continue shortly.', retryable=True)
     except (OSError, ValueError):
-        return _failure('document_reader_failed', 'Document not read: the file path, format, or reader is unavailable.')
+        return reader_call.answer(1, b'')

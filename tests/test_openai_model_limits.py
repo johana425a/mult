@@ -18,6 +18,7 @@ from deeptutor.services.llm.openai_models import (
 from deeptutor.services.llm.provider_core import OpenAICompatProvider
 from deeptutor.services.llm.provider_core.anthropic_provider import AnthropicProvider
 from deeptutor.services.llm.provider_core.azure_openai_provider import AzureOpenAIProvider
+from deeptutor.services.llm.provider_core.openai_responses import add_chat_settings
 from deeptutor.services.llm.reasoning_params import build_openai_compatible_reasoning_kwargs
 from deeptutor.services.model_selection.reasoning import supported_reasoning_efforts
 from deeptutor.services.provider_registry import find_by_name, model_overrides_for
@@ -127,6 +128,16 @@ def test_both_openai_routes_send_the_raised_level_and_leave_room_for_it():
         later = build(LOOKED, CLOCK, None, 4000, 0.7, 'low', None)
         assert (first['reasoning'], later['reasoning']) == ({'effort': 'medium'}, {'effort': 'low'})
         assert first['max_output_tokens'] == openai_output_limit('gpt-6-luna', 'medium', 4000) > later['max_output_tokens']
+
+
+def test_the_chat_name_of_a_limit_leaves_the_same_room():
+    """Books, quizzes and reports name their limit like this. The whole of it was theirs and their thinking's."""
+    body = provider()._build_responses_body(ASKED, None, 'gpt-6-luna', 12_000, 0.7, 'high', None)
+    built = body['max_output_tokens']
+    add_chat_settings(body, {'max_completion_tokens': 12_000})
+    assert body['max_output_tokens'] == built == openai_output_limit('gpt-6-luna', 'high', 12_000) > 40_000
+    add_chat_settings(body, {'max_output_tokens': 5_000})  # The name of this protocol means the whole reply.
+    assert body['max_output_tokens'] == 5_000
 
 
 def test_a_level_is_left_out_when_the_model_is_unknown():
@@ -269,6 +280,18 @@ def test_a_refused_vendor_field_is_left_out_and_a_word_like_it_is_not():
     with pytest.raises(BadRequestError):
         send(create, extra_body=fields)
     assert len(sent) == 1
+
+
+def test_a_service_asks_for_the_thought_of_every_answer_or_knows_no_such_field():
+    history = [{'role': 'user', 'content': '1'}, {'role': 'assistant', 'content': '2', 'reasoning_content': 'a thought'}, {'role': 'assistant', 'content': '3'}]
+    for words, thoughts in (('The `reasoning_content` in the thinking mode must be passed back to the API.', ['a thought', ' ']),
+                            ("property 'reasoning_content' is unsupported", [None, None])):
+        request_limits._REFUSED.clear()
+        create, sent = relay(refusal(words))
+        assert send(create, messages=history) == 'ok' and send(create, messages=history) == 'ok'
+        assert len(sent) == 3 and all([item.get('reasoning_content') for item in request['messages'][1:]] == thoughts for request in sent[1:])
+    # The conversation itself is left as it is.
+    assert 'reasoning_content' not in history[2]
 
 
 def test_anthropics_api_keeps_its_thinking_inside_the_answer():

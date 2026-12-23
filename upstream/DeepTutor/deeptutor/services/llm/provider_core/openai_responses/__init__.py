@@ -2,6 +2,7 @@
 
 from .converters import (
     add_chat_settings,
+    conversation_body,
     convert_messages,
     convert_tool_choice,
     convert_tools,
@@ -22,6 +23,7 @@ from .parsing import (
 
 __all__ = [
     "add_chat_settings",
+    "conversation_body",
     "convert_messages",
     "convert_tool_choice",
     "convert_tools",

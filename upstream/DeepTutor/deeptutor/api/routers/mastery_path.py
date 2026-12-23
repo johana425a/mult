@@ -43,12 +43,12 @@ from deeptutor.learning.objective_relations import (
 from deeptutor.learning.service import LearningService
 from deeptutor.learning.storage import LearningConflictError, LearningStore
 from deeptutor.learning.topic_generation import MAX_MODULE_LIMIT
-from deeptutor.learning.whole_documents import Progress
+from deeptutor.learning.topic_materials import Chosen, chosen_for
 from deeptutor.learning.workspace_sources import (
     begin_reading,
     failure_code,
+    materials_progress,
     present_original,
-    reading_progress,
 )
 from deeptutor.services.settings.interface_settings import get_response_language
 from deeptutor.utils.json_parser import parse_json_response
@@ -123,13 +123,22 @@ def _validate_runnable_modules(modules: list[LearningModule], *, status_code: in
             )
 
 
+#: Before that, another run of the app was at work.
+_STARTED = time.time()
+
+
 async def _cancel_active_learning_turn(book_id: str) -> None:
     learning_store = LearningStore()
     turns = _turn_application_service()
     lease = await asyncio.to_thread(learning_store.get_path_lease, book_id)
     if lease is not None:
         if lease.session_id == "__path_api__":
-            # Another administrative mutation owns the path. The caller's
+            if lease.acquired_at < _STARTED:
+                # The app was closed in the middle of it, and nobody ends it any more.
+                await asyncio.to_thread(
+                    learning_store.release_path_lease, book_id, turn_id=lease.turn_id
+                )
+            # Else another administrative mutation owns the path. The caller's
             # acquisition attempt will return a deterministic HTTP 409.
             return
         if await turns.cancel_turn_and_wait(lease.turn_id):
@@ -318,6 +327,15 @@ class MaterialProgressRequest(BaseModel):
     #: Read them to their end. Without it, a scanned textbook is only looked at,
     #: to tell the learner who is still choosing how long it will take.
     whole: bool = False
+    #: The goal that has them, or what a book from them is to teach. It decides
+    #: which documents of a large base are read.
+    path_id: str = ""
+    goal: str = ""
+
+
+class OpenSourceRequest(BaseModel):
+    #: Which document of a knowledge base, as a knowledge point names it.
+    name: str = Field(default="", max_length=2048)
 
 
 class LearnerOverrideRequest(BaseModel):
@@ -680,7 +698,7 @@ async def create_topic(body: ConfirmTopicRequest):
         map_seed=store._default_map_seed(path_id),
     )
     # The first session asks for the text. By then a good part of it is there.
-    await begin_reading(sources)
+    await begin_reading(sources, goal=body.goal.strip() or body.name.strip())
     # A name is a different object from a goal: the goal is the sentence they
     # wrote, the name is the label they will recognise in a list months later.
     # The task model writes it; the truncated goal stands in when it cannot.
@@ -792,26 +810,37 @@ async def change_topic_sources(path_id: str, body: ChangeTopicSourcesRequest):
         raise HTTPException(status_code=404, detail="Mastery topic not found") from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    await begin_reading(added)
+    chosen = await asyncio.to_thread(chosen_for, path_id, LearningStore())
+    await begin_reading(chosen.sources, goal=chosen.goal or chosen.name, taught=chosen.taught)
     return await asyncio.to_thread(_topic_payload, LearningStore(), path_id)
 
 
 @router.post("/topics/{path_id}/sources/{source_id}/open")
-async def open_topic_source(path_id: str, source_id: str) -> dict:
+async def open_topic_source(
+    path_id: str, source_id: str, body: OpenSourceRequest | None = None
+) -> dict:
     """The file of a material, as something the file preview can show."""
     _validate_book_id(path_id)
-    topic = await asyncio.to_thread(LearningStore().get_topic, path_id)
-    if topic is None:
-        raise HTTPException(status_code=404, detail="Mastery topic not found")
-    for source in topic.sources:
-        if source.id == source_id and source.kind == TopicSourceKind.WORKSPACE_FILE:
-            break
-    else:
+    chosen = await asyncio.to_thread(chosen_for, path_id, LearningStore())
+    files = await asyncio.to_thread(chosen.files)
+    documents = [row for found in files for row in found.documents if row.id == source_id]
+    if not documents:
         raise HTTPException(status_code=404, detail="Material not found")
     try:
-        return {"item": await asyncio.to_thread(present_original, source)}
+        document = _named(documents, body.name if body else "")
+        return {"item": await asyncio.to_thread(present_original, document)}
     except (OSError, ValueError) as exc:
         raise HTTPException(status_code=404, detail={"code": failure_code(str(exc))}) from exc
+
+
+def _named(documents: list[TopicSource], name: str) -> TopicSource:
+    """The one of a knowledge base that a knowledge point names; a file is its only one."""
+    name = " ".join(name.split())
+    for document in documents:
+        in_base = document.metadata.get("kb_name")
+        if not in_base or name in ("", " ".join(document.label.split())):
+            return document
+    raise ValueError("workspace_document_gone")
 
 
 @router.post("/materials/progress")
@@ -819,15 +848,18 @@ async def material_progress(body: MaterialProgressRequest) -> dict:
     """How far the files among some materials have been read.
 
     Asking begins the reading, behind the request. Materials that are not files
-    (a knowledge base, a notebook) have nothing to wait for and count as ready.
+    (a notebook, a conversation) have nothing to wait for and count as ready.
     """
-
-    async def of(source: TopicSource) -> Progress:
-        if source.kind != TopicSourceKind.WORKSPACE_FILE:
-            return Progress("ready")
-        return await reading_progress(source, whole=body.whole)
-
-    rows = await asyncio.gather(*map(of, _topic_sources(body.sources)))
+    chosen = Chosen()
+    if body.path_id:
+        _validate_book_id(body.path_id)
+        chosen = await asyncio.to_thread(chosen_for, body.path_id, LearningStore())
+    rows = await materials_progress(
+        _topic_sources(body.sources),
+        whole=body.whole,
+        goal=body.goal or chosen.goal or chosen.name,
+        taught=chosen.taught,
+    )
     return {"materials": [asdict(row) for row in rows]}
 
 
@@ -850,8 +882,8 @@ async def edit_topic_map(path_id: str, body: EditTopicMapRequest):
     if body.expected_revision is not None and body.expected_revision != progress.version:
         raise HTTPException(status_code=409, detail=conflict)
     existing_module_ids = {module.id for module in progress.modules}
-    existing_objective_ids = {
-        point.id for module in progress.modules for point in module.knowledge_points
+    existing_objectives = {
+        point.id: point for module in progress.modules for point in module.knowledge_points
     }
     try:
         modules = materialize_modules(
@@ -859,7 +891,7 @@ async def edit_topic_map(path_id: str, body: EditTopicMapRequest):
             _module_payloads(body.modules),
             strict=True,
             existing_module_ids=existing_module_ids,
-            existing_objective_ids=existing_objective_ids,
+            existing_objective_ids=set(existing_objectives),
             existing_objective_counts={
                 module.id: len(module.knowledge_points) for module in progress.modules
             },
@@ -867,6 +899,12 @@ async def edit_topic_map(path_id: str, body: EditTopicMapRequest):
         )
     except TopicGenerationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    for module in modules:
+        for point in module.knowledge_points:
+            if before := existing_objectives.get(point.id):
+                # The editor does not show these, so it cannot have changed them.
+                point.places = before.places
+                point.required_visual_tasks = before.required_visual_tasks
 
     async with _exclusive_path_mutation(path_id, create_unbound_path=False):
         try:
@@ -1377,6 +1415,17 @@ async def get_objective_report(book_id: str, kp_id: str):
         attempt["prompt"] = prompts.get(attempt["question_id"], "")
     report["evidence"] = [item.model_dump(mode="json") for item in evidence]
     report["evidence_count"] = evidence_count
+    # A place opens in the material that it belongs to.
+    topic = await asyncio.to_thread(store.get_topic, book_id)
+    sources = {
+        source.id: source.model_dump(mode="json", exclude={"excerpt"})
+        for source in (topic.sources if topic else ())
+    }
+    report["places"] = [
+        {**place, "source": sources[place["source_id"]]}
+        for place in report["places"]
+        if place["source_id"] in sources
+    ]
     return {"book_id": book_id, "path_revision": progress.version, "objective": report}
 
 

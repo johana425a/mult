@@ -30,7 +30,12 @@ from deeptutor.agents.research.utils.readings import Reading, of_result  # noqa:
 from deeptutor.core.context import Attachment, UnifiedContext  # noqa: E402
 from deeptutor.learning.lesson_brief import places_label  # noqa: E402
 from deeptutor.runtime.stream_bus import StreamBus  # noqa: E402
-from deeptutor.tools.source_pages import source_page, source_passages, units_read  # noqa: E402
+from deeptutor.tools.source_pages import (  # noqa: E402
+    source_page,
+    source_passages,
+    source_places,
+    units_read,
+)
 
 LLM = SimpleNamespace(
     binding='openai', model='gpt-x', api_key='k', base_url='u', api_version=None, extra_headers={},
@@ -259,6 +264,9 @@ class WhatAToolHasRead(unittest.TestCase):
         self.assertEqual(rows[0].place, ('page', '5'))
         self.assertEqual([row.place[1] for row in rows], [str(number) for number in range(5, 5 + len(rows))])
         self.assertEqual({row.name for row in rows}, {'讲义.pdf'})
+        body, details = source_places(text, '3-4, 9')
+        rows = of_result('read_source', body, {**details, 'source_id': 'at-1'}, [], given)
+        self.assertEqual([row.place for row in rows], [('page', '3'), ('page', '4'), ('page', '9')])
         body, details = source_passages(text, '竞争性抑制剂')
         rows = of_result('read_source', body, {**details, 'source_id': 'at-1'}, [], given)
         self.assertEqual([row.place for row in rows], [('page', '12')])
@@ -397,7 +405,8 @@ class WhatIsKeptOfAReport(Reports):
 class TheRequestItself(unittest.TestCase):
     """What :class:`DeepResearchCapability` makes of a turn before a pipeline runs."""
 
-    def run_with(self, given: TurnSources, *, message='根据附件写一份报告', attachments=(), config=None, opened=None, metadata=None):
+    def run_with(self, given: TurnSources, *, message='根据附件写一份报告', attachments=(), config=None, opened=None, metadata=None,
+                 result=None):
         calls, stream = [], StreamBus()
 
         class Pipeline:
@@ -406,7 +415,7 @@ class TheRequestItself(unittest.TestCase):
 
             async def run(self, **options):
                 calls.append(options)
-                return {}
+                return result or {}
 
         async def found(_context, **options):
             calls.append(options)
@@ -422,6 +431,7 @@ class TheRequestItself(unittest.TestCase):
                 mock.patch.object(research_capability, 'load_config_with_main', lambda _name: {}):
             asyncio.run(research_capability.DeepResearchCapability().run(context, stream))
         said = ''.join(event.content for event in stream._history if event.type.value == 'content')
+        self.events = [(event.type.value, event.metadata) for event in stream._history]
         return calls, said
 
     def test_a_file_that_nobody_can_read_is_no_report_about_something_else(self):
@@ -450,6 +460,25 @@ class TheRequestItself(unittest.TestCase):
         self.assertEqual([row.title for row in calls[-1]['confirmed_outline']], ['抑制'])
         calls, _ = self.run_with(sources(), config=confirmed)
         self.assertEqual(calls[0]['request'], '')  # Then the topic is all there is.
+
+    def test_the_confirmation_brings_back_which_request_the_outline_was_for(self):
+        """Something else may have been asked before the learner confirmed it."""
+        plan = {'outline_preview': True, 'topic': '酶的抑制', 'sub_topics': []}
+        self.run_with(sources(), message='[Page]\n第 1 页', result=plan, metadata={
+            'turn_id': 'turn-1', 'learner_message': '根据第 12 到 14 页写一份报告'})
+        config = self.events[-1][1]['research_config']
+        self.assertEqual(config['outline_origin'], {'turn_id': 'turn-1', 'request': '根据第 12 到 14 页写一份报告'})
+
+        changed = [{'title': '抑制', 'overview': ''}, {'title': '我加的一节', 'overview': '看图'}]
+        calls, _ = self.run_with(sources(), config={**config, 'confirmed_outline': changed}, metadata={
+            '_learner_messages': ['根据第 12 到 14 页写一份报告', '什么是别构？']})
+        self.assertEqual(calls[0]['request'], '根据第 12 到 14 页写一份报告')
+        # The page draws the report under this outline, also after a reload.
+        self.assertEqual(self.events[0][0], 'progress')
+        self.assertEqual(self.events[0][1]['confirmed_outline'], {'turn_id': 'turn-1', 'sub_topics': changed})
+
+        self.run_with(sources(), message='长' * 5_000, result=plan)
+        self.assertEqual(self.events[-1][1]['research_config']['outline_origin'], {'turn_id': '', 'request': ''})
 
     def test_the_conversation_and_the_wishes_go_along(self):
         calls, _ = self.run_with(sources(), metadata={

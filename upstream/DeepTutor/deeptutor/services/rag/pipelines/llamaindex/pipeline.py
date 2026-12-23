@@ -5,7 +5,6 @@ from deeptutor.product_brand import PRODUCT_NAME
 
 import asyncio
 from contextvars import copy_context
-import json
 import logging
 from pathlib import Path
 import threading
@@ -25,6 +24,7 @@ from deeptutor.services.rag.index_versioning import (
     write_version_meta,
 )
 from deeptutor.services.rag.kb_paths import resolve_kb_dir
+from deeptutor.services.rag.provider_binding import load_kb_config_entry
 from deeptutor.services.rag.visual_assets import VisualAssetStore
 
 from . import source_changes, storage
@@ -359,12 +359,7 @@ class LlamaIndexPipeline:
         )
 
     def _kb_entry(self, kb_name: str) -> dict[str, Any]:
-        try:
-            with open(Path(self.kb_base_dir) / "kb_config.json", encoding="utf-8") as handle:
-                entry = json.load(handle).get("knowledge_bases", {}).get(kb_name)
-        except (OSError, ValueError, AttributeError):
-            return {}
-        return entry if isinstance(entry, dict) else {}
+        return load_kb_config_entry(self.kb_base_dir, kb_name)
 
     def _embedding_mismatch_warning(self, kb_name: str) -> str:
         try:

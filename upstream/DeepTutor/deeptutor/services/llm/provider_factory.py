@@ -6,6 +6,7 @@ import asyncio
 from collections import OrderedDict
 import contextlib
 import hashlib
+from importlib import import_module
 import json
 import threading
 from typing import Any
@@ -54,6 +55,44 @@ def _provider_cache_key(config: LLMConfig, loop: asyncio.AbstractEventLoop) -> t
     )
 
 
+#: What is loaded for a backend. An SDK leaves most of itself for its first request.
+_LIBRARIES = {
+    "azure_openai": ("azure_openai_provider", "openai.resources"),
+    "anthropic": ("anthropic_provider", "anthropic.resources"),
+    "codebuddy": ("codebuddy_http_provider",),
+    "github_copilot": ("github_copilot_provider", "openai.resources"),
+    "openai_codex": ("openai_codex_provider",),
+}
+_OPENAI_COMPATIBLE = ("openai_compat_provider", "openai.resources")
+_loaded: set[str] = set()
+
+
+def _backend(llm_config: LLMConfig) -> str:
+    provider_name = llm_config.provider_name or llm_config.binding
+    backend = effective_backend(find_by_name(provider_name), llm_config.api_format)
+    if backend == "openai_compat" and provider_name == "openai" and llm_config.api_version:
+        # An OpenAI profile carrying an api_version is an Azure deployment typed
+        # under the generic vendor. The agentic client has always sent those to
+        # the Azure SDK; the services path must make the same call.
+        return "azure_openai"
+    return backend
+
+
+async def load_library(llm_config: LLMConfig) -> None:
+    """Load a backend's SDK beside the event loop, before its first request.
+
+    That takes a second or more, and every chat and screen waited for it.
+    """
+    backend = _backend(llm_config)
+    if backend in _loaded:
+        return
+    for name in _LIBRARIES.get(backend, _OPENAI_COMPATIBLE):
+        if name.endswith("_provider"):
+            name = f"deeptutor.services.llm.provider_core.{name}"
+        await asyncio.to_thread(import_module, name)
+    _loaded.add(backend)
+
+
 def _build_runtime_provider(
     llm_config: LLMConfig,
     *,
@@ -63,12 +102,7 @@ def _build_runtime_provider(
     provider_name = llm_config.provider_name or llm_config.binding
     api_key = llm_config.get_api_key()
     spec = find_by_name(provider_name)
-    backend = effective_backend(spec, llm_config.api_format)
-    if backend == "openai_compat" and provider_name == "openai" and llm_config.api_version:
-        # An OpenAI profile carrying an api_version is an Azure deployment typed
-        # under the generic vendor. The agentic client has always sent those to
-        # the Azure SDK; the services path must make the same call.
-        backend = "azure_openai"
+    backend = _backend(llm_config)
 
     if backend == "openai_codex":
         from deeptutor.services.llm.provider_core.openai_codex_provider import (
@@ -267,6 +301,7 @@ __all__ = [
     "build_isolated_provider",
     "close_runtime_provider_pool",
     "get_runtime_provider",
+    "load_library",
     "reset_runtime_provider_pool",
     "runtime_provider_pool_size",
 ]

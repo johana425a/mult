@@ -149,8 +149,9 @@ def core_visualizers() -> tuple[VisualizerPlugin, ...]:
 
 Return one well-formed raw <svg> element with xmlns and camel-case viewBox.
 Use a transparent background and the host classes t/th/ts, box, arr, leader,
-and c-gray/c-blue/c-teal/c-coral/c-purple/c-green/c-amber/c-red. Do not hardcode
-text colors. Include <title> and <desc>. Calculate positions before drawing;
+and c-gray/c-blue/c-teal/c-coral/c-purple/c-green/c-amber/c-red. A c-* class on a
+<g> colors its shapes (fill and stroke), its curves and lines (stroke only) and its
+text. Do not hardcode text colors. Include <title> and <desc>. Calculate positions before drawing;
 no labels, boxes or arrows may overlap or leave the viewBox.
 """,
             ),

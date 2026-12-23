@@ -480,17 +480,19 @@ export async function recordQuizResults(
   await expectJson<{ recorded: boolean }>(response);
 }
 
+/** Delete a question or an answer; the ids of everything that went with it. */
 export async function deleteMessage(
   sessionId: string,
   messageId: number,
-): Promise<void> {
+): Promise<number[]> {
   const response = await apiFetch(
     apiUrl(`/api/sessions/${sessionId}/messages/${messageId}`),
     {
       method: "DELETE",
     },
   );
-  await expectJson<{ deleted: boolean }>(response);
+  const result = await expectJson<{ deleted: boolean; message_ids?: number[] }>(response);
+  return result.message_ids ?? [];
 }
 
 export async function updateBranchSelection(

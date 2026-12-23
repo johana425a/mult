@@ -27,6 +27,7 @@ from ..base import (
     join_audio_path,
 )
 from ..config import STTConfig, TTSConfig
+from integration.host_transport import model_http_client
 
 
 def _headers(config: TTSConfig | STTConfig, resource: str) -> dict[str, str]:
@@ -86,7 +87,7 @@ class VolcengineTTSAdapter(BaseTTSAdapter):
         complete = False
         try:
             async with asyncio.timeout(config.request_timeout):
-                async with httpx.AsyncClient(timeout=config.request_timeout) as client:
+                async with model_http_client(timeout=config.request_timeout) as client:
                     async with client.stream(
                         "POST",
                         url,
@@ -148,7 +149,7 @@ class VolcengineSTTAdapter(BaseSTTAdapter):
         if config.language:
             payload["audio"]["language"] = config.language
         try:
-            async with httpx.AsyncClient(timeout=config.request_timeout) as client:
+            async with model_http_client(timeout=config.request_timeout) as client:
                 response = await client.post(
                     join_audio_path(config.base_url, "auc/bigmodel/recognize/flash"),
                     headers=headers,

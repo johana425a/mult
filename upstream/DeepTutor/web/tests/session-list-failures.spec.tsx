@@ -26,10 +26,7 @@ it("says that a conversation was not deleted or renamed", async () => {
   fireEvent.change(screen.getByDisplayValue("光合作用"), { target: { value: "暗反应" } });
   fireEvent.keyDown(screen.getByDisplayValue("暗反应"), { key: "Enter" });
   await waitFor(() => expect(mocks.notify).toHaveBeenCalledTimes(2));
-  for (const [text, options] of mocks.notify.mock.calls) {
-    expect(text).not.toMatch(/fetch/i);
-    expect(options).toEqual({ tone: "error" });
-  }
+  for (const [text] of mocks.notify.mock.calls) expect(text).not.toMatch(/fetch/i);
   expect(screen.getByDisplayValue("暗反应")).toBeInTheDocument();
 });
 

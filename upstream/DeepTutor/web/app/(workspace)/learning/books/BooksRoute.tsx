@@ -22,8 +22,8 @@ import {
   type MadeBook,
 } from '@/lib/book-orders'
 import { bookHealthKey, isWritten } from '@/lib/book-activity'
-import { bookErrorMessage } from '@/lib/book-errors'
-import { learnerActionNotice } from '@/lib/learner-failure'
+import { bookErrorMessage, bookStopReason } from '@/lib/book-errors'
+import { learnerActionNotice, type LearnerActionKind } from '@/lib/learner-failure'
 import { learningCaptureNote } from '@/lib/learning-capture-note'
 import type {
   Block,
@@ -234,7 +234,7 @@ function BookPageInner() {
 
   /** Run a mutation, surfacing failures instead of dropping them. */
   const guard = useCallback(
-    async (action: string, run: () => Promise<void>): Promise<void> => {
+    async (action: string, run: () => Promise<void>, kind?: LearnerActionKind): Promise<void> => {
       try {
         await withLatestRevision(run)
       } catch (err) {
@@ -249,7 +249,7 @@ function BookPageInner() {
             }
           )
         }
-        notify(bookErrorMessage(err, t, i18n?.language), {
+        notify(bookErrorMessage(err, t, i18n?.language, kind), {
           tone: 'info',
           durationMs: 8000,
         })
@@ -295,6 +295,9 @@ function BookPageInner() {
       if (!current || current.book.id !== page.book_id) return current
       const index = current.pages.findIndex(p => p.id === page.id)
       if (index < 0) return current
+      // A slow answer can arrive after the one that says the chapter is done. Equal times
+      // are right: a summary gets its blocks, or a chapter being written gets another one.
+      if (page.updated_at < current.pages[index].updated_at) return current
       const pages = [...current.pages]
       pages[index] = page
       return {
@@ -682,6 +685,7 @@ function BookPageInner() {
     }
     if (!settled.result) return 'stopped'
     const { book, proposal } = settled.result
+    revisionRef.current = book.revision
     setPendingBook(book)
     setPendingProposal(proposal)
     setSelectedBookId(book.id)
@@ -698,19 +702,18 @@ function BookPageInner() {
   const handleConfirmProposal = async (edited: BookProposal) => {
     if (!pendingBook || pendingBook.can_edit === false) return
     setConfirmingProposal(true)
-    try {
+    await guard('Confirm proposal', async () => {
       // No per-action event callback: the book now has a stream of its own,
       // and `useBookStream` is already listening. Passing one too would feed
       // the timeline every event twice.
-      const result = await bookApi.confirmProposal(pendingBook.id, edited, pendingBook.revision)
+      const result = await bookApi.confirmProposal(pendingBook.id, edited, currentRevision())
       setPendingBook(result.book)
       setPendingProposal(null)
       await loadBookDetail(result.book.id)
       setView('spine')
       await refreshBooks()
-    } finally {
-      setConfirmingProposal(false)
-    }
+    }, 'generate')
+    setConfirmingProposal(false)
   }
 
   const handleConfirmSpine = async (
@@ -720,7 +723,7 @@ function BookPageInner() {
   ) => {
     if (!detail || !canEditBook) return
     setConfirmingSpine(true)
-    try {
+    await guard('Confirm outline', async () => {
       const confirmed = await bookApi.confirmSpine(
         detail.book.id,
         spine,
@@ -740,9 +743,8 @@ function BookPageInner() {
         void compilePage(firstPage.id)
       }
       await refreshBooks()
-    } finally {
-      setConfirmingSpine(false)
-    }
+    }, 'generate')
+    setConfirmingSpine(false)
   }
 
   const compilePage = useCallback(
@@ -1127,8 +1129,12 @@ function BookPageInner() {
 
   // A client-side route change may arrive before the next book's detail.
   // Keep the previous reader, sidebar, and activity out of the new URL.
-  const displayView = requestedBookId && (selectedBookId !== requestedBookId || detail?.book.id !== requestedBookId)
-    ? 'opening' : view
+  const elsewhere = requestedBookId && (selectedBookId !== requestedBookId || detail?.book.id !== requestedBookId)
+  // The outline of the draft on screen may come without an answer to its own request: a computer
+  // that goes to sleep cuts the page's connections, and the outline is written all the same.
+  const outlined = view === 'creator' && detail?.book.id === pendingBook?.id &&
+    detail?.book.status === 'spine_ready' && Boolean(detail.spine)
+  const displayView = elsewhere ? 'opening' : outlined ? 'spine' : view
 
   useEffect(
     () => () => {
@@ -1246,6 +1252,8 @@ function BookPageInner() {
                   onConfirm={handleConfirmSpine}
                   loading={confirmingSpine}
                   depth={detail.book.depth}
+                  language={detail.book.language}
+                  chapterLength={detail.book.proposal?.chapter_length}
                   initialBlockTypes={
                     Array.isArray(detail.book.metadata?.block_types)
                       ? (detail.book.metadata.block_types as string[])
@@ -1271,6 +1279,7 @@ function BookPageInner() {
                 expectedRevision={expectedRevision}
                 onRevisionChange={applyBookRevision}
                 explorationFailed={!!detail?.book.metadata?.exploration_failed}
+                failuresExplained={Boolean(bookStopReason(detail?.book))}
                 onRecompile={
                   canEditBook
                     ? pageId => {
@@ -1302,6 +1311,10 @@ function BookPageInner() {
                     page={selectedPage}
                     bookId={detail?.book.id}
                     bookLanguage={detail?.book.language}
+                    shared={detail?.book.source === 'shared'}
+                    writtenFrom={
+                      detail?.spine?.chapters.find(({ id }) => id === selectedPage?.chapter_id)?.places
+                    }
                     loading={!!compilingPageId && compilingPageId === selectedPage?.id}
                     onRegenerateBlock={
                       canEditBook ? block => void handleRegenerateBlock(block) : undefined
@@ -1337,6 +1350,11 @@ function BookPageInner() {
                     onRecompile={
                       canEditBook && selectedPage
                         ? () => void compilePage(selectedPage.id, true)
+                        : undefined
+                    }
+                    onWriteMissing={
+                      canEditBook && selectedPage
+                        ? () => void compilePage(selectedPage.id)
                         : undefined
                     }
                     onCaptureSelection={payload =>

@@ -17,6 +17,7 @@ from deeptutor.services.generation_http import (
 )
 from deeptutor.services.imagegen.base import BaseImagegenAdapter
 from deeptutor.services.imagegen.config import ImagegenConfig
+from integration.host_transport import model_http_client
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +40,7 @@ class DashScopeImagegenAdapter(BaseImagegenAdapter):
         submit_url = join_api_path(config.base_url, _SUBMIT_PATH)
         logger.debug("DashScope image submit url=%s model=%s", submit_url, config.model)
         try:
-            async with httpx.AsyncClient(timeout=config.request_timeout) as client:
+            async with model_http_client(timeout=config.request_timeout) as client:
                 resp = await client.post(submit_url, headers=headers, json=payload)
                 raise_for_provider(resp, "DashScope image task submission")
                 task_id = self._task_id(resp)

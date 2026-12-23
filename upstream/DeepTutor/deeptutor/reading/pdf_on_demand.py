@@ -74,8 +74,9 @@ def page_text_layer(store, material_id: str, locator: int) -> str:
     if cached.is_file():
         return cached.read_text('utf-8')
     import pymupdf
+    from scripts.workspace_document_reader import page_text
     with pymupdf.open(store.raw_path(material_id)) as document:
-        return document[locator - 1].get_text('text') if 1 <= locator <= document.page_count else ''
+        return page_text(document[locator - 1], sort=False) if 1 <= locator <= document.page_count else ''
 
 
 def browser_pdf(store, material_id: str) -> Path:

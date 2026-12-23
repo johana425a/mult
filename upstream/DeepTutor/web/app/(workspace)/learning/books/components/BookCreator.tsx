@@ -4,7 +4,8 @@ import { PageContainer, PageHeader } from '@/components/layout/FeaturePage'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ChevronUp, Database, Loader2, Pencil, Sparkles } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { LearnerFacingError, learnerActionErrorText } from '@/lib/learner-failure'
+import { bookErrorMessage } from '@/lib/book-errors'
+import { LearnerFacingError } from '@/lib/learner-failure'
 import { useAppShell } from '@/context/AppShellContext'
 import { useCarriedState } from '@/hooks/useCarriedState'
 import { useFormDraft } from '@/hooks/useFormDraft'
@@ -13,6 +14,7 @@ import { SaveDestination, useCreationStart } from '@/components/learning/Library
 import type { CreateBookPayload } from '@/lib/book-api'
 import type { BookOrder } from '@/lib/book-orders'
 import type { Book, BookDepth, BookProposal } from '@/lib/book-types'
+import { chapterLengthText, readChapterLength } from '@/lib/chapter-length'
 import { hydrateTopicSource } from '@/hooks/useTopicSourceLibrary'
 import { ChosenMaterials } from '@/components/space/learning/ChosenMaterials'
 import { SourcesStep } from '@/components/space/learning/TopicWizardSteps'
@@ -20,6 +22,7 @@ import Tooltip from '@/shared/ui/Tooltip'
 import { UnifiedModelControl } from '@/components/common/UnifiedModelControl'
 import type { LLMSelection } from '@/features/chat/model/protocol'
 import { WorkspaceSourceStatus } from '@/components/workspaces/WorkspaceSourceStatus'
+import { knowledgeBaseName } from '@/lib/knowledge-helpers'
 import { activeWorkspaceId } from '@/lib/workspace-scope'
 import { asSourceInput, draftSourceKey, levelLabel, type BookDraftInputs } from '@/lib/book-draft-inputs'
 import { OrderedFiles } from './BookOrders'
@@ -189,7 +192,7 @@ export default function BookCreator({
       if (outcome === 'stopped') setIntent(intent)
     } catch (err) {
       setIntent(intent)
-      setSourceError(learnerActionErrorText(err, 'create', i18n?.language))
+      setSourceError(bookErrorMessage(err, t, i18n?.language, 'create'))
     } finally {
       setPreparing(false)
     }
@@ -217,7 +220,7 @@ export default function BookCreator({
         >
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
-              <span className="text-sm font-semibold text-[var(--foreground)]">
+              <span className="shrink-0 text-sm font-semibold text-[var(--foreground)]">
                 {formCollapsed ? t('Inputs') : t('Configure inputs')}
               </span>
               {formCollapsed && intent.trim() && (
@@ -448,9 +451,11 @@ function ProposalForm({
   savedKbs?: string[]
 }) {
   const { t } = useTranslation()
+  /** What is being typed, while "600–8" is not yet a length. */
+  const [length, setLength] = useState<string | null>(null)
   const shown: ProposalMaterial[] = materials.length > 0
     ? materials
-    : (savedKbs ?? []).map(kb => ({ key: kb, label: kb, state: 'read' }))
+    : (savedKbs ?? []).map(kb => ({ key: kb, label: knowledgeBaseName(kb), state: 'read' }))
   const update = (patch: Partial<BookProposal>) => onChange({ ...proposal, ...patch })
   return (
     <div className="grid gap-3 sm:grid-cols-2">
@@ -475,39 +480,57 @@ function ProposalForm({
           className="mt-1 w-full resize-none rounded-md border border-[var(--border)] bg-[var(--background)] px-2.5 py-1.5 text-sm text-[var(--foreground)]"
         />
       </label>
-      <label className="block">
+      <label className="block sm:col-span-2">
         <span className="text-xs uppercase tracking-wider text-[var(--muted-foreground)]">
           {t('Scope')}
         </span>
-        <input
+        <textarea
           value={proposal.scope}
           onChange={e => update({ scope: e.target.value })}
-          className="mt-1 w-full rounded-md border border-[var(--border)] bg-[var(--background)] px-2.5 py-1.5 text-sm text-[var(--foreground)]"
+          rows={2}
+          className="mt-1 w-full resize-none rounded-md border border-[var(--border)] bg-[var(--background)] px-2.5 py-1.5 text-sm text-[var(--foreground)]"
         />
       </label>
-      <label className="block">
-        <span className="text-xs uppercase tracking-wider text-[var(--muted-foreground)]">
-          {t('Target level')}
-        </span>
-        <input
-          value={proposal.target_level === proposedLevel ? levelLabel(proposal.target_level, t) : proposal.target_level}
-          onChange={e => update({ target_level: e.target.value })}
-          className="mt-1 w-full rounded-md border border-[var(--border)] bg-[var(--background)] px-2.5 py-1.5 text-sm text-[var(--foreground)]"
-        />
-      </label>
-      <label className="block">
-        <span className="text-xs uppercase tracking-wider text-[var(--muted-foreground)]">
-          {t('Estimated chapters')}
-        </span>
-        <input
-          type="number"
-          min={2}
-          max={12}
-          value={proposal.estimated_chapters}
-          onChange={e => update({ estimated_chapters: Number(e.target.value) || 0 })}
-          className="mt-1 w-full rounded-md border border-[var(--border)] bg-[var(--background)] px-2.5 py-1.5 text-sm text-[var(--foreground)]"
-        />
-      </label>
+      <div className="grid grid-cols-1 gap-3 sm:col-span-2 sm:grid-cols-3">
+        <label className="block">
+          <span className="text-xs uppercase tracking-wider text-[var(--muted-foreground)]">
+            {t('Target level')}
+          </span>
+          <input
+            value={proposal.target_level === proposedLevel ? levelLabel(proposal.target_level, t) : proposal.target_level}
+            onChange={e => update({ target_level: e.target.value })}
+            className="mt-1 w-full rounded-md border border-[var(--border)] bg-[var(--background)] px-2.5 py-1.5 text-sm text-[var(--foreground)]"
+          />
+        </label>
+        <label className="block">
+          <span className="text-xs uppercase tracking-wider text-[var(--muted-foreground)]">
+            {t('Estimated chapters')}
+          </span>
+          <input
+            type="number"
+            min={1}
+            max={60}
+            value={proposal.estimated_chapters}
+            onChange={e => update({ estimated_chapters: Number(e.target.value) || 0 })}
+            className="mt-1 w-full rounded-md border border-[var(--border)] bg-[var(--background)] px-2.5 py-1.5 text-sm text-[var(--foreground)]"
+          />
+        </label>
+        <label className="block">
+          <span className="text-xs uppercase tracking-wider text-[var(--muted-foreground)]">
+            {t('Words per chapter')}
+          </span>
+          <input
+            value={length ?? chapterLengthText(proposal.chapter_length)}
+            onChange={e => {
+              setLength(e.target.value)
+              update({ chapter_length: readChapterLength(e.target.value) })
+            }}
+            onBlur={() => setLength(null)}
+            placeholder={t('Set by the depth')}
+            className="mt-1 w-full rounded-md border border-[var(--border)] bg-[var(--background)] px-2.5 py-1.5 text-sm text-[var(--foreground)]"
+          />
+        </label>
+      </div>
       <div className="block sm:col-span-2">
         <span className="text-xs uppercase tracking-wider text-[var(--muted-foreground)]">
           {t('Materials used')}

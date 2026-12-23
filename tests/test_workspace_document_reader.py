@@ -11,6 +11,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 import zipfile
@@ -299,13 +300,22 @@ class ReaderTests(unittest.TestCase):
         self.assertEqual(self.read("link.txt")["error"]["code"], "PATH_REPARSE_POINT")
 
     def test_simulated_windows_reparse_rejected(self):
-        class JunctionStat:
-            st_mode = stat_mode = 0o040755
-            st_file_attributes = 0x400
-        with mock.patch.object(Path, "lstat", return_value=JunctionStat()):
+        with mock.patch.object(Path, "lstat", return_value=self.marked(0xA0000003)):
             with self.assertRaises(reader.ReaderError) as raised:
                 reader._plain_ancestors(self.root)
         self.assertEqual(raised.exception.code, "PATH_REPARSE_POINT")
+
+    def test_a_file_that_onedrive_keeps_is_no_link(self):
+        """Some programs see its mark; Python then names the tag, or 0 when the file was looked through."""
+        (self.root / "source.txt").write_text("source")
+        for tag in (0x9000001A, 0x9000701A, 0x80000013, 0):
+            with self.subTest(hex(tag)), mock.patch.object(Path, "lstat", return_value=self.marked(tag)):
+                self.assertTrue(self.read("source.txt")["ok"])
+
+    @staticmethod
+    def marked(tag: int) -> SimpleNamespace:
+        """What Windows says about a folder entry that is a reparse point."""
+        return SimpleNamespace(st_mode=0o040755, st_file_attributes=0x400, st_reparse_tag=tag)
 
     def test_legacy_office_has_clear_conversion_error(self):
         for name in ["old.doc", "old.ppt", "old.xls"]:

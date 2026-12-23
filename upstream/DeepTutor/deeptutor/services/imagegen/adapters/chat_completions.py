@@ -28,6 +28,7 @@ from deeptutor.services.generation_http import (
 )
 from deeptutor.services.imagegen.base import BaseImagegenAdapter
 from deeptutor.services.imagegen.config import ImagegenConfig
+from integration.host_transport import model_http_client
 
 logger = logging.getLogger(__name__)
 
@@ -53,7 +54,7 @@ class ChatCompletionsImagegenAdapter(BaseImagegenAdapter):
 
         logger.debug("imagegen(chat) url=%s model=%s", url, config.model)
         try:
-            async with httpx.AsyncClient(timeout=config.request_timeout) as client:
+            async with model_http_client(timeout=config.request_timeout) as client:
                 # A router that has no endpoint for the pair answers 404 naming
                 # the modalities; the image-only request is the same ask without
                 # the text half. The last response is the one to report, so a

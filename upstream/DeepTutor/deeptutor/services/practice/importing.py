@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from contextlib import suppress
 import csv
 import hashlib
 import io
@@ -13,6 +14,7 @@ import re
 import zipfile
 
 from deeptutor.services.practice.answers import option_keys, true_false
+from deeptutor.utils.text_encoding import decode_text
 
 MAX_BYTES = 5 * 1024 * 1024
 MAX_ROWS = 500
@@ -153,6 +155,13 @@ def _rows_of_workbook(data: bytes) -> tuple[list[tuple[str, int, dict]], list[di
     return found, skipped
 
 
+def _text(data: bytes) -> str:
+    text = decode_text(data)
+    if text is None:
+        raise ValueError("The text encoding is unknown. Save the file as UTF-8 text.")
+    return text
+
+
 def parse_rows(data: bytes, filename: str) -> tuple[list[tuple[str, int, dict]], list[dict]]:
     """Each row with its sheet and number, and the sheets that hold no questions."""
     if not data or len(data) > MAX_BYTES:
@@ -160,21 +169,27 @@ def parse_rows(data: bytes, filename: str) -> tuple[list[tuple[str, int, dict]],
     suffix = Path(filename).suffix.lower()
     skipped: list[dict] = []
     if suffix == ".json":
-        rows = json.loads(data.decode("utf-8-sig"))
+        rows = json.loads(_text(data))
         if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
             raise ValueError("JSON must contain an array of question objects")
         found = [("", number, row) for number, row in enumerate(rows, 1)]
     elif suffix in {".csv", ".tsv"}:
+        content = _text(data)
+        # Only the separator comes from the guess. It sees the first questions
+        # alone: without a doubled quote among them it read later ones wrong,
+        # and an apostrophe of the text could pass for the quotation mark.
+        separator, after_space = "\t" if suffix == ".tsv" else ",", False
+        with suppress(csv.Error):
+            guess = csv.Sniffer().sniff(content[:8192], delimiters=",;\t")
+            separator, after_space = guess.delimiter, guess.skipinitialspace
         try:
-            content = data.decode("utf-8-sig")
-        except UnicodeDecodeError:
-            content = data.decode("gb18030")
-        try:
-            dialect = csv.Sniffer().sniff(content[:8192], delimiters=",;\t")
-        except csv.Error:
-            dialect = csv.excel_tab if suffix == ".tsv" else csv.excel
-        try:
-            rows = _filled(csv.reader(io.StringIO(content, newline=""), dialect))
+            rows = _filled(
+                csv.reader(
+                    io.StringIO(content, newline=""),
+                    delimiter=separator,
+                    skipinitialspace=after_space,
+                )
+            )
         except csv.Error as exc:
             raise ValueError("Invalid CSV data or a cell exceeds the supported size") from exc
         found = [("", number, row) for number, row in _questions_of(rows)]

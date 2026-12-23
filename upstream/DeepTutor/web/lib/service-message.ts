@@ -35,6 +35,53 @@ export const SERVICE_MESSAGE_TEMPLATES = [
   // Files attached to a question (deeptutor/utils/document_extractor.py)
   'Only the first {{kept}} of {{total}} characters were read. Attach only the part you need.',
   'Configured parser failed; using local PDF text: {{detail}}',
+  // Files added to a knowledge base (deeptutor/knowledge/uploads.py)
+  '"{{title}}" is too large to unpack here. Unpack it and upload its files in several parts.',
+  '"{{title}}" is not a ZIP archive, or it is damaged.',
+  '"{{title}}" is protected by a password. Unpack it and upload its files.',
+  '"{{title}}" holds no file that a knowledge base can read.',
+  "Knowledge base '{{title}}' already exists",
+  // Files and folders of a knowledge base (deeptutor/api/routers/knowledge.py)
+  "'{{title}}' already exists in the target folder",
+  "Knowledge base '{{title}}' not found",
+  "Knowledge base '{{title}}' uses legacy index format and needs reindex before accepting incremental uploads.",
+  "Knowledge base '{{title}}' is connected to an external resource and is read-only. Local file operations and re-indexing are not available for it.",
+  "Knowledge base '{{title}}' is connected to an external resource and has no local files.",
+  "Knowledge base '{{title}}' is not in an error state. Use re-index when you want to rebuild a healthy knowledge base.",
+  'Folder does not exist: {{title}}',
+  'Not a directory: {{title}}',
+  "Knowledge base '{{title}}' already has a ready {{detail}} index. Provider changes require an explicit re-index/migration instead of a silent config edit.",
+  'PageIndex OSS preflight failed: {{detail}}',
+  'GraphRAG preflight failed: {{detail}}',
+  'PageIndex knowledge bases accept: {{detail}}. Unsupported: {{title}}.',
+  "Engine '{{title}}' does not support linking an existing folder.",
+  // Learning goals (deeptutor/api/routers/mastery_path.py)
+  'Mastery path changed activity while the operation was starting; active session: {{title}}',
+  // Courses (deeptutor/services/courses.py)
+  'A course named "{{title}}" already exists.',
+  // Files that are too large or empty (co_writer.py, partners.py)
+  '"{{title}}" is empty.',
+  '"{{title}}" exceeds the {{size}} MB limit.',
+  'Attachment too large: {{title}}',
+  // Workspaces and moving their data (deeptutor/services/workspace)
+  'Unknown or inaccessible {{title}} resource.',
+  'Choose the same folder as the current workspace: {{title}}',
+  'The learning workspace is registered at {{title}}. Agent registration is incomplete. Retry with the same folder; its files remain in place. {{detail}}',
+  'Destination already contains {{detail}} data. Choose an empty workspace.',
+  'Destination already contains {{detail}} files with the same IDs.',
+  'Knowledge bases are assigned to workspaces: {{title}}. Remove these assignments before moving the catalog, or export a copy.',
+  'Database verification failed: {{title}}',
+  'Symbolic links cannot be migrated: {{title}}',
+  'Cannot migrate special file: {{title}}',
+  'Migration journal is unreadable: {{title}}. Automatic recovery is unavailable; the journal and snapshots have been preserved for manual repair.',
+  'A migration journal is unreadable, so a pending recovery cannot be ruled out: {{title}}. Automatic recovery is unavailable; preserve the journal and snapshots for manual repair before migrating data.',
+  // Settings of models and services (deeptutor/services/settings, deeptutor/services/voice)
+  'Search provider requires {{title}}.',
+  'This speech model accepts at most {{count}} characters.',
+  // Moving a knowledge base (deeptutor/services/workspace/kb_move.py)
+  'Indexed source is missing: {{title}}',
+  'Cannot rebase LlamaIndex paths in {{title}}.',
+  "Destination already contains a knowledge base named '{{title}}'.",
   // Document reading
   'Local scan OCR stopped after {{pages}} page(s) in this request so one read stays bounded and responsive. Continue with the cursor for the next pages; every original page image stays viewable.',
   'Unit {{number}} changed length since the previous page of results, so it is returned again from its beginning.',
@@ -69,6 +116,7 @@ const CODED_FAILURES: Record<string, string> = {
   OUTPUT_LIMIT: 'The selected model reached its answer limit before the lesson was complete. Choose a smaller part of the material, or another model.',
   model_context_unavailable: 'The context size of this model is not known. Enter it in the model settings, then generate again.',
   MODEL_NOT_FOUND: 'The provider does not offer the selected model. Check its name and address in model settings.',
+  MODEL_DECLINED: "The model's safety check declined this content. Word the question differently or choose another model.",
   model_image_unverified: 'The selected model could not read a test picture, and this material has pictures. Choose a model that accepts images, or use the text only.',
 }
 
@@ -91,9 +139,20 @@ function translated(sentence: string): string | null {
   return coded ? standaloneCopy(coded) : null
 }
 
-/** Whether a whole sentence has a translation of its own. */
+/** Whether a sentence, or each of several joined by "; ", has a translation of its own. */
 export function isKnownServiceMessage(message: string): boolean {
-  return translated(safeServiceError(message)) !== null
+  const text = safeServiceError(message)
+  return translated(text) !== null || [...text.matchAll(/; /g)].some(({ index }) =>
+    translated(text.slice(0, index)) !== null && isKnownServiceMessage(text.slice(index + 2)))
+}
+
+/**
+ * Why the model did not answer, in the reader's language: an empty account, a
+ * refused key, a busy service (integration/model_failures.py). Empty for
+ * anything that nobody wrote for the reader, such as the provider's raw text.
+ */
+export function modelFailureReason(sentence: unknown): string {
+  return typeof sentence === 'string' && isKnownServiceMessage(sentence) ? serviceMessage(sentence) : ''
 }
 
 /** One service sentence, or several joined by "; ", in the interface language. */

@@ -11,7 +11,6 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -72,16 +71,22 @@ class SavedDataTests(TemporaryFolderCase):
             "utf-8",
         )
 
-        def held(*_args):
-            raise PermissionError(13, "Permission denied")
+        read, held = Path.read_text, [catalog.name]
 
-        msvcrt = SimpleNamespace(LK_NBLCK=2, LK_UNLCK=0, LK_LOCK=1, locking=held)
+        def held_for_a_moment(path, *args, **kwargs):
+            # Windows refuses to open a file that somebody replaces or checks.
+            if path.name in held:
+                held.remove(path.name)
+                raise PermissionError(13, "Permission denied")
+            return read(path, *args, **kwargs)
+
         with (
-            mock.patch.object(manager_module, "sys", SimpleNamespace(platform="win32")),
-            mock.patch.dict(sys.modules, {"msvcrt": msvcrt}),
+            mock.patch.object(Path, "read_text", held_for_a_moment),
+            mock.patch("deeptutor.services.file_io.time.sleep"),
         ):
             manager = manager_module.KnowledgeBaseManager(base_dir=str(self.folder))
             manager.update_kb_status(name="kb0", status="processing")
+        self.assertEqual(held, [])
         saved = json.loads(catalog.read_text("utf-8"))["knowledge_bases"]
         self.assertEqual(sorted(saved), list(names))
 
@@ -113,6 +118,26 @@ class SavedDataTests(TemporaryFolderCase):
         self.assertEqual(
             {Path(path).read_text("utf-8") for path in staged}, {"volume a", "volume b"}
         )
+
+
+class SearchInADocumentTests(unittest.TestCase):
+    def test_a_word_next_to_chinese_stays_whole(self):
+        from deeptutor.reading.search import terms_of
+
+        self.assertEqual(terms_of('ChatGPT如何训练'), ('chatgpt', 't如', '如何', '何训', '训练'))
+        self.assertEqual(terms_of('用Python和Java'), ('python', 'java', '用p', 'n和', '和j'))
+        # Digits belong to the label around them, and a lone letter is no word.
+        self.assertEqual(terms_of('第12章'), ('第1', '12', '2章'))
+        self.assertEqual(terms_of('维生素C缺乏'), ('维生', '生素', '素c', 'c缺', '缺乏'))
+
+    def test_the_page_about_the_question_comes_first(self):
+        from deeptutor.reading.search import search_units
+
+        units = [(1, 'The chapter that might catch the path at the top, what a match.'),
+                 (2, '训练模型需要大量数据，并且要反复验证。')]
+        self.assertEqual([hit.locator for hit in search_units(units, 'ChatGPT如何训练模型').hits], [2])
+        units = [(1, 'a photograph of the lab'), (5, '溶液的pH值为7')]
+        self.assertEqual([hit.locator for hit in search_units(units, 'pH值是多少').hits], [5, 1])
 
 
 class ReadingAndBookTests(TemporaryFolderCase):

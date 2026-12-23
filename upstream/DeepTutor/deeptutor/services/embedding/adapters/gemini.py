@@ -21,6 +21,7 @@ from deeptutor.services.llm.openai_http_client import disable_ssl_verify_enabled
 
 from .base import EmbeddingProviderError, EmbeddingRequest, EmbeddingResponse
 from .openai_compatible import OpenAICompatibleEmbeddingAdapter
+from integration.host_transport import model_http_client
 
 logger = logging.getLogger(__name__)
 
@@ -302,7 +303,7 @@ class GeminiEmbeddingAdapter(OpenAICompatibleEmbeddingAdapter):
         last_error: Exception | None = None
         for attempt in range(1 + self._MAX_RETRIES):
             try:
-                async with httpx.AsyncClient(
+                async with model_http_client(
                     timeout=timeout,
                     verify=not disable_ssl_verify_enabled(),
                 ) as client:

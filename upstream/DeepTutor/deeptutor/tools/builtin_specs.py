@@ -129,6 +129,7 @@ BUILTIN_TOOL_SPECS: tuple[BuiltinToolSpec, ...] = (
             ("mastery_repair_question", "MasteryRepairQuestionTool"),
             ("mastery_defer_objective", "MasteryDeferObjectiveTool"),
             ("mastery_assess", "MasteryAssessTool"),
+            ("mastery_materials", "MasteryMaterialsTool"),
             ("mastery_build", "MasteryBuildTool"),
             ("mastery_mode", "MasteryModeTool"),
             ("mastery_profile", "MasteryProfileTool"),

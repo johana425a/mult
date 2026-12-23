@@ -19,14 +19,15 @@ import logging
 import re
 from typing import Any
 
-from deeptutor.reading.search import terms_of
-
+from ..brief import BookBrief
+from ..evidence import ChapterSources
+from ..failures import model_failure
+from ..lengths import Length
 from ..models import (
     Block,
     BlockStatus,
     BlockType,
     Chapter,
-    ExplorationReport,
     Page,
     SourceAnchor,
 )
@@ -71,6 +72,16 @@ def _classify_failure(message: str) -> str:
 
 def _failure_metadata(exc: Exception, source: str) -> dict[str, Any]:
     message = str(exc)
+    if failure := model_failure(exc):
+        return {
+            "kind": "provider_error",
+            "message": message,
+            "code": failure.code,
+            "reason": failure.message,
+            "retryable": failure.retryable,
+            "lasting": failure.lasting,
+            "source": source,
+        }
     kind = _classify_failure(message)
     return {
         "kind": kind,
@@ -100,25 +111,72 @@ class BlockContext:
     knowledge_bases: list[str] = field(default_factory=list)
     rag_enabled: bool = True
     extra: dict[str, Any] = field(default_factory=dict)
-    # BookEngine v2 — fed in by ``BookCompiler`` so generators can reuse the
-    # exploration sweep instead of re-issuing RAG calls.
-    exploration: ExplorationReport | None = None
+    #: What the book was made from, as its chapter sees it (ADR 0099).
+    sources: ChapterSources | None = None
+    #: What the learner asked of the book, as this chapter needs it (ADR 0109).
+    brief: BookBrief | None = None
+
+    def __post_init__(self) -> None:
+        self.brief = self.brief or BookBrief(language=self.language)
 
     @property
     def primary_kb(self) -> str | None:
         return self.knowledge_bases[0] if self.knowledge_bases else None
 
-    def relevant_chunks(self, query: str, *, limit: int = 6) -> list:
-        """Return ``SourceChunk`` objects from ``self.exploration`` that look
-        relevant to *query* (cheap keyword overlap heuristic). Empty list when
-        no exploration is attached."""
-        if self.exploration is None:
+    @property
+    def searched_bases(self) -> list[str]:
+        """The knowledge bases that have more than the book has read."""
+        if not self.rag_enabled:
             return []
-        return overlapping_chunks(self.exploration.chunks, query, limit=limit)
+        read = self.sources.whole_bases if self.sources else []
+        return [name for name in self.knowledge_bases if name not in read]
 
     @property
     def language_is_chinese(self) -> bool:
         return str(self.language or "").lower().startswith("zh")
+
+    @property
+    def has_sources(self) -> bool:
+        """Whether there is anything that the text could come from, apart from the model."""
+        return bool(self.knowledge_bases or (self.sources and self.sources.any))
+
+    @property
+    def about(self) -> str:
+        """What this block alone is about, in the words to look it up with."""
+        params = self.block.params
+        own = [params.get("focus") or params.get("topic"), *(params.get("missed_questions") or [])]
+        chapter = [self.chapter.title, *self.chapter.learning_objectives]
+        return " ".join(str(row) for row in own if row) or " ".join(chapter)
+
+    @property
+    def wanted(self) -> Length | None:
+        """How long the text of this block is to be, when the learner said it for the chapter."""
+        return Length.read(self.block.params.get("length"))
+
+    @property
+    def runs_on(self) -> bool:
+        """Whether the page is one text to be read in a row, such as a chapter of a story."""
+        return bool(self.block.params.get("runs_on"))
+
+    def wishes(self, *, brief: bool = False) -> str:
+        """What the learner asked of the book, in front of a request.
+
+        *brief* is for a drawing or a question: they need the wishes and not a
+        whole manuscript.
+        """
+        return self.brief.for_block(brief=brief)
+
+    def request(self, task: str, *, told: str = "") -> str:
+        """The whole request for this block.
+
+        The learner's own words come first, then what the sources say (*told*), then
+        the *task*, and at the end what this block alone is about.
+        """
+        return self.wishes() + told + task + self.emphasis()
+
+    def page_plan(self) -> str:
+        """What the other blocks of the page are about, so that no two say the same."""
+        return self.brief.plan_of(self.page, self.block)
 
     def emphasis(self) -> str:
         """What this block alone is about, as lines for the end of a prompt.
@@ -142,26 +200,6 @@ class BlockContext:
             )
             lines.extend(f"- {row}" for row in missed)
         return "\n\n" + "\n".join(lines) if lines else ""
-
-
-def overlapping_chunks(chunks: list[Any], query: str, *, limit: int) -> list[Any]:
-    """The *chunks* that share the most words with *query*, best first.
-
-    Chinese has no spaces, so its words are compared as pairs of characters;
-    split at spaces, a Chinese title never matched any passage and the book was
-    written without its own sources.
-    """
-    terms = terms_of(query)
-    if not terms:
-        return list(chunks[:limit])
-    scored: list[tuple[float, Any]] = []
-    for chunk in chunks:
-        text = f"{chunk.text or ''}\n{chunk.query or ''}".lower()
-        hits = sum(1 for term in terms if term in text)
-        if hits:
-            scored.append((hits + 0.01 * min(chunk.score or 0.0, 1.0), chunk))
-    scored.sort(key=lambda pair: -pair[0])
-    return [chunk for _, chunk in scored[:limit]]
 
 
 class BlockGenerator(ABC):
@@ -204,10 +242,9 @@ class BlockGenerator(ABC):
             return block
 
         block.payload = payload or {}
-        if anchors:
-            block.source_anchors = anchors
-        if metadata:
-            block.metadata = {**block.metadata, **metadata}
+        # What an earlier text was written from says nothing about this one.
+        block.source_anchors = anchors
+        block.metadata = {**block.metadata, **(metadata or {}), "had_sources": ctx.has_sources}
         block.metadata.pop("failure", None)
         block.status = BlockStatus.READY
         return block
@@ -287,5 +324,4 @@ __all__ = [
     "BlockGeneratorRegistry",
     "GenerationFailure",
     "get_block_registry",
-    "overlapping_chunks",
 ]

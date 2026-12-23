@@ -22,61 +22,34 @@ from typing import Any
 
 from deeptutor.agents._shared.turn_knowledge import library_name
 
-from .models import Block, BlockStatus, BlockType, Book, ContentType, Page, Spine
+from .figure_picture import picture_to_read_anywhere
+from .fixed_words import fixed_words
+from .models import (
+    Block,
+    BlockStatus,
+    BlockType,
+    Book,
+    ContentType,
+    Page,
+    Spine,
+    by_material,
+)
 
 _SAFE_FILENAME = re.compile(r"[^\w.-]+")
+_FENCE = re.compile(r"\s*(`{3,}|~{3,})")
+_HEADING = re.compile(r"(#{1,6})(?=\s)")
 
-# Structural labels the export adds around generated content. The book's own
-# prose is already in its language; these must follow, or a Chinese book exports
-# with English scaffolding. Keyed by the same language codes the prompt layer
-# uses (deeptutor/services/prompt/language.py), falling back to English.
-_LABELS: dict[str, dict[str, str]] = {
-    "en": {
-        "takeaway": "Key takeaway",
-        "answer": "Answer",
-        "front": "Front",
-        "back": "Back",
-        "sources": "Sources",
-        "chapters": "Chapters",
-        "note": "Note",
-        "untitled_book": "Untitled book",
-        "untitled_chapter": "Untitled chapter",
-        "not_generated": "(This chapter has not been generated yet.)",
-        "separator": ": ",
-        "figure": "figure",
-        "interactive": "interactive figure",
-        "animation": "animation",
-        "source_code": "Source of the {kind}",
-        "omitted": "({kind} omitted — it only works inside the app.)",
-        "true": "True",
-        "false": "False",
-    },
-    "zh": {
-        "takeaway": "要点",
-        "answer": "答案",
-        "front": "正面",
-        "back": "背面",
-        "sources": "来源",
-        "chapters": "章节",
-        "note": "提示",
-        "untitled_book": "未命名书籍",
-        "untitled_chapter": "未命名章节",
-        "not_generated": "（本章尚未生成。）",
-        "separator": "：",
-        "figure": "图",
-        "interactive": "互动图",
-        "animation": "动画",
-        "source_code": "{kind}的源代码",
-        "omitted": "（此处有{kind}，只能在应用里打开。）",
-        "true": "对",
-        "false": "错",
-    },
-}
+# The outline of the document: the book is 1 and a chapter 2.
+_BLOCK, _PASSAGE = 3, 4
 
 
 def _labels(language: str | None) -> dict[str, str]:
-    code = (language or "en").strip().lower()
-    return _LABELS.get(code) or _LABELS.get(code.split("-", 1)[0]) or _LABELS["en"]
+    """Structural labels the export adds around generated content.
+
+    The book's own prose is already in its language; these must follow, or a
+    Chinese book exports with English scaffolding.
+    """
+    return fixed_words(language)["export"]
 
 
 def export_filename(book: Book) -> str:
@@ -94,6 +67,27 @@ def _payload_text(payload: dict[str, Any], *keys: str) -> str:
     return ""
 
 
+def _headings_from(level: int, text: str) -> str:
+    """*text* with its headings moved down until the highest one is at *level*."""
+    lines = text.split("\n")
+    found: dict[int, int] = {}
+    fence = ""
+    for index, line in enumerate(lines):
+        mark = _FENCE.match(line)
+        if mark and not fence:
+            fence = mark[1]
+        elif mark and mark[1].startswith(fence) and line.strip() == mark[1]:
+            fence = ""
+        elif not fence and (heading := _HEADING.match(line)):
+            # A "# note" inside a program is no heading.
+            found[index] = len(heading[1])
+    down = level - min(found.values(), default=level)
+    if down > 0:
+        for index, now in found.items():
+            lines[index] = "#" * min(down, 6 - now) + lines[index]
+    return "\n".join(lines)
+
+
 def _quoted(label: str, text: str) -> str:
     """A labelled block quote. A bare first line would leave the rest outside it."""
     first, *_ = text.split("\n", 1)
@@ -108,7 +102,7 @@ def _details(summary: str, *parts: str) -> str:
     return f"<details><summary>{summary}</summary>\n\n{body}\n\n</details>"
 
 
-def _render_section(payload: dict[str, Any], labels: dict[str, str]) -> str:
+def _render_section(payload: dict[str, Any], labels: dict[str, str], level: int) -> str:
     parts: list[str] = []
     intro = _payload_text(payload, "intro")
     if intro:
@@ -121,10 +115,11 @@ def _render_section(payload: dict[str, Any], labels: dict[str, str]) -> str:
                 continue
             heading = _payload_text(sub, "heading")
             body = _payload_text(sub, "body")
-            if heading:
-                parts.append(f"### {heading}")
+            # A passage is stored together with its heading.
+            if heading and not body.startswith("#"):
+                body = f"# {heading}\n\n{body}".rstrip()
             if body:
-                parts.append(body)
+                parts.append(_headings_from(level, body))
 
     body = _payload_text(payload, "body")
     if body and not subsections:
@@ -232,7 +227,8 @@ def _render_visual(payload: dict[str, Any], kind: str, labels: dict[str, str]) -
         content, language = _payload_text(payload, "mermaid"), "mermaid"
 
     if content and language == "svg" and "<svg" in content:
-        picture = base64.b64encode(content.encode("utf-8")).decode("ascii")
+        drawing = picture_to_read_anywhere(content).encode("utf-8")
+        picture = base64.b64encode(drawing).decode("ascii")
         shown = [f"![{kind}](data:image/svg+xml;base64,{picture})"]
     elif content and language == "mermaid":
         shown = [_fenced_code(content, language)]
@@ -242,8 +238,9 @@ def _render_visual(payload: dict[str, Any], kind: str, labels: dict[str, str]) -
         if content:
             summary = labels["source_code"].format(kind=kind)
             shown.append(_details(summary, _fenced_code(content, language)))
-    description = _payload_text(payload, "description", "summary")
-    return "\n\n".join(part for part in (description, *shown) if part)
+    # In a book from before there were captions the brief for the drawing stands in.
+    told = ("caption",) if "caption" in payload else ("description", "summary")
+    return "\n\n".join(part for part in (_payload_text(payload, *told), *shown) if part)
 
 
 def _render_deep_dive(payload: dict[str, Any]) -> str:
@@ -278,9 +275,9 @@ def render_block(block: Block, language: str = "en") -> str:
     bridge = _payload_text(payload, "bridge_text")
 
     if block.type in (BlockType.TEXT, BlockType.USER_NOTE):
-        body = _payload_text(payload, "body", "content")
+        body = _headings_from(_BLOCK, _payload_text(payload, "body", "content"))
     elif block.type == BlockType.SECTION:
-        body = _render_section(payload, labels)
+        body = _render_section(payload, labels, _PASSAGE if block.title else _BLOCK)
     elif block.type == BlockType.CALLOUT:
         label = _payload_text(payload, "label")
         text = _payload_text(payload, "body")
@@ -310,11 +307,17 @@ def render_block(block: Block, language: str = "en") -> str:
     parts: list[str] = []
     if bridge:
         parts.append(bridge)
-    # The overview intro already opens with its own H1.
-    if block.title and block.type not in (BlockType.TEXT, BlockType.SECTION):
-        parts.append(f"#### {block.title}")
+    # The overview intro already opens with its own heading.
+    if block.title and block.type != BlockType.TEXT:
+        parts.append(f"{'#' * _BLOCK} {block.title}")
     parts.append(body)
     return "\n\n".join(parts)
+
+
+def _is_general(page: Page) -> bool:
+    """Whether the book has materials, and none of them says anything about *page*."""
+    looked = any(block.metadata.get("had_sources") for block in page.blocks)
+    return looked and not any(block.source_anchors for block in page.blocks)
 
 
 def render_book_markdown(book: Book, spine: Spine | None, pages: list[Page]) -> str:
@@ -326,14 +329,16 @@ def render_book_markdown(book: Book, spine: Spine | None, pages: list[Page]) -> 
         out.append(f"*{book.description}*")
 
     meta: list[str] = []
-    if book.knowledge_bases:
-        libraries = ", ".join(map(library_name, book.knowledge_bases))
-        meta.append(f"**{labels['sources']}**{labels['separator']}{libraries}")
     chapters = [
         chapter
         for chapter in (spine.chapters if spine else [])
         if chapter.content_type != ContentType.OVERVIEW
     ]
+    sources = [*map(library_name, book.knowledge_bases)]
+    sources.extend(by_material(place for chapter in chapters for place in chapter.places))
+    if sources:
+        names = labels["comma"].join(sources)
+        meta.append(f"**{labels['sources']}**{labels['separator']}{names}")
     if chapters:
         meta.append(f"**{labels['chapters']}**{labels['separator']}{len(chapters)}")
     if meta:
@@ -346,6 +351,13 @@ def render_book_markdown(book: Book, spine: Spine | None, pages: list[Page]) -> 
 
         if page.learning_objectives:
             out.append("\n".join(f"- {objective}" for objective in page.learning_objectives))
+        chapter = spine.chapter_by_id(page.chapter_id) if spine else None
+        if chapter and chapter.places:
+            there = by_material(chapter.places, labels["comma"])
+            named = " · ".join(f"{name} {at}".rstrip() for name, at in there.items())
+            out.append(f"**{labels['sources']}**{labels['separator']}{named}")
+        elif _is_general(page):
+            out.append(f"_{labels['general']}_")
 
         rendered = [render_block(block, book.language) for block in page.blocks]
         body = [chunk for chunk in rendered if chunk]

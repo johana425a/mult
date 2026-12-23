@@ -9,18 +9,21 @@ ROOT = Path(__file__).parent
 sys.path[:0] = [str(APP), str(APP / 'upstream/DeepTutor')]
 
 from integration import native_formula_review as native
+from deeptutor.learning import topic_materials
+from deeptutor.learning.models import TopicSource
 from deeptutor.tools import builtin
 
 class SourceAliasTests(unittest.IsolatedAsyncioTestCase):
     def fixture(self):
-        source = NS(id='source_attached', kind=NS(value='workspace_file'),
-                    metadata={'workspace_id': 'test-ws', 'path': 'formula.png'})
+        source = TopicSource(id='source_attached', kind='workspace_file', label='formula.png',
+                             metadata={'workspace_id': 'test-ws', 'path': 'formula.png'})
         grounded = NS(available=True, excerpt='Verified selected material',
                       metadata={**source.metadata, 'document_sha256': 'a' * 64})
         sid = 'wf-' + hashlib.sha256(('test-ws:formula.png:' + 'a' * 64).encode()).hexdigest()[:24]
         stack = ExitStack()
-        stack.enter_context(patch('deeptutor.learning.storage.LearningStore',
-                                 return_value=NS(get_topic=lambda _: NS(sources=[source]))))
+        topic = NS(sources=[source], metadata=NS(goal=''))
+        stack.enter_context(patch('deeptutor.learning.storage.LearningStore', return_value=NS(
+            load=lambda _: NS(name='', modules=[]), get_topic=lambda _, progress: topic)))
         stack.enter_context(patch('deeptutor.learning.workspace_sources._trusted_workspace_id', return_value='test-ws'))
         stack.enter_context(patch('deeptutor.learning.workspace_sources.current_workspace_id', return_value='test-ws'))
         read = stack.enter_context(patch('deeptutor.learning.workspace_sources.ground_workspace_source',
@@ -30,27 +33,29 @@ class SourceAliasTests(unittest.IsolatedAsyncioTestCase):
     async def test_topic_row_resolves_to_current_verified_manifest(self):
         stack, _, _, sid, read = self.fixture()
         with stack:
-            self.assertEqual(await native.resolve_mastery_source_id('topic', 'source_attached', {sid: 'text'}), sid)
+            opened = await topic_materials.open_document('topic', 'source_attached', {sid: 'text'})
+            self.assertEqual((opened.sid, opened.full_text), (sid, 'text'))
             read.assert_awaited_once()
 
     async def test_other_topic_row_does_not_read_any_file(self):
         stack, _, _, sid, read = self.fixture()
         with stack:
-            self.assertIsNone(await native.resolve_mastery_source_id('topic', 'source_other', {sid: 'text'}))
+            self.assertIsNone(await topic_materials.open_document('topic', 'source_other', {sid: 'text'}))
             read.assert_not_awaited()
 
-    async def test_stale_document_version_does_not_resolve(self):
+    async def test_a_version_that_the_turn_does_not_have_is_not_mixed_in(self):
         stack, _, grounded, sid, _ = self.fixture()
         grounded.metadata['document_sha256'] = 'b' * 64
+        text = '[Workspace document: formula.png; sha256=' + 'a' * 64 + '; read excerpt]\ntext'
         with stack:
-            self.assertIsNone(await native.resolve_mastery_source_id('topic', 'source_attached', {sid: 'text'}))
+            self.assertIsNone(await topic_materials.open_document('topic', 'source_attached', {sid: text}))
 
     async def test_foreign_workspace_is_rejected_before_grounding(self):
         stack, source, _, sid, read = self.fixture()
         source.metadata['workspace_id'] = 'different-workspace'
         with stack:
             with self.assertRaises(ValueError):
-                await native.resolve_mastery_source_id('topic', 'source_attached', {sid: 'text'})
+                await topic_materials.open_document('topic', 'source_attached', {sid: 'text'})
             read.assert_not_awaited()
 
     async def test_actual_tool_alias_still_delivers_original_visual_evidence(self):
@@ -58,9 +63,7 @@ class SourceAliasTests(unittest.IsolatedAsyncioTestCase):
         visuals = NS(content=[{'type': 'text', 'text': 'Retained original pixels'}],
                      formula_review={'status': 'source_only'}, manifest=[{'path': 'formula.png'}],
                      unseen=2, unseen_note=lambda: '2 picture(s) were not looked at')
-        with stack, patch('integration.native_formula_review.resolve_mastery_source_id',
-                           new=native.resolve_mastery_source_id, create=True), \
-             patch('integration.native_formula_review.present_mastery_source',
+        with stack, patch('integration.native_formula_review.present_mastery_source',
                    new=AsyncMock(return_value=[{'workspace_item_id': 'item', 'generated': False}]), create=True), \
              patch('integration.native_formula_review.mastery_source_evidence',
                    new=AsyncMock(return_value=(grounded, visuals))) as evidence:
@@ -100,8 +103,8 @@ class SourceAliasTests(unittest.IsolatedAsyncioTestCase):
                 await native.present_mastery_source(grounded)
 
     async def test_cancellation_is_not_converted_to_unknown_source(self):
-        with patch('integration.native_formula_review.resolve_mastery_source_id',
-                   new=AsyncMock(side_effect=asyncio.CancelledError), create=True):
+        with patch('deeptutor.learning.topic_materials.open_document',
+                   new=AsyncMock(side_effect=asyncio.CancelledError)):
             with self.assertRaises(asyncio.CancelledError):
                 await builtin.ReadSourceTool().execute(source_id='source_attached',
                     source_index={'wf-current': 'text'}, _mastery_path_id='topic')

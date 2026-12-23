@@ -130,7 +130,7 @@ def coverage_overview(
                 or report_file.is_symlink()
             ):
                 raise ValueError("unsafe coverage path")
-            report = json.loads(report_file.read_text())
+            report = json.loads(report_file.read_text(encoding="utf-8"))
             if not isinstance(report, dict) or report.get("source_document_id") != digest:
                 raise ValueError("outdated coverage")
         except (OSError, ValueError):

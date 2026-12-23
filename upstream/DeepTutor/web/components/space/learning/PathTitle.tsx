@@ -5,6 +5,7 @@ import { Check, Pencil, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useEffect, useRef, useState } from "react";
 import { shouldSubmitOnEnter } from "@/lib/composer-keyboard";
+import { doneOrTold } from "@/lib/done-or-told";
 import Tooltip from "@/shared/ui/Tooltip";
 
 import type { Translate } from "./format";
@@ -49,11 +50,11 @@ export function PathTitle({
   const [saving, setSaving] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  // Reopen on a different path (or after a rename lands) with that path's name,
-  // never with whatever was half-typed for the previous one.
-  useEffect(() => {
-    if (!editing) setDraft(storedName);
-  }, [storedName, editing]);
+  // It opens with the stored name, never with what was half-typed before.
+  const open = () => {
+    setDraft(storedName);
+    setEditing(true);
+  };
 
   useEffect(() => {
     if (editing) inputRef.current?.select();
@@ -67,21 +68,12 @@ export function PathTitle({
       return;
     }
     setSaving(true);
-    try {
-      await onRename(next);
-      setEditing(false);
-    } catch {
-      // Keep the editor open with the text still in it — the alternative is
-      // silently discarding what they typed.
-    } finally {
-      setSaving(false);
-    }
+    // If it fails the editor stays open with the text still in it.
+    if (await doneOrTold(() => onRename(next), "save")) setEditing(false);
+    setSaving(false);
   };
 
-  const cancel = () => {
-    setDraft(storedName);
-    setEditing(false);
-  };
+  const cancel = () => setEditing(false);
 
   const TITLE_TYPE = PAGE_TITLE_CLASS;
 
@@ -94,7 +86,7 @@ export function PathTitle({
         <Tooltip label={t("Rename")}>
           <button
             type="button"
-            onClick={() => setEditing(true)}
+            onClick={open}
             aria-label={t("Rename")}
             className="shrink-0 cursor-pointer rounded-lg p-1.5 text-[var(--muted-foreground)]/60 transition-colors hover:bg-[var(--accent)] hover:text-[var(--foreground)]"
           >

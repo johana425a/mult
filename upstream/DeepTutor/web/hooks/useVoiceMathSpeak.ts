@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 
-import { apiFetch, apiUrl } from "@/lib/api";
+import { apiFetch, apiUrl, requestVoid } from "@/lib/api";
+import { doneOrTold } from "@/lib/done-or-told";
 
 const GLOBAL_EVENT = "deeptutor:voice-math-speak";
 
@@ -56,18 +57,24 @@ export function useVoiceMathSpeakPreference() {
   }, []);
 
   const setValue = useCallback(async (next: boolean) => {
-    setVal(next);
-    cached = next;
-    if (typeof window !== "undefined") {
+    const show = (shown: boolean) => {
+      setVal(shown);
+      cached = shown;
       window.dispatchEvent(
-        new CustomEvent(GLOBAL_EVENT, { detail: { value: next } }),
+        new CustomEvent(GLOBAL_EVENT, { detail: { value: shown } }),
       );
-    }
-    await apiFetch(apiUrl("/api/settings/voice-math-speak"), {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ voice_math_speak: next }),
-    });
+    };
+    show(next);
+    const saved = await doneOrTold(
+      () =>
+        requestVoid(apiUrl("/api/settings/voice-math-speak"), {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ voice_math_speak: next }),
+        }),
+      "save",
+    );
+    if (!saved) show(!next);
   }, []);
 
   return { value, setValue, loading };

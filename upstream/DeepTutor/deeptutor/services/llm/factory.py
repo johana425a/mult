@@ -24,7 +24,12 @@ from .config import LLMConfig, get_llm_config
 from .error_mapping import map_error
 from .multimodal import prepare_multimodal_messages
 from .provider_core.base import LLMProvider
-from .provider_factory import borrow_runtime_provider, build_isolated_provider, get_runtime_provider
+from .provider_factory import (
+    borrow_runtime_provider,
+    build_isolated_provider,
+    get_runtime_provider,
+    load_library,
+)
 from .types import StreamOutcome
 from .utils import is_local_llm_server
 
@@ -384,6 +389,7 @@ async def _complete_with_resolved_config(
     image_fallback_enabled = False
 
     try:
+        await load_library(config)
         scope = contextlib.nullcontext(provider) if provider is not None else borrow_runtime_provider(config)
         with scope as client:
             response = await client.chat_with_retry(
@@ -400,7 +406,7 @@ async def _complete_with_resolved_config(
     if response.finish_reason == "error":
         raise map_error(
             RuntimeError(response.content or "LLM request failed"), provider=config.provider_name
-        )
+        ) from response.failure
     # Provider adapters keep hidden reasoning in ``reasoning_content``.  A
     # few gateways duplicate that field into ``content`` when no visible
     # answer is present; never let that duplicate become user-facing text.
@@ -496,6 +502,7 @@ async def complete_with_config(
         base_url=config.effective_url or config.base_url,
         fallback=config.provider_name or config.binding,
     )
+    await load_library(config)
     provider = build_isolated_provider(config)
     try:
         return await _complete_with_resolved_config(
@@ -611,6 +618,8 @@ async def stream(
 
     async def _fail(exc: Exception) -> None:
         error = map_error(exc, provider=config.provider_name)
+        if error is not exc:
+            error.__cause__ = exc
         if saw_output and outcome is not None:
             outcome.error = error
         else:
@@ -619,6 +628,7 @@ async def stream(
     async def _runner() -> None:
         nonlocal saw_output, in_think_block
         try:
+            await load_library(config)
             with borrow_runtime_provider(config) as provider:
                 response = await provider.chat_stream_with_retry(
                     messages=request_messages,
@@ -649,7 +659,9 @@ async def stream(
                 saw_output = True
                 await queue.put(response.content)
             if response.finish_reason == "error":
-                await _fail(RuntimeError(response.content or "LLM request failed"))
+                failed = RuntimeError(response.content or "LLM request failed")
+                failed.__cause__ = response.failure
+                await _fail(failed)
         except Exception as exc:
             await _fail(exc)
         finally:

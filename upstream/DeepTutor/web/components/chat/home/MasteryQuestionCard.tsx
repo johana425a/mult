@@ -28,6 +28,7 @@ import { apiFetch } from "@/lib/api";
 import { useCardSubmission } from "@/hooks/use-card-submission";
 import { REPLY_NOT_DELIVERED } from "@/lib/ask-user-state";
 import { submitsAnswer } from "@/lib/composer-keyboard";
+import { doneOrTold } from "@/lib/done-or-told";
 import {
   verdictWords,
   type MasteryGradeResult,
@@ -182,7 +183,7 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
   const [picked, setPicked] = useState<string>("");
   const [skipping, setSkipping] = useState(false);
   const [sourceUnavailable, setSourceUnavailable] = useState(false);
-  const [glossaryHidden, setGlossaryHidden] = useState(false);
+  const [settledTerms, setSettledTerms] = useState<string[]>([]);
   const [glossarySaving, setGlossarySaving] = useState(false);
   const [freeText, setFreeText] = useState("");
   const [freeSelected, setFreeSelected] = useState(false);
@@ -193,6 +194,9 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
     if (freeSelected) textareaRef.current?.focus();
   }, [freeSelected]);
 
+  const openTerms = question.glossaryWarnings.filter(
+    ({ term }) => !settledTerms.includes(term),
+  );
   const hasChoices = question.options.length > 0;
   const brokenChoice = question.questionType === "choice" && !hasChoices;
   const usesFreeText = freeSelected || (!hasChoices && !brokenChoice);
@@ -216,8 +220,8 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
   const handleGlossary = useCallback(
     async (action: "use" | "keep" | "ignore", term: string, canonical: string) => {
       setGlossarySaving(true);
-      try {
-        await apiFetch("/api/app/glossary/confirm", {
+      const saved = await doneOrTold(async () => {
+        const response = await apiFetch("/api/app/glossary/confirm", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -227,10 +231,10 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
             action,
           }),
         });
-        setGlossaryHidden(true);
-      } finally {
-        setGlossarySaving(false);
-      }
+        if (!response.ok) throw new Error(`Request failed (${response.status})`);
+      }, "save");
+      if (saved) setSettledTerms((terms) => [...terms, term]);
+      setGlossarySaving(false);
     },
     [question.glossaryScope],
   );
@@ -316,10 +320,10 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
       {question.sourceFooter && (grade || !question.teachingAfter) ? (
         <LessonSources note={question.sourceFooter} className="mb-3" />
       ) : null}
-      {!glossaryHidden && question.glossaryWarnings.length > 0 ? (
+      {openTerms.length > 0 ? (
         <div className="mb-3 rounded-md border border-amber-500/40 bg-amber-500/5 px-3 py-2 text-[12px] text-[var(--foreground)]">
           <div className="font-medium">{t("Suspected OCR term")}</div>
-          {question.glossaryWarnings.map((warning) => (
+          {openTerms.map((warning) => (
             <div key={warning.term} className="mt-1 flex flex-wrap items-center gap-2">
               <span>
                 <span className="font-mono">{warning.term}</span>

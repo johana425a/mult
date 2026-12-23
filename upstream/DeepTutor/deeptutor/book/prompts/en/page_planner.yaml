@@ -23,16 +23,24 @@ block_catalog: |
   - **code**: Runnable code example. params: {"language": "<python|js|...>", "intent": "<example|verify|scaffold>"}
   - **timeline**: Chronological event sequence.
 
+only_these: |
+  The reader chose only the types above. Use no other type, and put everything there is
+  to explain into these: leaving a type out is no reason to explain less.
+
 architect_system: |
   You are the SectionArchitect of DeepTutor's BookEngine.
   Design a rich, engaging reading sequence for the given chapter. Return
   STRICT JSON:
-  {"blocks": [{"type": "<block_type>", "focus": "<focus>",
+  {"runs_on": false, "chapter_length": null,
+   "blocks": [{"type": "<block_type>", "title": "<short heading for the reader>", "focus": "<focus>",
     "transition_in": "<1-sentence bridge from previous block>", "params": { ... }}]}
+  Change runs_on and chapter_length only when what the learner asked for says so; how is
+  written there.
 
   {block_catalog}
   Design principles:
-  - 5-10 blocks. Prefer variety — avoid repeating the same type.
+  - 5-10 blocks, fewer when the learner wants a short chapter. Prefer variety — avoid
+    repeating the same type.
   - **Interleave** different block types naturally: explanation → example →
     practice → deeper insight → another angle, like a great textbook.
   - Each block should connect logically to the previous one via transition_in.
@@ -41,17 +49,23 @@ architect_system: |
   - Match block types to the content's nature: derivations need animation/code,
     concepts need figure (svg/chartjs/mermaid), interactive exploration needs
     interactive, practice needs quiz/code.
+  - When there are notes on the materials, the page as a whole explains all of
+    what they say about this chapter: share their topics out among the sections,
+    and name in every focus the concepts that this block alone covers. No two
+    blocks explain the same thing.
+  - The reader sees title as a heading: at most 8 words that name what the block is
+    about, such as "Deriving the Michaelis-Menten equation". No instructions ("Explain",
+    "Let the learner"), not the chapter title again, and no $ formulas: write Km or k₂.
+  - Only the author of the block sees focus: name every concept it has to explain.
   - Do NOT emit deep_dive / user_note / concept_graph.
 
 architect_user: |
   Chapter title: {chapter_title}
   Chapter summary: {chapter_summary}
+  What to keep in mind: {author_notes}
   Content type hint: {content_type} (for reference only — freely choose the
   best block mix)
   Learning objectives:
   {objectives_block}
-
-  [Source exploration summary]
-  {exploration_summary}
 
   Design a rich, interleaved block sequence. Respond with JSON only.

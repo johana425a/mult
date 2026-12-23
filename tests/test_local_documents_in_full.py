@@ -7,6 +7,7 @@ recognizes the text of a scanned page.
 from __future__ import annotations
 
 import asyncio
+import functools
 import hashlib
 import itertools
 import json
@@ -30,6 +31,7 @@ from deeptutor.learning import (  # noqa: E402
     topic_generation, whole_documents, workspace_sources, workspace_visuals)  # noqa: F401
 from deeptutor.learning.document_pieces import overview, pieces_of, text_pieces  # noqa: E402
 from deeptutor.learning.models import TopicSource, TopicSourceKind  # noqa: E402
+from deeptutor.learning.topic_materials import file_note  # noqa: E402
 from integration.workspace_documents import joined_units, model_view, without_page_budget  # noqa: E402
 from scripts import workspace_document_reader as reader  # noqa: E402
 
@@ -392,6 +394,42 @@ class ReadOnceAndKept(Files):
         self.assertEqual(self.requests, [])
 
 
+    def test_a_reading_that_waits_keeps_its_file_when_others_need_room(self):
+        """Issue 63: after a restart it would have begun at the first page."""
+        folder = self.root / '.state/document-text'
+        for name in ('waits.md', 'old.md'):
+            self.write(name, note(60).replace('要点', name))
+            self.whole(name)
+        waits = whole_documents._place({'path': 'waits.md', 'workspace_id': 'w1'})
+        old = whole_documents._place({'path': 'old.md', 'workspace_id': 'w1'})
+        os.utime(waits, (1, 1))
+        os.utime(old, (2, 2))
+        whole_documents._readings[waits] = whole_documents._Reading()
+        self.addCleanup(whole_documents._readings.clear)
+        with mock.patch.object(whole_documents, '_KEPT_BYTES', 1):
+            self.write('new.md', note(60))
+            asyncio.run(self.read_alone('new.md'))
+        self.assertEqual((waits.exists(), old.exists(), len(list(folder.glob('*.json')))), (True, False, 2))
+
+    async def read_alone(self, path):
+        metadata = {'path': path, 'workspace_id': 'w1'}
+        await whole_documents.text_of(*await workspace_sources.way_to_read(metadata), wait=30.0)
+        for thread in [one.thread for one in whole_documents._readings.values() if one.thread]:
+            await asyncio.to_thread(thread.join, 30)
+
+    def test_a_full_disk_costs_time_and_no_page(self):
+        """Issue 63: nothing could be kept, and the app was closed in the middle."""
+        self.pdf('book.pdf', 130)
+        with mock.patch.object(whole_documents, '_write', side_effect=OSError(28, 'No space left on device')):
+            with self.assertLogs('deeptutor.learning.whole_documents', 'WARNING'):
+                self.assertIn('topic130', self.whole('book.pdf').excerpt[-4_000:])
+        whole_documents.forget_all()
+        self.requests.clear()
+        pages = [unit['locator']['page'] for unit in self.whole('book.pdf').metadata['units']]
+        self.assertEqual((pages[0], pages[-1]), (1, 130))
+        self.assertTrue(self.requests)
+
+
 class TheSameBookInSeveralPlaces(Files):
     """ADR 0069: a file has a copy in every conversation that it was attached to. One is read."""
 
@@ -465,7 +503,11 @@ class TheSameBookInSeveralPlaces(Files):
             self.tickets.release(100)
             whole_documents.wait_until_read()
         self.assertEqual(self.pages(self.read('two.pdf')), list(range(1, 131)))
-        self.assertEqual([request['start_unit'] for request in self.requests if 'start_unit' in request], [41])
+        # It goes on behind the 40 pages that were there. A slow computer hands the rest over once more.
+        begun = [request['start_unit'] for request in self.requests if 'start_unit' in request]
+        self.assertEqual((begun[0], begun), (41, sorted(set(begun))))
+        places = [place['page'] for answer in self.answers for place in answer]
+        self.assertEqual(places, list(range(1, 131)))
         self.assertFalse(self.read('book.pdf').available)
 
     def test_a_file_of_another_form_is_read_as_what_it_is(self):
@@ -634,8 +676,9 @@ class ATextbookTooLongForOneTurn(Files):
 
         async def counted(workspace_id, **request):
             running.append(request)
-            if request.get('cursor'):
-                most.append(sum('cursor' in row for row in running))
+            # Not by the cursor: a reading that the ledger takes over goes on without one.
+            if request['max_recognized']:
+                most.append(sum(row['max_recognized'] > 0 for row in running))
             await asyncio.sleep(0.02)
             answer = await read(workspace_id, **request)
             running.remove(request)
@@ -836,6 +879,43 @@ class HowFarItIs(Files):
         self.assertEqual((nothing.empty, nothing.pictures), (True, False))
 
 
+    def ends_early(self):
+        """What the model and the learner are told of a book of 130 pages that ended at page 40 or later."""
+        source = self.ground('book.pdf', max_chars=60_000, whole=True, library=True, wait=30.0)
+        read = len({unit['locator']['page'] for unit in source.metadata['units']})
+        self.assertLess(read, 130)
+        self.assertTrue(source.metadata['partial'])
+        self.assertEqual(file_note(source.metadata),
+                         f'partial excerpt; only the first {read} of 130 pages could be read so far')
+        shown = self.progress('book.pdf')
+        self.assertEqual((shown.state, shown.units_read, shown.unit_count), ('ready', read, 130))
+        whole_documents.forget_all()  # And after the app was closed.
+        self.assertEqual(self.progress('book.pdf').units_read, read)
+        # Nobody waits for more of it, and it is not asked for again and again.
+        self.requests.clear()
+        self.ground('book.pdf', max_chars=60_000, whole=True, library=True, wait=30.0)
+        self.assertEqual(self.requests, [])
+        return read
+
+    def test_a_reader_that_does_not_move_on_is_not_taken_for_the_end(self):
+        """Issue 62: 40 pages were there, and the screen said 130 of 130."""
+        self.pdf('book.pdf', 130)
+        ask = workspace_sources._read_document
+
+        async def stands_still(workspace_id, **request):
+            answer = await ask(workspace_id, **request)
+            if request.get('cursor'):
+                return {**answer, 'units': [], 'next_cursor': request['cursor'], 'truncated': True}
+            return answer
+        with mock.patch.object(workspace_sources, '_read_document', stands_still):
+            self.assertEqual(self.ends_early(), 40)
+
+    def test_a_document_longer_than_the_room_for_it_is_not_called_whole(self):
+        self.pdf('book.pdf', 130, words=360)
+        with mock.patch.object(whole_documents, 'MAX_LIBRARY_CHARS', 100_000):
+            self.ends_early()
+
+
 class ABookFromAScannedTextbook(Files):
     """A book is written from the whole text, never from the pages that were quick."""
 
@@ -853,11 +933,23 @@ class ABookFromAScannedTextbook(Files):
         self.assertFalse(source['metadata']['partial'])
         self.assertTrue(notes['available'])
 
+    def test_a_file_that_is_added_to_a_reopened_draft_has_an_id_of_its_own(self):
+        """The chapters name their pages by it, and a click on them opens that file."""
+        for name in ('一.md', '二.md', '三.md'):
+            self.write(name, note(20))
+        first = self.book('一.md', '二.md').source_refs
+        rows = [{key: row[key] for key in ('id', 'kind', 'source_id', 'label', 'metadata')} for row in first]
+        rows.insert(0, {'kind': 'workspace_file', 'source_id': '三.md', 'label': '三.md',
+                        'metadata': {'path': '三.md', 'workspace_id': 'w1'}})
+        again = asyncio.run(build_book_inputs(user_intent='酶', source_mode='materials', source_refs=rows))[0]
+        self.assertEqual([row['label'] for row in again.source_refs], ['三.md', '一.md', '二.md'])
+        self.assertEqual(len({row['id'] for row in again.source_refs}), 3)
+
     def test_a_book_of_a_few_pages_is_not_begun(self):
         self.pdf('scan.pdf', 40)
         self.scans['scan.pdf'] = bool
         self.tickets = threading.Semaphore(2)
-        with mock.patch('deeptutor.book.inputs._READ_SECONDS', 0.5), \
+        with mock.patch('deeptutor.book.source_files._READ_SECONDS', 0.5), \
                 self.assertRaisesRegex(ValueError, r'scan.pdf.+still being read \(1 of 40 pages'):
             self.book('scan.pdf')
 
@@ -866,6 +958,98 @@ class ABookFromAScannedTextbook(Files):
         with self.assertLogs('deeptutor.learning.whole_documents', 'WARNING'):
             missing, notes = self.book('没有.pdf', '笔记.md').source_refs
         self.assertEqual((missing['available'], notes['available']), (False, True))
+
+
+class WhenTheTutorNeedsADocument(Files):
+    """A turn may begin without a chosen document: read_source then opens it (issue 77)."""
+
+    def setUp(self):
+        super().setUp()
+        self.goal = SimpleNamespace(sources=[], metadata=SimpleNamespace(goal=''))
+        store = mock.Mock()
+        store.return_value.load.return_value = SimpleNamespace(name='', modules=[])
+        store.return_value.get_topic.return_value = self.goal
+        #: What the reader answers instead of reading, for as long as it is set.
+        self.refusal: dict | None = None
+        read = workspace_sources._read_document
+
+        async def as_long_as_it_can(workspace_id, **request):
+            return {'ok': False, 'error': self.refusal} if self.refusal else await read(workspace_id, **request)
+
+        for patch in (mock.patch('deeptutor.learning.storage.LearningStore', store),
+                      mock.patch.object(workspace_sources, '_trusted_workspace_id', lambda *_: 'w1'),
+                      mock.patch.object(workspace_sources, '_read_document', as_long_as_it_can)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def lesson(self, *paths: str, wait: float = 30.0) -> tuple[str, dict[str, str]]:
+        """What a turn begins with: the list for the tutor, and the texts by their ids."""
+        from deeptutor.learning.topic_materials import materials_of, render_topic_manifest
+
+        self.goal.sources[:] = [
+            TopicSource(kind=TopicSourceKind.WORKSPACE_FILE, id=f'source_{place}', source_id=path, label=path,
+                        position=place, metadata={'path': path, 'workspace_id': 'w1'})
+            for place, path in enumerate(paths)]
+        return render_topic_manifest(materials_of('goal', wait=wait))
+
+    def ask(self, index: dict[str, str], source_id: str = 'source_0', **more):
+        from deeptutor.tools.builtin import ReadSourceTool
+
+        return asyncio.run(ReadSourceTool().execute(
+            source_id=source_id, _source_index=index, _mastery_path_id='goal', **more))
+
+    def test_it_is_read_again_when_it_is_needed(self):
+        self.write('分类规则.txt', '第一条：红色的箱子放在左边。')
+        self.write('笔记.md', '# 笔记\n别的内容。')
+        for others in ((), ('笔记.md',)):
+            self.forget()
+            with self.subTest(others=others), self.assertLogs(workspace_sources.logger, 'WARNING') as log:
+                self.refusal = {'code': 'READER_FAILED', 'message': 'busy'}
+                manifest, index = self.lesson('分类规则.txt', *others)
+                self.assertEqual(index, {})
+                self.assertIn("read_source('source_0') tries again", manifest)
+                self.assertIn('READER_FAILED', ''.join(log.output))
+                self.refusal = None
+                for asked in ('source_0', '分类规则.txt'):
+                    result = self.ask(index, asked)
+                    self.assertTrue(result.success, result.content)
+                    self.assertIn('红色的箱子放在左边', result.content)
+                    self.assertTrue(result.metadata['source_id'].startswith('wf-'))
+                    self.assertEqual(result.metadata['source_path'], '分类规则.txt')
+                self.assertEqual(index, {}, 'a text that joins the list of a running turn ends it')
+
+    def test_one_that_cannot_be_read_is_named_with_its_place_and_the_reason(self):
+        self.write('分类规则.txt', '第一条')
+        self.refusal = {'code': 'ENCRYPTED_DOCUMENT', 'message': 'locked'}
+        _, index = self.lesson('分类规则.txt')
+        result = self.ask(index)
+        self.assertFalse(result.success)
+        for said in ("'分类规则.txt' could not be read", 'workspace_document_locked', 'the file', 'Never describe'):
+            self.assertIn(said, result.content)
+
+    def test_one_that_is_still_being_read_is_asked_for_later(self):
+        from deeptutor.learning import topic_materials
+
+        self.pdf('scan.pdf', 5)
+        self.scans['scan.pdf'] = bool
+        self.tickets = threading.Semaphore(1)
+        _, index = self.lesson('scan.pdf', wait=0.2)
+        impatient = functools.partial(topic_materials.open_document, wait=0.2)
+        with mock.patch.object(topic_materials, 'open_document', impatient):
+            result = self.ask(index)
+        self.assertFalse(result.success)
+        self.assertIn('still being read on this computer', result.content)
+        self.assertIn("call read_source('source_0') again later", result.content)
+        self.assertNotIn('could not be read', result.content)
+
+    def test_no_other_file_is_opened_for_an_unknown_name(self):
+        self.write('笔记.md', '# 笔记\n内容。')
+        _, index = self.lesson('笔记.md')
+        self.requests.clear()
+        result = self.ask(index, '别的.md')
+        self.assertFalse(result.success)
+        self.assertIn('unknown source_id', result.content)
+        self.assertEqual(self.requests, [])
 
 
 class TheCourseOfALongTextbook(Files):
@@ -886,7 +1070,9 @@ class TheCourseOfALongTextbook(Files):
         for tickets in (1, 100):
             self.tickets = self.tickets or threading.Semaphore(0)
             self.tickets.release(tickets)
-            index = self.materials('教科书.md', wait=0.5).source_index()
+            index = {}
+            while not index:  # The first part is on its way, however slow this computer is.
+                index = self.materials('教科书.md', wait=0.5).source_index()
             brief = build_lesson_brief(build_materials_manifest(index), objective_id='k',
                                        objective_name='底物水平磷酸化')
             rows.append((brief.coverage, *map(material_gap, index.values())))
@@ -945,7 +1131,7 @@ class TheCourseOfALongTextbook(Files):
         for name in names:
             self.write(name, note(300))
         with mock.patch.multiple('deeptutor.learning.topic_materials',
-                                 MAX_LIBRARY_TOTAL_CHARS=200_000, MAX_TOTAL_CHARS=200_000):
+                                 MAX_LIBRARY_TOTAL_CHARS=200_000, MAX_PARTS_TOTAL_CHARS=60_000):
             materials = self.materials(*names)
         self.assertEqual([row.available for row in materials.materials], [True] * 5)
         self.assertEqual(materials.warnings, [])
@@ -1027,7 +1213,7 @@ class PicturesNobodyLookedAt(unittest.TestCase):
                 'assets': [{'id': f'pdf-page:{number}', 'mime_type': 'image/png', 'locator': {'page': number}}] * pictures}
 
     def collect(self, *sources, sees=True):
-        async def asset(_workspace_id, **request):
+        async def asset(_identity, **request):
             import base64
 
             return {'ok': True, 'asset': {'id': request['asset_id'], 'mime_type': 'image/png',
@@ -1039,7 +1225,7 @@ class PicturesNobodyLookedAt(unittest.TestCase):
 
         with mock.patch.object(workspace_sources, 'current_workspace_id', lambda: 'w1'), \
                 mock.patch.object(workspace_visuals, 'assert_visual_model', visual), \
-                mock.patch.object(workspace_visuals, '_read_asset', asset):
+                mock.patch.object(workspace_visuals, 'picture_of', asset):
             return asyncio.run(workspace_visuals.collect_workspace_visuals(list(sources)))
 
     def test_a_model_without_eyes_still_gets_the_text(self):

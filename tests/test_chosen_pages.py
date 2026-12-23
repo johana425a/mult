@@ -97,7 +97,7 @@ class Chosen(Library):
             {'id': 1, 'role': 'user', 'metadata': {'request_snapshot': {'readingReferences': list(earlier)}}}]))
         return asyncio.run(source_inventory.build_inventory(
             store, session_id='s1', leaf_message_id=None, current_turn_ordinal=2,
-            fresh_attachment_records=[], fresh_notebook_records=[], fresh_book_context_text='',
+            fresh_attachment_records=[], fresh_notebook_records=[],
             fresh_book_references=[], fresh_history_session_ids=[], fresh_question_entry_ids=[],
             fresh_reading_references=list(choices), language='zh'))
 

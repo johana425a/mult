@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const api = vi.hoisted(() => ({
@@ -45,7 +45,8 @@ afterEach(cleanup);
 async function type(text: string) {
   const box = document.getElementById("workspace-agent-prompt") as HTMLTextAreaElement;
   await waitFor(() => expect(box.disabled).toBe(false));
-  fireEvent.change(box, { target: { value: text } });
+  // The page may still be reading its sessions and drafts: let that finish too.
+  await act(async () => { fireEvent.change(box, { target: { value: text } }); });
   return box;
 }
 
@@ -77,9 +78,56 @@ describe("the workspace assistant without a session", () => {
     fireEvent.keyDown(box, { key: "Enter" });
     expect(api.access).not.toHaveBeenCalled();
     fireEvent.compositionEnd(box);
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 5)));
     fireEvent.keyDown(box, { key: "Enter" });
     await waitFor(() => expect(api.turn).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe("sessions that arrive late", () => {
+  let arrive: (value: object) => void;
+  beforeEach(() => {
+    api.sessions.mockReturnValue(new Promise((resolve) => { arrive = resolve; }));
+    api.events.mockImplementation(async (id: string) => ({ session: session(id), events: [], next_seq: -1, pending_approvals: [] }));
+  });
+  const names = () => [...document.querySelectorAll("aside section:last-child button.block")].map((item) => item.textContent);
+
+  it("leave the learner in the session of the task that was sent meanwhile", async () => {
+    render(<HarnessWorkspaceAgent />);
+    const box = await type("整理我的笔记");
+    fireEvent.submit(box.form!);
+    await waitFor(() => expect(box.value).toBe(""));
+    await act(async () => arrive({ sessions: [session("s1", "昨天")] }));
+    expect(names()).toEqual(["整理我的笔记", "昨天"]);
+    await type("再列一次");
+    fireEvent.submit(box.form!);
+    await waitFor(() => expect(api.turn).toHaveBeenLastCalledWith("workspace-1", "再列一次", null, "workspace"));
+  });
+
+  it("do not take the place of the session that is being opened", async () => {
+    let open = (_: object) => {};
+    api.newSession.mockReturnValue(new Promise((resolve) => { open = resolve; }));
+    render(<HarnessWorkspaceAgent />);
+    const box = await type("整理我的笔记");
+    fireEvent.submit(box.form!);
+    await waitFor(() => expect(api.newSession).toHaveBeenCalled());
+    await act(async () => arrive({ sessions: [session("s1", "昨天")] }));
+    expect(box.value).toBe("整理我的笔记");
+    await act(async () => open({ session: session("workspace-1") }));
+    await waitFor(() => expect(box.disabled || box.value).toBe(""));
+    expect(names()).toEqual(["整理我的笔记", "昨天"]);
+    fireEvent.click(screen.getByRole("button", { name: "昨天" }));
+    await waitFor(() => expect(api.events).toHaveBeenCalledWith("s1", -1));
+    expect(box.value).toBe("");
+  });
+
+  it("name a session once, also when they already hold the new one", async () => {
+    render(<HarnessWorkspaceAgent />);
+    const box = await type("整理我的笔记");
+    fireEvent.submit(box.form!);
+    await waitFor(() => expect(box.value).toBe(""));
+    await act(async () => arrive({ sessions: [session("workspace-1", "整理我的笔记"), session("s1", "昨天")] }));
+    expect(names()).toEqual(["整理我的笔记", "昨天"]);
   });
 });
 

@@ -99,7 +99,7 @@ function Harness({
       capabilities={capabilities ?? [activeCap]}
       onSetCapMenuOpen={() => {}}
       onSetSpaceMenuOpen={() => {}}
-      onToggleKB={() => {}}
+      onKnowledgeBasesChange={() => {}}
       onSelectLLM={() => {}}
       onSelectNotebookPicker={() => {}}
       onSelectBookPicker={() => {}}

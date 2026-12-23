@@ -724,6 +724,7 @@
     "keepGoing": "Weiter so!",
     "needsReview": "Noch etwas üben",
     "correct": "richtig",
+    "partial": "teilweise richtig",
     "incorrect": "falsch",
     "answering": "In Bearbeitung",
     "submitAnswers": "Antworten abgeben",
@@ -2189,7 +2190,8 @@
     "enableNarration": "Sprecher dieses Computers einschalten",
     "mediaHint": "Bild- und Videoerzeugung lassen sich in den Einstellungen getrennt wählen.",
     "madeWithAi": "Mit KI-Unterstützung erstellt · Hauptwerkzeug: Codex",
-    "localDocuments": "Dokumente werden auf diesem Computer gelesen, eine Analyse-API ist nicht nötig. Gescannte Seiten nutzen die mitgelieferte OCR. Vergleiche Diagramme, Formeln und komplexe Layouts mit dem Original. Lesehinweise bleiben beim Ergebnis."
+    "localDocuments": "Dokumente werden auf diesem Computer gelesen, eine Analyse-API ist nicht nötig. Gescannte Seiten nutzen die mitgelieferte OCR. Vergleiche Diagramme, Formeln und komplexe Layouts mit dem Original. Lesehinweise bleiben beim Ergebnis.",
+    "localReader": "DeepSteam-Leser"
   },
   "playerControls": {
     "toggleSidebar": "Seitenliste ein- oder ausblenden",

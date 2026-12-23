@@ -54,7 +54,7 @@ from deeptutor.services.session.protocol import (
 )
 from deeptutor.utils.secret_files import ensure_private_directory, ensure_private_file
 
-from . import replaced_answer
+from . import continued_answers, replaced_answer
 from .ask_user_trace import CARD_EVENT_SQL, select_card_events
 from .event_preview import (
     CARD_LIST_METADATA_KEYS,
@@ -2614,7 +2614,13 @@ class SQLiteSessionStore:
                            WHERE m.session_id=? AND m.role='assistant' AND p.depth < 9999
                        ) SELECT m.* FROM path p JOIN messages m ON m.id=p.id
                          WHERE m.session_id=? AND m.role='user' LIMIT 1""",
-                    (row["parent_id"], session_id, session_id),
+                    (
+                        continued_answers.outline_message(
+                            conn, session_id, request, row["parent_id"]
+                        ),
+                        session_id,
+                        session_id,
+                    ),
                 ).fetchone()
                 if question is None:
                     return None
@@ -2670,15 +2676,7 @@ class SQLiteSessionStore:
             if role == "user":
                 # A question goes with every version of its answer. One left
                 # behind would stay on screen without the question.
-                versions = conn.execute(
-                    """
-                    SELECT id, session_id, role, attachments_json, metadata_json, created_at, parent_message_id
-                    FROM messages
-                    WHERE session_id = ? AND role = 'assistant' AND parent_message_id = ?
-                    ORDER BY id ASC
-                    """,
-                    (session_id, int(message_id)),
-                ).fetchall()
+                versions = continued_answers.answers_of(conn, session_id, int(message_id))
             elif role == "assistant":
                 paired_msg = conn.execute(
                     """
@@ -2747,7 +2745,15 @@ class SQLiteSessionStore:
                 turn_id = turn_row["id"]
                 was_active = turn_row["status"] in ACTIVE_TURN_STATUSES
 
-            if role == "user" and replaced_answer.is_being_replaced(conn, session_id, int(message_id)):
+            if role == "user" and (
+                any(
+                    replaced_answer.is_being_replaced(conn, session_id, int(row["id"]))
+                    for row in (msg, *versions)
+                )
+                or continued_answers.is_being_continued(
+                    conn, session_id, versions, ACTIVE_TURN_STATUSES
+                )
+            ):
                 was_active = True
 
             if was_active:
@@ -2842,6 +2848,7 @@ class SQLiteSessionStore:
 
         return {
             "deleted": True,
+            "message_ids": ids_to_delete,
             "attachment_ids": attachment_ids,
             "turn_id": turn_id,
             "was_active": was_active,
@@ -2915,10 +2922,13 @@ class SQLiteSessionStore:
         turn_id: str,
         session_id: str,
     ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        # The title of a new conversation is written after its first answer. The
+        # time that takes is no part of how long the answer took.
         stats = conn.execute(
             """
             SELECT COUNT(*) AS total, COALESCE(MAX(seq), 0) AS last_seq,
-                   MIN(timestamp) AS started_at, MAX(timestamp) AS ended_at,
+                   MIN(timestamp) AS started_at,
+                   MAX(CASE WHEN type != 'session_meta' THEN timestamp END) AS ended_at,
                    COUNT(CASE WHEN type = 'tool_call' THEN 1 END) AS tool_calls
             FROM turn_events WHERE turn_id = ?
             """,

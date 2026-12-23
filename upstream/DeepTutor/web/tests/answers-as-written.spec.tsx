@@ -43,6 +43,33 @@ it("shows a tag outside code instead of dropping it", () => {
   expect(shown("- <input type=\"checkbox\" checked> done")).toBe('- <input type="checkbox" checked> done');
 });
 
+it.each([
+  "当 pH<pKa 时以质子化形式为主，pH>pKa 时以去质子化形式为主。",
+  "当 pH<pKa 时质子化。\n\n当 pH>pKa 时去质子化。",
+  "[S]<Km时接近一级，[S]>Km时接近零级",
+  "| 条件 | 状态 |\n|---|---|\n| pH<pKa | 质子化 |\n| pH>pKa | 去质子化 |",
+  "$pH<pKa$ 时去质子化少，$pH>pKa$ 时去质子化多",
+  "若 $V<V_{max}$，则 $[S]>K_m$",
+  "平均能量是 $<E>$",
+  "$$\nP(t<T\\le t+h,\\ J=j\\mid T>t)\n$$",
+  "见 <https://example.com/a>",
+])("does not take the text between a less-than and a greater-than sign for a tag: %s", (text) => {
+  expect(shown(text)).toBe(text);
+});
+
+it.each([
+  "If a<b and c>d hold, stop.",
+  "If x<y and z>w hold, stop.",
+  "从 $5<T cell>到 $10",
+  "- pH<pKa 时质子化，pH>pKa 时去质子化",
+  "<table><tr><td>pH<pKa 时质子化，pH>pKa 时去质子化</td></tr></table>",
+  "> <div>\n> pH<pKa 时质子化，pH>pKa 时去质子化\n> </div>",
+])("shows every word of a comparison: %s", async (content) => {
+  const words = (text: string) => text.replace(/<\/?(?:table|tr|td|div)>|^- |^> |[\s$]/gm, "");
+  const { container } = render(<RichMarkdownRenderer allowHtml enableMath content={content} />);
+  await waitFor(() => expect(words(container.textContent ?? "")).toBe(words(content)));
+});
+
 it("takes a list of numbers in code for a citation only where references are listed", () => {
   expect(shown("`[1, 2, 3]` is a list.")).toBe("`[1, 2, 3]` is a list.");
   expect(shown("Shown before `[1]`.\n\n## References\n\n1. A")).toContain('[1](#references "citation")');

@@ -634,30 +634,41 @@ export default function CreateKbModal({
       closeOnBackdrop={!submitting}
       closeOnEscape={!submitting}
       footer={
-        <div className="flex items-center justify-end gap-2">
-          <button
-            type="button"
-            onClick={handleClose}
-            disabled={submitting}
-            className="rounded-md px-3 py-1.5 text-[12.5px] font-medium text-[var(--muted-foreground)] transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)] disabled:opacity-40"
-          >
-            {t("Cancel")}
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleSubmit()}
-            disabled={!canSubmit}
-            className="inline-flex items-center gap-1.5 rounded-md bg-[var(--primary)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--primary-foreground)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            {submitting ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : mode === "new" && !isLightRagServer && !isWeKnora ? (
-              <Plus size={14} />
-            ) : (
-              <Link2 size={14} />
-            )}
-            {submitLabel}
-          </button>
+        <div className="space-y-2.5">
+          {/* Beside the button that was pressed: the form is longer than the window. */}
+          {error && (
+            <p
+              role="alert"
+              className="max-h-24 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[12px] leading-relaxed text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300"
+            >
+              {error}
+            </p>
+          )}
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={handleClose}
+              disabled={submitting}
+              className="rounded-md px-3 py-1.5 text-[12.5px] font-medium text-[var(--muted-foreground)] transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)] disabled:opacity-40"
+            >
+              {t("Cancel")}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleSubmit()}
+              disabled={!canSubmit}
+              className="inline-flex items-center gap-1.5 rounded-md bg-[var(--primary)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--primary-foreground)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              {submitting ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : mode === "new" && !isLightRagServer && !isWeKnora ? (
+                <Plus size={14} />
+              ) : (
+                <Link2 size={14} />
+              )}
+              {submitLabel}
+            </button>
+          </div>
         </div>
       }
     >
@@ -864,13 +875,6 @@ export default function CreateKbModal({
           />
         )}
 
-        {error && (
-          <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[12px] text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300">
-            <pre className="whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed">
-              {error}
-            </pre>
-          </div>
-        )}
       </div>
     </Modal>
   );

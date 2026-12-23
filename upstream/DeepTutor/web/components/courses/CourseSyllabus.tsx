@@ -72,11 +72,12 @@ export default function CourseSyllabus({
   onSave,
   onToggle,
 }: {
-  state: CourseState | null;
+  state: Pick<CourseState, "syllabus"> | null;
+  /** Resolves to whether it was saved; a failure has been told by then. */
   onSave: (
     units: { id?: string; title: string; topics: string[] }[],
-  ) => Promise<void>;
-  onToggle: (unitId: string, covered: boolean) => Promise<void>;
+  ) => Promise<boolean>;
+  onToggle: (unitId: string, covered: boolean) => Promise<boolean>;
 }) {
   const { t } = useTranslation();
   // The aggregate may predate this section on an older backend; an absent
@@ -92,6 +93,8 @@ export default function CourseSyllabus({
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);
+  // A tick shows at once, not only when the course has been read again.
+  const [ticks, setTicks] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     if (!editing) setDraft(unitsToText(units as SyllabusUnit[]));
@@ -101,12 +104,20 @@ export default function CourseSyllabus({
 
   const save = async () => {
     setSaving(true);
-    try {
-      await onSave(textToUnits(draft, units as SyllabusUnit[]));
+    if (await onSave(textToUnits(draft, units as SyllabusUnit[]))) {
       setEditing(false);
-    } finally {
-      setSaving(false);
     }
+    setSaving(false);
+  };
+
+  const toggle = async (unitId: string, covered: boolean) => {
+    setTicks((previous) => ({ ...previous, [unitId]: covered }));
+    await onToggle(unitId, covered);
+    setTicks((previous) => {
+      if (previous[unitId] !== covered) return previous;
+      const { [unitId]: _settled, ...rest } = previous;
+      return rest;
+    });
   };
 
   const percent =
@@ -190,6 +201,7 @@ export default function CourseSyllabus({
         <ul className="mt-3 space-y-0.5">
           {units.map((unit) => {
             const isNext = syllabus.next?.id === unit.id;
+            const covered = ticks[unit.id] ?? unit.covered;
             return (
               <li data-anim="fold" key={unit.id}>
                 <label
@@ -199,26 +211,26 @@ export default function CourseSyllabus({
                 >
                   <input
                     type="checkbox"
-                    checked={unit.covered}
+                    checked={covered}
                     onChange={(event) =>
-                      void onToggle(unit.id, event.target.checked)
+                      void toggle(unit.id, event.target.checked)
                     }
                     className="sr-only"
                   />
                   <span
                     aria-hidden
                     className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors ${
-                      unit.covered
+                      covered
                         ? "border-[var(--foreground)] bg-[var(--foreground)] text-[var(--background)]"
                         : "border-[var(--border)]"
                     }`}
                   >
-                    {unit.covered ? <Check size={11} strokeWidth={3} /> : null}
+                    {covered ? <Check size={11} strokeWidth={3} /> : null}
                   </span>
                   <span className="min-w-0 flex-1">
                     <span
                       className={`block text-[12.5px] ${
-                        unit.covered
+                        covered
                           ? "text-[var(--muted-foreground)] line-through"
                           : "text-[var(--foreground)]"
                       }`}

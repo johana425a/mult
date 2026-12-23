@@ -13,6 +13,7 @@ export interface MaterialProgress {
   state: 'ready' | 'reading' | 'waiting' | 'failed'
   units_read: number
   unit_count: number
+  /** `documents` for a knowledge base, whose documents are counted. */
   format: string
   /** Its pages are pictures, and their text has to be recognized. */
   recognized: boolean
@@ -30,14 +31,17 @@ const POLL_MS = 2_500
 //: Longer than a restart of the local service takes.
 const MISSED_POLLS = 8
 
-/** Only a file has to be read first: a notebook or a knowledge base is text already. */
-export function isFile(source: TopicSourceInput): boolean {
-  return source.kind === 'workspace_file'
+/** Whether there are files behind a material, which are read first. A notebook is text already. */
+export function hasFiles({ kind }: TopicSourceInput): boolean {
+  return kind === 'workspace_file' || kind === 'file' || kind === 'knowledge_base'
 }
 
 interface Reading {
   /** Read them to their end; without it, long ones are only looked at. */
   whole: boolean
+  /** The goal that has them, or what a book is to teach: it decides what is read of a large base. */
+  pathId?: string
+  goal?: string
   workspaceId?: string
   signal?: AbortSignal
 }
@@ -45,7 +49,7 @@ interface Reading {
 /** How far each file has been read. Asking begins the reading. */
 export async function materialProgress(
   files: readonly TopicSourceInput[],
-  { whole, workspaceId = activeWorkspaceId(), signal }: Reading
+  { whole, pathId, goal, workspaceId = activeWorkspaceId(), signal }: Reading
 ): Promise<MaterialProgress[]> {
   const response = await apiFetch(
     apiUrl(scopedUrl('/api/mastery-paths/materials/progress', workspaceId)),
@@ -56,6 +60,8 @@ export async function materialProgress(
       body: JSON.stringify({
         sources: files.map(({ excerpt: _excerpt, ...file }) => file),
         whole,
+        path_id: pathId,
+        goal,
       }),
       signal,
     }
@@ -67,6 +73,20 @@ export async function materialProgress(
 /** Whether more can be expected of a file. Without `whole`, one look at a long one is all. */
 export function isUnderWay(progress: MaterialProgress, whole: boolean): boolean {
   return progress.state === 'reading' || (whole && progress.state === 'waiting')
+}
+
+/**
+ * The places of those to ask about. All knowledge bases together have room for
+ * so many documents, so as long as one is *open* they are asked about together.
+ */
+export function toAskAbout(
+  files: readonly TopicSourceInput[],
+  open: (index: number) => boolean
+): number[] {
+  const isBase = (index: number) => files[index].kind === 'knowledge_base'
+  const places = files.map((_, index) => index)
+  const bases = places.some(index => isBase(index) && open(index))
+  return places.filter(index => open(index) || (bases && isBase(index)))
 }
 
 /** Ask again and again until none of the files is being read any more. */
@@ -85,7 +105,7 @@ export async function followMaterials(
       missed = 0
       rows = files.map((_, index) => said[open.indexOf(index)] ?? rows[index])
       options.onProgress?.(rows)
-      open = open.filter(index => isUnderWay(rows[index], options.whole))
+      open = toAskAbout(files, index => isUnderWay(rows[index], options.whole))
       if (!open.length) return rows
     } catch (error) {
       if (options.signal?.aborted || ++missed > MISSED_POLLS) throw error
@@ -132,7 +152,10 @@ export function materialNote(
         : t('A long document. Reading it takes {{time}} the first time it is used.', { time }),
     }
   }
-  if (!progress.empty) return null
+  if (!progress.empty) {
+    // The reading has ended, but not at the end of the document.
+    return progress.units_read < progress.unit_count ? { tone: 'problem', text: whyNot(progress, t) } : null
+  }
   return {
     tone: 'problem',
     text: progress.pictures
@@ -143,13 +166,18 @@ export function materialNote(
 
 /** "Recognizing text · 36 of 300 pages · about 9 min left" */
 function readingLine(progress: MaterialProgress, t: Translate): string {
-  const { units_read: read, unit_count: count, seconds_left: seconds } = progress
   const parts = [progress.recognized ? t('Recognizing text') : t('Being read')]
-  if (read && count) parts.push(hasPages(progress)
-    ? t('{{read}} of {{count}} pages', { read, count })
-    : `${Math.min(99, Math.round((100 * read) / count))}%`)
+  if (progress.units_read && progress.unit_count) parts.push(howFar(progress, t))
+  const seconds = progress.seconds_left
   if (seconds !== null) parts.push(t('{{time}} left', { time: aboutTime(seconds, t) }))
   return parts.join(' · ')
+}
+
+function howFar(progress: MaterialProgress, t: Translate): string {
+  const { units_read: read, unit_count: count, format } = progress
+  if (format === 'documents') return t('{{read}} of {{count}} documents', { read, count })
+  if (hasPages(progress)) return t('{{read}} of {{count}} pages', { read, count })
+  return `${Math.min(99, Math.round((100 * read) / count))}%`
 }
 
 function hasPages({ format }: MaterialProgress): boolean {
@@ -157,6 +185,8 @@ function hasPages({ format }: MaterialProgress): boolean {
 }
 
 function whyNot(progress: MaterialProgress, t: Translate): string {
+  if (progress.format === 'documents')
+    return t('None of its documents could be read in full. Only a search finds passages in them.')
   if (!progress.units_read) return t(fileTrouble(progress.error))
   return hasPages(progress)
     ? t('Only the first {{read}} of {{count}} pages could be read.', {

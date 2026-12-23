@@ -14,7 +14,7 @@ vi.mock('next/dynamic', () => ({
 }))
 vi.mock('@/lib/api', async original => ({ ...(await original<typeof import('@/lib/api')>()), apiFetch }))
 vi.mock('@/lib/notifications', async original => ({ ...(await original<typeof import('@/lib/notifications')>()), notify }))
-vi.mock('@/lib/goal-materials', () => ({ placeOfMaterial: place }))
+vi.mock('@/lib/material-places', () => ({ placeOfMaterial: place }))
 vi.mock('@/lib/learning-api', async original => ({ ...(await original<typeof import('@/lib/learning-api')>()), changeTopicSources: change }))
 vi.mock('@/components/workspaces/WorkspaceSourceStatus', () => ({ WorkspaceSourceStatus: () => null }))
 const book = vi.hoisted(() => ({ key: '["","book","b9"]', kind: 'book' as const, sourceId: 'b9', label: 'New book', detail: '', available: true, content_workspace_id: '' }))
@@ -67,7 +67,7 @@ it('opens a material on its own page, a file beside the goal, and says why one c
   expect(await screen.findByRole('dialog', { name: 'a.pdf' })).toBeInTheDocument()
   place.mockRejectedValueOnce(new LearnerFacingError('This file cannot be found.'))
   fireEvent.click(screen.getByRole('button', { name: 'Open a.pdf' }))
-  await waitFor(() => expect(notify).toHaveBeenCalledWith('This file cannot be found.', { tone: 'error' }))
+  await waitFor(() => expect(notify).toHaveBeenCalledWith('This file cannot be found.'))
 })
 
 it('says how far a file has been read', () => {

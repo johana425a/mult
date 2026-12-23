@@ -30,6 +30,7 @@ from deeptutor.services.generation_http import (
 )
 from deeptutor.services.videogen.base import BaseVideogenAdapter, ProgressFn
 from deeptutor.services.videogen.config import VideogenConfig
+from integration.host_transport import model_http_client
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +57,7 @@ class AsyncTaskVideogenAdapter(BaseVideogenAdapter):
         payload = self._build_submit_payload(prompt, config)
         logger.debug("videogen submit url=%s model=%s", submit_url, config.model)
         try:
-            async with httpx.AsyncClient(timeout=config.request_timeout) as client:
+            async with model_http_client(timeout=config.request_timeout) as client:
                 resp = await client.post(submit_url, headers=self._headers(config), json=payload)
                 raise_for_provider(resp, "Video task submission")
                 return self._extract_task_id(resp)
@@ -74,7 +75,7 @@ class AsyncTaskVideogenAdapter(BaseVideogenAdapter):
         await self._notify(progress, f"Submitted video task; rendering… (id={task_id})")
         headers = self._headers(config)
         try:
-            async with httpx.AsyncClient(timeout=config.request_timeout) as client:
+            async with model_http_client(timeout=config.request_timeout) as client:
                 video_url = await self._poll(client, config, headers, task_id, progress)
                 await self._notify(progress, "Downloading rendered video…")
                 video_resp = await client.get(video_url)
