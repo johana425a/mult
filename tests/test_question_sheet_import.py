@@ -93,6 +93,35 @@ class TestTheSheet:
         result = read(["题目", "答案"], ["同工酶", "一组酶"], encoding="gb18030")
         assert result["questions"][0]["question"] == "同工酶"
 
+    def test_quotation_marks_that_first_appear_far_down(self):
+        rows = [[f"第 {number} 题的题干，写得比较长，占满开头", "甲"] for number in range(1, 400)]
+        question = '他说"酶是蛋白质",对吗？\n请说明理由'
+        result = read(["题目", "答案"], *rows, [question, '不全对，如"核酶"'])
+        assert result["errors"] == [] and len(result["questions"]) == 400
+        last = result["questions"][-1]
+        assert (last["question"], last["correct_answer"]) == (question, '不全对，如"核酶"')
+
+    def test_an_apostrophe_is_part_of_the_text(self):
+        written = (
+            "question,answer,explanation\n"
+            "What does 'pass' do?,No-op,'pass' does nothing\n"
+            "Which keyword skips?,'continue',\"Use 'continue', not 'break'\"\n"
+        )
+        result = preview(written.encode(), "quiz.csv")
+        assert result["errors"] == []
+        assert [(q["correct_answer"], q["explanation"]) for q in result["questions"]] == [
+            ("No-op", "'pass' does nothing"),
+            ("'continue'", "Use 'continue', not 'break'"),
+        ]
+
+    @pytest.mark.parametrize(("name", "separator"), [("a.csv", ";"), ("a.csv", "\t"), ("a.tsv", "\t")])
+    def test_the_separator_is_still_found(self, name, separator):
+        rows = [["题目", "答案"], [f'甲{separator}乙"丙"', "对"], ["丁", "错"]]
+        file = io.StringIO(newline="")
+        csv.writer(file, delimiter=separator).writerows(rows)
+        result = preview(file.getvalue().encode(), name)
+        assert [q["question"] for q in result["questions"]] == [f'甲{separator}乙"丙"', "丁"]
+
     def test_a_sheet_without_column_names_says_so_once(self):
         with pytest.raises(ValueError, match="must name the columns"):
             read(["同工酶", "一组酶"], ["辅酶", "小分子"])

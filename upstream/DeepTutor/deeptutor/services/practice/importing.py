@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from contextlib import suppress
 import csv
 import hashlib
 import io
@@ -169,12 +170,21 @@ def parse_rows(data: bytes, filename: str) -> tuple[list[tuple[str, int, dict]],
             content = data.decode("utf-8-sig")
         except UnicodeDecodeError:
             content = data.decode("gb18030")
+        # Only the separator comes from the guess. It sees the first questions
+        # alone: without a doubled quote among them it read later ones wrong,
+        # and an apostrophe of the text could pass for the quotation mark.
+        separator, after_space = "\t" if suffix == ".tsv" else ",", False
+        with suppress(csv.Error):
+            guess = csv.Sniffer().sniff(content[:8192], delimiters=",;\t")
+            separator, after_space = guess.delimiter, guess.skipinitialspace
         try:
-            dialect = csv.Sniffer().sniff(content[:8192], delimiters=",;\t")
-        except csv.Error:
-            dialect = csv.excel_tab if suffix == ".tsv" else csv.excel
-        try:
-            rows = _filled(csv.reader(io.StringIO(content, newline=""), dialect))
+            rows = _filled(
+                csv.reader(
+                    io.StringIO(content, newline=""),
+                    delimiter=separator,
+                    skipinitialspace=after_space,
+                )
+            )
         except csv.Error as exc:
             raise ValueError("Invalid CSV data or a cell exceeds the supported size") from exc
         found = [("", number, row) for number, row in _questions_of(rows)]

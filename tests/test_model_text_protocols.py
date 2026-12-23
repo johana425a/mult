@@ -88,6 +88,32 @@ def test_leading_reasoning_is_not_part_of_the_answer(size):
     assert read('<think>想</think>' + WRITTEN['GLM'], size, []) == (WRITTEN['GLM'], '想', [])
 
 
+@pytest.mark.parametrize(('declared', 'written', 'value'), [
+    ({'type': 'boolean'}, 'false', False),
+    ({'type': 'integer'}, '3', 3),
+    ({'type': 'integer'}, '3.0', 3),
+    ({'type': 'number'}, '0.5', 0.5),
+    ({'type': ['integer', 'null']}, 'null', None),
+    ({'type': 'array'}, '["a", "b"]', ['a', 'b']),
+    # What is no such value stays as it was written.
+    ({'type': 'boolean'}, '不确定', '不确定'),
+    ({'type': 'boolean'}, '1', '1'),
+    ({'type': 'integer'}, '3.5', '3.5'),
+    ({'type': 'number'}, 'NaN', 'NaN'),
+    # Text that looks like a number is still text.
+    ({'type': 'string'}, '2024', '2024'),
+    ({'type': ['string', 'integer']}, '2024', '2024'),
+    ({}, 'false', 'false'),
+])
+def test_a_value_marked_as_text_gets_the_type_that_the_tool_declares(declared, written, value):
+    call = ('<｜DSML｜function_calls>\n<｜DSML｜invoke name="web_search">\n'
+            f'<｜DSML｜parameter name="deep" string="true">{written}</｜DSML｜parameter>\n'
+            '</｜DSML｜invoke>\n</｜DSML｜function_calls>')
+    _, _, calls = read(call, tools=[tool('web_search', deep=declared)])
+    assert calls == [('web_search', {'deep': value})]
+    assert type(calls[0][1]['deep']) is type(value)
+
+
 def test_latex_in_written_arguments_survives():
     text = r'<tool_call>{"name": "web_search", "arguments": {"query": "\frac{a}{b} 与 \theta"}}</tool_call>'
     assert read(text)[2] == [('web_search', {'query': r'\frac{a}{b} 与 \theta'})]
