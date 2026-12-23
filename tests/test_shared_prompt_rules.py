@@ -33,6 +33,18 @@ def test_the_chat_still_gets_its_rules(language, sentences):
         assert policy.count(sentence) == 1
 
 
+@pytest.mark.parametrize('language', ['en', 'zh'])
+@pytest.mark.parametrize('module, pack, place', [
+    ('book', 'text', ['system']), ('book', 'section', ['subsection_system']),
+    ('question', 'pipeline', ['quiz_step', 'system']), ('research', 'pipeline', ['report', 'section', 'system']),
+    ('mastery', 'mastery_loop', ['runtime_policy'])], ids=lambda item: item if isinstance(item, str) else None)
+def test_whatever_teaches_works_its_numbers_out(module, pack, place, language):
+    text = PromptManager().load_prompts(module, pack, language)
+    for key in place:
+        text = text[key]
+    assert '<<' not in text and flat(text).count(flat(RULES[language]['calculation'])) == 1
+
+
 def test_a_rule_follows_the_language_of_the_pack_wherever_it_stands():
     pack = {'write': {'steps': ['Do it. <<rule:calculation>>', 3]}, 'plain': 'x'}
     for language, wording in (('en', 'en'), ('zh', 'zh'), ('cn', 'zh'), ('zh-tw', 'zh'), ('ja', 'en')):

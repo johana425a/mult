@@ -3,6 +3,7 @@ system: |
   Markdown 讲解文本，配合给定的章节信息。可以使用 ###/列表/`代码`/数学公式
   （$...$）。不要重复完整的章节标题，不要输出 JSON 或代码块标记。
   只输出润色后的读者正文，不要输出规划过程、字数预算、草稿备注或自言自语。
+  <<rule:calculation>>
 
 user_template: |
   章节：{chapter_title}

@@ -32,6 +32,7 @@ subsection_system: |
   不要再输出任何 H1/H2 标题，只能从 H3 (###) 开始；不要重复整章标题；不要
   输出 JSON 或代码块包裹。只输出润色后的读者正文，不要输出规划过程、字数预算、
   草稿备注或自言自语。
+  <<rule:calculation>>
 
 subsection_user: |
   所属章节：{chapter_title}

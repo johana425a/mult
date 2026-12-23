@@ -48,11 +48,13 @@ from functools import partial
 import logging
 import time
 from typing import Any
+import uuid
 
 from deeptutor.agents._shared.turn_knowledge import library_name
 from deeptutor.runtime.stream_bus import StreamBus
 from deeptutor.services.workspace.activity import workspace_writer
 
+from . import book_work
 from . import progress as progress_ops
 from .agents.ideation_agent import IdeationAgent
 from .agents.page_planner import runnable_block
@@ -319,14 +321,15 @@ class _BookRuntime:
     after the call that queued it has returned.
     """
 
-    queue: asyncio.Queue[str] = field(default_factory=asyncio.Queue)
-    queued: set[str] = field(default_factory=set)
+    #: The latest request to write what is missing. The ledger has the order.
+    run: str = ""
     # page_id → the task currently compiling it. The single source of truth for
     # "is this page already being built", shared by the foreground
     # ``compile_page`` path and the background worker so they can never race
     # into compiling the same page twice.
     in_flight: dict[str, asyncio.Task[Page]] = field(default_factory=dict)
     in_flight_started_at: dict[str, float] = field(default_factory=dict)
+    #: Waits for the ledger while a run is under way.
     worker: asyncio.Task[None] | None = None
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     #: Held while the knowledge bases are looked at again: two pages need that once.
@@ -423,6 +426,7 @@ class BookEngine:
         )
         self._runtimes: dict[str, _BookRuntime] = {}
         self._global_lock = asyncio.Lock()
+        self._pausing: set[asyncio.Task[None]] = set()
 
     # ── Discovery / lifecycle ────────────────────────────────────────────
 
@@ -548,7 +552,7 @@ class BookEngine:
                       if task is not current and not task.done()]
         for task in operations:
             task.cancel()
-        stop_worker = asyncio.create_task(self._halt_compilation(book_id))
+        stop_worker = asyncio.create_task(self._halt_for_good(book_id))
         pending = [*operations, stop_worker]
         _, unfinished = await asyncio.wait(pending, timeout=20)
         if unfinished:
@@ -1219,7 +1223,7 @@ class BookEngine:
         )
 
         if auto_compile:
-            await self._enqueue_pending_pages(book_id, pages)
+            await self._write_unfinished_pages(book_id)
         return pages
 
     def _left_out(self, book: Book, chapters: list[Chapter]) -> list[PageNote]:
@@ -1227,7 +1231,8 @@ class BookEngine:
         return BookMaterials(inputs, language=book.language).left_out(chapters) if inputs else []
 
     async def _halt_compilation(self, book_id: str) -> None:
-        """Stop this book's worker and drain its queue, leaving disk untouched."""
+        """Stop writing this book, here and in the ledger, leaving disk untouched."""
+        await book_work.stop(book_id)
         runtime = self._runtimes.get(book_id)
         if runtime is None:
             return
@@ -1248,18 +1253,16 @@ class BookEngine:
                     cancelled.append(task)
             runtime.in_flight.clear()
             runtime.in_flight_started_at.clear()
-            runtime.queued.clear()
             runtime.consecutive_page_failures = 0
-            while not runtime.queue.empty():
-                try:
-                    runtime.queue.get_nowait()
-                except asyncio.QueueEmpty:
-                    break
         if cancelled:
             await asyncio.gather(*cancelled, return_exceptions=True)
         async with self._global_lock:
             if self._runtimes.get(book_id) is runtime:
                 self._runtimes.pop(book_id, None)
+
+    async def _halt_for_good(self, book_id: str) -> None:
+        await self._halt_compilation(book_id)
+        await book_work.forget(book_id)
 
     async def pause_book(
         self,
@@ -1363,7 +1366,7 @@ class BookEngine:
             book_id, f"resume requested ({len(pending)} unfinished pages)", op="resume"
         )
 
-        await self._enqueue_pending_pages(book_id, pending)
+        await self._write_unfinished_pages(book_id)
         return self.storage.list_pages(book_id)
 
     async def maybe_resume_on_open(self, book_id: str) -> bool:
@@ -1630,28 +1633,25 @@ class BookEngine:
         await self._maybe_finalize_book(book_id)
         return page
 
-    # ── Background compilation queue ─────────────────────────────────────
+    # ── Writing in the background ────────────────────────────────────────
 
-    async def _enqueue_pending_pages(self, book_id: str, pages: list[Page]) -> None:
+    def unfinished_pages(self, book_id: str) -> list[Page]:
+        """The chapters that are still to be written, in the order of the book."""
+        return [
+            page for page in self.storage.list_pages(book_id) if page.status in _UNFINISHED_PAGE_STATUSES
+        ]
+
+    async def _write_unfinished_pages(self, book_id: str) -> None:
         while True:
             runtime = await self._get_or_create_runtime(book_id)
             async with runtime.lock:
-                # An idle worker retires its runtime under the same two locks in
-                # the same order. If it did so between our lookup and this
-                # acquisition, we would be queueing into an orphan that nothing
-                # drains — take the live runtime and try again.
+                # A worker that has ended retires its runtime under the same two
+                # locks in the same order. Then this one would belong to nobody.
                 async with self._global_lock:
                     if self._runtimes.get(book_id) is not runtime:
                         continue
-
                 runtime.consecutive_page_failures = 0
-                for page in pages:
-                    if page.status == PageStatus.READY:
-                        continue
-                    if page.id in runtime.queued:
-                        continue
-                    runtime.queued.add(page.id)
-                    await runtime.queue.put(page.id)
+                runtime.run = uuid.uuid4().hex
                 self._ensure_worker(book_id)
                 return
 
@@ -1725,74 +1725,85 @@ class BookEngine:
 
         set_scoped_llm_config(None)
         while True:
+            run = runtime.run
+            book = self.storage.load_book(book_id)
             try:
-                page_id = await asyncio.wait_for(runtime.queue.get(), timeout=2.0)
-            except asyncio.TimeoutError:
-                async with runtime.lock:
-                    if runtime.queue.empty() and not runtime.in_flight:
-                        runtime.worker = None
-                        async with self._global_lock:
-                            if self._runtimes.get(book_id) is runtime:
-                                self._runtimes.pop(book_id, None)
-                        from deeptutor.runtime.memory_reclaim import schedule_memory_reclaim
+                await book_work.write(book_id, book.title if book else "", run)
+            except book_work.HostAway:
+                await self._write_without_the_ledger(book_id)
+            except Exception as exc:  # noqa: BLE001
+                # Paused, stopped, or refused. What is on disk says how far it is.
+                logger.info("Writing %s has ended early: %s", book_id, exc)
+            async with runtime.lock:
+                if runtime.run != run:
+                    continue  # Asked for once more in the meantime.
+                runtime.worker = None
+                async with self._global_lock:
+                    if not runtime.in_flight and self._runtimes.get(book_id) is runtime:
+                        self._runtimes.pop(book_id, None)
+            from deeptutor.runtime.memory_reclaim import schedule_memory_reclaim
 
-                        schedule_memory_reclaim()
-                        return
-                continue
+            schedule_memory_reclaim()
+            return
 
-            # Re-bound every iteration: the except handler below reads `page`,
-            # which must be neither unbound (loader raised on the first item —
-            # the UnboundLocalError would kill this worker task) nor stale from
-            # a previous iteration (the wrong page would be flipped to ERROR).
-            page = None
-            tripped = False
+    async def _write_without_the_ledger(self, book_id: str) -> None:
+        for page in self.unfinished_pages(book_id):
             try:
-                page = self.storage.load_page(book_id, page_id)
-                if page is None or page.status == PageStatus.READY:
-                    continue
-                # Go through the coalescing entry point rather than straight to
-                # the compiler: if the reader just opened this very page, both
-                # requests must land on one run instead of two.
-                compiled = await self.compile_page(book_id=book_id, page_id=page_id)
-                tripped = await self._record_page_outcome(runtime, book_id, compiled)
-            except asyncio.CancelledError:
-                raise
+                await self.write_in_turn(book_id, page.id)
             except BookPausedError:
-                if page is not None and page.status in (
-                    PageStatus.PLANNING,
-                    PageStatus.GENERATING,
-                ):
-                    page.status = PageStatus.PENDING
-                    page.error = ""
-                    self.storage.refresh_page(page)
-                    page.updated_at = time.time()
-                    self.storage.save_page(page)
-                runtime.worker = None
                 return
-            except Exception as exc:
-                logger.warning(
-                    f"Background compilation failed for {book_id}/{page_id}: {exc}",
-                    exc_info=True,
-                )
-                # Reset page status so it can be retried on next resume.
-                self._mark_page_error(page, exc, prefix="Background compile failed")
-                try:
-                    self.storage.append_log(
-                        book_id,
-                        f"background compile failed for page {page_id}: {exc}",
-                        op="compile_error",
-                    )
-                except Exception:
-                    logger.warning(
-                        f"Failed to append compile-error log for {book_id}", exc_info=True
-                    )
-                tripped = await self._record_page_failure(runtime, book_id, str(exc))
-            finally:
-                runtime.queued.discard(page_id)
 
-            if tripped:
-                runtime.worker = None
-                return
+    async def write_in_turn(self, book_id: str, page_id: str, run: str = "") -> str:
+        """Write one chapter whose turn it is, and return how it has ended.
+
+        Raises :class:`BookPausedError` when no other chapter is to follow.
+        """
+        runtime = await self._get_or_create_runtime(book_id)
+        if run and (runtime.worker is None or runtime.worker.done()):
+            # A run from before the app was closed. Now the screens see it, too.
+            runtime.run = run
+            self._ensure_worker(book_id)
+        page = None
+        try:
+            page = self.storage.load_page(book_id, page_id)
+            if page is None:
+                return "gone"
+            if page.status == PageStatus.READY:
+                return page.status.value
+            # Go through the coalescing entry point rather than straight to
+            # the compiler: if the reader just opened this very page, both
+            # requests must land on one run instead of two.
+            compiled = await self.compile_page(book_id=book_id, page_id=page_id)
+            status = compiled.status.value
+            tripped = await self._record_page_outcome(runtime, book_id, compiled)
+        except BookPausedError:
+            if page is not None and page.status in (PageStatus.PLANNING, PageStatus.GENERATING):
+                page.status = PageStatus.PENDING
+                page.error = ""
+                self.storage.refresh_page(page)
+                page.updated_at = time.time()
+                self.storage.save_page(page)
+            raise
+        except Exception as exc:
+            logger.warning(
+                f"Background compilation failed for {book_id}/{page_id}: {exc}",
+                exc_info=True,
+            )
+            # Reset page status so it can be retried on next resume.
+            self._mark_page_error(page, exc, prefix="Background compile failed")
+            try:
+                self.storage.append_log(
+                    book_id,
+                    f"background compile failed for page {page_id}: {exc}",
+                    op="compile_error",
+                )
+            except Exception:
+                logger.warning(f"Failed to append compile-error log for {book_id}", exc_info=True)
+            status = PageStatus.ERROR.value
+            tripped = await self._record_page_failure(runtime, book_id, str(exc))
+        if tripped:
+            raise BookPausedError("The provider does not answer.")
+        return status
 
     # ── Compilation breaker ─────────────────────────────────────────────
 
@@ -1812,7 +1823,11 @@ class BookEngine:
         runtime.consecutive_page_failures += 1
         if runtime.consecutive_page_failures < CONSECUTIVE_PAGE_FAILURE_LIMIT:
             return False
-        await self._pause_compilation(runtime, book_id, reason)
+        # Pausing ends the step that has found it out. The rest of it still has to happen.
+        pausing = asyncio.create_task(self._pause_compilation(runtime, book_id, reason))
+        self._pausing.add(pausing)
+        pausing.add_done_callback(self._pausing.discard)
+        await asyncio.shield(pausing)
         return True
 
     async def _pause_compilation(self, runtime: _BookRuntime, book_id: str, reason: str) -> None:

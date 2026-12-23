@@ -209,6 +209,13 @@ async def leave_work(work_id: str, workspace: str, wanted_by: str) -> None:
     await _call('POST', f'/{work_id}/leave', {'workspace': workspace, 'wanted_by': wanted_by})
 
 
+async def stop_work_of(workspace: str, wanted_by: str) -> None:
+    """The learner has stopped what this requester asked for."""
+    listed = await _call('GET', '', params={'workspace': workspace, 'wanted_by': wanted_by})
+    for work in listed['work']:
+        await _call('POST', f'/{work["id"]}/stop', {'workspace': workspace})
+
+
 async def forget_requester(workspace: str, wanted_by: str) -> None:
     """The draft, goal or conversation that asked is deleted."""
     await _call('POST', '/forget', {'workspace': workspace, 'wanted_by': wanted_by})

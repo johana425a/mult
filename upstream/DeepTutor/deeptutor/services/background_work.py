@@ -9,12 +9,15 @@ key is stored with a piece of work.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from typing import Any
 import uuid
 
 from integration import background_work as ledger
+
+
+_app_loop: asyncio.AbstractEventLoop | None = None
 
 
 def asker() -> dict[str, Any]:
@@ -109,9 +112,28 @@ async def done(kind: str, key: str, **options: Any) -> dict[str, Any]:
     return await ledger.results_of(work["id"], work["workspace"])
 
 
+def lives_here() -> None:
+    """The event loop of this call is the one that serves the screens."""
+    global _app_loop
+    _app_loop = asyncio.get_running_loop()
+
+
+async def on_the_apps_loop(function: Callable[..., Awaitable[Any]], *arguments: Any) -> Any:
+    """Await *function* there: for steps that share locks and streams with the screens.
+
+    It gets the account, the workspace and the place in the queue of this step.
+    """
+    assert _app_loop is not None, "the app says where it lives when it starts"
+    return await asyncio.wrap_future(
+        asyncio.run_coroutine_threadsafe(function(*arguments), _app_loop)
+    )
+
+
 def go_on() -> None:
     """At the start of the app: take up what the last run has left."""
+    lives_here()
     # Each of them says how its work is done.
+    import deeptutor.book.book_work  # noqa: F401
     import deeptutor.learning.document_work  # noqa: F401
     import deeptutor.learning.material_notes  # noqa: F401
     from integration.model_connection import host_models_enabled
@@ -120,4 +142,13 @@ def go_on() -> None:
         ledger.start_runner()
 
 
-__all__ = ["ask", "asker", "done", "go_on", "place", "scope"]
+__all__ = [
+    "ask",
+    "asker",
+    "done",
+    "go_on",
+    "lives_here",
+    "on_the_apps_loop",
+    "place",
+    "scope",
+]

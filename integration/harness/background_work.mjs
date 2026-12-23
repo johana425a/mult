@@ -815,8 +815,9 @@ export async function createBackgroundWork({
       let timer;
       await Promise.race([Promise.all(own.map(live => live.ended.promise)), new Promise(resolve => { timer = setTimeout(resolve, closeMs); })]);
       clearTimeout(timer);
-      for (const live of own) if (lives.get(live.work.id) === live) {
-        // It did not answer in time. The end was orderly, so it is no crash.
+      for (const live of [...lives.values()]) {
+        // It did not answer in time, or works in another process, which ends as
+        // well. The end was orderly, so it is no crash.
         live.void = true;
         for (const step of live.work.steps) if (step.state === 'running') putBack(step, true);
         Object.assign(live.work, live.work.state === 'stopping' ? { state: 'stopped', grant: null } : { state: 'queued', grant: null });
