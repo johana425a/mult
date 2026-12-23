@@ -29,6 +29,11 @@ PORT = 3796
 BASE = "http://127.0.0.1:3796"
 # Exit code: this installation's own Host holds the port but does not answer.
 HOST_HUNG = 3
+# A new Host answers after 5 seconds on a fast disk. It reads thousands of small files, a virus
+# scanner looks at each of them, and three other services start beside it: an old computer can
+# need more than a minute for the first start. Ended after 60 seconds, it began anew at every try.
+# The portal waits for all services together for 180 seconds (portal_runtime.py).
+STARTUP_SECONDS = 150
 
 
 class HostHung(RuntimeError):
@@ -101,7 +106,7 @@ def _launch_lock():
     # Two simultaneous desktop starts must not overwrite the winner's PID or
     # control token. The OS releases the lock even on an interrupted launch.
     STORAGE.prepare(STATE)
-    with operation_lock(STATE / "launch.lock", timeout=60):
+    with operation_lock(STATE / "launch.lock", timeout=STARTUP_SECONDS + 10):
         yield
 
 def status():
@@ -168,7 +173,7 @@ def _start(replace_hung=False):
                                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
     try:
         record_child(RECORD, process, entry=str(entry), executable=str(node), root=str(ROOT), started_at=time.time())
-        deadline = time.monotonic() + 60
+        deadline = time.monotonic() + STARTUP_SECONDS
         while time.monotonic() < deadline:
             if process.poll() is not None:
                 raise RuntimeError("Harness did not initialize; see the protected local log")

@@ -7,6 +7,7 @@ import base64
 import io
 import json
 import os
+import socket
 import subprocess
 import sys
 import tempfile
@@ -33,6 +34,47 @@ from integration.harness_recovery import HostRecovery
 from portal import app as api
 
 GONE = HarnessError('host_unavailable', 'offline', 503)
+
+
+class SlowStartTests(unittest.TestCase):
+    """An old disk and a virus scanner: the first start takes longer than a minute."""
+
+    def start(self, ready_after):
+        clock = [0.0]
+        process = Mock(**{'poll.return_value': None})
+        storage = StoragePaths(ROOT, Path(self.folder.name).resolve(), True)
+        state = storage.process_root / 'harness-state'
+        with socket.socket() as sock:
+            sock.bind(('127.0.0.1', 0))
+            port = sock.getsockname()[1]
+        with patch.multiple(harness_runtime, STORAGE=storage, STATE=state, TOKEN=state / 'control-token',
+                            PROFILE=state / 'profile', RECORD=state / 'runtime.json', PORT=port,
+                            status=lambda: {'running': clock[0] >= ready_after}, http=Mock(), record_child=Mock(),
+                            private_directory=Mock(), node_executable=lambda: Path(sys.executable),
+                            time=NS(monotonic=lambda: clock[0], time=lambda: 0.0,
+                                    sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds))), \
+                patch.object(harness_runtime.subprocess, 'Popen', return_value=process), \
+                patch.object(Path, 'is_dir', return_value=True):
+            try:
+                return harness_runtime._start(), process
+            except RuntimeError as error:
+                return error, process
+
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+
+    def test_a_host_that_needs_two_minutes_is_not_ended(self):
+        answer, process = self.start(ready_after=120)
+        self.assertEqual(answer, {'running': True})
+        process.terminate.assert_not_called()
+
+    def test_a_host_that_never_answers_is_ended_before_the_portal_gives_up(self):
+        answer, process = self.start(ready_after=10_000)
+        self.assertIn('timed out', str(answer))
+        process.terminate.assert_called_once()
+        self.assertLess(harness_runtime.STARTUP_SECONDS, portal_runtime.STARTUP_TIMEOUT)
+        self.assertGreater(harness_recovery.START_SECONDS, harness_runtime.STARTUP_SECONDS)
 
 
 class RecoveryTests(unittest.IsolatedAsyncioTestCase):

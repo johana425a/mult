@@ -17,8 +17,8 @@ from integration.harness_bridge import HarnessError
 from scripts.runtime_paths import python_executable
 
 logger = logging.getLogger(__name__)
-# harness_runtime.py waits up to 60 seconds for a new Host to become healthy.
-START_SECONDS = 90
+# A little more than harness_runtime.py waits for a new Host to become healthy.
+START_SECONDS = 180
 # After a failed start, wait before trying again so that a Host that cannot
 # start does not add a long delay to every message.
 COOLDOWN_SECONDS = 30
