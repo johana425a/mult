@@ -1,4 +1,4 @@
-"""One run of the backend with the real Host, for tests/test_notes_after_a_restart.py."""
+"""One run of the backend with the real Host, for tests/test_work_after_a_restart.py."""
 import asyncio
 import json
 from pathlib import Path
@@ -11,47 +11,100 @@ from harness_direct_models_smoke import begin_host, choose_model, port, settle  
 PAGES = 160
 
 
-def app(folder, url, first):
-    """One run of the app. The first asks for the notes, the second only starts."""
-    settle(folder)
-    if first:
-        choose_model(url + '/v1')
-    host = begin_host(folder, port(), 'http://127.0.0.1:9')
-    print('host', host.pid, flush=True)
-    from deeptutor.learning import material_notes
+async def run(host, first, ask, told):
+    """The first run asks and is closed meanwhile. The second only starts, and tells what came of it."""
     from deeptutor.multi_user.context import set_current_user
     from deeptutor.multi_user.paths import local_admin_user
     from deeptutor.services import background_work
     from deeptutor.services.model_selection.runtime import activate_llm_selection
     from integration.background_work import HostAway, _call
+
+    async def listed():
+        return (await _call('GET', '', params={'workspace': 'local-admin'}))['work']
+    while True:
+        try:
+            await listed()
+            break
+        except HostAway:
+            await asyncio.sleep(0.1)
+    background_work.go_on()
+    if first:
+        set_current_user(local_admin_user())
+        activate_llm_selection({'profile_id': 'fixture', 'model_id': 'fixture'})
+        await ask()
+        await asyncio.sleep(100)
+    while not (work := await listed()) or any(row['state'] != 'done' for row in work):
+        assert not any(row['state'] == 'failed' for row in work), work
+        await asyncio.sleep(0.1)
+    set_current_user(local_admin_user())
+    print(json.dumps({'titles': [row['title'] for row in work], **await told()}), flush=True)
+    host.terminate()
+
+
+def notes(_folder, _workspace):
+    from deeptutor.learning import material_notes
     from test_material_notes import pdf
 
-    async def work():
-        while True:
-            try:
-                await _call('GET', '', params={'workspace': 'local-admin'})
-                break
-            except HostAway:
-                await asyncio.sleep(0.1)
-        background_work.go_on()
-        if first:
-            set_current_user(local_admin_user())
-            activate_llm_selection({'profile_id': 'fixture', 'model_id': 'fixture'})
-            reading = await material_notes.read_materials({'b': pdf(PAGES)}, {'b': '生物化学.pdf'}, language='zh')
-            await reading.wait(100)
-        while True:
-            listed = (await _call('GET', '', params={'workspace': 'local-admin'}))['work']
-            if not first and listed and all(row['state'] == 'done' for row in listed):
-                set_current_user(local_admin_user())
-                reading = await material_notes.read_materials({'b': pdf(PAGES)}, {'b': '生物化学.pdf'}, language='zh')
-                print(json.dumps({'complete': reading.complete, 'unread': reading.notes().unread('b'),
-                                  'titles': [row['title'] for row in listed],
-                                  'left': [path.name for path in material_notes._folder().glob('*.part')]}), flush=True)
-                host.terminate()
-                return
-            await asyncio.sleep(0.1)
-    asyncio.run(work())
+    def read():
+        return material_notes.read_materials({'b': pdf(PAGES)}, {'b': '生物化学.pdf'}, language='zh')
+
+    async def ask():
+        await (await read()).wait(100)
+
+    async def told():
+        reading = await read()
+        return {'complete': reading.complete, 'unread': reading.notes().unread('b'),
+                'left': [path.name for path in material_notes._folder().glob('*.part')]}
+    return ask, told
+
+
+def document(folder, workspace):
+    """A PDF that takes its time. The reader is called here and not through the portal, which is not running."""
+    from deeptutor.learning import document_work, whole_documents, workspace_sources
+    from deeptutor.services.workspace import get_content_workspace_service
+    from deeptutor.services.workspace.context import workspace_context
+    from scripts import workspace_document_reader as reader
+
+    service = get_content_workspace_service()
+    root = service.binding_by_id(workspace).root
+    if not (root / 'book.pdf').exists():
+        import pymupdf
+        with pymupdf.open() as book:
+            for number in range(1, PAGES + 1):
+                book.new_page().insert_text((20, 40), f'Page {number} explains mark{number:04d}. ' * 3)
+            book.save(root / 'book.pdf')
+
+    async def slowly(workspace_id, **request):
+        request['max_units'] = min(5, request.get('max_units') or 5)
+        with (folder / 'requests.txt').open('a') as log:
+            log.write(f'{request.get("start_unit") or ("next" if request.get("cursor") else "first")}\n')
+        await asyncio.sleep(0.2)
+        return {**reader.handle_request({'root': str(root), 'ocr': 'off', **request}), 'workspace_id': workspace_id}
+    workspace_sources._read_document = slowly
+    whole_documents.FIRST_SECONDS = document_work._STEP_SECONDS = 1.0
+    async def progress():
+        with workspace_context(workspace):
+            return await workspace_sources.reading_progress(workspace_sources.file_source('book.pdf', 'book.pdf'), whole=True, wait=0.0)
+
+    async def ask():
+        while (seen := await progress()).units_read < 60:
+            assert seen.state != 'failed', seen
+            await asyncio.sleep(0.05)
+        print('read enough', flush=True)
+
+    async def told():
+        before = (folder / 'requests.txt').read_text()
+        seen = await progress()
+        await asyncio.sleep(0.5)
+        return {'state': seen.state, 'units': seen.units_read, 'again': (folder / 'requests.txt').read_text() != before}
+    return ask, told
 
 
 if __name__ == '__main__':
-    app(Path(sys.argv[1]).resolve(), sys.argv[2], sys.argv[3] == 'first')
+    place, url, is_first = Path(sys.argv[1]).resolve(), sys.argv[2], sys.argv[3] == 'first'
+    _, home = settle(place)
+    if is_first:
+        choose_model(url + '/v1')
+    process = begin_host(place, port(), 'http://127.0.0.1:9')
+    print('host', process.pid, flush=True)
+    asyncio.run(run(process, is_first, *{'notes': notes, 'document': document}[sys.argv[4]](place, home)))

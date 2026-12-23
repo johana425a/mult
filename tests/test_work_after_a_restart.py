@@ -1,4 +1,4 @@
-"""The app is closed while a textbook is read for a plan, and goes on by itself (ADR 0104, cases 7, 8, 13 and 22).
+"""The app is closed while a textbook is read, and goes on by itself (ADR 0104, cases 7, 8, 13 and 22).
 
 The child process (harness_closed_app_smoke.py) is the backend of the app, with
 the real Host beside it. The
@@ -19,9 +19,33 @@ from tests.test_host_transport import NODE, provider  # noqa: F401
 from tests.test_material_notes import Model
 
 ROOT = Path(__file__).resolve().parents[1]
+pytestmark = pytest.mark.skipif(not NODE or not (ROOT / 'integration/harness/node_modules').is_dir(),
+                                reason='needs Node.js and the dependencies of the Harness Host')
 
-@pytest.mark.skipif(not NODE or not (ROOT / 'integration/harness/node_modules').is_dir(),
-                    reason='needs Node.js and the dependencies of the Harness Host')
+
+def app(folder, url, run, what):
+    """One run of the app, and the process of its Host."""
+    process = subprocess.Popen([sys.executable, '-I', '-B', str(ROOT / 'tests/harness_closed_app_smoke.py'), str(folder), url, run, what],
+                               cwd=ROOT, env={**os.environ, 'PYTHONUTF8': '1'}, stdout=subprocess.PIPE, text=True, encoding='utf-8')
+    return process, int(next(line for line in process.stdout if line.startswith('host ')).split()[1])
+
+
+def close(process, host):
+    """As the task manager does it: nobody is told, and nothing can be tidied up."""
+    process.kill()
+    os.kill(host, 9 if os.name != 'nt' else 15)
+    process.wait(20)
+
+
+def what_came_of_it(folder, url, what):
+    process, _host = app(folder, url, 'second', what)
+    try:
+        out, _ = process.communicate(timeout=120)
+    finally:
+        process.kill()
+    return json.loads(out.splitlines()[-1])
+
+
 def test_notes_go_on_after_the_app_was_closed(tmp_path, provider):  # noqa: F811
     began, parts = threading.Semaphore(0), []
     closed = threading.Event()
@@ -45,25 +69,14 @@ def test_notes_go_on_after_the_app_was_closed(tmp_path, provider):  # noqa: F811
     guard = threading.Lock()
     provider.reply = reply
 
-    def run(first):
-        return subprocess.Popen([sys.executable, '-I', '-B', str(ROOT / 'tests/harness_closed_app_smoke.py'), str(tmp_path), provider.url, 'first' if first else 'second'],
-                                cwd=ROOT, env={**os.environ, 'PYTHONUTF8': '1'}, stdout=subprocess.PIPE, text=True, encoding='utf-8')
-    one = run(True)
-    host = int(next(line for line in one.stdout if line.startswith('host ')).split()[1])
+    one = app(tmp_path, provider.url, 'first', 'notes')
     for _ in range(3):
-        assert began.acquire(timeout=60), one.poll()
+        assert began.acquire(timeout=60), one[0].poll()
     time.sleep(1)  # The first part is kept meanwhile.
     before = list(parts)
-    one.kill()
-    os.kill(host, 9 if os.name != 'nt' else 15)
-    one.wait(20)
+    close(*one)
     closed.set()
-    two = run(False)
-    try:
-        out, _ = two.communicate(timeout=120)
-    finally:
-        two.kill()
-    told = json.loads(out.splitlines()[-1])
+    told = what_came_of_it(tmp_path, provider.url, 'notes')
     assert told['complete'] and told['unread'] == '' and told['left'] == []
     assert all(title.startswith('生物化学.pdf 第 ') for title in told['titles'])
     after = parts[len(before):]
@@ -73,3 +86,16 @@ def test_notes_go_on_after_the_app_was_closed(tmp_path, provider):  # noqa: F811
     # Only the name of the model's entry is kept with the work, never its key.
     kept = [path.read_text('utf8') for path in tmp_path.rglob('background-work/**/*.json')]
     assert kept and any('"profile_id":"fixture"' in text for text in kept) and not any('sk-' in text for text in kept)
+
+
+def test_a_long_document_is_read_to_its_end_after_the_app_was_closed(tmp_path, provider):  # noqa: F811
+    process, host = app(tmp_path, provider.url, 'first', 'document')
+    assert any(line.startswith('read enough') for line in process.stdout)
+    close(process, host)
+    log = tmp_path / 'requests.txt'
+    before = log.read_text().split()
+    told = what_came_of_it(tmp_path, provider.url, 'document')
+    begin, *rest = log.read_text().split()[len(before):]
+    assert told == {'titles': ['book.pdf'], 'state': 'ready', 'units': 160, 'again': False}
+    # It goes on from what was kept a moment before, not from the first page.
+    assert int(begin) > 30 and 'first' not in rest, (begin, rest)

@@ -53,6 +53,14 @@ class WorkRefused(RuntimeError):
         self.code = code
 
 
+class StepFailed(RuntimeError):
+    """A step knows itself whether it can succeed *later*, or would only fail again."""
+
+    def __init__(self, cause: Exception, *, later: bool = False):
+        super().__init__(str(cause) or type(cause).__name__)
+        self.code, self.later = str(getattr(cause, 'code', None) or type(cause).__name__), later
+
+
 class WorkEnded(RuntimeError):
     """Work that somebody waits for has ended, or waits itself, without a result."""
 
@@ -389,6 +397,8 @@ async def _opened(kind: Kind, work: Work) -> Any:
 
 def _failure(exc: Exception) -> dict[str, Any]:
     """ADR 0101 names what a model says. Anything else is a fault in the work itself."""
+    if isinstance(exc, StepFailed):
+        return {'code': exc.code, 'message': str(exc)[:1000], 'again': 'later' if exc.later else 'never', 'scope': 'request'}
     from integration.model_failures import failure_details
     details = failure_details(exc)
     if details['code'] == 'model_execution_failed' and details['again'] == 'never':

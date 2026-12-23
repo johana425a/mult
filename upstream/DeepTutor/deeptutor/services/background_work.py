@@ -32,67 +32,92 @@ def asker() -> dict[str, Any]:
 
 
 @contextmanager
-def scope(work: ledger.Work) -> Iterator[None]:
-    """Everything inside is done for the account that *work* names, with its model."""
+def place(work: ledger.Work) -> Iterator[None]:
+    """Everything inside is done in the account and the workspace that *work* names."""
     from deeptutor.multi_user.paths import user_context
-    from deeptutor.services.llm.metrics import TurnUsage, current_usage
-    from deeptutor.services.model_selection.runtime import (
-        activate_llm_selection,
-        reset_llm_selection,
-    )
     from deeptutor.services.workspace.context import workspace_context
     from integration.execution_workspace_binding import native_execution_owner
 
     with user_context(native_execution_owner(work.context["account"])):
         with workspace_context(work.context["workspace"]):
-            _config, token = activate_llm_selection(work.context["model"])
-            usage = current_usage.set(TurnUsage(source=work.kind))
-            try:
-                yield
-            finally:
-                current_usage.reset(usage)
-                reset_llm_selection(token)
+            yield
 
 
-async def done(kind: str, key: str, *, title: str, input: dict[str, Any], **options: Any) -> dict[str, Any]:
-    """Have it done for the learner who waits here, and return what its steps returned.
+@contextmanager
+def scope(work: ledger.Work) -> Iterator[None]:
+    """The :func:`place` of *work* with its model."""
+    from deeptutor.services.llm.metrics import TurnUsage, current_usage
+    from deeptutor.services.model_selection.runtime import (
+        activate_llm_selection,
+        reset_llm_selection,
+    )
 
-    Whoever is cancelled gives up the place: what has not begun is left, what is
-    paid for is finished and kept. Raises ``HostAway`` when there is no ledger.
-    """
+    with place(work):
+        _config, token = activate_llm_selection(work.context["model"])
+        usage = current_usage.set(TurnUsage(source=work.kind))
+        try:
+            yield
+        finally:
+            current_usage.reset(usage)
+            reset_llm_selection(token)
+
+
+async def ask(
+    kind: str,
+    key: str,
+    *,
+    title: str,
+    input: dict[str, Any],
+    context: dict[str, Any] | None = None,
+    wanted_by: str = "app",
+    **options: Any,
+) -> dict[str, Any]:
+    """Put it into the ledger, or join it there. Raises ``HostAway`` when there is none."""
     from deeptutor.multi_user.context import get_current_user
     from deeptutor.services.partners.scope import is_partner_user_id
 
-    account, me = get_current_user().id, "wait:" + uuid.uuid4().hex
+    account = get_current_user().id
     if is_partner_user_id(account):
         # A partner has no account whose settings could be found again later.
         raise ledger.HostAway("a partner")
-    work = await ledger.request_work(
+    return await ledger.request_work(
         workspace=account,
         key=key,
         kind=kind,
-        wanted_by=me,
+        wanted_by=wanted_by,
         by="learner",
         title=title,
         input=input,
-        context=asker(),
+        context={**asker(), **(context or {})},
         **options,
     )
+
+
+async def done(kind: str, key: str, **options: Any) -> dict[str, Any]:
+    """Have it done for the learner who waits here, and return what its steps returned.
+
+    Whoever is cancelled gives up the place: what has not begun is left, what is
+    paid for is finished and kept. Raises ``HostAway`` as :func:`ask` does.
+    """
+    me = "wait:" + uuid.uuid4().hex
+    work = await ask(kind, key, wanted_by=me, **options)
     try:
         await ledger.ended_work(work)
     except asyncio.CancelledError:
-        await asyncio.shield(ledger.leave_work(work["id"], account, me))
+        await asyncio.shield(ledger.leave_work(work["id"], work["workspace"], me))
         raise
-    return await ledger.results_of(work["id"], account)
+    return await ledger.results_of(work["id"], work["workspace"])
 
 
 def go_on() -> None:
     """At the start of the app: take up what the last run has left."""
-    import deeptutor.learning.material_notes  # noqa: F401  (says how its work is done)
+    # Each of them says how its work is done.
+    import deeptutor.learning.document_work  # noqa: F401
+    import deeptutor.learning.material_notes  # noqa: F401
     from integration.model_connection import host_models_enabled
 
     if host_models_enabled():
         ledger.start_runner()
 
 
-__all__ = ["asker", "done", "go_on", "scope"]
+__all__ = ["ask", "asker", "done", "go_on", "place", "scope"]
