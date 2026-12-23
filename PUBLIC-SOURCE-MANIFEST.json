@@ -12,7 +12,7 @@
     "PACKAGE-MANIFEST.json",
     "PUBLIC-SOURCE-MANIFEST.json"
   ],
-  "file_count": 13048,
+  "file_count": 13050,
   "files": [
     {
       "path": ".gitattributes",
@@ -124,9 +124,9 @@
     },
     {
       "path": ".github/workflows/windows-installer.yml",
-      "bytes": 22863,
-      "sha256": "4ff6b4be9f91105b476f8abc36cbc2349367f0912652075a892feee67e724092",
-      "git_blob_sha": "fe8e5cd2322b4c5491c277c0d86520e959754eda"
+      "bytes": 23981,
+      "sha256": "f400c6b610b40d1c3b21b54e5fc0d3dbfe2216e2afc362a5dffff64b110b639b",
+      "git_blob_sha": "9d6711b0ec8adf1ac7b09e6f2c38a196b438a916"
     },
     {
       "path": ".gitignore",
@@ -172,9 +172,9 @@
     },
     {
       "path": "PROJECT-LOG.md",
-      "bytes": 58621,
-      "sha256": "524f5b2158cbc62676855cfc24aec22cfdd884dbfa887cf5808717ecc3d3cf12",
-      "git_blob_sha": "6ec31feb0277aa450579a02676ea6620506fb125"
+      "bytes": 59011,
+      "sha256": "d4a5edfd75abb0e78adfe8b83de01ed6ef16cd8d5a0aa7f59882c8284dd743b4",
+      "git_blob_sha": "dc0bbf193b96e472419e8263c1c99e28aa06becf"
     },
     {
       "path": "README.md",
@@ -190,9 +190,9 @@
     },
     {
       "path": "RELEASE.md",
-      "bytes": 66171,
-      "sha256": "e9ffcbe3871e3ca7f6f74c2b7f4b66ecd15ff1398192d94081b97b31054f0071",
-      "git_blob_sha": "ddb90fff395094037cdac7feae224ce370a2cf64"
+      "bytes": 66900,
+      "sha256": "d0d3d71734a945fddb790a3fd480ca0b086d04d95e524047b9a64f7c7423cab2",
+      "git_blob_sha": "587b784d79bb543f2a01f480f3d2cb2ec79fae82"
     },
     {
       "path": "Setup-DeepSteam-Portable.ps1",
@@ -706,9 +706,9 @@
     },
     {
       "path": "docs/adr-0034-deeptutor-upstream-fixes.md",
-      "bytes": 23213,
-      "sha256": "0a40785c34ae0bdfa2365739e50d12735bd86b7f29a006ae3503779279fb4a9d",
-      "git_blob_sha": "e6cd33159788b2e10811eef8dadfe980a9e13d0a"
+      "bytes": 25581,
+      "sha256": "0998a37f83dc131cd30fc10128226d1361fd6f871fe9d48df0277fe70c5f938b",
+      "git_blob_sha": "efe2a3e3214386dc3ff3bd251de2715fc2aee5e2"
     },
     {
       "path": "docs/adr-0035-mastery-course-flow.md",
@@ -1300,15 +1300,15 @@
     },
     {
       "path": "docs/release-r11.9super.md",
-      "bytes": 11237,
-      "sha256": "847baadb5fa4583d42a7206fb0c5ee0f173ca006eff224f17053209afd575fee",
-      "git_blob_sha": "e6d0355314c6b02065c848705aaa323dcd359cc4"
+      "bytes": 11485,
+      "sha256": "aa91f636f565c54c7f76ad8bb67a3ce675ada2db4e49b78c0f0800d8a4b88039",
+      "git_blob_sha": "7b37a7149346625a163f82e3a197df4ca147a289"
     },
     {
       "path": "docs/release-workflow.md",
-      "bytes": 10260,
-      "sha256": "76665a4986484b5f9843e78a4392298cbcfb7110e5786fabd0da9ba9496e3309",
-      "git_blob_sha": "ffe3d66911ebf4fd386781ad3f86eff9e229b870"
+      "bytes": 10767,
+      "sha256": "699bbbb4b29b0263c23fc290fc49e0ec616780d2a3d5c310555c736766405271",
+      "git_blob_sha": "ab849f3338f9e6460baf1fd934ba2e22083fcee3"
     },
     {
       "path": "docs/review-guide.md",
@@ -1342,9 +1342,9 @@
     },
     {
       "path": "docs/validation.md",
-      "bytes": 34441,
-      "sha256": "c40196b9d4f3b975b39c192213d1f430d91f89df895f94cd833e22302f4708d8",
-      "git_blob_sha": "5497abef6e84339c20c9db10e51651e55c5752d1"
+      "bytes": 35072,
+      "sha256": "8bde2b78366897c3de02c596bb8b76eeede7ca22dc42abc2a088be338ec17f08",
+      "git_blob_sha": "18f34942d4bfe16a9b75cea851f8c5734267f97f"
     },
     {
       "path": "installer/DOCUMENT-RELEASE.md",
@@ -7131,6 +7131,12 @@
       "git_blob_sha": "0de32953bfbb084a067bd9b0431bd6de8d160232"
     },
     {
+      "path": "scripts/sitecustomize.py",
+      "bytes": 2165,
+      "sha256": "f620fa680be2215165aef614f59a4c406f972a26d7d85775ce6ffb704b9bfc3d",
+      "git_blob_sha": "33749512a4d4904919dc351e76719a81c74f2ff2"
+    },
+    {
       "path": "scripts/smoke_gate.ps1",
       "bytes": 3238,
       "sha256": "e5040b83bf2219d1bb48edc865c3d4a2b72b27e410b68218d6732d1ea08b6883",
@@ -8863,6 +8869,12 @@
       "bytes": 2359,
       "sha256": "e24e8e3f9f55ec41418aff245965cce7378766f5aec42bcae7fd4bade259b512",
       "git_blob_sha": "c0bd195499a113afb2035b10caa59a2df13ad8e1"
+    },
+    {
+      "path": "tests/test_long_windows_paths.py",
+      "bytes": 13125,
+      "sha256": "07287ae93c285cc8ae038fb74262cf539f9ff2fc98f80a097557e23032ae053a",
+      "git_blob_sha": "1598c9f5fbd2a44617cdb46b331d3c955f4aac32"
     },
     {
       "path": "tests/test_loopback_proxy_environment.py",
@@ -48577,15 +48589,15 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/capabilities/audio_overview/capability.py",
-      "bytes": 6599,
-      "sha256": "a5515270cc18d2cb8316b3e241202c5c48c8b73a234d018340212a79e31ed822",
-      "git_blob_sha": "b3294244e1a8c33de902e137d041779eee05ee92"
+      "bytes": 6453,
+      "sha256": "6504d6ec6f11b7bd5f247d7692114dc97a25e739e727362c55f4ed66f4f8abfb",
+      "git_blob_sha": "f4bf04e74f438e2716f91583db4af27ac1ffd5d7"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/capabilities/audio_overview/pipeline.py",
-      "bytes": 24408,
-      "sha256": "0bd4bd7e7ff2d06c62291a0ba89506ba86974c225d939a86158ac06f3f84e52f",
-      "git_blob_sha": "e12ade4a695a0abbbb9efa0cb98dea6555ce8370"
+      "bytes": 24674,
+      "sha256": "3a1fe0242480eec54f317b8e4058465c864d32d6a6d581a0cbf620922dd35541",
+      "git_blob_sha": "96c2aef11a2446023a1b938fe15bc6f55a045a6d"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/capabilities/audio_overview/request_config.py",
@@ -53275,9 +53287,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/search/__init__.py",
-      "bytes": 11787,
-      "sha256": "2b1b595d4e4561ed6fdc4f5b94bae431f672e24dc7d06e7e708afe453137629d",
-      "git_blob_sha": "56dfca348a0b0dfd29960b2086961565832f9382"
+      "bytes": 11985,
+      "sha256": "7a529111f012fdc284c1741fc6a828e0f31a9163f0debba0cdc169152b91b5cd",
+      "git_blob_sha": "68136a6d61bf9ea05f5cdeb96897250b1b3cdbac"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/search/base.py",
