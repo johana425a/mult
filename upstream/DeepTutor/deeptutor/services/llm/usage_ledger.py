@@ -13,6 +13,7 @@ from pathlib import Path
 import sqlite3
 from typing import Any
 
+from deeptutor.services.database_rescue import noticing_damage, prepared
 from deeptutor.services.file_io import open_database
 
 from .model_prices import call_cost
@@ -76,25 +77,29 @@ def record_call(
         stored.pop("usage_source", None)
     # The price of the day of the call. A later price list does not change it.
     stored["cost_usd"] = call_cost(stored, started_at)
-    with closing(sqlite3.connect(path, timeout=5)) as conn, conn:
-        ensure_private_file(path)
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("""CREATE TABLE IF NOT EXISTS llm_calls (
-            call_id TEXT PRIMARY KEY, started_at REAL NOT NULL,
-            session_id TEXT NOT NULL, turn_id TEXT NOT NULL, source TEXT NOT NULL,
-            usage_json TEXT NOT NULL)""")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_llm_calls_time ON llm_calls(started_at)")
-        conn.execute(
-            """INSERT OR IGNORE INTO llm_calls VALUES (?, ?, ?, ?, ?, ?)""",
-            (
-                call["call_id"],
-                started_at,
-                session_id,
-                turn_id,
-                source,
-                json.dumps(stored, allow_nan=False),
-            ),
-        )
+
+    def write() -> None:
+        with closing(sqlite3.connect(path, timeout=5)) as conn, conn:
+            ensure_private_file(path)
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("""CREATE TABLE IF NOT EXISTS llm_calls (
+                call_id TEXT PRIMARY KEY, started_at REAL NOT NULL,
+                session_id TEXT NOT NULL, turn_id TEXT NOT NULL, source TEXT NOT NULL,
+                usage_json TEXT NOT NULL)""")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_llm_calls_time ON llm_calls(started_at)")
+            conn.execute(
+                """INSERT OR IGNORE INTO llm_calls VALUES (?, ?, ?, ?, ?, ?)""",
+                (
+                    call["call_id"],
+                    started_at,
+                    session_id,
+                    turn_id,
+                    source,
+                    json.dumps(stored, allow_nan=False),
+                ),
+            )
+
+    prepared(path, write, "usage")
 
 
 def usage_records(
@@ -105,7 +110,7 @@ def usage_records(
         return []
     from .metrics import TurnUsage
 
-    with closing(open_database(path, read_only=True, timeout=5)) as conn:
+    with noticing_damage(path), closing(open_database(path, read_only=True, timeout=5)) as conn:
         if not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'llm_calls'").fetchone():
             return []
         rows = conn.execute(
@@ -225,7 +230,7 @@ def combined_usage_records(
     )
     persisted: set[str] = set()
     if candidates and path.exists():
-        with closing(open_database(path, read_only=True, timeout=5)) as conn:
+        with noticing_damage(path), closing(open_database(path, read_only=True, timeout=5)) as conn:
             if not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'llm_calls'").fetchone():
                 return merge_records(history, ledger)
             for start in range(0, len(candidates), 500):

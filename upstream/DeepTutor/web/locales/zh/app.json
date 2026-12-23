@@ -6225,5 +6225,20 @@
   "Choose the built-in reader": "改用内置本地读取",
   "MinerU": "MinerU",
   "Queued. It starts when its turn comes.": "已排队，轮到它就开始。",
-  "Re-index complete": "重建索引完成。"
+  "Re-index complete": "重建索引完成。",
+  "A damaged file was replaced": "已替换一个损坏的文件",
+  "The file with your conversations was damaged. {{rows}} messages could be read and are back; some may be missing.": "存放对话的文件损坏了。能读出来的 {{rows}} 条消息已经救回来，可能缺少一部分。",
+  "The file with your conversations was damaged and could not be read, so the list starts empty.": "存放对话的文件损坏了，读不出内容，所以对话列表是空的。",
+  "The list of your workspaces was damaged. What could be read is back. If one is missing, choose “Add workspace” and open its folder; its conversations come along.": "工作区列表的文件损坏了，能读出来的已经恢复。如果少了某个工作区，用“添加工作区”打开它的文件夹，里面的对话会一起回来。",
+  "The list of your workspaces was damaged and could not be read. Choose “Add workspace” and open their folders; their conversations come along.": "工作区列表的文件损坏了，读不出内容。用“添加工作区”打开原来的文件夹，里面的对话会一起回来。",
+  "The file with your learning progress was damaged. What could be read is back; some may be missing.": "存放学习进度的文件损坏了，能读出来的已经恢复，可能缺少一部分。",
+  "The file with your learning progress was damaged and could not be read, so it starts empty.": "存放学习进度的文件损坏了，读不出内容，所以要从头记录。",
+  "The damaged file was kept:": "损坏的文件没有删除，保留在：",
+  "This happens when a drive is unplugged while it is written to, or when the disk has faults. If it happens again, copy your data to another disk.": "写入时拔掉磁盘，或者硬盘本身有故障，都会这样。如果再次出现，请把数据复制到另一块硬盘上。",
+  "The file with your list of lessons and your model connections was damaged. What could be read is back. If a model does not answer any more, set it up again in the settings.": "存放课堂列表和模型连接的文件损坏了，能读出来的已经恢复。如果某个模型不再回答，请在设置里重新配置它。",
+  "The file with your list of lessons and your model connections was damaged and could not be read. Set up your model again in the settings.": "存放课堂列表和模型连接的文件损坏了，读不出内容。请在设置里重新配置模型。",
+  "The list of your reading materials was damaged. What could be read is back; some may be missing.": "阅读资料的列表损坏了，能读出来的已经恢复，可能缺少一部分。",
+  "The list of your reading materials was damaged and could not be read, so it starts empty. The files themselves are still there.": "阅读资料的列表损坏了，读不出内容，所以列表是空的。资料文件本身都还在。",
+  "The record of your model usage was damaged. What could be read is back, so earlier totals may be too low.": "模型用量的记录损坏了，能读出来的已经恢复，之前的合计可能偏少。",
+  "The record of your model usage was damaged and could not be read, so the totals start at zero.": "模型用量的记录损坏了，读不出内容，所以合计从零开始。"
 }

@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any
 import uuid
 
 from deeptutor.multi_user.context import get_current_user
+from deeptutor.services.database_rescue import noticing_damage, prepared
 from deeptutor.services.file_io import open_database
 from deeptutor.services.workspace.identity import carried_workspace_id, folder_name
 from deeptutor.services.workspace.models import WorkspaceBinding, WorkspaceError
@@ -152,15 +153,26 @@ class WorkspaceCatalogMixin:
     def _catalog_connection(self):
         path = self._catalog_file()
         ensure_private_directory(path.parent)
-        conn = open_database(path, timeout=30)
+        conn: sqlite3.Connection | None = None
+
+        def connect() -> None:
+            nonlocal conn
+            conn = open_database(path, timeout=30)
+            try:
+                conn.execute(
+                    "CREATE TABLE IF NOT EXISTS workspaces (id TEXT PRIMARY KEY, payload TEXT NOT NULL)"
+                )
+                conn.execute(
+                    "CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+                )
+            except BaseException:
+                conn.close()
+                raise
+
+        prepared(path, connect, "workspaces")
+        assert conn is not None
         try:
-            conn.execute(
-                "CREATE TABLE IF NOT EXISTS workspaces (id TEXT PRIMARY KEY, payload TEXT NOT NULL)"
-            )
-            conn.execute(
-                "CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
-            )
-            with conn:
+            with noticing_damage(path), conn:
                 yield conn
         finally:
             changed = conn.total_changes

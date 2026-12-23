@@ -40,6 +40,7 @@ from deeptutor.services.config import (
     resolve_search_runtime_config,
     supported_search_providers_hint,
 )
+from deeptutor.services.database_rescue import forget_rescued_files, rescued_files
 
 
 def get_embedding_client(*args, **kwargs):
@@ -400,6 +401,22 @@ async def get_system_status():
         result["search"].pop("provider", None)
 
     return result
+
+
+class RescuedFilesSeen(BaseModel):
+    kept: list[str]
+
+
+@router.get("/rescued-files")
+def get_rescued_files() -> dict[str, list[dict[str, Any]]]:
+    """Damaged databases that were replaced, until the learner has read about them."""
+    return {"files": rescued_files()}
+
+
+@router.post("/rescued-files/seen")
+def mark_rescued_files_seen(payload: RescuedFilesSeen) -> dict[str, bool]:
+    forget_rescued_files(payload.kept)
+    return {"ok": True}
 
 
 @router.get("/memory")

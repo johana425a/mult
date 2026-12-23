@@ -30,6 +30,7 @@ import threading
 import time
 import uuid
 
+from integration.database_rescue import is_waiting, noticing_damage, prepared
 from scripts.storage_paths import StoragePaths, assert_plain_path, select_storage, when_released
 from scripts import workspace_document_reader as reader
 from integration import document_reading_policy
@@ -131,7 +132,17 @@ class DocumentJobs:
         # Set only while this instance runs a lane of reads: MinerU work is then
         # handed to the parse lane instead of running inline.
         self._lane = None
-        with self.connect() as db:
+        self._ready()
+        if not self.get_policy()['local_mineru_enabled']:
+            self._pause_local_parses()
+
+    def _ready(self):
+        """Have a sound file with the current tables. A damaged one is replaced (ADR 0025);
+        what is lost is read from the documents again."""
+        prepared(self.database, self._set_up)
+
+    def _set_up(self):
+        with self._open() as db:
             db.executescript('''
                 CREATE TABLE IF NOT EXISTS jobs (
                     id TEXT PRIMARY KEY, dedup TEXT UNIQUE NOT NULL,
@@ -177,8 +188,6 @@ class DocumentJobs:
                 # Embedded-image parses are keyed by image content; owner_hash
                 # links them to the document whose progress they belong to.
                 db.execute('ALTER TABLE parses ADD COLUMN owner_hash TEXT')
-        if not self.get_policy()['local_mineru_enabled']:
-            self._pause_local_parses()
 
     def get_policy(self):
         # A missing state directory must never be interpreted as opt-in.
@@ -207,6 +216,13 @@ class DocumentJobs:
 
     @contextlib.contextmanager
     def connect(self):
+        if is_waiting(self.database):
+            self._ready()
+        with noticing_damage(self.database), self._open() as db:
+            yield db
+
+    @contextlib.contextmanager
+    def _open(self):
         db = sqlite3.connect(self.database, timeout=15)
         try:
             db.row_factory = sqlite3.Row
