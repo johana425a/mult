@@ -2946,38 +2946,28 @@ namespace DeepSteamInstaller
         }
         internal static void CreateUninstallShortcut(string root)
         {
+            CreateUninstallShortcut(root, Environment.GetFolderPath(Environment.SpecialFolder.Programs));
+        }
+        // Written like the other shortcuts: the installation folder or the account may be
+        // named in a script that the code page of the computer lacks.
+        internal static void CreateUninstallShortcut(string root, string programs)
+        {
             string idFile = Path.Combine(root, IdName);
             if (!File.Exists(idFile)) return;
             string id = File.ReadAllText(idFile).Trim();
             if (!Regex.IsMatch(id, "^[a-f0-9]{32}$")) throw new IOException("Cannot create an uninstall entry for an unknown installation.");
-            string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "DeepSteam-" + id.Substring(0, 8));
+            string folder = Path.Combine(programs, "DeepSteam-" + id.Substring(0, 8));
             PlainPath(folder); Directory.CreateDirectory(folder);
-            object shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
-            object link = null;
-            try
+            string destination = Path.Combine(folder, "Uninstall DeepSteam.lnk"), program = Path.Combine(root, "Uninstall-DeepSteam.exe");
+            PlainPath(destination);
+            if (File.Exists(destination))
             {
-                string destination = Path.Combine(folder, "Uninstall DeepSteam.lnk");
-                PlainPath(destination);
-                link = shell.GetType().InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, new object[] { destination });
-                Type type = link.GetType();
-                if (File.Exists(destination))
-                {
-                    string existing = (string)type.InvokeMember("TargetPath", BindingFlags.GetProperty, null, link, null);
-                    if (!String.Equals(existing, Path.Combine(root, "Uninstall-DeepSteam.exe"), StringComparison.OrdinalIgnoreCase))
-                        throw new IOException("The Start menu uninstall entry points to another program. The entry was preserved.");
-                }
-                type.InvokeMember("TargetPath", BindingFlags.SetProperty, null, link, new object[] { Path.Combine(root, "Uninstall-DeepSteam.exe") });
-                type.InvokeMember("Arguments", BindingFlags.SetProperty, null, link, new object[] { "" });
-                type.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, link, new object[] { root });
-                type.InvokeMember("Description", BindingFlags.SetProperty, null, link, new object[] { "Uninstall DeepSteam; preserve learning records and user workspaces by default" });
-                type.InvokeMember("IconLocation", BindingFlags.SetProperty, null, link, new object[] { Path.Combine(root, "Uninstall-DeepSteam.ico") + ",0" });
-                type.InvokeMember("Save", BindingFlags.InvokeMethod, null, link, null);
+                string existing, arguments;
+                ShellLink.Read(destination, out existing, out arguments);
+                if (!String.Equals(existing, program, StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("The Start menu uninstall entry points to another program. The entry was preserved.");
             }
-            finally
-            {
-                if (link != null && Marshal.IsComObject(link)) Marshal.FinalReleaseComObject(link);
-                if (Marshal.IsComObject(shell)) Marshal.FinalReleaseComObject(shell);
-            }
+            ShellLink.Save(destination, program, "", root, "Uninstall DeepSteam; preserve learning records and user workspaces by default", Path.Combine(root, "Uninstall-DeepSteam.ico"));
         }
     }
 
@@ -3088,21 +3078,10 @@ namespace DeepSteamInstaller
                     throw new IOException("The Windows uninstall entry or version is out of sync.");
             string shortcut = Shortcut(context); UninstallRegistration.PlainPath(shortcut);
             if (!File.Exists(shortcut)) throw new IOException("The Start menu uninstall entry is missing.");
-            object shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")); object link = null;
-            try
-            {
-                link = shell.GetType().InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, new object[] { shortcut });
-                Type type = link.GetType();
-                string target = (string)type.InvokeMember("TargetPath", BindingFlags.GetProperty, null, link, null);
-                string arguments = (string)type.InvokeMember("Arguments", BindingFlags.GetProperty, null, link, null);
-                if (!String.Equals(target, Path.Combine(context.Root, "Uninstall-DeepSteam.exe"), StringComparison.OrdinalIgnoreCase) || arguments != "")
-                    throw new IOException("The Start menu uninstall entry points to the wrong destination.");
-            }
-            finally
-            {
-                if (link != null && Marshal.IsComObject(link)) Marshal.FinalReleaseComObject(link);
-                if (Marshal.IsComObject(shell)) Marshal.FinalReleaseComObject(shell);
-            }
+            string target, arguments;
+            ShellLink.Read(shortcut, out target, out arguments);
+            if (!String.Equals(target, Path.Combine(context.Root, "Uninstall-DeepSteam.exe"), StringComparison.OrdinalIgnoreCase) || arguments != "")
+                throw new IOException("The Start menu uninstall entry points to the wrong destination.");
             Report(report, new { passed = true, version = context.Version, root = context.Root, installation_id = context.Id,
                 registered_files = context.Files.Count, registered_links = context.Links.Count, data_roots = context.DataRoots.Count,
                 shortcut = shortcut, defaults_preserve_data = true, program_files_deleted = 0, data_files_deleted = 0,

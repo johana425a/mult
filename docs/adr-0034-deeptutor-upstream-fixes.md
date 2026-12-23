@@ -173,6 +173,14 @@ D ドライブのないパソコンでは、セットアップが `C:\Users\<名
 - ウェブ検索は、結果の控えを保存できなくても、見つけた内容で回答を続けます（`services/search/__init__.py`）。
 - ffmpeg は別のプログラムなので、このビットは効きません。音声解説は短い一時フォルダーで作り、できたファイルを同梱の Python が保存先へ移します（`capabilities/audio_overview/pipeline.py`）。ファイル名からは、フォルダー名と重なる番号を外しました。
 
+## 名前の文字がコードページにないアカウントとフォルダー
+
+Windows のプログラムどうしは、文字をコードページで受け渡します。名前にその中にない文字があると、または書く側と読む側のコードページが違うと、インストールか起動が止まっていました。GitHub の検査用のパソコンは英字の名前だけを使うので、これまでの検査では見つかりませんでした。
+
+- アカウント名にアクセント記号がある場合（例：José）、起動できませんでした。`whoami` はコンソールのコードページで書き、Python はパソコンのコードページで読みます。ヨーロッパの多くの Windows ではこの二つが違います。存在しない名前になり、Harness のフォルダーを本人だけのものにする `icacls` が失敗していました。アカウントを名前ではなく番号（SID）で指定します（`scripts/harness_runtime.py`）。
+- 英語や日本語の Windows で中国語の名前のフォルダーに入れると、インストールの最後の手順が失敗し、その後も起動できませんでした。アカウント名が中国語の場合も同じです。フォルダーを確かめる手順が、フォルダーの名前を表示しようとして `UnicodeEncodeError` で終わっていました。`scripts/sitecustomize.py` が、同梱の Python のすべての起動で、表示できない文字を `\u5b66` の形で書くようにします。
+- 同じフォルダーでは、スタートメニューのアンインストールの項目も作れませんでした。`WScript.Shell` は場所をコードページで扱います。ほかのショートカットと同じ `IShellLinkW` で書き、確認のときも同じ方法で読みます（`installer/DeepSteamSetup.cs`）。
+
 ## 取り込まなかった修正
 
 - `3ce2937c8`、`2de95b69c`、`aa6f1dfc0`：復習、知識ベース、出題カードについて DeepSteam の設計と合わないため戻しました。
@@ -195,6 +203,8 @@ D ドライブのないパソコンでは、セットアップが `C:\Users\<名
 `tests/test_deeptutor_attached_files.py` が、添付したファイルの渡し方、読み方、失敗の理由、起動の設定を確認します。
 
 `tests/test_long_windows_paths.py` が、長い場所の扱いを確認します。GitHub の Windows では、設定を無効にしてから、利用者のパソコンと同じ長さの場所で、変更前に失敗し、変更後に動くことを確かめます。
+
+`tests/test_harness_private_folder.py`、`tests/test_folder_named_in_any_script.py`、`tests/release/InstallerShortcutTests.cs` が、名前の扱いを確認します。GitHub の Windows では、アクセント記号のあるアカウントを実際に作って起動の処理を動かし、中国語の名前のフォルダーで起動の最初の手順を動かします。
 
 `tests/test_conversation_summary.py`、`tests/test_model_latex.py`、`tests/test_model_text_protocols.py`、`tests/test_question_sheet_import.py`、`tests/test_quiz_lookups.py`、`tests/test_mcp_replies.py`、`web/tests/mastery-study-start.spec.tsx`、`web/tests/goal-without-outline.spec.tsx` が、`dev` から取り込んだ上の修正を確認します。
 
