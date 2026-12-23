@@ -30,6 +30,7 @@ import shutil
 from typing import Any
 
 from deeptutor.services.file_io import atomic_write_text as _atomic_write_text
+from deeptutor.services.file_io import read_text
 from deeptutor.services.path_service import PathService, get_path_service
 
 from .models import (
@@ -85,8 +86,8 @@ def _read_json(path: Path) -> Any | None:
     if not path.exists():
         return None
     try:
-        with open(path, encoding="utf-8") as f:
-            return json.load(f)
+        # A chapter that is replaced or scanned at this moment is not a missing one.
+        return json.loads(read_text(path))
     except (OSError, json.JSONDecodeError) as exc:
         logger.warning(f"Failed to read JSON {path}: {exc}")
         return None

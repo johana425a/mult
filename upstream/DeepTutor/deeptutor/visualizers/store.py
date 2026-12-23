@@ -8,6 +8,8 @@ import shutil
 import tempfile
 import zipfile
 
+from deeptutor.services.file_io import _atomic_replace, read_text
+
 from .protocol import VisualizerManifest
 
 _MAX_ARCHIVE_BYTES = 25 * 1024 * 1024
@@ -52,7 +54,7 @@ class VisualizerStore:
 
     def state(self) -> dict[str, list[str]]:
         try:
-            raw = json.loads(self.state_file.read_text(encoding="utf-8"))
+            raw = json.loads(read_text(self.state_file))
         except (FileNotFoundError, json.JSONDecodeError, OSError):
             raw = {}
         return {
@@ -73,7 +75,7 @@ class VisualizerStore:
             json.dumps(normalized, ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",
         )
-        temp.replace(self.state_file)
+        _atomic_replace(temp, self.state_file)
 
     def set_enabled(self, visualizer_id: str, enabled: bool) -> None:
         state = self.state()

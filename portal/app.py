@@ -1302,7 +1302,7 @@ def lesson_request(item, source, parsed):
              f"Material: {source['filename']}" + (f' ({scope})' if scope else ''),
              'Cover only the attached selected scope; do not claim full-book coverage.',
              'Write the lesson in Chinese unless the goal asks for another language.',
-             'Close with questions that check the goal.']
+             'Close with questions that check the goal, unless the goal says otherwise.']
     if parsed.get('pictures_left_out'):
         lines.append(f"The material also holds pictures ({parsed['pictures_left_out']}) that are not supplied, because the learner chose a lesson from its text. "
                      'Say so once at the beginning. Never describe these pictures; where the text refers to one, name it and send the learner to the material.')

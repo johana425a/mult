@@ -313,6 +313,7 @@ class ModelCatalogService:
                     handle.write("\n")
                     handle.flush()
                     os.fsync(handle.fileno())
+                # Windows refuses it while an answer that begins reads the file.
                 _atomic_replace(temp_path, self.path)
             finally:
                 temp_path.unlink(missing_ok=True)

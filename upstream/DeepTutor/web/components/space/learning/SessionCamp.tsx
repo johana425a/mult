@@ -8,6 +8,7 @@ import { useTranslation } from "react-i18next";
 import { ArrowRight, Loader2, MessageCircle, Plus, Radio } from "lucide-react";
 
 import type { TopicSession } from "@/lib/learning-api";
+import { plainLine } from "@/lib/message-content";
 
 import { formatRelative, type Translate } from "./format";
 
@@ -166,7 +167,7 @@ export function SessionCamp({
                           </span>
                           {session.last_message && (
                             <span className="mt-1 block truncate text-[11px] text-[var(--muted-foreground)]/75">
-                              {session.last_message}
+                              {plainLine(session.last_message)}
                             </span>
                           )}
                         </span>

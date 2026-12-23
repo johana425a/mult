@@ -38,9 +38,17 @@ def close(process, host):
 
 
 def what_came_of_it(folder, url, what):
-    process, _host = app(folder, url, 'second', what)
+    process, host = app(folder, url, 'second', what)
     try:
         out, _ = process.communicate(timeout=120)
+    except subprocess.TimeoutExpired:
+        close(process, host)
+        out, _ = process.communicate()
+        # Where it stands: the app has written its own stacks to stderr.
+        kept = [json.loads(path.read_text('utf8')) for path in folder.rglob('background-work/**/work.json')]
+        left = [{name: work.get(name) for name in ('key', 'state', 'reason', 'round', 'grant', 'steps', 'missing')} for work in kept]
+        log = (folder / 'host.log').read_text('utf8', errors='replace')[-4000:]
+        pytest.fail(f'The second app did not end. It said: {out!r}\nThe ledger: {json.dumps(left, ensure_ascii=False)}\nThe Host: {log}')
     finally:
         process.kill()
     return json.loads(out.splitlines()[-1])

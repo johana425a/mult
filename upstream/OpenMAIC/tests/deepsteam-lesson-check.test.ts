@@ -1,5 +1,6 @@
-// DeepSteam ADR 0021: every classroom closes with a 3-5 question quiz, and
-// graded classroom answers reach the learner's record exactly once.
+// DeepSteam ADR 0021: a classroom closes with a 3-5 question quiz unless the
+// learner wants it otherwise, and graded classroom answers reach the learner's
+// record exactly once.
 import { describe, expect, it, vi } from 'vitest';
 import type { SceneOutline } from '@openmaic/generation';
 import {
@@ -83,8 +84,54 @@ describe('closing quiz in every classroom', () => {
     expect(twice[1].title).toBe('Lesson check');
   });
 
+  it('puts no quiz into a lesson whose learner refused one', () => {
+    const planned: SceneOutline = { ...slide('q', ['x']), type: 'quiz', order: 2 };
+    for (const outlines of [
+      [slide('a', []), slide('b', [])],
+      [slide('a', []), planned, slide('b', []), { ...planned, id: 'end' }],
+    ]) {
+      const pages = ensureLessonCheck(outlines, 'English', () => 'x', 'refused');
+      expect(pages.map(({ id, order }) => [id, order])).toEqual([
+        ['a', 1],
+        ['b', 2],
+      ]);
+    }
+    // There is no lesson without a page.
+    expect(ensureLessonCheck([planned], 'English', () => 'x', 'refused')).toHaveLength(1);
+  });
+
+  it('keeps the number and the kinds of questions that the learner asked for', () => {
+    const quiz = (questionCount: number, questionTypes: ('single' | 'multiple' | 'text')[]) =>
+      ensureLessonCheck(
+        [
+          slide('a', []),
+          {
+            ...slide('q', ['x']),
+            type: 'quiz',
+            quizConfig: { questionCount, difficulty: 'easy', questionTypes },
+          },
+        ],
+        'English',
+        () => 'x',
+        'asked',
+      )[1];
+    expect(quiz(10, ['single']).quizConfig).toEqual({
+      questionCount: 10,
+      difficulty: 'easy',
+      questionTypes: ['single'],
+    });
+    expect(quiz(1, ['text']).quizConfig?.questionCount).toBe(1);
+    expect(quiz(300, ['single']).quizConfig?.questionCount).toBe(20);
+    expect(quiz(10, ['single']).description).toContain('write exactly these and no others');
+    expect(quiz(10, ['single']).description).not.toContain('Include at least one');
+    // Asked for, and forgotten in the plan: the usual quiz is better than none.
+    const [, added] = ensureLessonCheck([slide('a', ['x'])], 'English', () => 'x', 'asked');
+    expect(added.quizConfig?.questionCount).toBe(4);
+  });
+
   it('leaves an empty outline alone', () => {
     expect(ensureLessonCheck([], 'English', () => 'x')).toEqual([]);
+    expect(ensureLessonCheck([], 'English', () => 'x', 'refused')).toEqual([]);
   });
 });
 

@@ -66,6 +66,9 @@ export interface MediaGenerationRequest {
   style?: string;
 }
 
+/** What the learner's request says about the questions at the end of the lesson, when it says anything. */
+export type ClosingQuizWish = 'refused' | 'asked';
+
 /** A generation-ready description of one course scene. */
 export interface SceneOutline {
   id: string;

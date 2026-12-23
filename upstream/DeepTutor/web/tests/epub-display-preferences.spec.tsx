@@ -117,6 +117,19 @@ it("opens EPUB in single-page mode and keeps the CFI when switching spreads", as
     .toMatchObject({ spreadMode: "auto" });
 });
 
+it("turns pages with arrows that show on the white paper of a book in a dark app", async () => {
+  render(<EpubDocumentView materialId="book" unitCount={1} unitRefs={[]} annotations={[]}
+    jump={null} onSelection={() => undefined} />);
+  await waitFor(() => expect(fixture.rendition.display).toHaveBeenCalled());
+  const next = screen.getByRole("button", { name: "Next page" });
+  // Ink and ground of the app together: the ink alone was white on white.
+  expect(next).toHaveClass("bg-[var(--card)]", "text-[var(--foreground)]");
+  fireEvent.click(next);
+  await waitFor(() => expect(fixture.rendition.next).toHaveBeenCalled());
+  fireEvent.click(screen.getByRole("button", { name: "Previous page" }));
+  await waitFor(() => expect(fixture.rendition.prev).toHaveBeenCalled());
+});
+
 it("resolves outline anchors through epub.js spine-relative hrefs", async () => {
   const props = {
     materialId: "book",

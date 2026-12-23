@@ -31,7 +31,7 @@ import {
   assignSessionsToAgents,
   readImportMeta,
 } from "@/lib/chat-import/attribution";
-import { normalizeMessageContent, truncateText } from "@/lib/message-content";
+import { normalizeMessageContent, plainLine } from "@/lib/message-content";
 import { displaySessionTitle } from "@/lib/session-title";
 import Tooltip from "@/shared/ui/Tooltip";
 import { interfaceLocale } from "@/lib/datetime";
@@ -481,12 +481,7 @@ export default function MyAgentsPicker({
                                     </span>
                                     {row.lastMessage ? (
                                       <p className="mt-1 line-clamp-2 text-[12px] leading-5 text-[var(--muted-foreground)]">
-                                        {truncateText(
-                                          normalizeMessageContent(
-                                            row.lastMessage,
-                                          ),
-                                          200,
-                                        )}
+                                        {plainLine(row.lastMessage, 200)}
                                       </p>
                                     ) : null}
                                     <div className="mt-2 text-[11px] text-[var(--muted-foreground)]/85">

@@ -26,6 +26,7 @@ import uuid
 from pydantic import BaseModel, Field
 
 from deeptutor.services.file_io import atomic_write_text as _atomic_write_text
+from deeptutor.services.file_io import read_text
 from deeptutor.services.path_service import get_path_service
 
 logger = logging.getLogger(__name__)
@@ -60,8 +61,7 @@ def _read_json(path: Path) -> Any | None:
     if not path.exists():
         return None
     try:
-        with open(path, encoding="utf-8") as f:
-            return json.load(f)
+        return json.loads(read_text(path))
     except (OSError, json.JSONDecodeError) as exc:
         logger.warning(f"Failed to read JSON {path}: {exc}")
         return None
