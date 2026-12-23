@@ -25,6 +25,7 @@ from .embedding_endpoint import (
     is_gemini_native_embedding_endpoint,
     normalize_embedding_endpoint_for_display,
 )
+from .pasted_values import clean_connection
 
 # Fallback only — frozen at admin scope at import time. Production code should
 # enter through ``get_model_catalog_service()`` so the path is resolved from the
@@ -343,14 +344,14 @@ class ModelCatalogService:
         resolved = deepcopy(catalog)
         connections = self._normalize_connections(resolved)
         for service_name in SERVICE_NAMES:
-            if service_name not in CONNECTABLE_SERVICES:
-                continue
             service = resolved.get("services", {}).get(service_name)
             if not isinstance(service, dict):
                 continue
             for profile in service.get("profiles", []):
                 if isinstance(profile, dict):
-                    self._apply_connection(profile, service_name, connections)
+                    clean_connection(profile)
+                    if service_name in CONNECTABLE_SERVICES:
+                        self._apply_connection(profile, service_name, connections)
         return resolved
 
     def _drop_legacy_llm_tasks(self, catalog: dict[str, Any]) -> bool:
@@ -404,6 +405,7 @@ class ModelCatalogService:
             connection.setdefault("base_url", "")
             connection.setdefault("api_version", "")
             connection.setdefault("extra_headers", {})
+            clean_connection(connection)
             connections[str(connection["id"])] = connection
         return connections
 
@@ -480,6 +482,7 @@ class ModelCatalogService:
             profiles = service.setdefault("profiles", [])
             for profile in profiles:
                 profile.setdefault("id", f"{service_name}-profile-{uuid4().hex[:8]}")
+                clean_connection(profile)
                 if service_name in CONNECTABLE_SERVICES and self._apply_connection(
                     profile, service_name, connections
                 ):

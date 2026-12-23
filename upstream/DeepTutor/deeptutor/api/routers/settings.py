@@ -41,6 +41,7 @@ from deeptutor.services.config import (
 )
 from deeptutor.services.config.image_description import ImageDescriptionModelSelection
 from deeptutor.services.config.origins import normalize_origins
+from deeptutor.services.config.pasted_values import clean_address, clean_connection, clean_key
 from deeptutor.services.config.runtime_settings import (
     CHAT_ATTACHMENT_CHARS_RANGE,
     CHAT_ATTACHMENT_MAX_FILE_MB_RANGE,
@@ -1959,6 +1960,7 @@ async def test_provider_connection(payload: ProviderProbePayload):
         resolved = restore_catalog_secrets(proposed, source)["services"][payload.service][
             "profiles"
         ][0]
+    clean_connection(resolved)
     from deeptutor.services.keypool import primary_api_key
 
     key = primary_api_key(resolved.get("api_key"))
@@ -1980,10 +1982,15 @@ async def test_provider_connection(payload: ProviderProbePayload):
         )
     if payload.service == "search":
         return await probe_search_provider(
-            payload.binding, payload.base_url, key, proxy=payload.proxy
+            payload.binding, resolved["base_url"], key, proxy=payload.proxy
         )
     return await probe_provider(
-        payload.binding, payload.base_url, key, payload.api_format, headers, payload.api_version
+        payload.binding,
+        resolved["base_url"],
+        key,
+        payload.api_format,
+        headers,
+        resolved["api_version"],
     )
 
 
@@ -1999,7 +2006,7 @@ async def fetch_models_from_provider(payload: FetchModelsPayload):
     from deeptutor.services.llm.factory import fetch_models as fetch_llm_models
     from deeptutor.services.provider_registry import canonical_provider_name
 
-    base_url = (payload.base_url or "").strip()
+    base_url = clean_address(payload.base_url or "")
     binding = (payload.binding or "").strip().lower() or "openai"
     is_copilot = canonical_provider_name(binding) == "github_copilot"
     if not base_url and binding != "codebuddy" and not is_copilot:
@@ -2008,7 +2015,7 @@ async def fetch_models_from_provider(payload: FetchModelsPayload):
             detail="base_url is required for this provider.",
         )
 
-    api_key = payload.api_key
+    api_key = clean_key(payload.api_key)
     api_format = (payload.api_format or "").strip().lower()
     if is_copilot:
         base_url, api_key, api_format = "", None, "auto"

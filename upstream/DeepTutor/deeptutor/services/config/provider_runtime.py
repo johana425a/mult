@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import ipaddress
 import json
+import re
 from typing import Any
 from urllib.parse import urlparse
 
@@ -50,6 +51,7 @@ from .model_catalog import (
     ModelCatalogService,
     get_model_catalog_service,
 )
+from .pasted_values import can_be_sent, clean_name
 from .provider_links import resolve_profile_provider
 
 
@@ -670,23 +672,38 @@ def _as_str(value: Any) -> str:
     return str(value).strip() if value is not None else ""
 
 
+def _as_key(value: Any) -> str:
+    """The key, or none when no request can carry what was typed for it.
+
+    The service then refuses the request as it refuses every wrong key, and that is what the person
+    reads. Sent on, it failed inside the HTTP library and looked like a broken connection.
+    """
+    key = _as_str(value)
+    return key if can_be_sent(key) else ""
+
+
 def _as_api_key(value: Any) -> str | list[str]:
     if isinstance(value, list):
-        return [key for item in value if (key := _as_str(item))]
-    return _as_str(value)
+        return [key for item in value if (key := _as_key(item))]
+    return _as_key(value)
+
+
+_HEADER_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
 
 
 def _to_headers(value: Any) -> dict[str, str]:
-    if isinstance(value, dict):
-        return {str(k): str(v) for k, v in value.items() if str(k).strip() and v is not None}
     if isinstance(value, str) and value.strip():
         try:
-            parsed = json.loads(value)
+            value = json.loads(value)
         except json.JSONDecodeError:
             return {}
-        if isinstance(parsed, dict):
-            return {str(k): str(v) for k, v in parsed.items() if str(k).strip() and v is not None}
-    return {}
+    if not isinstance(value, dict):
+        return {}
+    texts = ((clean_name(str(k)), clean_name(str(v))) for k, v in value.items() if v is not None)
+    # One header that cannot be sent, such as an app's name in Chinese, would stop every request.
+    return {
+        name: text for name, text in texts if _HEADER_NAME.fullmatch(name) and can_be_sent(text)
+    }
 
 
 def _is_local_base_url(base_url: str | None) -> bool:
@@ -698,6 +715,27 @@ def _is_local_base_url(base_url: str | None) -> bool:
         return False
     host = (parsed.hostname or "").lower()
     return host in {"localhost", "127.0.0.1", "::1"} or host.endswith(".local")
+
+
+def _host_of(base_url: str | None) -> str:
+    text = base_url or ""
+    try:
+        return (urlparse(text if "://" in text else f"//{text}").hostname or "").lower()
+    except ValueError:
+        return ""
+
+
+def _of_the_same_address(
+    other: NormalizedProviderConfig | None, api_base: str, default_base: str | None
+) -> NormalizedProviderConfig | None:
+    """``other``, a profile of the same provider, when its key belongs to the address that is asked.
+
+    One provider name can stand for the official service, a relay and a computer in the house. What
+    was saved for the one must not travel to another.
+    """
+    if other is None or not api_base:
+        return other
+    return other if _host_of(other.api_base or default_base) == _host_of(api_base) else None
 
 
 def _load_catalog(catalog: dict[str, Any] | None) -> dict[str, Any]:
@@ -924,7 +962,9 @@ def resolve_llm_runtime_config(
     mapped = (
         None
         if (profile or {}).get("provider_ref") or (model or {}).get("provider_ref")
-        else provider_pool.get(spec.name)
+        else _of_the_same_address(
+            provider_pool.get(spec.name), active_api_base, spec.default_api_base_for(api_format)
+        )
     )
     api_key = active_api_key or (mapped.api_key if mapped else "")
     api_base = active_api_base or ((mapped.api_base or "") if mapped else "")
@@ -1180,7 +1220,9 @@ def resolve_embedding_runtime_config(
     mapped = (
         None
         if (profile or {}).get("provider_ref") or (model or {}).get("provider_ref")
-        else provider_pool.get(provider_name)
+        else _of_the_same_address(
+            provider_pool.get(provider_name), active_api_base, spec.default_api_base
+        )
     )
 
     api_key = active_api_key or (mapped.api_key if mapped else "")
@@ -1255,7 +1297,7 @@ def resolve_tts_runtime_config(
     provider = _canonical_voice_provider(_as_str((profile or {}).get("binding")), TTS_PROVIDERS)
     spec = TTS_PROVIDERS[provider]
     api_base = _as_str((profile or {}).get("base_url")) or spec.default_api_base
-    api_key = _as_str((profile or {}).get("api_key"))
+    api_key = _as_key((profile or {}).get("api_key"))
     if not api_key and spec.is_local:
         api_key = "sk-no-key-required"
     from deeptutor.services.voice.options import voice_model_options
@@ -1309,7 +1351,7 @@ def resolve_stt_runtime_config(
     provider = _canonical_voice_provider(_as_str((profile or {}).get("binding")), STT_PROVIDERS)
     spec = STT_PROVIDERS[provider]
     api_base = _as_str((profile or {}).get("base_url")) or spec.default_api_base
-    api_key = _as_str((profile or {}).get("api_key"))
+    api_key = _as_key((profile or {}).get("api_key"))
     if not api_key and spec.is_local:
         api_key = "sk-no-key-required"
 
@@ -1350,7 +1392,7 @@ def resolve_imagegen_runtime_config(
     )
     spec = IMAGEGEN_PROVIDERS[provider]
     api_base = _as_str((profile or {}).get("base_url")) or spec.default_api_base
-    api_key = _as_str((profile or {}).get("api_key"))
+    api_key = _as_key((profile or {}).get("api_key"))
     if not api_key and spec.is_local:
         api_key = "sk-no-key-required"
 
@@ -1391,7 +1433,7 @@ def resolve_videogen_runtime_config(
     )
     spec = VIDEOGEN_PROVIDERS[provider]
     api_base = _as_str((profile or {}).get("base_url")) or spec.default_api_base
-    api_key = _as_str((profile or {}).get("api_key"))
+    api_key = _as_key((profile or {}).get("api_key"))
     if not api_key and spec.is_local:
         api_key = "sk-no-key-required"
 
@@ -1476,7 +1518,7 @@ def search_provider_credentials(
     active = catalog_service.get_active_profile(loaded, "search") or {}
     for profile in (active, *_search_profiles(loaded)):
         if _as_str(profile.get("provider")).lower() == name:
-            return _as_str(profile.get("api_key")), _as_str(profile.get("base_url"))
+            return _as_key(profile.get("api_key")), _as_str(profile.get("base_url"))
     return "", ""
 
 
@@ -1513,7 +1555,7 @@ def search_fallback_candidates(
         if spec is None or provider in {"none", name} or provider in candidates:
             continue
         if search_missing_credential(
-            provider, _as_str(profile.get("api_key")), _as_str(profile.get("base_url"))
+            provider, _as_key(profile.get("api_key")), _as_str(profile.get("base_url"))
         ):
             continue
         candidates.append(provider)
@@ -1534,7 +1576,7 @@ def resolve_search_runtime_config(
 
     requested_provider = (_as_str(profile.get("provider")) or SEARCH_FALLBACK_PROVIDER).lower()
     provider = requested_provider
-    api_key = _as_str(profile.get("api_key"))
+    api_key = _as_key(profile.get("api_key"))
     base_url = _as_str(profile.get("base_url"))
     proxy = _as_str(profile.get("proxy")) or None
     max_results = _resolve_search_max_results(loaded)
