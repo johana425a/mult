@@ -203,7 +203,7 @@ export async function createBackgroundWork({
     return live;
   }
   const handout = live => ({ id: live.work.id, key: live.work.key, kind: live.work.kind, number: live.number, workspace: live.work.workspace,
-    input: structuredClone(live.work.input), targets: [...live.work.targets], priority: priorityOf(live.work), ...(live.runner ? { lease_ms: leaseMs } : { signal: live.controller.signal }) });
+    input: structuredClone(live.work.input), context: structuredClone(live.work.context ?? {}), targets: [...live.work.targets], priority: priorityOf(live.work), ...(live.runner ? { lease_ms: leaseMs } : { signal: live.controller.signal }) });
 
   // ---- the end of a grant ------------------------------------------------
   /** Work that waits holds nothing. A grant ends in one order only: save, tell,
@@ -338,12 +338,14 @@ export async function createBackgroundWork({
   /** Ask for work. The same key is the same work: a second request joins it.
    * `occurrence` is for schedules: the latest time that has passed. Work runs
    * once for it, however often it is named (case 18). */
-  /* `input` is kept as plain text beside the work: names and settings, never a key. */
-  async function request({ workspace, key, kind, title = '', input = {}, targets = [], priority = 'background', wanted_by, by = 'app', occurrence, gone = false }) {
+  /* `input` is kept as plain text beside the work: names and settings, never a key.
+   * `context` is kept too and changes nothing about the result, such as whose model
+   * does it. The latest one counts, and a new one is no reason to do work again. */
+  async function request({ workspace, key, kind, title = '', input = {}, context = {}, targets = [], priority = 'background', wanted_by, by = 'app', occurrence, gone = false }) {
     if (closed) throw fail('WORK_CLOSING', 503);
     text(workspace, 'WORK_WORKSPACE_REQUIRED'); text(key, 'WORK_KEY_REQUIRED'); text(kind, 'WORK_KIND_REQUIRED', 100); text(wanted_by, 'WORK_REQUESTER_REQUIRED');
     rank(priority);
-    if (!['app', 'learner'].includes(by) || typeof title !== 'string' || !input || typeof input !== 'object') throw fail('WORK_REQUEST_INVALID', 422);
+    if (!['app', 'learner'].includes(by) || typeof title !== 'string' || !input || typeof input !== 'object' || !context || typeof context !== 'object') throw fail('WORK_REQUEST_INVALID', 422);
     if (!Array.isArray(targets) || !targets.every(target => typeof target === 'string' && /^[a-z][a-z-]*:.{1,300}$/.test(target))) throw fail('WORK_TARGET_INVALID', 422);
     // While data is being deleted nobody starts to write it again.
     if (targets.some(target => removing.has(target))) throw fail('WORK_TARGET_REMOVED');
@@ -354,7 +356,7 @@ export async function createBackgroundWork({
     let work = works.get(id);
     if (work && work.kind !== kind) throw fail('WORK_KEY_TAKEN');
     if (!work) {
-      work = { version: 1, id, key, workspace, kind, title: title.slice(0, 300), targets: [...new Set(targets)], input, input_digest, occurrence, wanted_by: { [wanted_by]: priority },
+      work = { version: 1, id, key, workspace, kind, title: title.slice(0, 300), targets: [...new Set(targets)], input, input_digest, context, occurrence, wanted_by: { [wanted_by]: priority },
         since: nextNumber(), round: 1, steps: [], planned: false, state: 'queued', reason: null, result: null, missing: [], stopped_by: null, grant: null,
         questions: {}, calls: {}, told: true, created_at: clock(), queued_at: clock(), finished_at: null };
       works.set(id, work); changed(work);
@@ -371,6 +373,7 @@ export async function createBackgroundWork({
     const newer = occurrence !== undefined, other = input_digest !== work.input_digest, next = { input, ...(newer ? { occurrence } : {}) };
     if (rank(priority) < rank(work.wanted_by[wanted_by] ?? 'background') || !(wanted_by in work.wanted_by)) work.wanted_by[wanted_by] = priority;
     work.targets = [...new Set([...work.targets, ...(lives.has(id) ? [] : targets)])];
+    work.context = context;
     setPriority(work);
     const asked = by === 'learner', live = lives.get(id);
     if (undecided(live)) {

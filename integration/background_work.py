@@ -21,12 +21,14 @@ from dataclasses import dataclass, field
 import logging
 import ssl
 import threading
+import time
 from typing import Any
 import uuid
 
 import httpx
 
 from integration.host_transport import _host_token, host_address, model_work
+from integration.model_connection import host_models_enabled
 
 log = logging.getLogger(__name__)
 
@@ -51,6 +53,15 @@ class WorkRefused(RuntimeError):
         self.code = code
 
 
+class WorkEnded(RuntimeError):
+    """Work that somebody waits for has ended, or waits itself, without a result."""
+
+    def __init__(self, work: dict[str, Any]):
+        reason = work['reason'] or {}
+        super().__init__(reason.get('message') or reason.get('name') or work['state'])
+        self.work, self.code = work, str(reason.get('name') or work['state'])
+
+
 @dataclass
 class Work:
     """One grant: what the steps of a piece of work get to see."""
@@ -60,6 +71,8 @@ class Work:
     kind: str
     workspace: str
     input: dict[str, Any]
+    #: What changes nothing about the result, such as whose model does the work.
+    context: dict[str, Any] = field(default_factory=dict)
     #: Grows with every grant. Data that is written in place keeps it beside itself.
     number: int = 0
     priority: str = 'background'
@@ -105,6 +118,10 @@ _kinds: dict[str, Kind] = {}
 _boot = uuid.uuid4().hex
 _guard = threading.Lock()
 _thread: threading.Thread | None = None
+#: How many grants of a piece of work have come to their end in this process.
+_rounds: dict[str, int] = {}
+#: Whoever waits looks this often without having been told.
+_LOOK_SECONDS = 5.0
 
 
 def define_work(name: str, kind: Kind) -> None:
@@ -135,19 +152,48 @@ async def _call(method: str, path: str, body: dict[str, Any] | None = None,
 
 
 async def request_work(*, workspace: str, key: str, kind: str, wanted_by: str, title: str = '',
-                       input: dict[str, Any] | None = None, targets: list[str] | None = None,
-                       priority: str = 'background', by: str = 'app', gone: bool = False) -> dict[str, Any]:
+                       input: dict[str, Any] | None = None, context: dict[str, Any] | None = None,
+                       targets: list[str] | None = None, priority: str = 'background', by: str = 'app', gone: bool = False) -> dict[str, Any]:
     """Ask for work and go on. The same key is the same work: a second request joins it.
 
-    ``input`` is kept on disk as it is. It holds names and settings, never a key.
+    ``input`` and ``context`` are kept on disk as they are. They hold names and
+    settings, never a key. Another ``input`` is a reason to do the work again,
+    another ``context`` is not.
     """
+    if not host_models_enabled():
+        raise HostAway('the way as before')
     start_runner()
     return (await _call('POST', '', {'workspace': workspace, 'key': key, 'kind': kind, 'wanted_by': wanted_by,
-        'title': title, 'input': input or {}, 'targets': targets or [], 'priority': priority, 'by': by, 'gone': gone}))['work']
+        'title': title, 'input': input or {}, 'context': context or {}, 'targets': targets or [], 'priority': priority, 'by': by, 'gone': gone}))['work']
 
 
 async def seen_work(work_id: str, workspace: str) -> dict[str, Any]:
     return (await _call('GET', f'/{work_id}', params={'workspace': workspace}))['work']
+
+
+async def results_of(work_id: str, workspace: str) -> dict[str, Any]:
+    """What the finished steps have returned, by their keys."""
+    steps = (await _call('GET', f'/{work_id}/completed', params={'workspace': workspace}))['steps']
+    return {step['key']: step['result'] for step in steps}
+
+
+async def ended_work(work: dict[str, Any]) -> dict[str, Any]:
+    """Wait for the end. Raises :class:`WorkEnded` when it brings no result, or none
+    before the learner does something. The work itself goes on when that is done."""
+    while True:
+        state, reason = work['state'], work['reason'] or {}
+        if state in ('done', 'partial'):
+            return work
+        if state in ('failed', 'stopped') or state == 'waiting' and (
+                reason['code'] in ('question', 'unclear', 'storage')
+                or reason['code'] == 'connection' and reason.get('again') == 'never'):
+            raise WorkEnded(work)
+        # The runner is in this process, so the end is mostly heard of at once.
+        rounds, until = _rounds.get(work['id'], 0), time.monotonic() + _LOOK_SECONDS
+        while _rounds.get(work['id'], 0) == rounds and time.monotonic() < until:
+            await asyncio.sleep(0.05)
+        with suppress(HostAway):
+            work = await seen_work(work['id'], work['workspace'])
 
 
 async def leave_work(work_id: str, workspace: str, wanted_by: str) -> None:
@@ -192,7 +238,7 @@ async def _take_work() -> None:
             away += 1
             continue
         if grant:
-            work = Work(**{name: grant[name] for name in ('id', 'key', 'kind', 'workspace', 'input', 'number', 'priority')})
+            work = Work(**{name: grant[name] for name in ('id', 'key', 'kind', 'workspace', 'input', 'context', 'number', 'priority')})
             threading.Thread(target=contextvars.Context().run, args=(asyncio.run, _do(work, _kinds[work.kind])),
                              name='deepsteam-work-' + work.kind, daemon=True).start()
 
@@ -207,7 +253,7 @@ async def _do(work: Work, kind: Kind) -> None:
         pass  # Stopped. The steps have ended, and the ledger hears so below.
     except WorkRefused as exc:
         if exc.code == 'WORK_NUMBER_OLD':
-            return
+            return  # Somebody else has it now, and ends it.
         log.warning('Background work was refused: %s', exc.code)
     except HostAway:
         pass  # What is left is handed out again.
@@ -217,6 +263,7 @@ async def _do(work: Work, kind: Kind) -> None:
     finally:
         alive.cancel()
     await _quietly(work, 'end')
+    _rounds[work.id] = _rounds.get(work.id, 0) + 1
 
 
 async def _stay(work: Work, doing: asyncio.Task[None]) -> None:
@@ -350,9 +397,9 @@ def _failure(exc: Exception) -> dict[str, Any]:
 
 
 async def work_without_list(*, workspace: str, key: str, kind: str, input: dict[str, Any] | None = None,
-                            priority: str = 'background', **_rest: Any) -> Any:
+                            context: dict[str, Any] | None = None, priority: str = 'background', **_rest: Any) -> Any:
     """The same steps at once and here, while there is no Host. Returns the opened result."""
-    how, work = _kinds[kind], Work('direct', key, kind, workspace, input or {}, priority=priority)
+    how, work = _kinds[kind], Work('direct', key, kind, workspace, input or {}, context or {}, priority=priority)
     with how.scope(work):
         ended: set[str] = set()
         while left := [step for step in await how.steps(work) if step['key'] not in ended]:

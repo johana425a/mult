@@ -14,10 +14,10 @@ export function defineWork(ledger, kind, { steps, run, product, parallel = 1 }) 
 
 const numberIsOld = cause => cause?.code === 'WORK_NUMBER_OLD';
 
-async function runWork(ledger, { steps, run, product, parallel }, { id, number, workspace, input, signal }) {
+async function runWork(ledger, { steps, run, product, parallel }, { id, number, workspace, input, context: around, signal }) {
   /** Nothing here comes from "the current user": the work names its workspace. */
   const context = step => ({
-    workspace, input, signal, number,
+    workspace, input, around, signal, number,
     result: key => ledger.result(id, key),
     ...(step ? {
       ask: (name, request, options = {}) => ledger.ask(id, number, { ...options, step: step.key, name, request }),

@@ -31,7 +31,7 @@ async function answer(ledger, method, path, query, body, signal) {
     return { revision, work: ledger.list({ workspace: name(query.get('workspace')), wanted_by: query.get('wanted_by') ?? undefined }) };
   }
   if (path === '/background-work' && method === 'POST') {
-    return { work: await ledger.request(fields(body, ['workspace', 'key', 'kind', 'title', 'input', 'targets', 'priority', 'wanted_by', 'by', 'occurrence', 'gone'])) };
+    return { work: await ledger.request(fields(body, ['workspace', 'key', 'kind', 'title', 'input', 'context', 'targets', 'priority', 'wanted_by', 'by', 'occurrence', 'gone'])) };
   }
   if (path === '/background-work/claim' && method === 'POST') {
     const { runner, boot, kinds, wait_ms } = fields(body, ['runner', 'boot', 'kinds', 'wait_ms']);

@@ -38,8 +38,9 @@ class Provider(BaseHTTPRequestHandler):
 
     def do_POST(self):
         length = int(self.headers.get('Content-Length') or 0)
+        self.body = self.rfile.read(length)
         self.server.asked.append((self.command, self.path,
-            {name.lower(): value for name, value in self.headers.items() if name.lower() not in CHANGING}, self.rfile.read(length)))
+            {name.lower(): value for name, value in self.headers.items() if name.lower() not in CHANGING}, self.body))
         self.server.reply(self)
 
     def answer(self, status, data, headers=()):

@@ -104,6 +104,13 @@ def ask(**more):
     return bg.request_work(**{'workspace': 'home', 'key': 'k', 'kind': 'book', 'wanted_by': 'test', **more})
 
 
+async def asked(provider):  # noqa: F811
+    async with host_transport.model_http_client() as client:
+        answer = await client.post(provider.url + '/v1/chat/completions', headers={'Authorization': 'Bearer sk-1'}, json={'model': 'm'})
+        answer.raise_for_status()
+        return answer.json()['ok']
+
+
 def test_work_is_done_beside_the_conversation_in_the_scope_it_names(host):
     threads, scopes, open_now, most = set(), [], [], []
 
@@ -209,13 +216,56 @@ def test_a_stop_reaches_the_step_and_nothing_follows(host):
     assert ran == cut == ['a']
 
 
-def test_work_waits_for_the_connection_that_refused(host, provider):  # noqa: F811
-    async def step(step, _work):
-        async with host_transport.model_http_client() as client:
-            answer = await client.post(provider.url + '/v1/chat/completions', headers={'Authorization': 'Bearer sk-1'}, json={'model': 'm'})
-            answer.raise_for_status()
-            return answer.json()['ok']
+def test_who_gives_up_waiting_leaves_what_has_not_begun(host):
+    from deeptutor.services import background_work
+    ran, reached, go_on = [], threading.Event(), threading.Event()
+
+    async def step(step, work):
+        ran.append(work.key + step['key'])
+        reached.set()
+        await asyncio.to_thread(go_on.wait, 20)
+        return step['key']
     three(step)
+
+    async def work():
+        waits = [asyncio.create_task(background_work.done('book', key, title=key, input={}, targets=['book:same'])) for key in 'xy']
+        await asyncio.to_thread(reached.wait, 20)
+        await asyncio.sleep(0.3)
+        for wait in waits:
+            wait.cancel()
+        assert all(isinstance(end, asyncio.CancelledError) for end in await asyncio.gather(*waits, return_exceptions=True))
+        go_on.set()
+        listed = []
+        while [row['state'] for row in listed] != ['stopped', 'stopped']:
+            await asyncio.sleep(0.05)
+            listed = (await bg._call('GET', '', params={'workspace': 'local-admin'}))['work']
+        begun = next(row for row in listed if row['key'] == ran[0][0])
+        # The step that was under way is kept, and the learner can take it up again.
+        assert begun['progress']['done'] == 1 and len(ran) == 1
+        assert await background_work.done('book', begun['key'], title='', input={}) == {'a': 'a', 'b': 'b', 'c': 'c'}
+        assert len(ran) == 3
+    run(work())
+
+
+def test_a_reason_that_only_the_learner_can_remove_is_told_at_once(host, provider):  # noqa: F811
+    from deeptutor.services import background_work
+    three(lambda _step, _work: asked(provider))
+    provider.reply = lambda request: request.answer(402, b'{"error": {"message": "Insufficient Balance"}}')
+
+    async def work():
+        began = time.monotonic()
+        with pytest.raises(bg.WorkEnded) as ended:
+            await background_work.done('book', 'k', title='', input={})
+        assert time.monotonic() - began < 10 and ended.value.code == 'model_rate_or_quota_limit'
+        # Nothing is lost: after the account has been filled the learner asks again.
+        provider.reply = lambda request: request.answer(200, b'{"ok": true}')
+        assert await background_work.done('book', 'k', title='', input={}) == {'a': True, 'b': True, 'c': True}
+    run(work())
+    assert len(provider.asked) == 4
+
+
+def test_work_waits_for_the_connection_that_refused(host, provider):  # noqa: F811
+    three(lambda _step, _work: asked(provider))
     provider.reply = lambda request: request.answer(429, b'{"error": {"message": "Rate limit reached"}}', {'Retry-After': '2'}) \
         if len(provider.asked) == 2 else request.answer(200, b'{"ok": true}')
 

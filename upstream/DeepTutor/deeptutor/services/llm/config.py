@@ -133,6 +133,9 @@ class LLMConfig:
     max_output_tokens: int | None = None
     capabilities: dict[str, bool] | None = None
     profile_name: str = ""
+    #: The entry of the settings that this comes from (``LLMSelection.to_dict``). Work that
+    #: outlives the app finds its model by this, because no key may be stored with it.
+    selection: dict[str, str] | None = None
     max_tokens: int = 4096
     temperature: float = 0.7
     max_concurrency: int = 20

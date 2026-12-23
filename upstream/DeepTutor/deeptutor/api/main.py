@@ -289,6 +289,13 @@ async def lifespan(app: FastAPI):
     except Exception:
         logger.exception("Failed to configure cron change notifications")
 
+    try:
+        from deeptutor.services import background_work
+
+        background_work.go_on()
+    except Exception:
+        logger.exception("Background work of the last run was not taken up")
+
     from deeptutor.runtime.background_leader import BackgroundLeaderSupervisor
 
     background_supervisor = BackgroundLeaderSupervisor(
