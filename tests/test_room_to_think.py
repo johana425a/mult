@@ -1,0 +1,151 @@
+"""Short tasks (a quiz, a translation, a title) with a model that thinks longer than their answer may get (ADR 0057)."""
+import asyncio
+import http.server
+import json
+import threading
+from types import SimpleNamespace as NS
+
+import pytest
+
+from deeptutor.runtime.agentic.client import _sanitize_chat_client
+from deeptutor.services.llm import room_to_think
+from deeptutor.services.llm.factory import complete, stream
+from deeptutor.services.llm.room_to_think import ROOM
+
+THOUGHTS, ANSWER = 5_000, '{"questions": [1]}'
+
+
+@pytest.fixture(autouse=True)
+def nothing_known():
+    room_to_think._THINK_LONG.clear()
+    yield
+    room_to_think._THINK_LONG.clear()
+
+
+@pytest.fixture
+def thinker():
+    """A service whose model writes 5,000 tokens of thoughts before each answer."""
+    asked = []
+
+    class Service(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+            asked.append(body['max_tokens'])
+            enough = body['max_tokens'] > THOUGHTS
+            text, end = (ANSWER, 'stop') if enough else ('', 'length')
+            if body.get('stream'):
+                rows = [{'delta': {'reasoning_content': 'Hm.'}}, {'delta': {'content': text}}, {'delta': {}, 'finish_reason': end}]
+                sent = ''.join('data: ' + json.dumps({'id': 'x', 'model': 'm', 'choices': [{'index': 0, **row}]}) + '\n\n' for row in rows) + 'data: [DONE]\n\n'
+            else:
+                sent = json.dumps({'id': 'x', 'object': 'chat.completion', 'created': 1, 'model': 'm', 'choices': [
+                    {'index': 0, 'message': {'role': 'assistant', 'content': text, 'reasoning_content': 'Hm.'}, 'finish_reason': end}]})
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/event-stream' if body.get('stream') else 'application/json')
+            self.end_headers()
+            self.wfile.write(sent.encode())
+
+    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Service)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield NS(asked=asked, way={'model': 'm', 'api_key': 'k', 'binding': 'custom', 'base_url': f'http://127.0.0.1:{server.server_port}/v1'})
+    server.shutdown()
+    server.server_close()
+
+
+def test_a_short_task_gets_its_answer_and_the_next_one_at_once(thinker):
+    async def tasks():
+        return [await complete('Quiz me', max_tokens=longest, max_retries=0, **thinker.way) for longest in (4_000, 300)]
+
+    assert asyncio.run(tasks()) == [ANSWER, ANSWER]
+    assert thinker.asked == [4_000, 4_000 + ROOM, 300 + ROOM]
+
+
+def test_a_streamed_task_gets_its_answer(thinker):
+    async def task():
+        return ''.join([piece async for piece in stream('Translate', max_tokens=3_000, **thinker.way)])
+
+    assert asyncio.run(task()).endswith('</think>' + ANSWER)
+    assert thinker.asked == [3_000, 3_000 + ROOM]
+
+
+def test_the_question_whether_a_service_answers_stays_short(thinker):
+    assert asyncio.run(complete('Reply with OK.', max_tokens=64, max_retries=0, **thinker.way)) == ''
+    assert thinker.asked == [64]
+
+
+class Stream:
+    """The rows of one answer, as the SDK hands them out."""
+
+    def __init__(self, rows):
+        self.rows, self.closed = iter(rows), False
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        try:
+            return next(self.rows)
+        except StopIteration:
+            raise StopAsyncIteration from None
+
+    async def close(self):
+        self.closed = True
+
+
+def client_of(*replies):
+    """The client of the agent loops, before a service that sends *replies*."""
+    asked, waiting = [], list(replies)
+
+    async def create(**request):
+        asked.append(request)
+        reply = waiting.pop(0)
+        return Stream(reply) if request.get('stream') else reply
+
+    return _sanitize_chat_client(NS(base_url='https://relay.example/v1', chat=NS(completions=NS(create=create)))), asked
+
+
+def row(finish=None, **delta):
+    return NS(choices=[NS(delta=NS(**{'content': None, 'tool_calls': None, 'reasoning_content': None, **delta}), finish_reason=finish)])
+
+
+def whole(finish, **message):
+    return NS(choices=[NS(message=NS(**{'content': None, 'tool_calls': None, 'reasoning_content': None, **message}), finish_reason=finish)])
+
+
+async def read(client, **request):
+    made = await client.chat.completions.create(model='m', messages=[], **request)
+    if not request.get('stream'):
+        return made.choices[0].message.content
+    return [(item.choices[0].delta.content or item.choices[0].delta.reasoning_content, item.choices[0].finish_reason)
+            async for item in made if item.choices]
+
+
+def test_the_loops_of_a_quiz_go_on_with_a_second_stream():
+    client, asked = client_of([row(reasoning_content='Hm.'), row('length'), NS(choices=[])],
+                              [row(reasoning_content='Yes.'), row(content='Q1'), row('stop')], [row(content='Q2'), row('stop')])
+    assert asyncio.run(read(client, stream=True, max_tokens=4_096)) == [('Hm.', None), ('Yes.', None), ('Q1', None), (None, 'stop')]
+    assert asyncio.run(read(client, stream=True, max_completion_tokens=4_096)) == [('Q2', None), (None, 'stop')]
+    assert [request.get('max_tokens') or request.get('max_completion_tokens') for request in asked] == [4_096, 4_096 + ROOM, 4_096 + ROOM]
+
+
+def test_an_answer_of_a_loop_that_was_not_streamed():
+    client, asked = client_of(whole('length', reasoning_content='Hm.'), whole('stop', content='Q1'))
+    assert asyncio.run(read(client, max_tokens=4_096)) == 'Q1' and [item['max_tokens'] for item in asked] == [4_096, 4_096 + ROOM]
+
+
+@pytest.mark.parametrize('request_, reply', [
+    # A reader has seen the text, a tool call began, or the answer is only long.
+    ({'stream': True, 'max_tokens': 4_096}, [row(content='A long answer'), row('length')]),
+    ({'stream': True, 'max_tokens': 4_096}, [row(tool_calls=[NS(index=0, function=None)]), row('length')]),
+    ({'max_tokens': 4_096}, whole('length', content='A long answer')),
+    # There was room, or nobody said how much.
+    ({'max_tokens': 16_384}, whole('length', reasoning_content='Hm.')),
+    ({}, whole('length', reasoning_content='Hm.')),
+    ({'max_tokens': 4_096}, whole('stop', reasoning_content='Hm.')),
+])
+def test_everything_else_is_asked_once(request_, reply):
+    client, asked = client_of(reply)
+    asyncio.run(read(client, **request_))
+    assert len(asked) == 1 and not room_to_think._THINK_LONG

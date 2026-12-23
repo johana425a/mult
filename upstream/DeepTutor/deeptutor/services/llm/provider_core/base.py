@@ -469,6 +469,7 @@ class LLMProvider(ABC):
         **kwargs: Any,
     ) -> LLMResponse:
         from deeptutor.services.llm.metrics import measure_provider_call
+        from deeptutor.services.llm.room_to_think import with_room_to_think
         from deeptutor.services.llm.multimodal import (
             has_image_parts,
             strip_image_parts,
@@ -498,20 +499,29 @@ class LLMProvider(ABC):
                 kwargs[key] = _delivery_tracker(callback, delivered)
         repaired_once = False
 
+        async def send(longest: int) -> LLMResponse:
+            return await measured_call(
+                messages=messages,
+                tools=tools,
+                model=model,
+                max_tokens=longest,
+                temperature=temperature,
+                reasoning_effort=reasoning_effort,
+                tool_choice=tool_choice,
+                **kwargs,
+            )
+
         while True:
             attempt += 1
             status_code = None
             caught_exception = None
             try:
-                response = await measured_call(
-                    messages=messages,
-                    tools=tools,
-                    model=model,
+                response = await with_room_to_think(
+                    send,
+                    route=str(self.api_base or ""),
+                    model=model or self.get_default_model(),
                     max_tokens=max_tokens,
-                    temperature=temperature,
-                    reasoning_effort=reasoning_effort,
-                    tool_choice=tool_choice,
-                    **kwargs,
+                    shown=kwargs.get("on_content_delta") is not None,
                 )
             except asyncio.CancelledError:
                 raise
