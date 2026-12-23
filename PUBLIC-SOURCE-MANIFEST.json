@@ -286,9 +286,9 @@
     },
     {
       "path": "desktop/main.cjs",
-      "bytes": 62226,
-      "sha256": "8b41dcd0459655d6caa5bf4308abc957f1f050f040feff1e41d0582b64ffd173",
-      "git_blob_sha": "d63c08e4312a8fd9fd3212d4794e9640b6b5873b"
+      "bytes": 62393,
+      "sha256": "ff4615c7f952f3e990e0df02fcbfa4f3f2921af5d7a9701298420ac6b4ab21d7",
+      "git_blob_sha": "74c8b591e707a12ecc6854cb84610af99f5a66d3"
     },
     {
       "path": "desktop/oauth-placeholder.cjs",
@@ -328,15 +328,15 @@
     },
     {
       "path": "desktop/previous-install.cjs",
-      "bytes": 19005,
-      "sha256": "adef4bbff9ac02e44219fa50c6009e0dfb637ba02dd73935876cce6030a817de",
-      "git_blob_sha": "79fcfeaa164b51d183eec0d8ef586f7f3928b87c"
+      "bytes": 22027,
+      "sha256": "da9c239c3ee9bf5f44e5febb806379d53bdb2e8666aa8c4367d9b2f178b9489b",
+      "git_blob_sha": "0516a1ec8953814af6c5f4213ab1210512b67d4a"
     },
     {
       "path": "desktop/previous-install.test.cjs",
-      "bytes": 7870,
-      "sha256": "d7eb399810e1b965ab47415c9418fda3cc7bc2d8ea6357afb75fe8ba1af7302e",
-      "git_blob_sha": "f75d7dd686c875e9cc861578bb76e41423b132d5"
+      "bytes": 10212,
+      "sha256": "44009f26e81fc07752f01718a6eeecc9b373a2e26e674c9eaf18d24a867876b1",
+      "git_blob_sha": "12a38556655d2b912f817276c9d79c45bf98437d"
     },
     {
       "path": "desktop/service-wait.cjs",
@@ -394,9 +394,9 @@
     },
     {
       "path": "desktop/startup.test.cjs",
-      "bytes": 50517,
-      "sha256": "5447f416e6aab9cda2cefd945f16e3e6866a237124c73d2defa84ae44cb3fea8",
-      "git_blob_sha": "749959130cbd08955b00bf4bb547fb17c885242f"
+      "bytes": 52260,
+      "sha256": "b746c0d062f62e38474cc91b221e6e3b60b77b1a60fa410e682032329f015af7",
+      "git_blob_sha": "ef6b91362db8f0fc74f7d5f15249e29ca69db26b"
     },
     {
       "path": "desktop/storage-migration.cjs",
@@ -598,9 +598,9 @@
     },
     {
       "path": "docs/adr-0020-previous-install-migration.md",
-      "bytes": 7027,
-      "sha256": "8a23cbaa7b1910b51b9a3a7f3f9d6e0c33e3693a4f1167b40ef223afe1e77628",
-      "git_blob_sha": "028abb2def305e114e96e12c611151dbdefd32be"
+      "bytes": 10296,
+      "sha256": "bf5e2c76d5857747c229ee81f82b1cc2a45ce320b85b580245fa0af1b71e021f",
+      "git_blob_sha": "7ea9a04e69ab6feff96b97f4b6cdace1948bc33f"
     },
     {
       "path": "docs/adr-0020-today-home.md",
@@ -6628,9 +6628,9 @@
     },
     {
       "path": "scripts/previous_install_migration.py",
-      "bytes": 45629,
-      "sha256": "b0cf2190ef82224aa45529c0fca82fe34c734016b923a08787952340cef348a7",
-      "git_blob_sha": "0dc1dc031950f0e4395dc8528e1852bcd2a30d27"
+      "bytes": 53750,
+      "sha256": "0e6424590e7abee3154b1caafeb9ca440d325ff4f7cb305ef700c8d48d28346a",
+      "git_blob_sha": "031f6fa1c6c9d01c2d1aaa27270c8c0a7af1ea57"
     },
     {
       "path": "scripts/release_version.py",
@@ -8284,9 +8284,9 @@
     },
     {
       "path": "tests/test_previous_install_migration.py",
-      "bytes": 27622,
-      "sha256": "7aa7ca3e68eabffeeeba2aa8650bbfb8f705772ba4322ace4522515929bef539",
-      "git_blob_sha": "1b809681b00125a774cfff29037bc90be197e85c"
+      "bytes": 41274,
+      "sha256": "a915b6613f7121db052d14d8aecb73f6c92cb61b7c98e6d1889ebd585c940c26",
+      "git_blob_sha": "42de395197dae467d241fc685c1430502cd2e186"
     },
     {
       "path": "tests/test_provider_display_name.py",
