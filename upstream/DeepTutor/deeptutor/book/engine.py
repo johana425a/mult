@@ -69,10 +69,12 @@ from .compiler import (
     BookCompiler,
     CompilerOptions,
     keep_version,
+    passing_failure,
     systemic_failure,
+    take_back_failures,
     waits_for_the_model,
 )
-from .errors import BookPausedError
+from .errors import BookPausedError, ModelAway
 from .event_hub import close_book_bus, get_book_bus
 from .evidence import PICTURE_ONLY, source_text
 from .failures import model_failure
@@ -133,6 +135,11 @@ logger = logging.getLogger(__name__)
 # half-generated pages. Ungenerated pages are an asset; half-generated ones are
 # debris the user has to clean up.
 CONSECUTIVE_PAGE_FAILURE_LIMIT = 2
+
+#: How often a chapter waits for a model that is busy or not to be reached,
+#: before that counts as a failure. The ledger waits longer every time, and
+#: gives a step up after five.
+_MOST_WAITS = 4
 
 #: How long the notes on a changed knowledge base hold up a page that is written once more.
 _NOTES_SECONDS = 40.0
@@ -355,6 +362,8 @@ class _BookRuntime:
     #: Held while the knowledge bases are looked at again: two pages need that once.
     reading: asyncio.Lock = field(default_factory=asyncio.Lock)
     consecutive_page_failures: int = 0
+    #: page_id → how often it has waited for the model in this run.
+    waits: dict[str, int] = field(default_factory=dict)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1581,6 +1590,7 @@ class BookEngine:
         page_id: str,
         stream: StreamBus | None = None,
         force: bool = False,
+        can_wait: bool = False,
     ) -> Page:
         """Compile one page, coalescing concurrent requests for the same page.
 
@@ -1592,6 +1602,9 @@ class BookEngine:
         A plain request *joins* the run already in flight. A forced one waits
         for that run to finish and then starts a clean pass, so a regenerate
         never interleaves with the generation it is meant to replace.
+
+        ``can_wait``: whoever asks has the rest written later when the model
+        does not answer.
         """
         self._require_generation_allowed(book_id)
         runtime = await self._get_or_create_runtime(book_id)
@@ -1609,6 +1622,7 @@ class BookEngine:
                             page_id=page_id,
                             stream=stream,
                             force=force,
+                            can_wait=can_wait,
                         )
                     )
                     runtime.in_flight[page_id] = task
@@ -1655,6 +1669,7 @@ class BookEngine:
         page_id: str,
         stream: StreamBus | None = None,
         force: bool = False,
+        can_wait: bool = False,
     ) -> Page:
         """Drive the compiler for one page. Always run via :meth:`compile_page`."""
         book = self.storage.load_book(book_id)
@@ -1702,6 +1717,7 @@ class BookEngine:
                     knowledge_bases=book.knowledge_bases,
                     language=book.language,
                     depth=book.depth.value,
+                    can_wait=can_wait,
                 )
         except Exception as exc:
             self._mark_page_error(page, exc, prefix="Compilation failed")
@@ -1866,10 +1882,13 @@ class BookEngine:
             except BookPausedError:
                 return
 
-    async def write_in_turn(self, book_id: str, page_id: str, run: str = "") -> str:
+    async def write_in_turn(
+        self, book_id: str, page_id: str, run: str = "", *, can_wait: bool = False
+    ) -> str:
         """Write one chapter whose turn it is, and return how it has ended.
 
-        Raises :class:`BookPausedError` when no other chapter is to follow.
+        Raises :class:`BookPausedError` when no other chapter is to follow, and
+        with ``can_wait`` :class:`ModelAway` when it is to be called again later.
         """
         runtime = await self._get_or_create_runtime(book_id)
         if run and (runtime.worker is None or runtime.worker.done()):
@@ -1886,7 +1905,13 @@ class BookEngine:
             # Go through the coalescing entry point rather than straight to
             # the compiler: if the reader just opened this very page, both
             # requests must land on one run instead of two.
-            compiled = await self.compile_page(book_id=book_id, page_id=page_id)
+            can_wait = can_wait and runtime.waits.get(page_id, 0) < _MOST_WAITS
+            compiled = await self.compile_page(
+                book_id=book_id, page_id=page_id, can_wait=can_wait
+            )
+            if can_wait and (gap := passing_failure(compiled)):
+                await self._leave_for_later(runtime, compiled)
+                raise ModelAway(str(gap.get("reason") or ""), str(gap["code"]))
             status = compiled.status.value
             tripped = await self._record_page_outcome(runtime, book_id, compiled)
         except BookPausedError:
@@ -1897,7 +1922,13 @@ class BookEngine:
                 page.updated_at = time.time()
                 self.storage.save_page(page)
             raise
+        except ModelAway:
+            raise
         except Exception as exc:
+            failure = model_failure(exc)
+            if can_wait and page is not None and failure and failure.retryable:
+                await self._leave_for_later(runtime, self.storage.load_page(book_id, page_id) or page)
+                raise ModelAway(failure.message, failure.code) from exc
             logger.warning(
                 f"Background compilation failed for {book_id}/{page_id}: {exc}",
                 exc_info=True,
@@ -1913,7 +1944,6 @@ class BookEngine:
             except Exception:
                 logger.warning(f"Failed to append compile-error log for {book_id}", exc_info=True)
             status = PageStatus.ERROR.value
-            failure = model_failure(exc)
             tripped = await self._record_page_failure(
                 runtime,
                 book_id,
@@ -1924,6 +1954,20 @@ class BookEngine:
         if tripped:
             raise BookPausedError("The provider does not answer.")
         return status
+
+    async def _leave_for_later(self, runtime: _BookRuntime, page: Page) -> None:
+        """The model does not answer just now: *page* is unfinished, not failed."""
+        runtime.waits[page.id] = runtime.waits.get(page.id, 0) + 1
+        self.storage.refresh_page(page)
+        take_back_failures(page)
+        page.updated_at = time.time()
+        self.storage.save_page(page)
+        self.storage.append_log(page.book_id, f"page {page.id} waits for the model", op="wait")
+        await BookStream(get_book_bus(page.book_id)).book_event(
+            "page_compiled",
+            {"page_id": page.id, "chapter_id": page.chapter_id, "status": page.status.value},
+            stage=STAGE_COMPILATION,
+        )
 
     # ── Compilation breaker ─────────────────────────────────────────────
 

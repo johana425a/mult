@@ -62,6 +62,8 @@ test('a refusal of the chat holds back the work behind it, and the reason is pas
   const before = asked, refused = await ask(BEHIND);
   assert.deepEqual([refused.status, refused.headers.get('x-deepsteam-relay'), asked], [429, 'answered', before]);
   assert.ok(Number(refused.headers.get('retry-after')) > 30);
+  // The backend reads the words, and "quota" is the word for an empty account.
+  assert.ok(!/quota|billing|balance/i.test(await refused.text()));
   reply = [200, {}, '{}'];
   assert.equal((await ask()).status, 200);
 });
@@ -107,6 +109,36 @@ test('on a local model the learner goes first, and the work that gave way is ask
   const again = ask(); await until(() => open.length === 4); open[3].res.end('{}'); await again;
   open[2].res.end('true}');
   assert.deepEqual(await answer.json(), { behind: true });
+});
+
+test('a service that answers one request at once: the question goes through, and the work behind is asked again', async t => {
+  const open = [], refused = [];
+  const provider = await serve(t, async (req, res) => {
+    const text = await body(req);
+    if (open.length) { refused.push(text); res.writeHead(429); res.end('{"error":{"message":"organization max concurrency: 1, please try again after 1 seconds"}}'); return; }
+    open.push({ res, text }); res.on('close', () => { open.length = 0; });
+  });
+  const seats = modelSeats({ quietMs: 50 }), ask = await relayed(t, provider, seats);
+  // Its answer has begun, and may take minutes. The question would be refused all that time.
+  const behind = ask(BEHIND, { model: 'book' }); await until(() => open.length === 1);
+  open[0].res.write('{"behind":'); const answer = await behind;
+  assert.equal((await ask()).status, 429);
+  await assert.rejects(answer.text());
+  await until(() => !open.length);
+  const mine = ask(); await until(() => open.length === 1);
+  // Known by now: this one waits for its turn and is not sent in vain.
+  const again = ask(BEHIND, { model: 'book' }); await new Promise(resolve => setTimeout(resolve, 80));
+  assert.equal(refused.length, 1);
+  open[0].res.end('{"mine":true}'); assert.deepEqual(await (await mine).json(), { mine: true });
+  await until(() => open.length === 1);
+  // Before its answer has begun, nobody notices that it gave way: the relay asks once more.
+  // The provider may still count the request that was cut, so the question asks again, as every caller does.
+  const insist = async () => { for (;;) { const got = await ask(); if (got.status !== 429) return got; await new Promise(resolve => setTimeout(resolve, 20)); } };
+  const next = insist(); await until(() => open.length === 1 && open[0].text.includes('some-model'));
+  open[0].res.end('{"next":true}'); assert.deepEqual(await (await next).json(), { next: true });
+  await until(() => open.length === 1); assert.match(open[0].text, /book/);
+  open[0].res.end('{"behind":true}'); assert.deepEqual(await (await again).json(), { behind: true });
+  await until(() => seats.list().length === 0);
 });
 
 test('leaving gives the seat back, also while waiting for it', async t => {

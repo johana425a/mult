@@ -29,9 +29,12 @@ export const isCertificateCode = code => CERTIFICATE.test(code ?? '');
 const CONTEXT_LIMITS = [
   /maximum context length(?: of| is)?\s*\(?([\d,]+)/i,
   /\bn_ctx\W{1,5}([\d,]+)/i,
-  /(?:maximum prompt length|maximum allowed input length|maximum number of tokens allowed|context (?:length|window|size)|token limit|exceeds the limit)(?: of| is|:)?\s*\(?([\d,]+)/i,
+  /(?:maximum (?:prompt|model|allowed input) length|maximum number of tokens allowed|context (?:length|window|size)|token limit|exceeds the limit)(?: of| is|:)?\s*\(?([\d,]+)/i,
   /input length should be \[\d+,\s*([\d,]+)\]/i,
   /([\d,]+)(?: tokens?)? maximum\b/i,
+  /_tokens\b.{0,60}max_seq_len\s*\(?([\d,]+)/i,
+  /max_model_seq_len\w*, [\d,]+ vs ([\d,]+)/i,
+  /context limit: [\d,]+ \+ [\d,]+ > ([\d,]+)/i,
 ];
 
 /** The window that a provider names when it refuses a text that is too long. */
@@ -43,16 +46,34 @@ export function statedContextLimit(text) {
   return null;
 }
 
-const missingModel = text => /\bmodel\b[^\n]{0,160}?\b(?:not exist|not found|not available)\b|not found the model|模型不存在/i.test(text);
-const tooLong = text => any(text, ['context length', 'context_length', 'context window', 'maximum context', 'too many tokens',
+const missingModel = text => /\bmodel\b[^\n]{0,160}?\b(?:not exist|not found|not available)\b|not found the model|\bunknown model\b|模型不存在/i.test(text);
+/** How providers say it without the usual words: GLM, SiliconFlow, Volcengine, Alibaba Cloud, Gemini, xAI,
+ * Kimi, Claude, Groq, vLLM, llama.cpp. They speak of the text, so a picture beside it changes nothing.
+ * The same as in deeptutor/services/llm/turn_recovery.py. */
+const TOO_LONG = new RegExp('prompt (?:exceeds max length|超长)|(?:prompt_|total_|input)token\\w*\\W.{0,60}max_(?:model_)?seq_len'
+  + '|(?:prompt |input )token count.{0,40}exceeds|(?:model token|token length exceed model) limit'
+  + '|maximum (?:prompt|model|allowed input) length|range of input length|max message tokens'
+  + '|reduce the length of (?:the|your) (?:messages|prompt|input)|context (?:size|limit)'
+  + '|(?:输入|提示词|内容)(?:超长|过长)|上下文(?:长度|窗口)?.{0,6}(?:超|过长)|超[过出].{0,12}上下文', 'i');
+const tooLong = text => TOO_LONG.test(text) || any(text, ['context length', 'context_length', 'context window', 'maximum context', 'too many tokens',
   'prompt is too long', 'too large', 'too long', '413'])
   && !any(text, ['image', 'vision', 'multimodal', 'multi-modal', 'picture']);
 /** What the learner's agent gets; it contains 'safety check declined', which names this failure in every text. */
 export const DECLINED = "MODEL_DECLINED: The model's safety check declined this content. Word the question differently or choose another model.";
-/** A provider's safety check, not a fault of the request, stopped the answer: DeepSeek, Alibaba Cloud, OpenAI, Azure OpenAI, and our own sentence. */
+/** A provider's safety check, not a fault of the request, stopped the answer: DeepSeek, Alibaba Cloud, OpenAI (the second
+ * sentence is for biology and chemistry), Azure OpenAI, GLM, Volcengine, Kimi, MiniMax, xAI, OpenRouter, and our own sentence. */
 export const isDeclined = text => any(String(text ?? '').toLowerCase(), ['content exists risk', 'data_inspection_failed', 'datainspectionfailed',
   'may contain inappropriate content', 'potentially violating our usage policy', 'content management policy', 'content_policy_violation',
-  'content_filter', 'safety check declined']);
+  'content_filter', 'limited access to this content for safety reasons', 'sensitive content', 'sensitive information', '敏感内容',
+  'sensitivecontentdetected', 'riskdetection', 'considered high risk', 'new_sensitive', 'content violates usage guidelines',
+  'input was flagged', 'safety check declined']);
+/** A provider answers only so many requests of this account at once, and others were under way: Kimi, Claude, relays,
+ * and GLM, whose limits count nothing else and whose words speak of a rate. */
+const FULL = /concurren|simultaneous|并发|同时请求|\b1302\b/i;
+export function isFull(error) {
+  for (let item = error, depth = 0; item && depth < 6; item = item.cause, depth += 1) if (item.status === 429 && FULL.test(item.text ?? item.message)) return true;
+  return false;
+}
 const STATUS_IN_TEXT = [
   /\bhttp(?:\/\d+(?:\.\d+)?)?\s+([1-5]\d{2})\b/i,
   /\b(?:error\s+code|http_status|status(?:\s+code)?|status_code)\s*[:=]\s*['"]?([1-5]\d{2})\b|['"](?:code|status|status_code|http_status)['"]\s*:\s*['"]?([1-5]\d{2})\b/i,
@@ -65,18 +86,42 @@ function statusInText(text) {
   return found ? Number(found[1] ?? found[2]) : null;
 }
 
-const WAIT = /(?:retry|try again) in (?:(\d+)h)?(?:(\d+)m(?!s))?(?:(\d+(?:\.\d+)?)(ms|s)\b)?/g;
+const WAIT = /(?:retry|try again) (?:in|after) (?:(\d+)h)?(?:(\d+)m(?!s))?(?:(\d+(?:\.\d+)?) ?(ms|s)(?:ec(?:ond)?s?)?\b)?/g;
 
-/** Seconds that the text itself asks to wait: "Please retry in 34.2s", "try again in 7m12s". */
+/** Seconds that the text itself asks to wait: "Please retry in 34.2s", "try again after 26 seconds". */
 export function statedWait(words) {
   for (const [, hours, minutes, number, unit] of words.matchAll(WAIT))
     if (hours || minutes || number) return Number(hours ?? 0) * 3600 + Number(minutes ?? 0) * 60 + Number(number ?? 0) / (unit === 'ms' ? 1000 : 1);
   return null;
 }
 
-/** Gemini calls its limit per minute a quota too, in the words of an empty account. Only the name of the limit
- * tells them apart: it states a wait of half a minute even when the allowance of the day is used up. */
-const passingQuota = words => !any(words, ['perday', 'per day']) && (words.includes('perminute') || statedWait(words) !== null);
+/** An account with nothing left, or a plan that has ended, whatever the status says: Alibaba Cloud answers
+ * with 400, Volcengine, SiliconFlow and most relays with 403, GLM with the 429 of a limit that passes.
+ * The words are those of their error pages. The same as in deeptutor/services/llm/turn_recovery.py. */
+const USED_UP = new RegExp('insufficient[ _](?:user[ _])?(?:quota|balance|credits?|funds)|(?:balance|quota) is (?:insufficient|not enough)'
+  + '|(?<!disk )quota exceeded|exceeded_current_quota|exceeded your current quota|requires billing|credit balance|a usage limit for this account'
+  + '|overdue|arrear|in good standing|unpaid fees|free tier of the model has been exhausted'
+  + '|key limit exceeded|set usage limit|budgetlimitexceeded|free-models-per-day'
+  + '|欠费|余额不足|额度不足|额度已|额度失败|使用上限|套餐已|订阅套餐|公平使用策略'
+  + '|usage[ _]limit (?:has been )?reached|limit exhausted|(?:subscription|package) has expired|plan does not yet include|fair usage policy');
+/** With the status of a limit these mean the same. Elsewhere they are too common. */
+const OF_AN_ACCOUNT = /quota|balance|billing|余额/;
+const OF_A_DAY = /per[ -]?day|\b[rt]pd\b|daily|每日|每天/;
+/** Limits that pass by themselves although they speak of a quota: of requests at one time, of a minute
+ * (Gemini), and of Alibaba Cloud, which has the sentence of OpenAI's empty account for it. */
+const PASSING = new RegExp('concurren|simultaneous|并发|同时请求|per ?minute|每分钟'
+  + '|(?<!free )(?<!hour )(?<!week )(?<!month )allocated quota exceeded|current quota.*(?:aliyun|alibabacloud|qwencloud)', 's');
+
+/** Whether a refused account has to be topped up, or passes by itself. Gemini names a wait of half a minute even
+ * when the allowance of the day is used up, so the name of the limit counts before the wait. */
+function usedUp(words) {
+  const account = USED_UP.test(words) || OF_AN_ACCOUNT.test(words), wait = statedWait(words);
+  if (OF_A_DAY.test(words)) return wait === null || account;
+  return account && wait === null && !PASSING.test(words);
+}
+
+/** A key or a sign-in that has to be replaced, whatever the status says: GLM answers the key of another product with 429. */
+const WRONG_KEY = ['login expired', 'sign in', 'sign-in', 'authentication required', 'replace the api key', '更换对应产品类型'];
 
 /** Whether the same request can succeed: at once, after a while, or not before something changes. */
 const AGAIN = { model_connection_interrupted: 'soon', model_overloaded: 'later' };
@@ -93,15 +138,17 @@ export function failureDetails(error) {
   const wait = causes.find(item => item.retryAfter != null)?.retryAfter;
   const details = (code, phase, number, message, retryable = false, asked = wait ?? (retryable ? statedWait(words) : null)) => ({ code, status: number, phase, retryable, message,
     again: retryable && code === 'model_rate_or_quota_limit' ? 'later' : AGAIN[code] ?? 'never', scope: SCOPE[code] ?? 'request', ...(asked != null ? { retry_after_ms: Math.round(asked * 1000) } : {}) });
-  if ([401, 403].includes(status) || any(words, ['login expired', 'sign in', 'sign-in', 'authentication required']))
-    return details('model_authentication_required', 'authentication', status || 401,
+  const empty = USED_UP.test(words);
+  // Many services answer an empty account with 403 too, and xAI and OpenRouter a declined question; those have other words.
+  if (!empty && !isDeclined(words) && ([401, 403].includes(status) || any(words, WRONG_KEY)))
+    return details('model_authentication_required', 'authentication', status === 403 ? 403 : 401,
       'The selected model account needs authorization. Reconnect it in model settings.');
   if (causes.some(item => isCertificateCode(item.code)) || any(words, ['certificate_verify_failed', 'tls certificate verification failed']))
     return details('model_tls_failed', 'connection', 502,
       'The model TLS certificate could not be verified. Check the system clock and trusted network or proxy certificate.');
-  if ([402, 429].includes(status) || any(words, ['usage quota exceeded', 'insufficient quota', 'insufficient balance', 'credit balance', 'rate limit'])) {
+  if (empty || [402, 429].includes(status) || words.includes('rate limit')) {
     // A plain rate limit clears by itself; an exhausted quota does not.
-    const passing = status !== 402 && (passingQuota(words) || !any(words, ['quota', 'balance', 'billing', '余额']));
+    const passing = status !== 402 && !usedUp(words);
     return details('model_rate_or_quota_limit', 'provider', 429, passing ? 'The model service is busy. Wait a moment and try again.'
       : 'The selected provider reports a usage limit for this account. Check that account quota.', passing);
   }
@@ -115,7 +162,7 @@ export function failureDetails(error) {
     return details('model_context_exceeded', 'request', status || 400, 'The request exceeds the context window of the selected model.'
       + (limit ? ` Its maximum context length is ${limit} tokens.` : ''));
   }
-  if ([400, 413, 422].includes(status) || any(words, ['invalid_request', 'invalid request', 'context_length_exceeded']))
+  if ([400, 413, 422].includes(status) || any(words, ['invalid_request', 'invalid request', 'context_length_exceeded', 'could not accept this request']))
     return details('model_request_rejected', 'request', [400, 413, 422].includes(status) ? status : 400,
       'The model could not accept this request as sent. It was not retried unchanged.');
   if ([500, 503, 529].includes(status) || status === null && any(words, ['overloaded', 'server is busy', 'server_error', 'api_error', 'internal server error', 'server error', 'temporarily unavailable', 'had an error']))

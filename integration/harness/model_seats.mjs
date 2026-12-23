@@ -10,7 +10,7 @@
  */
 import { createHash } from 'node:crypto';
 import { createSeats, PRIORITIES, SEAT_NEEDED } from './background_seats.mjs';
-import { failureDetails, libraryFailure, ModelFailure } from './model_failures.mjs';
+import { failureDetails, isFull, libraryFailure, ModelFailure } from './model_failures.mjs';
 
 export const WORK_HEADER = 'x-deepsteam-work';
 /** Tells whoever asked which connection it was, so that its work can wait for this one. */
@@ -46,7 +46,7 @@ export async function takeSeat(seats, name, { model, signal, ...work }) {
   const seat = await seats.acquire(name, { ...work, model, signal });
   return { signal: seat.signal, release(outcome) {
     const cut = signal?.aborted || seat.signal.aborted;
-    seat.release(outcome instanceof Error ? cut ? undefined : new ModelFailure(failureDetails(outcome), outcome) : outcome);
+    seat.release(outcome instanceof Error ? cut ? undefined : new ModelFailure({ ...failureDetails(outcome), full: isFull(outcome) }, outcome) : outcome);
   } };
 }
 

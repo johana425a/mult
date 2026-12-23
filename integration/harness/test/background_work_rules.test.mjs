@@ -321,6 +321,70 @@ test('rule 3: a connection in the cloud with one seat works while nobody asks, a
   await h.ledger.close();
 });
 
+test('rule 3: a refusal that counts requests at one time teaches the limit, and the work behind gives way', async () => {
+  const clock = movableClock(), seats = createSeats({ clock, quietMs: 40 }), alive = setInterval(() => {}, 1000);
+  const refusal = extra => Object.assign(failure('LIMIT', 'later'), extra), cut = [];
+  const behind = async what => { const seat = await seats.acquire('c', { priority: 'background', what }); seat.signal.addEventListener('abort', () => cut.push([what, seat.signal.reason.name, seat.signal.reason.midway])); return seat; };
+  const [first, second] = [await behind('first'), await behind('second')];
+  // Any other limit cuts nothing: the place would help nobody.
+  (await seats.acquire('c')).release(refusal());
+  assert.deepEqual([cut, seats.blocked('c').again], [[], 'later']);
+  clock.move(60_000);
+  (await seats.acquire('c')).release(refusal({ full: true }));
+  assert.deepEqual(cut, [['second', SEAT_NEEDED, true]]);
+  assert.equal(seats.blocked('c'), null, 'with one place fewer there is nothing to wait for');
+  second.release();
+  // Two at once is what this provider takes: the next question finds its place at once.
+  const now = await seats.acquire('c');
+  let third = null; void behind('third').then(seat => { third = seat; });
+  await delay(5);
+  assert.deepEqual([cut.length, third], [1, null]);
+  // Then a smaller account: only one at once. The question is asked again before the work.
+  clock.move(60_000);
+  now.release(refusal({ full: true })); first.release();
+  await delay(5);
+  assert.deepEqual([cut.length, third], [2, null]);
+  (await seats.acquire('c')).release('answered');
+  await delay(5); assert.equal(third, null, 'between two steps of a chat');
+  clock.move(50); await until(() => third);
+  await seats.acquire('c');
+  assert.deepEqual(cut.at(-1), ['third', SEAT_NEEDED, true]);
+  clearInterval(alive);
+});
+
+test('rule 3: what a refusal has taught is forgotten after an hour, and when the key is changed', async () => {
+  for (const forget of [({ clock }) => clock.move(3_600_001), ({ seats }) => seats.open('c')]) {
+    const clock = movableClock(), seats = createSeats({ clock }), got = [];
+    const held = await seats.acquire('c');
+    (await seats.acquire('c')).release(Object.assign(failure('LIMIT', 'later'), { full: true }));
+    held.release('answered');
+    for (let n = 0; n < 3; n++) void seats.acquire('c', { priority: 'background', what: 'w' + n }).then(seat => got.push(seat));
+    clock.move(10_000); (await seats.acquire('c')).release('answered'); clock.move(10_000); (await seats.acquire('d')).release();
+    await delay(5);
+    assert.ok(got.length <= 1);
+    forget({ clock, seats });
+    void seats.acquire('c', { priority: 'background', what: 'w' }).then(seat => got.push(seat));
+    await until(() => got.length === 3);
+  }
+});
+
+test('rule 3: a learner who asks again and again during a pause does not make it longer each time', async () => {
+  const clock = movableClock(), seats = createSeats({ clock });
+  for (let n = 0; n < 6; n++) { (await seats.acquire('c')).release(failure('LIMIT', 'later')); clock.move(1000); }
+  assert.deepEqual(Math.round(seats.blocked('c').retry_after_ms / 1000), 9);
+});
+
+test('rule 3: a provider that asks for one second every time is asked less often, and never sooner than it says', async () => {
+  for (const [asked, waits] of [[1000, [1, 4, 16, 64]], [60_000, [60, 60, 60, 80]]]) {
+    const clock = movableClock(), seats = createSeats({ clock }), seen = [];
+    for (let n = 0; n < 4; n++) {
+      (await seats.acquire('c')).release(failure('LIMIT', 'later', { retry_after_ms: asked }));
+      const wait = seats.blocked('c').retry_after_ms; seen.push(Math.round(wait / 1000)); clock.move(wait);
+    }
+    assert.deepEqual(seen, waits);
+  }
+});
+
 test('rule 3: between two steps of a chat the local model is not given to a long request', async () => {
   const seats = createSeats({ describe: () => ({ local: true }), quietMs: 40 }), alive = setInterval(() => {}, 1000);
   const now = await seats.acquire('c');

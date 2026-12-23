@@ -38,7 +38,9 @@ _LONGEST = re.compile(
 )
 
 
-_INPUT = re.compile(r"([\d,]+) (?:input tokens|(?:tokens )?(?:in|from) the (?:messages|input|prompt))")
+_INPUT = re.compile(
+    r"([\d,]+) (?:input tokens|(?:tokens )?(?:in|from) the (?:messages|input|prompt))|context limit: ([\d,]+) \+"
+)
 #: A shorter answer than this is not worth it: the conversation is shortened instead.
 _LEAST_ROOM = 4096
 
@@ -72,7 +74,7 @@ def _room(text: str, asked: int) -> int | None:
     window, used = stated_context_limit(text), _INPUT.search(text)
     if not window or not used:
         return None
-    room = window - int(used[1].replace(",", ""))
+    room = window - int((used[1] or used[2]).replace(",", ""))
     return room if _LEAST_ROOM <= room < asked else None
 
 

@@ -77,13 +77,19 @@ async def _steps(work: ledger.Work) -> list[ledger.Step]:
 
 
 async def _write_one(step: ledger.Step, work: ledger.Work) -> dict[str, Any]:
-    from deeptutor.book.engine import BookPausedError, get_book_engine
+    from deeptutor.book.engine import BookPausedError, ModelAway, get_book_engine
+
+    def written() -> Any:
+        # The ledger knows when this provider can be asked again.
+        return get_book_engine().write_in_turn(
+            work.key, step["data"]["page"], work.input["run"], can_wait=True
+        )
 
     try:
         # The reader opens chapters meanwhile. Both have to meet in one event loop.
-        status = await background_work.on_the_apps_loop(
-            get_book_engine().write_in_turn, work.key, step["data"]["page"], work.input["run"]
-        )
+        status = await background_work.on_the_apps_loop(written)
+    except ModelAway as error:
+        raise ledger.StepFailed(error, later=True) from error
     except BookPausedError as error:
         raise ledger.StepFailed(error) from error
     return {"status": status}

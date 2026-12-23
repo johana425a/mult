@@ -246,6 +246,8 @@ def test_an_answer_gets_the_room_that_a_text_leaves():
     create, sent = relay(refusal(VLLM % (500, 500)), 'ok', 'ok', refusal(VLLM % (20000, 20000)))
     assert send(create, max_tokens=131072) == 'ok' == send(create, max_tokens=300) == send(create, max_tokens=131072)
     assert [row['max_tokens'] for row in sent] == [131072, 32268, 300, 131072, 12768]
+    create, sent = relay(refusal('input length and `max_tokens` exceed context limit: 190000 + 21333 > 200000, decrease input length or `max_tokens` and try again'))
+    assert send(create, max_tokens=21333) == 'ok' and sent[-1]['max_tokens'] == 10000
 
 
 @pytest.mark.parametrize('text', [VLLM % (31000, 31000), "This model's maximum context length is 8192 tokens. Please reduce the length of the messages."])

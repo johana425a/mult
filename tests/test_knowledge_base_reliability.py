@@ -92,6 +92,11 @@ def test_an_index_with_the_old_word_rule_is_not_used(index, tmp_path):
 
 # --- the embedding service --------------------------------------------------
 
+# Alibaba Cloud's limit per minute has the sentence of OpenAI's empty account.
+PER_MINUTE = (
+    "You exceeded your current quota, please check your plan and billing details. "
+    "For details, see: https://help.aliyun.com/zh/model-studio/error-code#token-limit"
+)
 
 @pytest.mark.parametrize(
     "error, code",
@@ -100,6 +105,10 @@ def test_an_index_with_the_old_word_rule_is_not_used(index, tmp_path):
         (refused(429), "embedding_rate_limited"),
         (refused(429, "You exceeded your current quota"), "embedding_quota"),
         (refused(402), "embedding_quota"),
+        # SiliconFlow and Alibaba Cloud say it with the status of a wrong key or a wrong model.
+        (refused(403, "Sorry, your account balance is insufficient"), "embedding_quota"),
+        (refused(400, "Arrearage: please make sure your account is in good standing"), "embedding_quota"),
+        (refused(429, PER_MINUTE), "embedding_rate_limited"),
         (refused(404), "embedding_model_unavailable"),
         (refused(400, "maximum context length is 512 tokens"), "embedding_input_too_long"),
         (refused(503), "embedding_unreachable"),
@@ -128,6 +137,7 @@ def test_only_passing_faults_are_repeated():
     assert passing_fault(httpx.ReadTimeout("slow"))
     assert passing_fault(refused(401)) is None
     assert passing_fault(refused(429, "insufficient_quota")) is None
+    assert passing_fault(refused(429, PER_MINUTE))
 
 
 def test_waiting_follows_the_service_and_never_a_whole_day():

@@ -14,7 +14,13 @@ DECLINED = "MODEL_DECLINED: The model's safety check declined this content. Word
 # DeepSeek, Alibaba Cloud, OpenAI, Azure OpenAI; the last one is ours.
 _DECLINED_WORDS = ('content exists risk','data_inspection_failed','datainspectionfailed','may contain inappropriate content',
                    'potentially violating our usage policy','content management policy','content_policy_violation','content_filter',
-                   'safety check declined')
+                   'limited access to this content for safety reasons','sensitive content','sensitive information','敏感内容',
+                   'sensitivecontentdetected','riskdetection','considered high risk','new_sensitive','content violates usage guidelines',
+                   'input was flagged','safety check declined')
+
+
+# A key or a sign-in that has to be replaced, whatever the status says: GLM answers the key of another product with 429.
+_WRONG_KEY = ('login expired','sign in','sign-in','authentication required','replace the api key','更换对应产品类型')
 
 
 def is_declined(words):
@@ -25,7 +31,7 @@ def is_declined(words):
 def failure_details(exc):
     from fastapi import HTTPException
     from deeptutor.services.llm.provider_core.base import LLMProvider
-    from deeptutor.services.llm.turn_recovery import is_missing_model, is_oversized_request, stated_context_limit
+    from deeptutor.services.llm.turn_recovery import is_missing_model, is_oversized_request, is_used_up, names_used_up_account, stated_context_limit, stated_wait
     if isinstance(exc, ModelExecutionFailure):
         return dict(exc.details)
     chain=[]; current=exc
@@ -42,16 +48,18 @@ def failure_details(exc):
         # The learner's own limit (services/llm/spending_limit.py): nothing was asked.
         status=402;code='spending_limit_reached';phase='configuration'
         message="SPENDING_LIMIT_REACHED: The month's model cost has reached the limit in the settings."
-    elif status in (401,403) or any(x in words for x in ('login expired','sign in','sign-in','authentication required')):
-        status=status or 401; code='model_authentication_required'; phase='authentication'
+    elif not names_used_up_account(words) and not is_declined(words) and (status in (401,403) or any(x in words for x in _WRONG_KEY)):
+        # Many services answer an empty account with 403 too, and xAI and OpenRouter
+        # a declined question; those have other words.
+        status=403 if status==403 else 401; code='model_authentication_required'; phase='authentication'
         message='The selected model account needs authorization. Reconnect it in model settings.'
     elif any(x in words for x in ('certificate_verify_failed','tls certificate verification failed')) or 'sslcertverificationerror' in names:
         status=502;code='model_tls_failed';phase='connection'
         message='The model TLS certificate could not be verified. Check the system clock and trusted network or proxy certificate.'
-    elif status in (402,429) or any(x in words for x in ('usage quota exceeded','insufficient quota','insufficient balance','credit balance','rate limit')):
+    elif names_used_up_account(words) or status in (402,429) or 'rate limit' in words:
         code='model_rate_or_quota_limit';phase='provider'
         # A plain rate limit clears by itself; an exhausted quota does not.
-        retryable=status!=402 and (is_passing_quota(words) or not any(x in words for x in ('quota','balance','billing','余额')))
+        retryable=status!=402 and not is_used_up(words)
         status=429
         message=('The model service is busy. Wait a moment and try again.' if retryable else
                  'The selected provider reports a usage limit for this account. Check that account quota.')
@@ -71,7 +79,7 @@ def failure_details(exc):
         message='The request exceeds the context window of the selected model.'
         # With the size, the Host needs no further attempts to find it out.
         if limit:=stated_context_limit(words):message+=f' Its maximum context length is {limit} tokens.'
-    elif status in (400,413,422) or any(x in words for x in ('invalid_request','invalid request','context_length_exceeded')):
+    elif status in (400,413,422) or any(x in words for x in ('invalid_request','invalid request','context_length_exceeded','could not accept this request')):
         status=status if status in (400,413,422) else 400
         code='model_request_rejected';phase='request'
         message='The model could not accept this request as sent. It was not retried unchanged.'
@@ -100,28 +108,6 @@ AGAIN={'model_connection_interrupted':'soon'}
 SCOPE={'model_authentication_required':'connection','model_tls_failed':'connection','model_rate_or_quota_limit':'connection',
        'spending_limit_reached':'connection',
        'model_connection_interrupted':'connection','model_not_found':'model','model_overloaded':'model'}
-
-
-_WAIT=re.compile(r'(?:retry|try again) in (?:(\d+)h)?(?:(\d+)m(?!s))?(?:(\d+(?:\.\d+)?)(ms|s)\b)?')
-
-
-def stated_wait(words):
-    """Seconds that the text itself asks to wait: "Please retry in 34.2s", "try again in 7m12s"."""
-    for hours,minutes,number,unit in _WAIT.findall(words):
-        if hours or minutes or number:
-            return int(hours or 0)*3600+int(minutes or 0)*60+float(number or 0)/(1000 if unit=='ms' else 1)
-    return None
-
-
-def is_passing_quota(words):
-    """Gemini calls its limit per minute a quota too, in the words of an empty account.
-
-    Only the name of the limit tells them apart. Without a name, a stated wait
-    does; with one it does not, because Gemini states half a minute even when
-    the allowance of the day is used up.
-    """
-    if 'perday' in words or 'per day' in words:return False
-    return 'perminute' in words or stated_wait(words) is not None
 
 
 class ModelExecutionFailure(RuntimeError):

@@ -279,7 +279,7 @@ class OpenAICompatibleEmbeddingAdapter(BaseEmbeddingAdapter):
                         retry_after = parse_retry_after_seconds(response.headers.get("Retry-After"))
                         wait = (
                             None
-                            if out_of_quota(response.text)
+                            if out_of_quota(response.status_code, response.text)
                             else rate_limit_wait(
                                 retry_after, rate_limit_retries, interactive=request.interactive
                             )
