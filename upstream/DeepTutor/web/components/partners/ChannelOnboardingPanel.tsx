@@ -86,7 +86,7 @@ export default function ChannelOnboardingPanel({
         setError(settingsErrorText(err, "connect"));
       }
     },
-    [applySession, partnerId, t],
+    [applySession, partnerId],
   );
 
   useEffect(() => {
@@ -116,7 +116,7 @@ export default function ChannelOnboardingPanel({
     } finally {
       setBusy(false);
     }
-  }, [channel, partnerId, t]);
+  }, [channel, partnerId]);
 
   const cancel = useCallback(async () => {
     if (!session) return;
@@ -128,7 +128,7 @@ export default function ChannelOnboardingPanel({
     } finally {
       setBusy(false);
     }
-  }, [partnerId, session, t]);
+  }, [partnerId, session]);
 
   const secondsLeft = useMemo(() => {
     if (!session || !ACTIVE_STATUSES.has(session.status)) return null;

@@ -140,3 +140,34 @@ def characters(encoding: str, piece: bytes) -> Iterator[tuple[bytes, bool]]:
         joined = first > 0x7F
         start += size
 # [end of the text encodings]
+
+
+# The encoding that a web page names in its own first lines.
+DECLARED = re.compile(
+    rb"<(?:meta|\?xml)[^>]{0,200}?(?:charset|encoding)\s*=\s*[\"']?\s*([\w.:-]{2,40})", re.IGNORECASE
+)
+# Pages say GB2312 and use the characters that its successors have added.
+WIDER = {"gb2312": "gb18030", "gbk": "gb18030", "big5": "cp950", "shift_jis": "cp932", "euc-kr": "cp949"}
+
+
+def decode_page(data: bytes, charset: str | None = None) -> str:
+    """The text of a web page. ``charset`` is what its server says about it.
+
+    Few pages in an older encoding say so in the answer's header, most of them
+    in their first lines, some say nothing and some say UTF-8 by mistake.
+    """
+    # Two old encodings hold no byte that UTF-8 refuses: they show by these two.
+    if b"\0" not in data and b"\x1b" not in data:
+        try:
+            return data.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            pass
+    declared = DECLARED.search(data[:4096])
+    for name in (charset, declared and declared[1].decode("ascii")):
+        name = (name or "").strip().lower()
+        if name and name not in ("utf-8", "utf8"):
+            try:
+                return data.decode(WIDER.get(name, name), "replace")
+            except LookupError:
+                continue
+    return decode_text(data) or data.decode("utf-8", "replace")

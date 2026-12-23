@@ -86,7 +86,7 @@ export default function AboutSettingsPage() {
     } finally {
       setLoading(false);
     }
-  }, [t]);
+  }, []);
 
   useEffect(() => {
     void load();
@@ -142,7 +142,7 @@ export default function AboutSettingsPage() {
     } finally {
       setChecking(false);
     }
-  }, [t]);
+  }, []);
 
   const changeChecks = (enabled: boolean) => setChecks({ enabled });
 
@@ -158,7 +158,7 @@ export default function AboutSettingsPage() {
     } finally {
       setRequesting(false);
     }
-  }, [t]);
+  }, []);
 
   const engineVersion =
     normalizeVersionTag(status?.current_version) ??

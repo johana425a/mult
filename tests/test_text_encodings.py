@@ -4,6 +4,7 @@ A lecture note in Shift_JIS, Big5 or EUC-KR used to be read as Chinese, and a
 file that Notepad had saved as "Unicode" reached the tutor as noise.
 """
 
+import asyncio
 import json
 from pathlib import Path
 import random
@@ -12,12 +13,15 @@ import sys
 import tempfile
 import unittest
 
+import httpx
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "upstream/DeepTutor"), str(ROOT)]
 
 from deeptutor.learning import corpus_index
 from deeptutor.services.practice.importing import parse_rows
 from deeptutor.services.rag.file_routing import DocumentType, FileTypeRouter
+from deeptutor.tools.web_fetch import fetch_url_as_markdown
 from deeptutor.utils.text_encoding import decode_text
 from scripts import workspace_document_reader as reader
 
@@ -143,6 +147,49 @@ class EveryReaderAgrees(unittest.TestCase):
                 self.assertEqual(FileTypeRouter.get_document_type(str(path)), DocumentType.TEXT)
             path.write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" * 100)
             self.assertNotEqual(FileTypeRouter.get_document_type(str(path)), DocumentType.TEXT)
+
+
+class WebPages(unittest.TestCase):
+    """What the reading library, web sources of a knowledge base and research fetch."""
+
+    def fetched(self, body, content_type):
+        answer = httpx.MockTransport(
+            lambda _request: httpx.Response(200, content=body, headers={"content-type": content_type})
+        )
+        outcome = asyncio.run(
+            fetch_url_as_markdown(
+                "https://example.com/notice",
+                client_factory=lambda **_options: httpx.AsyncClient(transport=answer),
+                host_validator=lambda _host: False,
+            )
+        )
+        self.assertTrue(outcome.ok, outcome.error)
+        return outcome.markdown
+
+    def test_a_page_is_read_in_the_encoding_that_it_names_itself(self):
+        words = "光合作用分为光反应和暗反应两个阶段。"
+        for encoding, head, content_type in (
+            ("gbk", '<meta charset="gb2312">', "text/html"),
+            ("gbk", '<meta http-equiv="Content-Type" content="text/html; charset=gbk">', "text/html"),
+            ("gbk", "", "text/html; charset=GBK"),
+            ("gbk", "", "text/html"),
+            # The server says UTF-8 for every page, also for the old ones.
+            ("gbk", '<meta charset="gb2312">', "text/html; charset=UTF-8"),
+            ("utf-8", '<meta charset="gb2312">', "text/html; charset=gb2312"),
+            ("utf-8", "", "text/html; charset=no-such-name"),
+            ("utf-8", "", "text/html; charset=hex"),
+            ("utf-16", "", "text/html"),
+        ):
+            with self.subTest(encoding, head=head, content_type=content_type):
+                page = f"<html><head>{head}</head><body><p>{words}</p></body></html>"
+                self.assertIn(words, self.fetched(page.encode(encoding), content_type))
+
+    def test_an_old_page_of_japan_keeps_its_escapes_out_of_the_text(self):
+        words = "光合成は葉緑体で行われる"
+        for encoding in ("iso2022_jp", "cp932", "euc_jp"):
+            with self.subTest(encoding):
+                page = f'<html><head><meta charset="{encoding}"></head><p>{words}</p></html>'
+                self.assertIn(words, self.fetched(page.encode(encoding), "text/html"))
 
 
 if __name__ == "__main__":
