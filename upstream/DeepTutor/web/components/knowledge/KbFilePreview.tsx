@@ -311,6 +311,13 @@ export default function KbFilePreview({
               />
             }
           />
+        ) : kind === "extracted-text" ? (
+          <OfficeTextPreview
+            filename={source.filename}
+            extractedText={source.extractedText}
+            extractedTextUrl={extractedTextUrl}
+            url={previewUrl}
+          />
         ) : kind === "pdf" ? (
           <PdfPreview url={previewUrl} filename={source.filename} />
         ) : kind === "docx" ? (
