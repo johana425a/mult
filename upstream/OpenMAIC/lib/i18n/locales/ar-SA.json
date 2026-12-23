@@ -724,6 +724,7 @@
     "keepGoing": "استمر!",
     "needsReview": "يحتاج مراجعة",
     "correct": "صحيح",
+    "partial": "صحيح جزئيًا",
     "incorrect": "خطأ",
     "answering": "قيد الإجابة",
     "submitAnswers": "إرسال الإجابات",
