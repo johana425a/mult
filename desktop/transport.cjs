@@ -201,6 +201,11 @@ async function forwardRequest(request, fetcher = loopbackFetch, options = {}) {
   }
   const outgoing = new Headers(response.headers);
   for (const name of [...HOP_HEADERS, 'content-encoding', 'content-length']) outgoing.delete(name);
+  // Chromium lets a learner jump inside a film or a recording of our own scheme
+  // only if it knows how many bytes are coming. Without that, a time mark, a line
+  // of the transcript and the progress bar all left the film at its beginning.
+  const part = response.status === 206 && /^bytes (\d+)-(\d+)\//.exec(outgoing.get('content-range') || '');
+  if (part) outgoing.set('content-length', String(part[2] - part[1] + 1));
   const location = outgoing.get('location');
   if (location) {
     const translated = publicUrl(location, target.href);
