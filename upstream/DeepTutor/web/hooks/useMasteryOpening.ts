@@ -11,7 +11,13 @@ import {
   type MasteryMode,
 } from "@/lib/mastery-mode";
 
-/** Keep the opening pending until the route's session can accept a turn. */
+/**
+ * Keep the opening pending until the route's session can accept a turn.
+ *
+ * `openingMode` is the mode that the page was opened in to begin something new.
+ * Only that one is opened with a sentence said for the learner. A mode chosen
+ * above the transcript sends nothing: the page offers ways to begin.
+ */
 export function useMasteryOpening({
   pathId,
   topicReady,
@@ -19,6 +25,7 @@ export function useMasteryOpening({
   sessionLoading,
   sessionError,
   sessionMode,
+  openingMode,
   isStreaming,
   submit,
   sessionKey,
@@ -30,6 +37,7 @@ export function useMasteryOpening({
   sessionLoading: boolean;
   sessionError: string | null;
   sessionMode: MasteryMode;
+  openingMode: MasteryMode | null;
   isStreaming: boolean;
   submit: (content: string) => boolean;
   sessionKey?: string;
@@ -50,12 +58,11 @@ export function useMasteryOpening({
       return;
     }
     if (openingSentRef.current === openingKey) return;
-    const pending = consumePendingPrompt(MASTERY_OPENING_SCOPE).trim();
-    const routeOpening =
-      sessionMode === "review" && routeObjective
-        ? `考我「${routeObjective}」，先出一道选择题。`
-        : "";
-    const opening = pending || routeOpening || masteryOpeningMessage(sessionMode, t, { hasMaterials });
+    const opening =
+      consumePendingPrompt(MASTERY_OPENING_SCOPE).trim() ||
+      (openingMode === sessionMode
+        ? masteryOpeningMessage(sessionMode, t, { hasMaterials, objective: routeObjective })
+        : "");
     // Study mode has no automatic opening. Latch only after submitting.
     if (opening && submit(opening)) openingSentRef.current = openingKey;
   }, [
@@ -66,6 +73,7 @@ export function useMasteryOpening({
     sessionError,
     sessionLoading,
     sessionMode,
+    openingMode,
     isStreaming,
     submit,
     t,

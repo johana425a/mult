@@ -321,6 +321,31 @@ describe("what a run says", () => {
     ]);
   });
 
+  it("says how much is left when the allowed parts are used up", () => {
+    const tidied = (mode: "update" | "audit") =>
+      describeRun(
+        run(
+          { stage: "run_started", mode },
+          { stage: "chunked", chunks: 1, left: 17 },
+          { stage: "progress", mode, turn: 1, total: 1 },
+          { stage: "llm_io_start", turn: 1, chunk_index: 0 },
+          { stage: "llm_io_end", turn: 1, response: "{}", error: null },
+          { stage: "done", facts_added: 0, parts_unread: 0 },
+          { stage: "run_ended", status: "done" },
+        ),
+        mode,
+        "L2",
+      ).map(say);
+    expect(tidied("update")).toEqual([
+      "[1/1 read]",
+      "这次能读的段数用完了，还有 17 段没读。再整理一次会接着读。",
+    ]);
+    expect(tidied("audit")).toEqual([
+      "[1/1 read]",
+      "这次能读的段数用完了，还有 17 段没有核对。想全部核对，把“最多读几段”调大。",
+    ]);
+  });
+
   it("says when there was nothing to do", () => {
     expect(update(start, { stage: "done", no_new_input: true }, { stage: "run_ended", status: "done" }))
       .toEqual(["没有新的内容要读"]);

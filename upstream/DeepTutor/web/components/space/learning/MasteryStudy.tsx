@@ -55,10 +55,12 @@ import {
 } from "@/lib/learning-api";
 import { notify } from "@/lib/notifications";
 import { copyText } from "@/lib/clipboard";
+import { knowledgeBaseKey } from "@/lib/knowledge-helpers";
 import { readSnapshotQuestion } from "@/lib/mastery-question";
 import { buildChatOutline, scrollToChatTurn } from "@/lib/chat-outline";
 import { buildConversationNotebookSave } from "@/lib/conversation-notebook-save";
 import {
+  masteryOpeningMessage,
   masterySessionRoute,
   MASTERY_MODE_LABELS,
   MASTERY_OPENING_SCOPE,
@@ -614,7 +616,7 @@ export function MasteryStudy({
         ]);
         setPendingPrompt(prompt, MASTERY_OPENING_SCOPE);
         const destination = new URL(
-          masterySessionsRoute(pathId),
+          masterySessionRoute(pathId, sessionMode, courseId),
           window.location.origin,
         );
         destination.searchParams.set("draft", String(Date.now()));
@@ -623,7 +625,7 @@ export function MasteryStudy({
       }
       submit(prompt);
     },
-    [state.activeCapability, state.sessionId, pathId, submit],
+    [courseId, sessionMode, state.activeCapability, state.sessionId, pathId, submit],
   );
 
   useEffect(() => {
@@ -647,6 +649,7 @@ export function MasteryStudy({
     sessionLoading,
     sessionError,
     sessionMode,
+    openingMode: routeSessionId ? null : requestedMode,
     isStreaming: state.isStreaming,
     submit,
     sessionKey: state.sessionId || routeSessionId || "draft",
@@ -664,18 +667,22 @@ export function MasteryStudy({
     if (modeOpenedAt >= 0) scrollToEnd();
   }, [modeOpenedAt, sessionMode, scrollToEnd]);
   const changeMode = useCallback(
-    (next: MasteryMode) => {
+    (next: MasteryMode, opening = "") => {
+      const enter = () => {
+        if (opening) setPendingPrompt(opening, MASTERY_OPENING_SCOPE);
+        setMasterySessionMode(next);
+      };
       const sessionId = state.sessionId;
       if (!sessionId) {
         // Nothing has been said yet, so there is no conversation to record it
         // on. Keeping it locally is enough: the first turn carries it.
-        setMasterySessionMode(next);
+        enter();
         return;
       }
       setModeBusy(true);
       void setMasterySessionMode_api(pathId, sessionId, next)
         .then(() => {
-          setMasterySessionMode(next);
+          enter();
           setModeOpenedAt(state.messages.length);
         })
         .catch((reason: unknown) => {
@@ -961,7 +968,14 @@ export function MasteryStudy({
                       {needsOutline ? (
                         <button
                           type="button"
-                          onClick={() => changeMode("outline")}
+                          onClick={() =>
+                            changeMode(
+                              "outline",
+                              masteryOpeningMessage("outline", t, {
+                                hasMaterials: hasChosenMaterials(topic),
+                              }),
+                            )
+                          }
                           disabled={state.isStreaming || sessionLoading}
                           className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3.5 text-[13px] font-medium text-[var(--primary-foreground)] transition hover:opacity-90 disabled:opacity-50"
                         >
@@ -1049,7 +1063,7 @@ export function MasteryStudy({
                           releaseMessageTrace(state.sessionId, messageId);
                         }
                       }}
-                      availableKbNames={new Set(knowledgeBases)}
+                      availableKbNames={new Set(knowledgeBases.map(knowledgeBaseKey))}
                       kbDisplayNames={kbDisplayNames}
                       showModeBadge={false}
                     />

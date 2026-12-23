@@ -38,6 +38,8 @@ RUNTIME_SOURCE_FILES += ("model_relay.mjs", "model_seats.mjs")
 # ADR-0104: the seats of every model connection (model_seats.mjs) and the one ledger for
 # background work, which sidecar.mjs does not import yet.
 RUNTIME_SOURCE_FILES += ("background_work.mjs", "background_seats.mjs", "background_runner.mjs", "background_work_http.mjs")
+# ADR-0101: what a safety check declined stays out of later requests, imported by workspaces.mjs.
+RUNTIME_SOURCE_FILES += ("declined_history.mjs",)
 for name in RUNTIME_SOURCE_FILES:
     shutil.copy2(SOURCE / name, DESTINATION / name)
 shutil.copytree(SOURCE / "node_modules", DESTINATION / "node_modules", dirs_exist_ok=True)

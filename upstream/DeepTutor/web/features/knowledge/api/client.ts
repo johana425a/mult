@@ -681,11 +681,21 @@ export function knowledgeBaseFilePreviewTextPath(
     .join("/")}${inKnowledgeLibrary() ? "?resource_library=true" : ""}`;
 }
 
+/** The files of an upload that are not simply stored under their own name. */
+export interface KnowledgeImportReport {
+  /** Were there already with the same content. */
+  duplicates: string[];
+  /** Stored beside a different file of the same name. */
+  renamed: { path: string; conflicts_with: string }[];
+  rejected: { file: string; reason: string }[];
+}
+
 export interface KnowledgeTaskResponse {
   id?: string;
   task_id?: string;
   message?: string;
   noop?: boolean;
+  import_report?: KnowledgeImportReport;
 }
 
 

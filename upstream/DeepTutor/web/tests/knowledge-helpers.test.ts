@@ -8,15 +8,20 @@ import {
   kbCanReindex,
   kbDetailSections,
   kbProvider,
+  knowledgeBaseKey,
   knowledgeBaseName,
+  leftByAProgram,
+  providerConnectionStatus,
   providerUsesEmbeddingMetadata,
+  rejectedReason,
   resolveKnowledgeIndexFailure,
   resourcePlace,
+  selectionFileId,
   taskFailureMessage,
+  type KnowledgeBase,
+  unreadReason,
   uploadPolicyForProvider,
   validateFiles,
-  providerConnectionStatus,
-  type KnowledgeBase,
 } from "../lib/knowledge-helpers";
 
 test("knowledge upload extension matching supports compound Docling suffixes", () => {
@@ -292,10 +297,58 @@ test("a library that is not in the list at hand is named, not shown as a referen
   assert.equal(knowledgeBaseName("Plain name"), "Plain name");
 });
 
+test("a library is the same one however a page saved it, but not in another workspace", () => {
+  const keys = ["生化", "account:kb:生化", "user:kb:生化", "admin:kb:生化"].map(knowledgeBaseKey);
+  assert.equal(new Set(keys).size, 1);
+  assert.notEqual(knowledgeBaseKey("workspace:cw_1:kb:生化"), keys[0]);
+  assert.notEqual(knowledgeBaseKey("workspace:cw_1:kb:生化"), knowledgeBaseKey("workspace:cw_2:kb:生化"));
+});
+
 test("the service's own places are translated, a workspace keeps the name it was given", () => {
   const t = (key: string) => `(${key})`;
   assert.equal(resourcePlace("Account library", t), "(Account library)");
   assert.equal(resourcePlace("Assigned by admin", t), "(Assigned by admin)");
   assert.equal(resourcePlace("Biochemistry", t), "Biochemistry");
   assert.equal(resourcePlace(undefined, t), "");
+});
+
+const policy = {
+  extensions: [".pdf", ".docx", ".zip"],
+  accept: ".pdf,.docx,.zip",
+  max_file_size_bytes: 1024,
+};
+
+test("a file that is not taken says what to do about it", () => {
+  const { items, validFiles } = validateFiles(
+    ["课件.ppt", "资料.rar", "录像.mkv", "讲义.DOCX"].map((name) => new File(["x"], name)),
+    policy,
+    ((key: string) => key) as never,
+  );
+  assert.deepEqual(validFiles.map((file) => file.name), ["讲义.DOCX"]);
+  assert.match(items[0].error ?? "", /old Office format/);
+  assert.match(items[1].error ?? "", /Unpack it/);
+  assert.match(items[2].error ?? "", /cannot be read here/);
+});
+
+test("the list of files gives the same reason after a folder was linked", () => {
+  assert.match(unreadReason("课件.ppt", "unsupported"), /old Office format/);
+  assert.match(unreadReason("录像.mkv", "unsupported"), /file type cannot be read/);
+  assert.match(unreadReason("课件.ppt", "not_added"), /did not finish/);
+  assert.match(rejectedReason("第一章/课件.ppt", "unsupported"), /old Office format/);
+  assert.match(rejectedReason("旧.zip", "nested_archive"), /archive inside the archive/);
+});
+
+test("a picked folder keeps two files of one name and drops what programs left in it", () => {
+  const inFolder = (path: string) =>
+    Object.defineProperty(new File(["x"], path.split("/").pop()!, { lastModified: 1 }), "webkitRelativePath", {
+      value: path,
+    });
+  assert.notEqual(
+    selectionFileId(inFolder("生化/第一章/课件.pdf")),
+    selectionFileId(inFolder("生化/第二章/课件.pdf")),
+  );
+  for (const path of ["生化/~$课件.docx", "生化/.DS_Store", "生化/Thumbs.db", "生化/.git/config", "__MACOSX/a.txt"])
+    assert.ok(leftByAProgram(path), path);
+  for (const path of ["生化/课件.docx", "生化/第1.2节/课件.docx", "课件.pdf"])
+    assert.ok(!leftByAProgram(path), path);
 });

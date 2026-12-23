@@ -328,8 +328,9 @@ export default function MasteryTopicPage() {
     // what is next", and that answer stops being an answer the moment it is
     // below the fold — the review plan used to sit under a full outline, and a
     // goal with many sessions pushed everything else off balance as its list
-    // grew. So the page itself never scrolls: identity and next step are
-    // pinned, and each panel below scrolls inside its own frame.
+    // grew. So the page itself stays still: identity and next step are
+    // pinned, and each panel below scrolls inside its own frame. Only a low
+    // window scrolls: a goal told in many lines left the panels one row each.
     //
     // Under `lg` the columns stack and the page scrolls normally — a narrow
     // window has no second column to balance, and a fixed-height stack there
@@ -392,7 +393,7 @@ export default function MasteryTopicPage() {
                   storedName={topic.name}
                   onRename={handleRename}
                 />
-                <p className={PAGE_DESCRIPTION_CLASS}>
+                <p className={`${PAGE_DESCRIPTION_CLASS} lg:max-h-[4lh] lg:overflow-y-auto`}>
                   {topicGoalLine(topic)}
                 </p>
               </div>
@@ -485,7 +486,7 @@ export default function MasteryTopicPage() {
           </section>
         )}
 
-        <div className="mt-6 grid flex-1 grid-cols-1 items-start gap-7 lg:min-h-0 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-stretch">
+        <div className="mt-6 grid flex-1 grid-cols-1 items-start gap-7 lg:min-h-[20rem] lg:grid-cols-[minmax(0,1fr)_340px] lg:items-stretch">
           {needsRouteRepair ? (
             // A goal starts without an outline: the first session is where the
             // tutor asks about the learner and designs one with them. Writing

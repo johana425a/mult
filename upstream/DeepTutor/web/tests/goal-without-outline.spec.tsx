@@ -41,3 +41,20 @@ it('names one next step for a goal without an outline: to design it with the tut
   expect(screen.queryByText('Next up')).toBeNull()
   expect(screen.queryByRole('button', { name: 'Add modules' })).toBeNull()
 })
+
+it('keeps a goal told in many lines from pressing the panels below it flat', async () => {
+  const goal = 'Everything about enzymes that the exam asks for. '.repeat(20).trim()
+  fetchTopic.mockResolvedValue({
+    path_id: 'topic_1',
+    name: 'Enzymes',
+    metadata: { goal },
+    path_revision: 1,
+    sources: [],
+    reviews: [],
+    next: { action: 'complete' },
+    map: { modules: [], counts: { total: 0, mastered: 0 } },
+  })
+  render(<MasteryTopicPage />)
+  expect(await screen.findByText(goal)).toHaveClass('lg:max-h-[4lh]', 'lg:overflow-y-auto')
+  expect(screen.getByText('No outline yet').closest('.grid')).toHaveClass('lg:min-h-[20rem]')
+})

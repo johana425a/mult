@@ -317,8 +317,46 @@ export const getFileExtension = (
   return index >= 0 ? filename.slice(index).toLowerCase() : "";
 };
 
+/** Where a chosen file is: with its folders when a whole folder was picked. */
+export const pickedPath = (file: File): string =>
+  file.webkitRelativePath || file.name;
+
 export const selectionFileId = (file: File): string =>
-  `${file.name}:${file.size}:${file.lastModified}`;
+  `${pickedPath(file)}:${file.size}:${file.lastModified}`;
+
+/**
+ * Whether a system or an open program left this file in a picked folder:
+ * "~$课件.docx" is the mark of an open Word document, and nobody's document.
+ * The same rule as DocumentValidator.left_by_a_program of the service.
+ */
+export function leftByAProgram(path: string): boolean {
+  const folders = path.split("/");
+  const name = folders.pop() ?? "";
+  return (
+    /^(\.|~\$)/.test(name) ||
+    /^(thumbs\.db|desktop\.ini)$/i.test(name) ||
+    folders.some((folder) =>
+      /^(\.+[^.]|__macosx$|\$recycle\.bin$|system volume information$)/i.test(
+        folder,
+      ),
+    )
+  );
+}
+
+/** Why a file of this type is not taken, as an interface sentence that says what to do. */
+export function unreadableType(name: string): string {
+  if (/\.(doc|ppt|xls)$/i.test(name))
+    return "This is an old Office format. Save it as .docx, .xlsx or .pptx and add it again.";
+  if (/\.(rar|7z|tar|gz|tgz|bz2|xz)$/i.test(name))
+    return "This is a packed archive. Unpack it and add the files in it, or pack them as .zip.";
+  return "This kind of file cannot be read here.";
+}
+
+/**
+ * Types that the file chooser shows although they are not taken. A chooser hides
+ * what it does not list, and an old .ppt that cannot be seen seems to be lost.
+ */
+export const SHOWN_BUT_NOT_TAKEN = [".doc", ".ppt", ".xls", ".rar", ".7z"];
 
 export const mergeSelectedFiles = (
   existing: File[],
@@ -480,13 +518,35 @@ export const resolveKnowledgeIndexFailure = (
   };
 };
 
-/** Why a file of the list is not in the index, as an interface sentence. */
-export const UNREAD_REASONS = {
+const UNREAD_REASONS = {
   no_text: "No readable text, so it cannot be searched",
   unsupported: "This file type cannot be read, so it cannot be searched",
   unreadable: "Could not be read, so it cannot be searched. It may be damaged or protected.",
   not_added: "Not searchable yet, because the last run did not finish",
 } as const;
+
+/** Why a file of the list is not in the index, as an interface sentence. */
+export function unreadReason(
+  name: string,
+  reason: keyof typeof UNREAD_REASONS,
+): string {
+  if (reason === "unsupported" && /\.(doc|ppt|xls)$/i.test(name))
+    return unreadableType(name);
+  return UNREAD_REASONS[reason] ?? UNREAD_REASONS.unreadable;
+}
+
+/** Why a file of an upload was not taken (deeptutor/knowledge/uploads.py). */
+const REJECTED_REASONS: Record<string, string> = {
+  nested_archive: "An archive inside the archive. Unpack it and upload its files.",
+  unsafe_path: "Its place in the archive is not valid.",
+  password: "It is protected by a password.",
+  damaged: "It is damaged.",
+  path_too_long: "Its name is too long for this computer.",
+};
+
+export function rejectedReason(name: string, reason: string): string {
+  return REJECTED_REASONS[reason] ?? unreadableType(name);
+}
 
 export const taskFailureMessage = (payload: {
   detail?: string;
@@ -538,8 +598,24 @@ export const kbCanReindex = (kb: KnowledgeBase): boolean => {
   );
 };
 
+const EMBEDDING_PROBLEMS: Record<string, string> = {
+  missing:
+    "The bound embedding model was deleted. Your documents and indexes are preserved. Select another model to re-index this knowledge base.",
+  changed:
+    "The bound embedding model does not match the index. Choose an embedding model to re-index this knowledge base.",
+  unconfigured:
+    "The bound embedding model is not configured. Check its provider settings.",
+};
+
+export const kbEmbeddingProblem = (kb: KnowledgeBase): string | undefined =>
+  EMBEDDING_PROBLEMS[kb.metadata?.embedding_status || ""];
+
 export const kbEmbeddingUnavailable = (kb: KnowledgeBase): boolean =>
-  ["missing", "changed", "unconfigured"].includes(kb.metadata?.embedding_status || "");
+  Boolean(kbEmbeddingProblem(kb));
+
+/** Its first index is being made, even if no progress has arrived yet. */
+export const kbIsBeingPrepared = (kb: KnowledgeBase): boolean =>
+  ["initializing", "processing"].includes(resolveKbStatus(kb));
 
 const LIVE_PROGRESS_STAGES = new Set([
   "initializing",
@@ -587,7 +663,7 @@ export function validateFiles(
       allowedExtensions.size > 0 &&
       !allowedExtensions.has(extension)
     ) {
-      error = t("Unsupported file type");
+      error = t(unreadableType(file.name));
     } else if (file.size > uploadPolicy.max_file_size_bytes) {
       error = t("This file exceeds the maximum size of {{size}}.", {
         size: formatFileSize(uploadPolicy.max_file_size_bytes),
@@ -624,4 +700,31 @@ export function knowledgeBaseName(ref: string): string {
 /** Resource identity is distinct from its display name across workspace catalogs. */
 export function knowledgeBaseRef(kb: { id?: string; name: string; assigned?: boolean }): string {
   return kb.assigned && kb.id ? kb.id : kb.id?.startsWith('account:kb:') || kb.id?.startsWith('workspace:') ? kb.id : kb.name;
+}
+
+/**
+ * What two references are compared by. A library of the account is saved as its
+ * bare name or as `account:kb:<name>`, depending on the page that saved it.
+ * The saved reference keeps its spelling, because access goes by it.
+ */
+export function knowledgeBaseKey(ref: string): string {
+  return ref.startsWith('workspace:') ? ref : knowledgeBaseName(ref);
+}
+
+/** The selection after a click on *ref*. */
+export function toggleKnowledgeBase(
+  selected: string[],
+  ref: string,
+  library: KnowledgeBase[],
+): string[] {
+  const others = selected.filter((saved) => knowledgeBaseKey(saved) !== knowledgeBaseKey(ref));
+  if (others.length < selected.length) return others;
+  // The local PageIndex engine answers from one index at a time.
+  const local = new Set(
+    library
+      .filter((kb) => (kb.metadata?.rag_provider || kb.statistics?.rag_provider) === 'pageindex-oss')
+      .map((kb) => knowledgeBaseKey(knowledgeBaseRef(kb))),
+  );
+  if (!local.has(knowledgeBaseKey(ref))) return [...selected, ref];
+  return [...selected.filter((saved) => !local.has(knowledgeBaseKey(saved))), ref];
 }

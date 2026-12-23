@@ -39,6 +39,8 @@ from deeptutor.multi_user.paths import (
     get_admin_path_service,
     get_path_service_for_scope,
 )
+from deeptutor.services.config.catalog_lock import CatalogUnreadable, catalog_lock, read_catalog
+from deeptutor.services.file_io import atomic_write_json
 from deeptutor.services.partners.scope import partner_scope
 from deeptutor.services.path_service import PathService
 
@@ -161,15 +163,11 @@ def provision_assets(
 def _partner_kb_config(partner_root: Path) -> dict[str, dict[str, Any]]:
     """The partner's own ``kb_config.json`` entries, or ``{}``."""
     config_file = partner_root / "knowledge_bases" / "kb_config.json"
-    if not config_file.exists():
-        return {}
     try:
-        config = json.loads(config_file.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        return read_catalog(config_file).get("knowledge_bases", {})
+    except CatalogUnreadable:
         logger.warning("Unreadable partner kb_config at %s", config_file, exc_info=True)
         return {}
-    entries = config.get("knowledge_bases")
-    return entries if isinstance(entries, dict) else {}
 
 
 def _err(exc: Exception) -> str:
@@ -391,14 +389,13 @@ def remove_asset(partner_id: str, asset_type: str, name: str) -> bool:
         config_file = root / "knowledge_bases" / "kb_config.json"
         if config_file.exists():
             try:
-                config = json.loads(config_file.read_text(encoding="utf-8"))
-                if name in config.get("knowledge_bases", {}):
-                    config["knowledge_bases"].pop(name, None)
-                    config_file.write_text(
-                        json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8"
-                    )
-                    removed = True
-            except (OSError, json.JSONDecodeError):
+                with catalog_lock(config_file):
+                    config = read_catalog(config_file)
+                    if name in config.get("knowledge_bases", {}):
+                        config["knowledge_bases"].pop(name, None)
+                        atomic_write_json(config_file, config)
+                        removed = True
+            except (OSError, CatalogUnreadable):
                 logger.warning("Could not prune kb_config entry for %s", name, exc_info=True)
         return removed
 

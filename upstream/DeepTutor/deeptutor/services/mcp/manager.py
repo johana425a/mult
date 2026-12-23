@@ -33,6 +33,7 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 import hashlib
+import json
 import logging
 import re
 from typing import Any
@@ -102,6 +103,35 @@ def wrapped_tool_name(server: str, tool: str) -> str:
     return f"mcp_{_NAME_SANITIZE_RE.sub('_', server)}_{_NAME_SANITIZE_RE.sub('_', tool)}"
 
 
+@dataclass(frozen=True)
+class MCPReply:
+    """What a call has brought back. One that failed is no lookup (ADR 0024)."""
+
+    text: str
+    ok: bool = True
+
+
+def _failed(text: str) -> MCPReply:
+    return MCPReply(text, ok=False)
+
+
+def _as_text(part: Any) -> str:
+    """One part of a server's answer. Sound and files are named, not spelled out."""
+    from mcp import types
+
+    if isinstance(part, types.TextContent):
+        return part.text
+    if isinstance(part, types.EmbeddedResource):
+        inside = part.resource
+        if isinstance(inside, types.TextResourceContents):
+            return inside.text
+        return f"[MCP file omitted: {inside.uri}]"
+    if isinstance(part, types.ResourceLink):
+        title = " — ".join(filter(None, (part.title or part.name, part.description)))
+        return f"[MCP resource: {title} ({part.uri})]"
+    return f"[MCP {part.type} omitted]"
+
+
 class MCPToolAdapter(BaseTool):
     """One MCP server tool exposed as a chat tool (deferred by default)."""
 
@@ -156,7 +186,7 @@ class MCPToolAdapter(BaseTool):
         # notifications during a long call, and that is the only thing a reader
         # has to look at while a five-minute render or crawl is running.
         event_sink = kwargs.pop("event_sink", None)
-        text = await self._manager.call_tool(
+        reply = await self._manager.call_tool(
             self._owner,
             self._server_name,
             self._original_name,
@@ -165,7 +195,8 @@ class MCPToolAdapter(BaseTool):
             on_progress=_progress_reporter(event_sink, self._server_name) if event_sink else None,
         )
         return ToolResult(
-            content=text,
+            content=reply.text,
+            success=reply.ok,
             metadata={
                 "mcp_server": self._server_name,
                 "mcp_tool": self._original_name,
@@ -429,25 +460,27 @@ class MCPConnectionManager:
         *,
         timeout: int,
         on_progress: "ProgressCallback | None" = None,
-    ) -> str:
+    ) -> MCPReply:
         """Invoke a tool on a connected server; one retry on transient errors."""
         conn = self._connections.get((owner, server_name))
         if conn is None or conn.session is None or conn.status != "connected":
-            return f"(MCP server {server_name!r} is not connected)"
+            return _failed(f"(MCP server {server_name!r} is not connected)")
         if not conn.config.tool_allowed(tool_name, wrapped_tool_name(server_name, tool_name)):
-            return "(MCP tool is no longer enabled; no tool was invoked)"
+            return _failed("(MCP tool is no longer enabled; no tool was invoked)")
         if owner != SHARED_OWNER and conn.config.allow_private_network:
             from deeptutor.services.mcp.network import approved_private_origin
 
             if approved_private_origin(conn.config.url) is None:
-                return "(Private-network MCP origin approval was revoked; no tool was invoked)"
+                return _failed(
+                    "(Private-network MCP origin approval was revoked; no tool was invoked)"
+                )
         try:
             return await self._call_watching_connection(
                 conn, tool_name, arguments, timeout, on_progress
             )
         except ConnectionLost as exc:
             logger.warning("MCP tool %s/%s lost its connection: %s", server_name, tool_name, exc)
-            return _connection_lost_result(server_name, exc)
+            return _failed(_connection_lost_result(server_name, exc))
         except _TRANSIENT_ERRORS:
             logger.warning(
                 "MCP tool %s/%s hit a transient transport error; retrying once",
@@ -462,21 +495,21 @@ class MCPConnectionManager:
                     conn, tool_name, arguments, timeout, on_progress
                 )
             except ConnectionLost as exc:
-                return _connection_lost_result(server_name, exc)
+                return _failed(_connection_lost_result(server_name, exc))
             except Exception as exc:
-                return f"(MCP tool call failed after retry: {type(exc).__name__})"
+                return _failed(f"(MCP tool call failed after retry: {type(exc).__name__})")
         except asyncio.TimeoutError:
-            return f"(MCP tool call timed out after {timeout}s)"
+            return _failed(f"(MCP tool call timed out after {timeout}s)")
         except asyncio.CancelledError:
             # The MCP SDK's anyio scopes can leak CancelledError on internal
             # failures; re-raise only when our own task was cancelled.
             task = asyncio.current_task()
             if task is not None and task.cancelling() > 0:
                 raise
-            return "(MCP tool call was cancelled)"
+            return _failed("(MCP tool call was cancelled)")
         except Exception as exc:
             logger.exception("MCP tool %s/%s failed", server_name, tool_name)
-            return f"(MCP tool call failed: {type(exc).__name__}: {exc})"
+            return _failed(f"(MCP tool call failed: {type(exc).__name__}: {exc})")
 
     async def _call_watching_connection(
         self,
@@ -485,7 +518,7 @@ class MCPConnectionManager:
         arguments: dict[str, Any],
         timeout: int,
         on_progress: "ProgressCallback | None" = None,
-    ) -> str:
+    ) -> MCPReply:
         """Run one call, abandoning it as soon as the connection task dies.
 
         A transport-level failure on the POST that carries the call — an HTTP
@@ -522,7 +555,7 @@ class MCPConnectionManager:
         raise ConnectionLost(conn.error or "the connection task ended")
 
     @staticmethod
-    async def _abandon(call: "asyncio.Task[str]", conn: _ServerConnection) -> None:
+    async def _abandon(call: "asyncio.Task[MCPReply]", conn: _ServerConnection) -> None:
         """Cancel an in-flight call and absorb whatever it ends up raising.
 
         Absorbing is the point: nobody is waiting on this result any more, and
@@ -548,9 +581,7 @@ class MCPConnectionManager:
         arguments: dict[str, Any],
         timeout: int,
         on_progress: "ProgressCallback | None" = None,
-    ) -> str:
-        from mcp import types
-
+    ) -> MCPReply:
         result = await asyncio.wait_for(
             conn.session.call_tool(
                 tool_name,
@@ -562,15 +593,11 @@ class MCPConnectionManager:
             ),
             timeout=timeout,
         )
-        parts: list[str] = []
-        for block in result.content:
-            if isinstance(block, types.TextContent):
-                parts.append(block.text)
-            elif isinstance(block, types.ImageContent):
-                parts.append("[MCP image omitted]")
-            else:
-                parts.append(str(block))
-        return "\n".join(parts) or "(no output)"
+        text = "\n".join(filter(None, map(_as_text, result.content)))
+        if not text.strip() and result.structuredContent is not None:
+            # Some servers answer with data alone.
+            text = json.dumps(result.structuredContent, ensure_ascii=False)
+        return MCPReply(text or "(no output)", ok=not result.isError)
 
     # ── connection internals ───────────────────────────────────────────
 
@@ -868,18 +895,25 @@ class MCPConnectionManager:
                 )
 
             read, write = await stack.enter_async_context(
-                sse_client(cfg.url, httpx_client_factory=httpx_client_factory)
+                sse_client(
+                    cfg.url,
+                    sse_read_timeout=max(300.0, cfg.tool_timeout + 5.0),
+                    httpx_client_factory=httpx_client_factory,
+                )
             )
             return read, write
         if transport == "streamableHttp":
             # Explicit client so the transport doesn't inherit httpx's 5s
-            # default timeout and preempt the per-tool timeout.
+            # default timeout and preempt the per-tool timeout, which may be
+            # up to ten minutes.
             http_client = await stack.enter_async_context(
                 httpx.AsyncClient(
                     headers=cfg.headers or None,
                     follow_redirects=follow_redirects,
                     event_hooks={"request": [network_guard]},
-                    timeout=httpx.Timeout(60.0, connect=10.0),
+                    timeout=httpx.Timeout(
+                        60.0, connect=10.0, read=max(60.0, cfg.tool_timeout + 5.0)
+                    ),
                     auth=oauth_auth,
                 )
             )

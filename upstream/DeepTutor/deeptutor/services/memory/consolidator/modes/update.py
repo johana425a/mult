@@ -4,8 +4,9 @@ Algorithm
 ---------
 1. Compute "new since last update" by id-set diff against ``*.meta.json``.
 2. Concatenate the new inputs by time (oldest first).
-3. ``chunk_with_boundary`` cuts the concat into ≤ budget pieces, never
-   truncating mid-paragraph (or mid-sentence, per settings).
+3. ``chunk_with_boundary`` cuts the concat into pieces, never truncating
+   mid-paragraph (or mid-sentence, per settings). At most ``budget`` of them are
+   read; the next run goes on with the rest.
 4. For each chunk: LLM call → parse facts → filter by ref pool → append
    to in-memory ``Document``.
 5. Atomic flush to disk + update ``*.meta.json`` after every chunk, with only
@@ -22,6 +23,7 @@ serialize) stay centralized.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
 import logging
@@ -29,6 +31,7 @@ import logging
 from deeptutor.services.memory import paths
 from deeptutor.services.memory import snapshot as snap
 from deeptutor.services.memory.consolidator.chunker import (
+    ChunkSpan,
     chunk_with_boundary,
 )
 from deeptutor.services.memory.consolidator.meta import (
@@ -51,6 +54,7 @@ from deeptutor.services.memory.consolidator.modes._runtime import (
 from deeptutor.services.memory.consolidator.parse import items_of
 from deeptutor.services.memory.consolidator.references import (
     ExtractedFact,
+    l2_entries_in_span,
     refs_in_span_l2,
     refs_in_span_l3,
     render_l2_entries_for_concat,
@@ -108,6 +112,22 @@ async def update_records(
     )
 
 
+def _within_budget(
+    chunks: list[ChunkSpan], budget: int, finishes_one: Callable[[ChunkSpan], bool]
+) -> tuple[list[ChunkSpan], int]:
+    """The parts this run reads, and how many it leaves to the next one.
+
+    Every part is a paid request, so the learner's number is kept. The next run
+    begins with the first record that was not read to its end: a record that is
+    longer than the whole budget is read through here, or every run would read
+    its beginning again and never get past it.
+    """
+    take = max(1, budget)
+    while take < len(chunks) and not finishes_one(chunks[take - 1]):
+        take += 1
+    return chunks[:take], max(0, len(chunks) - take)
+
+
 # ── L2 ──────────────────────────────────────────────────────────────────
 
 
@@ -154,6 +174,12 @@ async def _run_update_l2(
         )
 
     text = render_traces_for_concat(new_entities, surface=surface)
+
+    def records(start: int, end: int) -> set[str]:
+        return refs_in_span_l2(
+            new_entities, surface=surface, full_text=text, start=start, end=end
+        )
+
     chunks = chunk_with_boundary(
         text,
         budget=budget,
@@ -162,9 +188,19 @@ async def _run_update_l2(
         max_chunk_chars=settings.chunking.max_chunk_chars,
         boundary=settings.chunking.boundary,
     )
+    everything = records(0, len(text))
+    chunks, left = _within_budget(
+        chunks, budget, lambda chunk: records(chunk.end, len(text)) != everything
+    )
     await emit(
         on_event,
-        {"stage": "chunked", "chunks": len(chunks), "budget": budget, "chars": len(text)},
+        {
+            "stage": "chunked",
+            "chunks": len(chunks),
+            "left": left,
+            "budget": budget,
+            "chars": len(text),
+        },
     )
 
     prompt = load_prompt("update_l2", language)
@@ -194,13 +230,7 @@ async def _run_update_l2(
             focus=focus,
             today=today_iso(),
         )
-        allowed = refs_in_span_l2(
-            new_entities,
-            surface=surface,
-            full_text=text,
-            start=chunk.start,
-            end=chunk.end,
-        )
+        allowed = records(chunk.start, chunk.end)
         user = prompt["user"].format(
             surface=surface,
             existing=_render_existing(load_doc("L2", surface)),
@@ -270,9 +300,7 @@ async def _run_update_l2(
         )
         # Saved part by part: a run that stops here has not read the rest, and
         # the next one must neither skip the rest nor read this part again.
-        unread = unanswered | refs_in_span_l2(
-            new_entities, surface=surface, full_text=text, start=chunk.end, end=len(text)
-        )
+        unread = unanswered | records(chunk.end, len(text))
         save_l2_meta(surface, seen_entity_refs=seen_now - unread)
 
     await emit(
@@ -357,9 +385,23 @@ async def _run_update_l3(
         max_chunk_chars=settings.chunking.max_chunk_chars,
         boundary=settings.chunking.boundary,
     )
+
+    def points(start: int, end: int) -> set[tuple[str, str]]:
+        found = l2_entries_in_span(entries_by_surface, start=start, end=end)
+        return {(surface, entry_id) for surface, ids in found.items() for entry_id in ids}
+
+    chunks, left = _within_budget(
+        chunks, budget, lambda chunk: len(points(chunk.end, len(text))) < new_count
+    )
     await emit(
         on_event,
-        {"stage": "chunked", "chunks": len(chunks), "budget": budget, "chars": len(text)},
+        {
+            "stage": "chunked",
+            "chunks": len(chunks),
+            "left": left,
+            "budget": budget,
+            "chars": len(text),
+        },
     )
 
     prompt = load_prompt("update_l3", language)
@@ -368,7 +410,7 @@ async def _run_update_l3(
     facts_added = 0
     refs_dropped = 0
     parts_unread = 0
-    unanswered: set[str] = set()
+    unanswered: set[tuple[str, str]] = set()
 
     for chunk in chunks:
         await emit(
@@ -419,7 +461,7 @@ async def _run_update_l3(
         )
         if raw is None:
             parts_unread += 1
-            unanswered |= allowed
+            unanswered |= points(chunk.start, chunk.end)
             continue
         facts = _parse_facts(raw)
 
@@ -466,16 +508,11 @@ async def _run_update_l3(
                 "added": len(added_now),
             },
         )
-        unread = unanswered | refs_in_span_l3(
-            entries_by_surface=entries_by_surface,
-            full_text=text,
-            start=chunk.end,
-            end=len(text),
-        )
+        unread = unanswered | points(chunk.end, len(text))
         save_l3_meta(
             slot,
             seen_l2_entry_ids={
-                surface: ids & meta.seen_l2_entry_ids.get(surface, set()) if surface in unread else ids
+                surface: {entry_id for entry_id in ids if (surface, entry_id) not in unread}
                 for surface, ids in seen_now.items()
             },
         )

@@ -62,12 +62,16 @@ def begin_audit(layer: str, key: str, budget: int | None) -> dict[str, Any]:
         budget = settings.audit.l2_budget if layer == "L2" else settings.audit.l3_budget
     doc = load_doc(layer, key)
     if not doc.all_entries():
-        return {"document": None, "budget": budget, "parts": 0}
+        return {"document": None, "budget": budget, "parts": 0, "left": 0}
     document = serialize(doc)
+    # Points with long sources can need more parts than the learner allows.
+    needed = len(_cut(layer, key, document, budget)[0])
+    parts = min(needed, max(1, budget))
     return {
         "document": document,
         "budget": budget,
-        "parts": len(_cut(layer, key, document, budget)[0]),
+        "parts": parts,
+        "left": needed - parts,
     }
 
 
@@ -86,7 +90,8 @@ async def audit_part(
     if index >= len(chunks):
         return {"applied": 0, "rejected": 0}  # Sources were deleted since this began.
     chunk, turn = chunks[index], index + 1
-    await emit(on_event, {"stage": "progress", "mode": "audit", "turn": turn, "total": len(chunks)})
+    total = min(len(chunks), begun["parts"])
+    await emit(on_event, {"stage": "progress", "mode": "audit", "turn": turn, "total": total})
     prompt = load_prompt("audit_l2" if layer == "L2" else "audit_l3", language)
     focus, _sections = (surface_focus if layer == "L2" else slot_focus)(language, key)
     name = "surface" if layer == "L2" else "slot"

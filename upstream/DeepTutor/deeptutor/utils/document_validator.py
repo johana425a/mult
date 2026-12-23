@@ -10,6 +10,11 @@ from typing import ClassVar
 import unicodedata
 
 
+# Beside every folder that starts with a dot.
+_SYSTEM_FOLDERS = frozenset({"__macosx", "$recycle.bin", "system volume information"})
+_SYSTEM_FILES = frozenset({"thumbs.db", "desktop.ini"})
+
+
 class DocumentValidator:
     """Document validation utilities"""
 
@@ -154,6 +159,45 @@ class DocumentValidator:
             )
 
         return safe_name
+
+    @staticmethod
+    def left_by_a_program(rel_path: str) -> bool:
+        """Whether a system or an open program left this file in a folder.
+
+        ``~$课件.docx`` is the mark of an open Word document, and nobody's
+        document. The page has the same rule for a folder that is picked
+        (``leftByAProgram`` in ``lib/knowledge-helpers.ts``).
+        """
+        *folders, name = rel_path.replace("\\", "/").split("/")
+        return (
+            name.startswith((".", "~$"))
+            or name.lower() in _SYSTEM_FILES
+            or any(
+                folder.lower() in _SYSTEM_FOLDERS
+                or (folder.startswith(".") and folder.strip(".") != "")
+                for folder in folders
+            )
+        )
+
+    @staticmethod
+    def sanitize_relative_dir(rel_path: str | None) -> str:
+        """Return a safe POSIX folder path below a knowledge base's ``raw/``.
+
+        The one rule for a folder picked in the browser and for the folders in
+        an archive, so that both are stored the same way. An absolute path
+        loses its root, and characters that Windows refuses are left out.
+
+        Raises:
+            ValueError: If a segment is ``..``.
+        """
+        parts = []
+        for segment in str(rel_path or "").replace("\\", "/").split("/"):
+            if segment.strip() == "..":
+                raise ValueError("Invalid folder path")
+            safe = re.sub(r'[:*?"<>|\x00-\x1f]', "", segment).strip().strip(".")
+            if safe:
+                parts.append(safe[:128].rstrip(" ."))
+        return "/".join(parts)
 
     @staticmethod
     def get_file_info(filename: str, file_size: int) -> dict:
