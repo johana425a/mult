@@ -46,6 +46,8 @@ RUNTIME_SOURCE_FILES += ("superseded_context.mjs",)
 RUNTIME_SOURCE_FILES += ("conversation_seed.mjs",)
 # ADR-0092: files keep the mark by which Excel knows UTF-8, imported by workspaces.mjs.
 RUNTIME_SOURCE_FILES += ("marked_files.mjs",)
+# ADR-0036: a tool that does not come back ends at its limit, imported by host.mjs.
+RUNTIME_SOURCE_FILES += ("tool_time_limits.mjs",)
 # ADR-0101: an answer that goes in circles ends, imported by host.mjs.
 RUNTIME_SOURCE_FILES += ("repeated_steps.mjs",)
 for name in RUNTIME_SOURCE_FILES:

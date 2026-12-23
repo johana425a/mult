@@ -30,6 +30,7 @@ import { realpath, lstat, stat, mkdir, readFile, readdir } from 'node:fs/promise
 import { homedir } from 'node:os';
 import { resolve, dirname, basename, relative, isAbsolute, sep, join } from 'node:path';
 import { createWorkspaceManagement, managementError, validNativeSnapshot, sameNativeSnapshot } from './workspace_management.mjs';
+import { SEARCH_LIMIT } from './tool_time_limits.mjs';
 import { installReadingHints, readDocument, workspaceFileCatalog, packagedDependencies, documentModelView, documentEngineStatus, documentPending, withoutPageBudget } from './documents.mjs';
 import { Service } from '@deepseek-ai/cordis';
 import { createCapabilities, CAPABILITY_GROUPS } from './capabilities.mjs';
@@ -372,7 +373,7 @@ export async function createWorkspaceAdapter(ctx, options) {
   await ctx.plugin(Approval, { policy: 'ask' });
   await ctx.plugin(ObservationPolicy);
   await ctx.plugin(FsTools);
-  await ctx.plugin(SearchTools, { sampleOverCapGlobResults: false });
+  await ctx.plugin(SearchTools, { sampleOverCapGlobResults: false, timeoutMs: SEARCH_LIMIT });
   await ctx.plugin(JobsLocal);
   const workspaceJobs = createWorkspaceJobs(ctx.jobs, jobOrigin, { store: options.jobStore });
   await ctx.plugin(workspaceJobs.modelTools(JobsTools), { completionDelivery: 'quiet' });
