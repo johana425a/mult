@@ -28,6 +28,12 @@ flowchart TD
 | 学習支援ツールとの接続 | [`surface_tools.mjs`](../integration/harness/surface_tools.mjs) |
 | 許可のいらない計算 | [`calculator.mjs`](../integration/harness/calculator.mjs) |
 | 一覧にするだけの命令の見分け | [`listing_commands.mjs`](../integration/harness/listing_commands.mjs) |
+| モデルの提供元への接続（OpenAI 互換） | [`model_connections.mjs`](../integration/harness/model_connections.mjs) |
+| 提供元のクラスから読み取る接続計画 | [`model_connection.py`](../integration/model_connection.py) |
+| バックエンドが組み立てた要求の出口 | [`host_transport.py`](../integration/host_transport.py)、[`model_relay.mjs`](../integration/harness/model_relay.mjs) |
+| Host のモデル呼び出しの計測と報告 | [`model_calls.mjs`](../integration/harness/model_calls.mjs) |
+| 報告された呼び出しを利用記録に書く | [`model_usage.py`](../integration/model_usage.py) |
+| 公式の価格表と一か月の上限 | [`model_prices.py`](../upstream/DeepTutor/deeptutor/services/llm/model_prices.py)、[`spending_limit.py`](../upstream/DeepTutor/deeptutor/services/llm/spending_limit.py) |
 | 学習者の質問を最後に置く順番 | [`question_last.mjs`](../integration/harness/question_last.mjs) |
 | 道具の結果と一緒に返す、モデル自身の思考 | [`kept_thoughts.py`](../integration/kept_thoughts.py) |
 | OpenMAIC のイベント変換 | [`harness-agent.ts`](../upstream/OpenMAIC/lib/agent/runtime/harness-agent.ts) |
@@ -219,4 +225,9 @@ Partner が回答を保存する際には、公開形式の結果辞書と正式
 | 0096 | [途中経過はすぐ届け、読んだ記録だけを既読にする](adr-0096-live-progress-and-read-marks.md) |
 | 0097 | [記憶のページと小さな表示を学習者の言葉にする](adr-0097-pages-in-the-learners-words.md) |
 | 0098 | [書き終えた回答をもう一度読み、間違いはその下で訂正する](adr-0098-an-answer-is-read-again.md) |
+| 0100 | [モデルの提供元には Harness Host が直接つなぐ](adr-0100-the-host-calls-the-model.md) |
+| 0101 | [失敗の名前と利用記録を一つにする](adr-0101-one-name-for-a-failure-and-one-record-of-use.md) |
+| 0102 | [モデルの設定と、モデルへの共通の決まりを一か所に置く](adr-0102-one-place-for-settings-and-rules.md) |
+| 0103 | [資料は一つの入口で一度だけ読み、全機能が同じ結果を使う](adr-0103-one-reading-of-a-document.md) |
+| 0104 | [裏で動く作業は、Harness の一つの台帳が順番と状態を管理する](adr-0104-one-scheduler-for-background-work.md) |
 | 0106 | [消した授業は何も残さず、教室のホームの資料はアプリの中で読む](adr-0106-nothing-left-of-a-deleted-lesson.md) |

@@ -9,6 +9,7 @@ import httpx
 from deeptutor.services.llm.openai_http_client import disable_ssl_verify_enabled
 
 from .base import BaseEmbeddingAdapter, EmbeddingRequest, EmbeddingResponse
+from integration.host_transport import model_http_client
 
 logger = logging.getLogger(__name__)
 
@@ -60,7 +61,7 @@ class OllamaEmbeddingAdapter(BaseEmbeddingAdapter):
         logger.debug(f"Sending embedding request to {url} with {len(request.texts)} texts")
 
         try:
-            async with httpx.AsyncClient(
+            async with model_http_client(
                 timeout=self.request_timeout, verify=not disable_ssl_verify_enabled()
             ) as client:
                 response = await client.post(

@@ -21,7 +21,7 @@ class UsageTracker:
       for providers that don't emit ``usage`` (used by chat's answer-now path).
 
     Construct with ``model=<name>`` so :meth:`summary` can resolve a
-    ``total_cost_usd`` via the pricing table in ``deeptutor.logging.stats``.
+    ``total_cost_usd`` via ``deeptutor.services.llm.model_prices``.
     """
 
     def __init__(self, *, model: str | None = None) -> None:
@@ -83,12 +83,9 @@ class UsageTracker:
         cost_usd = 0.0
         if self.model:
             # Local import keeps ``core.agentic`` import-light at module load.
-            from deeptutor.logging.stats.llm_stats import get_pricing
+            from deeptutor.services.llm.model_prices import listed_cost
 
-            pricing = get_pricing(self.model)
-            cost_usd = (self.prompt_tokens / 1000.0) * pricing.get("input", 0.0) + (
-                self.completion_tokens / 1000.0
-            ) * pricing.get("output", 0.0)
+            cost_usd = listed_cost(self.model, self.prompt_tokens, self.completion_tokens)
         return {
             "total_cost_usd": cost_usd,
             "total_tokens": self.total_tokens,

@@ -567,6 +567,11 @@ class ChatOrchestrator:
             attempt_started = loop.time()
             failure: Exception | None = None
             try:
+                if budget.attempts == 1:
+                    # DeepSteam: only before the turn, never in the middle (ADR 0101).
+                    from deeptutor.services.llm.spending_limit import check_spending_for_turn
+
+                    await asyncio.to_thread(check_spending_for_turn)
                 await capability.run(context, bus)
             except asyncio.CancelledError:
                 bus.end_attempt()

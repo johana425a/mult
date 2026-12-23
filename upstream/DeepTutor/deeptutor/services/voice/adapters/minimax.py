@@ -9,6 +9,7 @@ import httpx
 
 from deeptutor.services.voice.base import BaseTTSAdapter, VoiceProviderError, join_audio_path
 from deeptutor.services.voice.config import TTSConfig
+from integration.host_transport import model_http_client
 
 
 class MiniMaxTTSAdapter(BaseTTSAdapter):
@@ -52,7 +53,7 @@ class MiniMaxTTSAdapter(BaseTTSAdapter):
         }
         url = join_audio_path(config.base_url, "t2a_v2")
         try:
-            async with httpx.AsyncClient(timeout=config.request_timeout) as client:
+            async with model_http_client(timeout=config.request_timeout) as client:
                 response = await client.post(url, headers=headers, json=payload)
             if response.status_code >= 400:
                 raise VoiceProviderError(

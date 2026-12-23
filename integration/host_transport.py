@@ -1,0 +1,147 @@
+"""The way of every model request out of the backend: through the Harness Host (ADR 0100).
+
+The provider classes build a request as before. Instead of opening a connection
+to the provider, they hand it to ``integration/harness/model_relay.mjs``, which
+sends it unchanged and passes the answer back unchanged. So the Host is the one
+place that connects to a provider, whichever feature asks.
+
+While the Host cannot be reached, nothing has been sent yet, and the request
+takes the direct way as before.
+"""
+from __future__ import annotations
+
+import base64
+from functools import lru_cache
+import importlib
+import json
+import logging
+import os
+from pathlib import Path
+import ssl
+from types import ModuleType
+from typing import Any
+
+import httpx
+
+log = logging.getLogger(__name__)
+
+RELAY = 'x-deepsteam-relay'
+ENVELOPE = 'x-deepsteam-envelope'
+_FAILURES = {
+    'connect': ('ConnectError', 'Connection failed'),
+    'timeout': ('ConnectTimeout', 'Connection timed out'),
+    # The words by which a certificate problem is recognized everywhere.
+    'certificate': ('ConnectError', '[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed'),
+    'interrupted': ('ReadError', 'Connection reset'),
+}
+
+
+def host_address() -> str:
+    return f"http://127.0.0.1:{os.environ.get('DEEPSTEAM_HARNESS_PORT') or 3796}"
+
+
+def _host_token() -> str:
+    from integration.harness_bridge import HarnessTransport
+    return HarnessTransport(Path(__file__).resolve().parents[1]).token()
+
+
+class HostWay:
+    """An httpx transport, so every SDK and every adapter uses it alike.
+
+    ``http`` is the library of the client that it serves: some SDKs use
+    ``httpx``, others its successor ``httpx2``, and neither takes the objects
+    of the other.
+    """
+    http: ModuleType
+
+    def __init__(self, *, verify: Any = True):
+        http, self._verify = self.http, verify
+        # Plain HTTP on the loopback interface; no certificates to load. A kept
+        # connection could be closed by the Host just as it is used again.
+        self._host = http.AsyncHTTPTransport(verify=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT),
+            trust_env=False, limits=http.Limits(max_connections=1000, max_keepalive_connections=0))
+        self._direct: dict[str | None, Any] = {}
+
+    async def handle_async_request(self, request: Any) -> Any:
+        http = self.http
+        host = http.URL(host_address())
+        if request.url.host in ('127.0.0.1', 'localhost') and request.url.port == host.port:
+            # The managed DeepSeek connection: the Host is the provider itself.
+            return await self._without_host(request)
+        try:
+            token = _host_token()
+        except Exception as exc:
+            return await self._without_host(request, exc)
+        carried = http.Request('POST', host.join('/model/v1/relay'), stream=request.stream,
+            extensions={name: value for name, value in request.extensions.items() if name == 'timeout'},
+            headers=[('Host', host.netloc.decode()), ('Authorization', 'Bearer ' + token),
+                     (ENVELOPE, self._envelope(request)), *_length(request)])
+        try:
+            response = await self._host.handle_async_request(carried)
+        except (http.ConnectError, http.ConnectTimeout) as exc:
+            return await self._without_host(request, exc)
+        state = response.headers.pop(RELAY, None)
+        if state == 'answered':
+            return response
+        if state is None:
+            # The Host itself declined: it is closing, or older than this backend.
+            await response.aclose()
+            return await self._without_host(request, RuntimeError(f'status {response.status_code}'))
+        try:
+            failure = json.loads(await response.aread())
+        finally:
+            await response.aclose()
+        kind, text = _FAILURES.get(failure.get('kind'), _FAILURES['interrupted'])
+        raise getattr(http, kind)(f"{text} ({failure.get('code')})", request=request)
+
+    def _envelope(self, request: Any) -> str:
+        from integration.model_connection import _network
+        value = {'url': str(request.url), 'method': request.method,
+                 'headers': [(name.decode('latin-1'), data.decode('latin-1')) for name, data in request.headers.raw],
+                 'network': {**_network(str(request.url)), 'verify': self._verify is not False}}
+        return base64.b64encode(json.dumps(value).encode()).decode()
+
+    async def _without_host(self, request: Any, reason: Exception | None = None) -> Any:
+        if reason is not None:
+            log.warning('A model request left without the Host: %s', type(reason).__name__)
+        from integration.model_connection import _proxy
+        proxy = _proxy(str(request.url))
+        if proxy not in self._direct:
+            self._direct[proxy] = self.http.AsyncHTTPTransport(verify=self._verify, proxy=proxy,
+                limits=self.http.Limits(max_connections=1000, max_keepalive_connections=100))
+        return await self._direct[proxy].handle_async_request(request)
+
+    async def aclose(self) -> None:
+        for transport in (self._host, *self._direct.values()):
+            await transport.aclose()
+
+
+def _length(request: Any):
+    return [(name, request.headers[name]) for name in ('content-length', 'transfer-encoding') if name in request.headers]
+
+
+@lru_cache(maxsize=None)
+def _transport_class(http: ModuleType) -> type:
+    return type('HostTransport', (HostWay, http.AsyncBaseTransport), {'http': http})
+
+
+def model_transport(*, verify: Any = True, http: ModuleType = httpx) -> Any | None:
+    """The transport for a client that calls models, or ``None`` for the way as before."""
+    from integration.model_connection import host_models_enabled
+    return _transport_class(http)(verify=verify) if host_models_enabled() else None
+
+
+def model_http_client(**kwargs: Any) -> httpx.AsyncClient:
+    """``httpx.AsyncClient`` for a call to a model of any kind: text, speech, picture, search vector."""
+    transport = None if 'transport' in kwargs else model_transport(verify=kwargs.get('verify', True))
+    return httpx.AsyncClient(**kwargs, **({'transport': transport} if transport else {}))
+
+
+def sdk_http_client(sdk: ModuleType, *, verify: bool = True, **kwargs: Any) -> Any | None:
+    """The HTTP client for the SDK of OpenAI or Anthropic, or ``None`` when its own one does."""
+    client = sdk.DefaultAsyncHttpxClient
+    library = next(name for cls in client.__mro__ if (name := cls.__module__.partition('.')[0]) in ('httpx', 'httpx2'))
+    transport = model_transport(verify=verify, http=importlib.import_module(library))
+    if transport:
+        return client(transport=transport, **kwargs)
+    return None if verify else client(verify=False, **kwargs)  # nosec B501

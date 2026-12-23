@@ -23,6 +23,7 @@ from deeptutor.services.generation_http import (
 )
 from deeptutor.services.imagegen.base import BaseImagegenAdapter
 from deeptutor.services.imagegen.config import ImagegenConfig
+from integration.host_transport import model_http_client
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +56,7 @@ class OpenAICompatImagegenAdapter(BaseImagegenAdapter):
             "imagegen url=%s model=%s n=%d size=%s", url, config.model, max(1, n), config.size
         )
         try:
-            async with httpx.AsyncClient(timeout=config.request_timeout) as client:
+            async with model_http_client(timeout=config.request_timeout) as client:
                 resp = await client.post(url, headers=headers, json=payload)
                 raise_for_provider(resp, "Image generation")
                 images = [

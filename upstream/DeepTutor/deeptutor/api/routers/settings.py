@@ -2464,4 +2464,22 @@ async def get_usage_statistics(
     from deeptutor.services.llm.usage_ledger import combined_usage_records
 
     combined = await asyncio.to_thread(combined_usage_records, records, start, end)
-    return await asyncio.to_thread(aggregate_usage, combined, year=year, timezone=timezone)
+    statistics = await asyncio.to_thread(aggregate_usage, combined, year=year, timezone=timezone)
+    from deeptutor.services.llm.spending_limit import monthly_limit, spent_this_month
+
+    statistics.month_cost_usd = await asyncio.to_thread(spent_this_month)
+    statistics.monthly_limit_usd = monthly_limit()
+    return statistics
+
+
+class SpendingLimitPayload(BaseModel):
+    monthly_usd: float | None = Field(default=None, gt=0, le=100_000)
+
+
+@router.put("/usage/limit")
+async def put_spending_limit(payload: SpendingLimitPayload) -> SpendingLimitPayload:
+    """DeepSteam: the learner's limit for the model cost of a month (ADR 0101)."""
+    from deeptutor.services.llm.spending_limit import set_monthly_limit
+
+    set_monthly_limit(payload.monthly_usd)
+    return payload

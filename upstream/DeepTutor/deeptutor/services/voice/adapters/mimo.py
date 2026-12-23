@@ -13,6 +13,7 @@ import httpx
 from deeptutor.services.voice.adapters.openai_compat import _join_api_path, _raise_for_provider
 from deeptutor.services.voice.base import BaseTTSAdapter, VoiceProviderError, build_auth_headers
 from deeptutor.services.voice.config import TTSConfig
+from integration.host_transport import model_http_client
 
 
 class MiMoTTSAdapter(BaseTTSAdapter):
@@ -45,7 +46,7 @@ class MiMoTTSAdapter(BaseTTSAdapter):
             **config.extra_headers,
         }
         try:
-            async with httpx.AsyncClient(timeout=config.request_timeout) as client:
+            async with model_http_client(timeout=config.request_timeout) as client:
                 response = await client.post(
                     _join_api_path(config.base_url, "chat/completions"),
                     headers=headers,

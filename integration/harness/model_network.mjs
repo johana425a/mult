@@ -1,0 +1,41 @@
+/** The way out to a model provider: the learner's proxy, certificates and patience (ADR 0100).
+ *
+ * The proxy belongs to one connection and never becomes the global one: reading
+ * a web page refuses to run behind a proxy that it cannot check
+ * (public_web_fetch.mjs). Node's own limit of 300 seconds is shorter than the
+ * thinking of a model at a high strength, so model_answers.mjs keeps the time.
+ */
+import { readFileSync } from 'node:fs';
+import { rootCertificates } from 'node:tls';
+import { Agent, ProxyAgent, fetch } from 'undici';
+import { ProviderError } from './model_failures.mjs';
+
+const CONNECT_MS = 15_000;
+const ways = new Map();
+
+export function wayOut({ proxy = null, verify = true, ca_file = null }) {
+  const key = JSON.stringify([proxy, verify, ca_file]);
+  if (!ways.has(key)) {
+    const tls = { rejectUnauthorized: verify, ...(ca_file ? { ca: [...rootCertificates, readFileSync(ca_file, 'utf8')] } : {}) };
+    const limits = { headersTimeout: 0, bodyTimeout: 0 };
+    ways.set(key, proxy
+      ? new ProxyAgent({ ...limits, uri: proxy.replace(/^socks5h:/, 'socks5:'), requestTls: { ...tls, timeout: CONNECT_MS }, proxyTls: tls, connectTimeout: CONNECT_MS })
+      : new Agent({ ...limits, connect: { ...tls, timeout: CONNECT_MS } }));
+  }
+  return ways.get(key);
+}
+
+/** The provider's answer once it has begun. A refusal throws a ProviderError with its text. */
+export async function postJson(url, { headers, body, network, signal }) {
+  let response;
+  try {
+    response = await fetch(url, { method: 'POST', body: JSON.stringify(body), signal, dispatcher: wayOut(network ?? {}),
+      headers: { 'User-Agent': 'DeepSteam', Accept: 'application/json', ...headers, 'Content-Type': 'application/json' } });
+    if (response.ok) return response;
+  } catch (cause) {
+    if (signal?.aborted) throw signal.reason;
+    // `fetch failed` hides the reason one level down.
+    throw new ProviderError(cause.cause?.message || cause.message, { network: true, cause: cause.cause ?? cause });
+  }
+  throw new ProviderError(await response.text().catch(() => '') || response.statusText, { status: response.status, headers: response.headers });
+}
