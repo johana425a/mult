@@ -6,7 +6,7 @@ keys/endpoints, and a lost lease is an explicit error rather than a new default.
 from __future__ import annotations
 
 import asyncio
-from contextlib import nullcontext, suppress
+from contextlib import nullcontext
 from copy import deepcopy
 from dataclasses import dataclass
 import hmac
@@ -377,8 +377,10 @@ class UnifiedModelRuntime:
             finally:
                 if not task.done():
                     task.cancel()
-                with suppress(asyncio.CancelledError):
-                    await task
+                # Not `await task`: when the reader has gone, this is cancelled
+                # again and again, and each time would reach the task. The second
+                # one kept it from closing its connection, and the provider wrote on.
+                await asyncio.wait({task})
         return StreamingResponse(events(), media_type='text/event-stream', headers={'Cache-Control': 'no-store'})
 
 

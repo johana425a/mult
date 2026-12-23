@@ -12,6 +12,7 @@ import ssl
 import subprocess
 import threading
 import time
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -215,6 +216,52 @@ def test_stop_reaches_the_provider(provider, relay, before_the_answer):
                 await task
     run(ask())
     assert ended.wait(5)
+
+
+@pytest.mark.parametrize('switch', ['1', '0'])
+@pytest.mark.parametrize('before_the_answer', [True, False])
+def test_stop_reaches_the_provider_however_often_it_is_pressed(provider, relay, monkeypatch, before_the_answer, switch):
+    """A server cancels the work for a reader who has gone until it has ended.
+
+    With the switch off, the gateway's own answer to the Host is cancelled so."""
+    from integration.unified_model_runtime import UnifiedModelRuntime
+    monkeypatch.setenv(model_connection.SWITCH, switch)
+    began, ended = threading.Event(), threading.Event()
+
+    def reply(request):
+        if not before_the_answer:
+            request.begin()
+            request.part('data: {"id":"c","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"content":"a"}}]}\n\n')
+        began.set()
+        request.connection.settimeout(10)
+        if request.connection.recv(1) == b'':
+            ended.set()
+        request.close_connection = True
+    provider.reply = reply
+    writer = build_isolated_provider(config(provider, 'openai', base_url=provider.url + '/v1'))
+    runtime = UnifiedModelRuntime()
+
+    async def invoke(_lease, _body, *, on_content=None, on_reasoning=None):
+        return await writer.chat_stream(messages=[{'role': 'user', 'content': 'x'}], on_content_delta=on_content)
+    runtime.invoke = invoke
+    runtime.authorize = lambda *_: SimpleNamespace(snapshot={'model': 'm'})
+
+    async def read():
+        answer = await runtime.completion({'stream': True}, '')
+        async for _ in answer.body_iterator:
+            pass
+
+    async def ask():
+        task = asyncio.create_task(read() if switch == '0' else writer.chat_stream(messages=[{'role': 'user', 'content': 'x'}]))
+        await asyncio.to_thread(began.wait, 10)
+        await asyncio.sleep(0.2)
+        while not task.done():
+            task.cancel()
+            await asyncio.sleep(0)
+        # While the client is still in use: closing it would close the connection, too.
+        return await asyncio.to_thread(ended.wait, 5)
+    assert run(ask())
+    assert not host_transport._ending
 
 
 def test_refusals_come_from_the_provider_with_its_own_words(provider, relay):

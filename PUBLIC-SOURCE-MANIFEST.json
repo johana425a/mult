@@ -1096,9 +1096,9 @@
     },
     {
       "path": "docs/adr-0100-the-host-calls-the-model.md",
-      "bytes": 6720,
-      "sha256": "4a699afb622d34e0e290b066cc295cd5df395a67567df89510257a390ac1b375",
-      "git_blob_sha": "859f5e2fdb6308e15e111194d5ee09a5c747e3c0"
+      "bytes": 7488,
+      "sha256": "996389edff52943887bccba28193d6db4ad684d1f872baf4c47caf53a3f00f3d",
+      "git_blob_sha": "9ddf12bf63b284e826dc07a06fdbceaafb4ee114"
     },
     {
       "path": "docs/adr-0101-one-name-for-a-failure-and-one-record-of-use.md",
@@ -2422,9 +2422,9 @@
     },
     {
       "path": "integration/host_transport.py",
-      "bytes": 6742,
-      "sha256": "6809803bd4f48aeb56590fca52da91234214f1f8e18f6c3df2daafb3e831c99d",
-      "git_blob_sha": "0a7b0fe033f3312b6b36e2b7439385c8744c8258"
+      "bytes": 8831,
+      "sha256": "698cd377c97d26099e5f51b3bfa785c715fcdcd28b49260cd978e7cc79baf208",
+      "git_blob_sha": "4a99b1955c1e11b3f1c73e87fc4cb0db1185eeac"
     },
     {
       "path": "integration/kept_thoughts.py",
@@ -2548,9 +2548,9 @@
     },
     {
       "path": "integration/unified_model_runtime.py",
-      "bytes": 34872,
-      "sha256": "2cb2f17c785ae2ffcb709f64f089751437fc8f276e4c5dc37a2f2719ee4e7c2d",
-      "git_blob_sha": "4396b9d0e6efaae50ccd8d11ff93f8103329baa2"
+      "bytes": 35067,
+      "sha256": "46caf9592a722d9f07635f6d212ae1b9954ea377f4bec643141c55ce7b433bbd",
+      "git_blob_sha": "8ad91f8b418d0661fedc1d26182b3e35918db7c4"
     },
     {
       "path": "integration/web_search_route.py",
@@ -8470,9 +8470,9 @@
     },
     {
       "path": "tests/test_host_transport.py",
-      "bytes": 14303,
-      "sha256": "1d0d70148315fec2548ba0df71b3421eb79537e9ad955c690f7095201e63f21b",
-      "git_blob_sha": "6bfbcedfe31749d89a0a898d2abddcfdb61cf19a"
+      "bytes": 16454,
+      "sha256": "673baf38e2949b926461654a5812bb9fc7ff2f8b1de77deb4d10fc2fdf54aa40",
+      "git_blob_sha": "4db6d6c90fbe57fcad194b4f6cf4dd4dab81fe60"
     },
     {
       "path": "tests/test_install_document_ocr.py",
