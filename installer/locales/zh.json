@@ -29,6 +29,7 @@
   "err.driveNotReady": "安装磁盘尚未就绪。",
   "err.needNtfs": "请选择 NTFS 格式磁盘；应用依赖使用目录联接，模型安装包也可能超过 4 GB。",
   "err.diskSpace": "安装磁盘空间不足，至少需要 {0} GB 可用空间。",
+  "err.fileHeld": "另一个程序一直占用着刚写好的文件，安装无法继续：{0}。这通常是杀毒软件、备份或搜索程序。请先暂停它，再点击继续安装。",
   "err.fileLinkInLocation": "安装位置含文件链接，请选择新的普通文件夹。",
   "err.pathOutsideFolder": "安装文件路径超出了所选文件夹。",
   "err.extractLength": "解压文件长度与清单不一致，请重新获取安装包。",
