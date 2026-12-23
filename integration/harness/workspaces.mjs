@@ -3,7 +3,7 @@ import Storage from '@deepseek-ai/dsh-storage';
 import * as StorageJson from '@deepseek-ai/dsh-storage-json';
 import * as StorageDomain from '@deepseek-ai/dsh-storage-domain';
 import WorkspaceRegistry from '@deepseek-ai/dsh-workspace';
-import LocalFs from '@deepseek-ai/dsh-fs-local';
+import MarkedFiles from './marked_files.mjs';
 import * as FsTools from '@deepseek-ai/dsh-tool-fs';
 import * as ObservationPolicy from '@deepseek-ai/dsh-fs-observation-policy';
 import * as SearchTools from '@deepseek-ai/dsh-tool-fs-search';
@@ -367,7 +367,7 @@ export async function createWorkspaceAdapter(ctx, options) {
   await ctx.plugin(StorageJson, { root: join(options.profile, 'storage') });
   await ctx.plugin(StorageDomain, { backend: 'json' });
   await ctx.plugin(WorkspaceRegistry);
-  await ctx.plugin(LocalFs, { cwd: options.profile });
+  await ctx.plugin(MarkedFiles, { cwd: options.profile });
   await ctx.plugin(WorkingDirectory, { defaultDirectory: options.profile });
   await ctx.plugin(SubprocessLocal);
   // Upstream probes installed PowerShell 7 and falls back to Windows PowerShell 5.1.

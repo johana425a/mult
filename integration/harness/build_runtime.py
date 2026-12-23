@@ -42,6 +42,8 @@ RUNTIME_SOURCE_FILES += ("background_work.mjs", "background_seats.mjs", "backgro
 RUNTIME_SOURCE_FILES += ("declined_history.mjs", "earlier_answers.mjs")
 # ADR-0110: what a later message has replaced is not sent again, imported by workspaces.mjs and compaction.mjs.
 RUNTIME_SOURCE_FILES += ("superseded_context.mjs",)
+# ADR-0092: files keep the mark by which Excel knows UTF-8, imported by workspaces.mjs.
+RUNTIME_SOURCE_FILES += ("marked_files.mjs",)
 for name in RUNTIME_SOURCE_FILES:
     shutil.copy2(SOURCE / name, DESTINATION / name)
 shutil.copytree(SOURCE / "node_modules", DESTINATION / "node_modules", dirs_exist_ok=True)
