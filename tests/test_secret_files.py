@@ -116,6 +116,45 @@ def test_the_other_settings_hold_no_readable_key_either(account, tmp_path):
         assert KEY not in path.read_text(encoding="utf-8"), path.name
 
 
+def test_no_settings_file_loses_a_key_of_another_account(account, tmp_path):
+    settings = RuntimeSettingsService(tmp_path, process_env={})
+    settings.save_pageindex({"api_key": KEY})
+    settings.save_ima({"client_id": "c", "api_key": KEY})
+    settings.save_mineru({"mode": "cloud", "api_token": KEY})
+    settings.save_integrations({"pocketbase_admin_password": KEY})
+    names = ("pageindex", "ima", "document_parsing", "integrations")
+    files = {name: settings.path_for(name) for name in names}
+    before = {name: path.read_text(encoding="utf-8") for name, path in files.items()}
+
+    def keys():
+        return (
+            settings.load_pageindex()["api_key"],
+            settings.load_ima()["api_key"],
+            settings.load_mineru()["api_token"],
+            settings.load_integrations()["pocketbase_admin_password"],
+        )
+
+    account["as"] = "somebody else"
+    secret_files._open.cache_clear()
+    assert keys() == ("", "", "", "")
+    after = {name: path.read_text(encoding="utf-8") for name, path in files.items()}
+    assert after == before, "reading must not write"
+    # Other settings of the same file are changed, the key is not mentioned.
+    settings.save_ima({**settings.load_ima(), "client_id": "d"})
+    settings.save_mineru({**settings.load_mineru(), "mode": "local"})
+    settings.save_document_parsing(settings.load_document_parsing())
+    settings.save_pageindex({**settings.load_pageindex(), "api_key": "sk-their-own"})
+    assert keys() == ("sk-their-own", "", "", "")
+
+    account["as"] = "learner"
+    secret_files._open.cache_clear()
+    assert keys() == ("", KEY, KEY, KEY)
+    assert settings.load_ima()["client_id"] == "d"
+    assert settings.load_mineru()["mode"] == "local"
+    settings.save_ima({"client_id": "d", "api_key": ""})  # removed on purpose
+    assert settings.load_ima()["api_key"] == ""
+
+
 def test_a_chatgpt_sign_in_is_sealed_and_an_earlier_one_goes_on(account, tmp_path):
     store = CodexCredentialStore(tmp_path)
     signed_in = store.commit_credentials(

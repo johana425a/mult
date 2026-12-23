@@ -145,3 +145,23 @@ def unseal(document: Any) -> Any:
                 continue
         del result[name]
     return result
+
+
+def keep_unopened(document: Any, loaded: Any) -> Any:
+    """Return *document* with the values that stayed sealed in *loaded*, its unsealed original.
+
+    What normalizes a settings document knows no sealed names and drops them.
+    Written back like that, a key that this account cannot open would be gone
+    for good, although nobody replaced it.
+    """
+    if not isinstance(document, dict) or not isinstance(loaded, dict):
+        return document
+    result = dict(document)
+    for name, value in loaded.items():
+        key = name.removesuffix(_SEALED)
+        if key != name and _KEY_NAME.search(key):
+            if not result.get(key):
+                result[name] = value
+        elif name in result:
+            result[name] = keep_unopened(result[name], value)
+    return result
