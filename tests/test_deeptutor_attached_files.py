@@ -6,6 +6,7 @@ import asyncio
 import base64
 import io
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -61,6 +62,17 @@ def epub(lines: list[str]) -> bytes:
 <spine><itemref idref="c1"/></spine></package>""")
         book.writestr("c1.xhtml", f'<html xmlns="http://www.w3.org/1999/xhtml"><body>{chapter}</body></html>')
     return file.getvalue()
+
+
+class KindsOfFiles(unittest.TestCase):
+    def test_the_page_offers_every_kind_that_can_be_read(self):
+        """It refused an EPUB book as an unknown kind of file, though the service reads one."""
+        from deeptutor.utils.document_extractor import SUPPORTED_DOC_EXTENSIONS
+
+        page = (DEEPTUTOR / "web/lib/doc-attachments.ts").read_text(encoding="utf-8")
+        lists = re.findall(r"export const (?:OFFICE|TEXT_LIKE)_EXTS = \[(.*?)\] as const;", page, re.DOTALL)
+        self.assertEqual(len(lists), 2)
+        self.assertEqual(set(re.findall(r'"(\.\w+)"', "".join(lists))), set(SUPPORTED_DOC_EXTENSIONS))
 
 
 class ManifestTests(unittest.TestCase):
@@ -171,7 +183,7 @@ class ManifestTests(unittest.TestCase):
                     with self.subTest(row["filename"], **{"asked later": bool(given)}):
                         self.assertEqual([line for line in lines if line not in self.index[f"at-{row['id']}"]], [])
             # Only a mode that keeps to the text of the message has to warn the learner.
-            self.assertEqual([reading_state(row)[0] for row in records], ["partial"] * 3)
+            self.assertEqual([reading_state(row)[0] for row in records], ["partial", "partial", "failed"])
             open_to_the_end = [reading.rest_is_readable("s1", row) for row in records]
             self.assertEqual(open_to_the_end, [True] * 3)
             self.assertIsNone(reading_state(records[0], reads_on=True))

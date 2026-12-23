@@ -381,7 +381,7 @@ const PreviewBody = memo(function PreviewBody({
 
   // Office docs lean on extracted_text and degrade gracefully via the
   // OfficeTextPreview, even when previewUrl is missing (legacy messages).
-  if (kind === "office-text") {
+  if (kind === "office-text" || kind === "extracted-text") {
     const fallback = (
       <OfficeTextPreview
         filename={filename}
@@ -390,7 +390,7 @@ const PreviewBody = memo(function PreviewBody({
         url={previewUrl}
       />
     );
-    if (previewUrl) {
+    if (previewUrl && kind === "office-text") {
       return <OfficePdfPreview url={previewUrl} filename={filename} fallback={fallback} />;
     }
     return fallback;

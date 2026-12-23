@@ -93,14 +93,15 @@ class Files(unittest.TestCase):
             scanned = self.scans.get(document.relative)
             return bool(scanned(page.number + 1)) if scanned else is_picture(document, page, *text)
 
-        def release():
+        def close():
+            """Nothing may read on without the replacements below."""
+            self.closed = True
             if self.tickets is not None:
                 self.tickets.release(1_000)
             whole_documents.wait_until_read()
 
         state = mock.Mock()
         state.return_value.get_runtime_state_dir.return_value = self.root / '.state'
-        self.addCleanup(release)
         for patch in (mock.patch.object(workspace_sources, '_read_document', read),
                       mock.patch.object(workspace_sources, 'current_workspace_id', lambda: 'w1'),
                       mock.patch.object(workspace_sources, '_original', lambda row: self.root / row['path']),
@@ -110,6 +111,7 @@ class Files(unittest.TestCase):
                       mock.patch('deeptutor.services.path_service.get_path_service', state)):
             patch.start()
             self.addCleanup(patch.stop)
+        self.addCleanup(close)
 
     def forget(self):
         """As if the files had never been read."""

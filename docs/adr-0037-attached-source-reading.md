@@ -14,6 +14,7 @@ Harness で動く会話では、この調査を実行しません（ツールの
 |---|---|
 | 一覧の文と、誰が全文を読むかの説明 | `deeptutor/services/session/source_inventory.py`（`_render_for_reader`） |
 | 全文を分けて返す処理と、言葉で探す処理 | `deeptutor/tools/source_pages.py`（`ReadSourceTool` が使う） |
+| 会話に付けられるファイルの形式。読める形式はすべて付けられる（EPUB の本も） | `web/lib/doc-attachments.ts` |
 
 - 実行サービス（Harness）で動く会話では、「長さの書いてある資料は先頭だけなので、答える前に自分で読む」と伝えます。DeepTutor だけで動く会話の文は変えません。
 - 短い資料（6,000 文字まで、合計 12,000 文字まで）は全文を載せます。長い資料には全体の文字数を示します。
@@ -29,4 +30,4 @@ Harness で動く会話では、この調査を実行しません（ツールの
 
 ## 確認
 
-`tests/test_management_mastery.py` の `test_a_long_attachment_names_its_reader_and_is_read_to_the_end`、`tests/test_deeptutor_attached_files.py`
+`tests/test_management_mastery.py` の `test_a_long_attachment_names_its_reader_and_is_read_to_the_end`、`tests/test_deeptutor_attached_files.py`、`web/tests/doc-attachments.test.ts`、`web/tests/file-previewer.test.ts`

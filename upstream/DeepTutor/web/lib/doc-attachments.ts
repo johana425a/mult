@@ -9,6 +9,7 @@
 
 import type { LucideIcon } from "lucide-react";
 import {
+  BookOpenText,
   Braces,
   FileCode2,
   FileImage,
@@ -23,8 +24,8 @@ import {
   SquareTerminal,
 } from "lucide-react";
 
-/** Binary Office formats — handled by dedicated parsers server-side. */
-export const OFFICE_EXTS = [".pdf", ".docx", ".xlsx", ".pptx"] as const;
+/** Books and Office files — handled by dedicated parsers server-side. */
+export const OFFICE_EXTS = [".pdf", ".epub", ".docx", ".xlsx", ".pptx"] as const;
 
 /**
  * Text-like formats — decoded server-side with multi-encoding fallback.
@@ -158,8 +159,9 @@ export const TEXT_LIKE_EXTS = [
 export const SUPPORTED_DOC_EXTS = [...OFFICE_EXTS, ...TEXT_LIKE_EXTS] as const;
 
 export const SUPPORTED_DOC_MIMES = new Set<string>([
-  // Office
+  // Books and Office
   "application/pdf",
+  "application/epub+zip",
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   "application/vnd.openxmlformats-officedocument.presentationml.presentation",
@@ -403,6 +405,8 @@ export function docIconFor(filename: string): DocIconSpec {
   switch (ext) {
     case ".pdf":
       return { Icon: FileType2, tint: "text-red-500/80", label: "PDF" };
+    case ".epub":
+      return { Icon: BookOpenText, tint: "text-red-500/80", label: "EPUB" };
     case ".docx":
       return { Icon: FileText, tint: "text-blue-500/80", label: "DOCX" };
     case ".xlsx":

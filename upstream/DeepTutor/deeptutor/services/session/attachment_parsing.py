@@ -137,7 +137,9 @@ def reading_state(record: dict[str, Any], *, reads_on: bool = False) -> tuple[st
     if record.get("extraction_error"):
         return "failed", str(record.get("reading_notice") or record["extraction_error"])
     if record.get("reading_notice") and not reads_on:
-        return "partial", str(record["reading_notice"])
+        # Of a file that had no room beside the others, nothing was read.
+        some = own_text(str(record.get("extracted_text") or ""))
+        return "partial" if some else "failed", str(record["reading_notice"])
     return None
 
 

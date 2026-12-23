@@ -15,6 +15,11 @@ test("video attachments use the native video preview", () => {
   assert.equal(previewKindFor({ filename: "clip.MOV" }), "video");
 });
 
+test("a book shows the text that the assistant reads; its pages are in the reader", () => {
+  assert.equal(previewKindFor({ filename: "课本.epub" }), "extracted-text");
+  assert.equal(previewKindFor({ filename: "book", mimeType: "application/epub+zip" }), "extracted-text");
+});
+
 test("Office attachments retain their format-specific fallback renderers", () => {
   assert.equal(previewKindFor({ filename: "report.DOCX" }), "docx");
   assert.equal(previewKindFor({ filename: "report.docm" }), "docx");

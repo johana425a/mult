@@ -208,7 +208,7 @@ class AMessageWithAScan(Attachments):
         self.assertEqual(own_text(records[2]["extracted_text"]), "")
         # Whoever opens the sources of a turn finds each of them whole, also the
         # one that had no room, and then there is nothing to warn about.
-        self.assertEqual([reading_state(row)[0] for row in records], ["partial"] * 3)
+        self.assertEqual([reading_state(row)[0] for row in records], ["partial", "partial", "failed"])
         self.assertEqual(reading_state(records[2])[1], TOGETHER_NOTICE)
         for row in records:
             self.assertIsNone(reading_state(row, reads_on=attachment_reading.rest_is_readable("s1", row)))

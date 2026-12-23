@@ -39,6 +39,12 @@ test("classifyFile: doc via extension fallback when MIME empty", () => {
   assert.equal(classifyFile(makeFile("REPORT.XLSX")), "doc");
 });
 
+test("classifyFile: an EPUB book, which has no type on many computers", () => {
+  assert.equal(classifyFile(makeFile("book.epub", "application/epub+zip")), "doc");
+  assert.equal(classifyFile(makeFile("课本.EPUB")), "doc");
+  assert.equal(docIconFor("课本.epub").label, "EPUB");
+});
+
 test("classifyFile: accepts text & code", () => {
   assert.equal(classifyFile(makeFile("notes.txt", "text/plain")), "doc");
   assert.equal(classifyFile(makeFile("README.md", "text/markdown")), "doc");
