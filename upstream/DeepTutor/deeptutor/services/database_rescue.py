@@ -7,12 +7,16 @@ not seen yet, with those of the gateway.
 from __future__ import annotations
 
 from collections.abc import Callable
+import logging
 import os
 from pathlib import Path
+import time
 from typing import Any
 
 from integration import database_rescue as rescue
 from integration.database_rescue import is_damaged, is_waiting, noticing_damage, repeated
+
+logger = logging.getLogger(__name__)
 
 
 def prepared(
@@ -25,6 +29,17 @@ def prepared(
     rescue.prepared(
         path, prepare, mend, lambda entry: rescue.add_report(_own_reports(), {**entry, "what": what})
     )
+
+
+def report_lost_file(kept: Path, what: str) -> None:
+    """Tell the learner about a damaged file of which nothing came back."""
+    try:
+        rescue.add_report(
+            _own_reports(),
+            {"time": time.time(), "what": what, "kept": str(kept), "saved": {}, "gaps": 1},
+        )
+    except OSError:
+        logger.exception("The report on a damaged file could not be saved")
 
 
 def _own_reports() -> Path:
@@ -57,5 +72,6 @@ __all__ = [
     "noticing_damage",
     "prepared",
     "repeated",
+    "report_lost_file",
     "rescued_files",
 ]
