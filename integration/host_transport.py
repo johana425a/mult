@@ -10,8 +10,9 @@ takes the direct way as before.
 """
 from __future__ import annotations
 
+import asyncio
 import base64
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Coroutine, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -91,6 +92,56 @@ def _host_token() -> str:
     return HarnessTransport(Path(__file__).resolve().parents[1]).token()
 
 
+#: Requests that were cancelled and are closing their connection.
+_ending: set[asyncio.Future[Any]] = set()
+
+
+async def _cancelled_once(work: Coroutine[Any, Any, Any], *, to_the_end: bool = False) -> Any:
+    """Run a part of a request so that Stop always reaches the provider.
+
+    A server whose client has gone cancels a request again and again until it
+    has ended. The first time the HTTP library begins to close the connection,
+    and the second time breaks that off: the connection stays open, and the
+    provider writes on, at the learner's cost. In a task of its own the work is
+    cancelled once, or not at all when it is itself the closing.
+    """
+    task = asyncio.ensure_future(work)
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        if not task.done():
+            _ending.add(task)
+            task.add_done_callback(_ended)
+            if not to_the_end:
+                task.cancel()
+        raise
+
+
+def _ended(task: asyncio.Future[Any]) -> None:
+    _ending.discard(task)
+    if not task.cancelled():
+        task.exception()  # Nobody waits for it any more.
+
+
+class _Answer:
+    """The body of an answer, whose connection closes however the reading ends."""
+
+    def __init__(self, stream: Any):
+        self._stream = stream
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        parts = self._stream.__aiter__()
+        while True:
+            try:
+                part = await _cancelled_once(anext(parts))
+            except StopAsyncIteration:
+                return
+            yield part
+
+    async def aclose(self) -> None:
+        await _cancelled_once(self._stream.aclose(), to_the_end=True)
+
+
 class HostWay:
     """An httpx transport, so every SDK and every adapter uses it alike.
 
@@ -109,6 +160,11 @@ class HostWay:
         self._direct: dict[str | None, Any] = {}
 
     async def handle_async_request(self, request: Any) -> Any:
+        response = await _cancelled_once(self._send(request))
+        response.stream = _answer_class(self.http)(response.stream)
+        return response
+
+    async def _send(self, request: Any) -> Any:
         http = self.http
         host = http.URL(host_address())
         if request.url.host in ('127.0.0.1', 'localhost') and request.url.port == host.port:
@@ -179,6 +235,11 @@ def _length(request: Any):
 @lru_cache(maxsize=None)
 def _transport_class(http: ModuleType) -> type:
     return type('HostTransport', (HostWay, http.AsyncBaseTransport), {'http': http})
+
+
+@lru_cache(maxsize=None)
+def _answer_class(http: ModuleType) -> type:
+    return type('Answer', (_Answer, http.AsyncByteStream), {})
 
 
 def model_transport(*, verify: Any = True, http: ModuleType = httpx) -> Any | None:
