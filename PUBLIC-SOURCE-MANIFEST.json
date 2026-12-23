@@ -7505,8 +7505,8 @@
     {
       "path": "tests/release/test_installer_upgrade_folder.py",
       "bytes": 1768,
-      "sha256": "6a62769605d79656926b005255cedd0e64f0b4f0674032a5e929e13ffb48993f",
-      "git_blob_sha": "533407231d0e297f29b93766a60c24dc42ce6c24"
+      "sha256": "ba7f57d6146ffd4ab27005dd2dac7b315e01d1dee27d4e1ddb2a98cdf3162355",
+      "git_blob_sha": "a32f3e0e038e228a507fc0dbaa4ceeb22496c100"
     },
     {
       "path": "tests/release/test_internal_http_initialization.py",
