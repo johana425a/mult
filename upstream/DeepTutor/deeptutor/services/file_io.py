@@ -11,6 +11,7 @@ import tempfile
 import threading
 import time
 from typing import Any, Callable, TypeVar
+from urllib.parse import quote
 
 logger = logging.getLogger(__name__)
 
@@ -105,6 +106,16 @@ def _database_held(exc: sqlite3.Error) -> bool:
     return getattr(exc, "sqlite_errorcode", 0) & 0xFF in _DATABASE_HELD
 
 
+def _read_only_address(path: Path) -> str:
+    """The address of a database that SQLite may only read.
+
+    Quoted, because "#" and "%" of a folder's name mean something else in an
+    address: for "C#notes" SQLite made an empty file "C" and read that one.
+    """
+    location = quote(path.absolute().as_posix())
+    return f"file://{location if location.startswith('/') else '/' + location}?mode=ro"
+
+
 def _takes_writes(connection: sqlite3.Connection) -> bool:
     """Try a write and take it back. ``BEGIN IMMEDIATE`` alone passes on a read-only file."""
     version = connection.execute("PRAGMA user_version").fetchone()[0]
@@ -118,7 +129,9 @@ def _takes_writes(connection: sqlite3.Connection) -> bool:
     return True
 
 
-def open_database(path: Path | str, **options: Any) -> sqlite3.Connection:
+def open_database(
+    path: Path | str, *, read_only: bool = False, **options: Any
+) -> sqlite3.Connection:
     """``sqlite3.connect`` that waits while another program holds the file.
 
     After its own repeats SQLite gives up, or it opens the file for reading
@@ -126,15 +139,20 @@ def open_database(path: Path | str, **options: Any) -> sqlite3.Connection:
     fails. A slow opening is therefore checked for writing too. A file that
     stays read-only is still handed out, for reading.
     """
+    path = Path(path)
+    address: Path | str = path
+    if read_only:
+        address, options["uri"] = _read_only_address(path), True
     started = time.monotonic()
     delay = 0.2
     while True:
         attempt = time.monotonic()
         connection = None
         try:
-            connection = sqlite3.connect(path, **options)
+            connection = sqlite3.connect(address, **options)
             connection.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
-            ready = time.monotonic() - attempt < _SLOW_OPEN_SECONDS or _takes_writes(connection)
+            quick = time.monotonic() - attempt < _SLOW_OPEN_SECONDS
+            ready = quick or read_only or _takes_writes(connection)
             failure = None
         except sqlite3.Error as exc:
             if connection is not None:
@@ -145,7 +163,7 @@ def open_database(path: Path | str, **options: Any) -> sqlite3.Connection:
         if ready:
             return connection
         # A file that is not there is no held file: its folder is gone.
-        if time.monotonic() - started > _DATABASE_WAIT_SECONDS or not Path(path).is_file():
+        if time.monotonic() - started > _DATABASE_WAIT_SECONDS or not path.is_file():
             if failure is not None:
                 raise failure
             return connection

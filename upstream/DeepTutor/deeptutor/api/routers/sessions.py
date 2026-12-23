@@ -21,6 +21,7 @@ from deeptutor.core.assessment import ASSESSMENT_RESULTS, result_of
 from deeptutor.learning.storage import LearningStore
 from deeptutor.reading.catalog_store import ReadingCatalogStore
 from deeptutor.response_languages import validate_reply_language_override
+from deeptutor.services.file_io import open_database
 from deeptutor.services.session import get_session_store, get_sqlite_session_store
 from deeptutor.services.session.organization import (
     list_all_sessions_snapshot,
@@ -50,7 +51,7 @@ async def session_diagnostics(session_id: str) -> dict[str, Any]:
     db = _chat_history_db()
     if not db.is_file():
         return {"session_id": session_id, "turn_id": "", "status": "", "tools": []}
-    connection = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    connection = open_database(db, read_only=True)
     try:
         connection.row_factory = sqlite3.Row
         turn = connection.execute(
