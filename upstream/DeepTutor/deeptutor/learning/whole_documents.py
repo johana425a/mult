@@ -317,21 +317,28 @@ def _new_reading(
 
 def _have_it_read(metadata: dict[str, Any], reading: _Reading) -> None:
     """In a thread: what takes a while as work of the ledger, or here while there is none."""
-    from deeptutor.learning import document_work
-
     place = _place(metadata)
     try:
-        try:
-            asyncio.run(read_a_while(metadata, reading, FIRST_SECONDS))
-            # An earlier request may have been about to end when this one joined it.
-            while reading.ended is None:
-                asyncio.run(document_work.have_read(place.stem, metadata, whole=reading.wanted))
-        except document_work.HostAway:
-            asyncio.run(read_a_while(metadata, reading, float("inf")))
+        asyncio.run(read_a_while(metadata, reading, FIRST_SECONDS))
+        if reading.ended is None:
+            _have_the_rest_read(metadata, reading)
     except Exception as error:  # Its own failure is noted already, and says more.
         reading.error = reading.error or error
     finally:
         _over(place, reading)
+
+
+def _have_the_rest_read(metadata: dict[str, Any], reading: _Reading) -> None:
+    from deeptutor.learning import document_work
+
+    try:
+        # An earlier request may have been about to end when this one joined it.
+        while reading.ended is None:
+            asyncio.run(
+                document_work.have_read(_place(metadata).stem, metadata, whole=reading.wanted)
+            )
+    except document_work.HostAway:
+        asyncio.run(read_a_while(metadata, reading, float("inf")))
 
 
 def _note_that_it_is_wanted(metadata: dict[str, Any], reading: _Reading) -> None:

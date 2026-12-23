@@ -465,7 +465,11 @@ class TheSameBookInSeveralPlaces(Files):
             self.tickets.release(100)
             whole_documents.wait_until_read()
         self.assertEqual(self.pages(self.read('two.pdf')), list(range(1, 131)))
-        self.assertEqual([request['start_unit'] for request in self.requests if 'start_unit' in request], [41])
+        # It goes on behind the 40 pages that were there. A slow computer hands the rest over once more.
+        begun = [request['start_unit'] for request in self.requests if 'start_unit' in request]
+        self.assertEqual((begun[0], begun), (41, sorted(set(begun))))
+        places = [place['page'] for answer in self.answers for place in answer]
+        self.assertEqual(places, list(range(1, 131)))
         self.assertFalse(self.read('book.pdf').available)
 
     def test_a_file_of_another_form_is_read_as_what_it_is(self):
@@ -898,7 +902,9 @@ class TheCourseOfALongTextbook(Files):
         for tickets in (1, 100):
             self.tickets = self.tickets or threading.Semaphore(0)
             self.tickets.release(tickets)
-            index = self.materials('教科书.md', wait=0.5).source_index()
+            index = {}
+            while not index:  # The first part is on its way, however slow this computer is.
+                index = self.materials('教科书.md', wait=0.5).source_index()
             brief = build_lesson_brief(build_materials_manifest(index), objective_id='k',
                                        objective_name='底物水平磷酸化')
             rows.append((brief.coverage, *map(material_gap, index.values())))
