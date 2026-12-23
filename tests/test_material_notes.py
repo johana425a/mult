@@ -409,11 +409,13 @@ class WaitingForThem(NotesCase):
             self.model.gate = asyncio.Event()
             reading = await read_materials({'b': pdf(300)}, {}, language='zh', ask=self.model)
             waiting = asyncio.create_task(reading.wait(20))
-            await asyncio.sleep(0.05)
+            while len(self.model.asked) < material_notes._AT_ONCE:
+                await asyncio.sleep(0.001)
             waiting.cancel()
             await asyncio.gather(waiting, return_exceptions=True)
             self.model.gate.set()
-            await asyncio.sleep(0.3)
+            while material_notes._running:
+                await asyncio.sleep(0.001)
 
         asyncio.run(turn())
         self.assertEqual(len(self.model.asked), material_notes._AT_ONCE)

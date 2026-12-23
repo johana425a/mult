@@ -7402,9 +7402,9 @@
     },
     {
       "path": "tests/r11/test_outline_from_materials.py",
-      "bytes": 18690,
-      "sha256": "27f1673f8403f0a113f4751f2978381a8e9f25b7e21cba028556fc08e862349a",
-      "git_blob_sha": "162aa3fe0e6dd004fe26c951332ef128fde1eba4"
+      "bytes": 19003,
+      "sha256": "1b5ae6c7e136cca48443c4fb6f419fc01ba74cb3ba3603534ae0b678b43a4f7b",
+      "git_blob_sha": "3ad33e7faf0f20abe5f00199bdddae0a433a1135"
     },
     {
       "path": "tests/r11/test_page_arrangement.mjs",
@@ -8212,9 +8212,9 @@
     },
     {
       "path": "tests/test_file_preview_text.py",
-      "bytes": 4919,
-      "sha256": "538d566f246d6c4e386627579369dbf3e1658835b911ee5a77460ea092c91ce5",
-      "git_blob_sha": "8cbf858efafa92bb8155d18d63ef55b338d7b2ff"
+      "bytes": 5073,
+      "sha256": "d2b0321d9b92bb818227ec79ed65b803d263ca19eca026ea8f4fb544d93baede",
+      "git_blob_sha": "8db0b7ae69f52735e6ee67b7deedf4dbad3bd41f"
     },
     {
       "path": "tests/test_followup_lifecycle.py",
@@ -8320,9 +8320,9 @@
     },
     {
       "path": "tests/test_knowledge_base_as_material.py",
-      "bytes": 27498,
-      "sha256": "d0bbd6f33254da21c7c2ae5f2906b62bd94f39076c02cf67353a514bac34255e",
-      "git_blob_sha": "73638d477022cbb88f66f67e96ae2dab1852a599"
+      "bytes": 27935,
+      "sha256": "91a66c18b1eb00e6ade77dba3c3aeb0b0b77566843efc88cf3a811b199377172",
+      "git_blob_sha": "0005685e88b1aedaf71881853d1ca3e9fb390c71"
     },
     {
       "path": "tests/test_knowledge_base_reliability.py",
@@ -8416,9 +8416,9 @@
     },
     {
       "path": "tests/test_material_notes.py",
-      "bytes": 22742,
-      "sha256": "65355ab96ba8cbc667567d30d03b0b89430258147d2881942c695825ce096100",
-      "git_blob_sha": "a97bed5c9c0059562ad7868c692b63b0a132c171"
+      "bytes": 22863,
+      "sha256": "7514229bd832a832de91b3313d010ffe782eac58668fecb9ce6bb92b02706149",
+      "git_blob_sha": "22c2e795bd16fca20ce3e5d482d23ee6ee43362f"
     },
     {
       "path": "tests/test_memory_reads_what_it_counts.py",
