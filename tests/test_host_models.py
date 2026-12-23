@@ -434,6 +434,35 @@ def test_levels_and_tools_a_relay_refuses(both):
     assert asked[-1]['body']['reasoning_effort'] == 'none'
 
 
+CALL = {'id': 'call_1', 'type': 'function', 'function': {'name': 'read', 'arguments': '{}'}}
+#: The second step came without a thought, as DeepSeek often does it.
+TWO_STEPS = [{'role': 'user', 'content': '读一读'}, {'role': 'assistant', 'content': None, 'reasoning_content': '先看第一页', 'tool_calls': [CALL]},
+             {'role': 'tool', 'tool_call_id': 'call_1', 'content': '一'}, {'role': 'assistant', 'content': None, 'tool_calls': [{**CALL, 'id': 'call_2'}]},
+             {'role': 'tool', 'tool_call_id': 'call_2', 'content': '二'}]
+
+
+@pytest.mark.parametrize('refusal, thoughts', [
+    ('The `reasoning_content` in the thinking mode must be passed back to the API.', ['先看第一页', ' ']),
+    ('thinking is enabled but reasoning_content is missing in assistant tool call message at index 3', ['先看第一页', ' ']),
+    ("property 'reasoning_content' is unsupported", [None, None])])
+def test_a_service_that_wants_every_thought_and_one_that_wants_none(both, refusal, thoughts):
+    pair = both(name='custom', model='some-local-model')
+    asked, got = pair.agree({**QUESTION, 'messages': TWO_STEPS}, [(400, error(refusal)), CHAT])
+    assert [item.get('reasoning_content') for item in asked[-1]['body']['messages'] if item['role'] == 'assistant'] == thoughts and got['content']
+    asked, _ = pair.agree({**QUESTION, 'messages': TWO_STEPS}, [CHAT])
+    assert [item.get('reasoning_content') for item in asked[0]['body']['messages'] if item['role'] == 'assistant'] == thoughts
+
+
+def test_two_calls_of_another_model_have_an_id_each(both):
+    """OpenAI answers "Duplicate item found with id" otherwise."""
+    pair = both()
+    body = {**QUESTION, 'messages': [{'role': 'user', 'content': '两页'}, {'role': 'assistant', 'content': None, 'tool_calls': [CALL, {**CALL, 'id': 'call_2'}]},
+                                     *({'role': 'tool', 'tool_call_id': name, 'content': '一'} for name in ('call_1', 'call_2'))]}
+    asked, _ = pair.agree(body, [RESPONSES])
+    ids = [item['id'] for item in asked[0]['body']['input'] if 'id' in item]
+    assert len(ids) == len(set(ids)) == 2
+
+
 def test_a_service_without_the_responses_api_gets_chat_completions(both):
     pair = both(effort='low')
     missing = (404, error('Unknown path /v1/responses'))

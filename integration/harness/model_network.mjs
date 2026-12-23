@@ -25,11 +25,15 @@ export function wayOut({ proxy = null, verify = true, ca_file = null }) {
   return ways.get(key);
 }
 
+/** Some services refuse a text with a NUL, which PDF files and commands leave in it, and with it every later question of the
+ * conversation. Nobody can see one, so nothing is lost. */
+const withoutNul = (_key, value) => typeof value === 'string' && value.includes('\0') ? value.replaceAll('\0', '') : value;
+
 /** The provider's answer once it has begun. A refusal throws a ProviderError with its text. */
 export async function postJson(url, { headers, body, network, signal }) {
   let response;
   try {
-    response = await fetch(url, { method: 'POST', body: JSON.stringify(body), signal, dispatcher: wayOut(network ?? {}),
+    response = await fetch(url, { method: 'POST', body: JSON.stringify(body, withoutNul), signal, dispatcher: wayOut(network ?? {}),
       headers: { 'User-Agent': 'DeepSteam', Accept: 'application/json', ...headers, 'Content-Type': 'application/json' } });
     if (response.ok) return response;
   } catch (cause) {

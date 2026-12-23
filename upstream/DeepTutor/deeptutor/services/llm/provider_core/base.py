@@ -126,6 +126,17 @@ def is_delta_event(event: Any) -> bool:
     return "delta" in str(getattr(event, "type", "") or "")
 
 
+def without_nul(value: Any) -> Any:
+    """DeepSteam: some services refuse a text with a NUL, which PDF files leave in it."""
+    if isinstance(value, str):
+        return value.replace("\0", "")
+    if isinstance(value, list):
+        return [without_nul(item) for item in value]
+    if isinstance(value, dict):
+        return {key: without_nul(item) for key, item in value.items()}
+    return value
+
+
 #: DeepSteam: words of the services for an answer that their safety check stopped.
 _DECLINED = frozenset({"content_filter", "refusal", "sensitive"})
 #: DeepSteam: the models whose service marked the end of its last answer.
@@ -231,7 +242,7 @@ class LLMProvider(ABC):
     def _sanitize_empty_content(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Replace empty text content that causes provider 400 errors."""
         result: list[dict[str, Any]] = []
-        for msg in messages:
+        for msg in without_nul(messages):
             content = msg.get("content")
 
             if isinstance(content, str) and not content:

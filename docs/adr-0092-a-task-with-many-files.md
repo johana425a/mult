@@ -41,6 +41,7 @@
 - 本文、ページや行の番号、続きの読み方を渡します。警告、画像、認識待ちのページは、あるときだけ渡します。
 - 対話画面が動かす経路と Host の経路は、同じ形を返します。形は `integration/harness/test/fixtures/reading-view.json` にあり、両方のテストがこれと比べます。
 - 記録に使う元の結果は変えていません。
+- ライブラリの `read` と `grep` は UTF-8 の文章だけを扱います。中国語の古い Windows ソフトが保存した GBK の `.txt` を、`read` は「バイナリ」と呼び、`grep` は、書いてある言葉でも「見つからない」と答えました。`installReadingHints`（`integration/harness/documents.mjs`）が、`read` の失敗には `read_document` で読むことを、`grep` の「見つからない」には、GBK、PDF、Word、PowerPoint、Excel の中は探していないことを書き足します。
 
 ## 制限
 

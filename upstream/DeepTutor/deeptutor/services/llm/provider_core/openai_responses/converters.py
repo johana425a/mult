@@ -67,14 +67,16 @@ def convert_messages(messages: list[dict[str, Any]]) -> tuple[str, list[dict[str
                         "id": f"msg_{idx}",
                     }
                 )
-            for tool_call in msg.get("tool_calls", []) or []:
+            for place, tool_call in enumerate(msg.get("tool_calls", []) or []):
                 fn = tool_call.get("function") or {}
                 call_id, item_id = split_tool_call_id(tool_call.get("id"))
+                # DeepSteam: OpenAI refuses two items with one id, and another model's calls bring none.
+                own = f"{idx}_{place}" if place else str(idx)
                 input_items.append(
                     {
                         "type": "function_call",
-                        "id": item_id or f"fc_{idx}",
-                        "call_id": call_id or f"call_{idx}",
+                        "id": item_id or f"fc_{own}",
+                        "call_id": call_id or f"call_{own}",
                         "name": fn.get("name"),
                         "arguments": fn.get("arguments") or "{}",
                     }

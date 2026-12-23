@@ -24,6 +24,11 @@ from .turn_recovery import stated_context_limit
 _REFUSED: dict[tuple[str, str], dict[str, int | str | None]] = {}
 _UNKNOWN = ("unsupported", "not support", "unknown parameter", "unrecognized", "not permitted", "deprecated", "不支持")
 _REFUSAL = (*_UNKNOWN, "only the default", "is allowed", "not allowed", "conflict", "invalid temperature")
+#: DeepSeek and Kimi want a thought with every earlier answer. Other services do not know the field.
+_THOUGHT_MISSING = ("passed back", "must be passed", "is missing")
+_THOUGHT_UNKNOWN = (*_UNKNOWN, "unknown name", "unexpected")
+#: DeepSeek V4 Pro refuses an empty one.
+_NO_THOUGHT = " "
 _LENGTHS = ("max_tokens", "max_completion_tokens", "max_output_tokens")
 _LONGEST = re.compile(
     r"(?:at most|up to|no more than|less than or equal to|smaller than or equal to|<=|≤|不能超过|不超过|小于等于)\W{0,3}(\d[\d,]*)"
@@ -92,6 +97,11 @@ def refused_setting(exc: Exception, request: dict[str, Any]) -> tuple[str, int |
             return ("room", room) if (room := _room(message, asked)) else None
         if any(name in message for name in _LENGTHS) and (longest := _longest_answer(message, asked)):
             return "length", longest
+    if request.get("messages") and "reasoning_content" in text:
+        if any(marker in text for marker in _THOUGHT_MISSING):
+            return "thoughts", _NO_THOUGHT
+        if any(marker in text for marker in _THOUGHT_UNKNOWN):
+            return "thoughts", None
     if not refused:
         return None
     # GPT-5.6 and later call tools over Chat Completions only without reasoning.
@@ -115,8 +125,17 @@ def refused_setting(exc: Exception, request: dict[str, Any]) -> tuple[str, int |
     return None
 
 
+def _with_thoughts(message: dict[str, Any], instead: str | None) -> dict[str, Any]:
+    if message.get("role") != "assistant" or (instead and message.get("reasoning_content")):
+        return message
+    message = {name: value for name, value in message.items() if name != "reasoning_content"}
+    return {**message, "reasoning_content": instead} if instead else message
+
+
 def _without(request: dict[str, Any], refused: dict[str, int | str | None]) -> dict[str, Any]:
     request = dict(request)
+    if "thoughts" in refused and "messages" in request:
+        request["messages"] = [_with_thoughts(message, refused["thoughts"]) for message in request["messages"]]
     if extra := request.get("extra_body"):
         request["extra_body"] = {name: value for name, value in extra.items() if name not in refused}
     if "temperature" in refused:

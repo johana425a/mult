@@ -11,6 +11,10 @@ import { statedContextLimit } from './model_failures.mjs';
 const LEVELS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 const UNKNOWN = ['unsupported', 'not support', 'unknown parameter', 'unrecognized', 'not permitted', 'deprecated', '不支持'];
 const REFUSAL = [...UNKNOWN, 'only the default', 'is allowed', 'not allowed', 'conflict', 'invalid temperature'];
+/** DeepSeek and Kimi want a thought with every earlier answer. Other services do not know the field. */
+const THOUGHT_MISSING = /passed back|must be passed|is missing/, THOUGHT_UNKNOWN = [...UNKNOWN, 'unknown name', 'unexpected'];
+/** DeepSeek V4 Pro refuses an empty one. */
+const NO_THOUGHT = ' ';
 const LENGTHS = ['max_tokens', 'max_completion_tokens', 'max_output_tokens'];
 const LONGEST = /(?:at most|up to|no more than|less than or equal to|smaller than or equal to|<=|≤|不能超过|不超过|小于等于)\W{0,3}(\d[\d,]*)|\[\s*\d+\s*[,，]\s*(\d+)\s*\]|>\s*(\d[\d,]*), which is the maximum/gi;
 const INPUT = /([\d,]+) (?:input tokens|(?:tokens )?(?:in|from) the (?:messages|input|prompt))/;
@@ -56,6 +60,10 @@ export function refusedSetting(error, request, extras = []) {
     const longest = LENGTHS.some(name => message.includes(name)) ? longestAnswer(message, asked) : null;
     if (longest) return ['length', longest];
   }
+  if (request.messages && text.includes('reasoning_content')) {
+    if (THOUGHT_MISSING.test(text)) return ['thoughts', NO_THOUGHT];
+    if (THOUGHT_UNKNOWN.some(word => text.includes(word))) return ['thoughts', null];
+  }
   if (!refused) return null;
   // GPT-5.6 and later call tools over Chat Completions only without reasoning.
   if (request.tools && request.messages && request.reasoning_effort !== 'none' && text.includes('reasoning_effort') && text.includes('tools'))
@@ -73,8 +81,15 @@ export function refusedSetting(error, request, extras = []) {
   return null;
 }
 
+function withThoughts(message, instead) {
+  if (message.role !== 'assistant' || instead && message.reasoning_content) return message;
+  const { reasoning_content: _thought, ...rest } = message;
+  return instead ? { ...rest, reasoning_content: instead } : rest;
+}
+
 function without(request, refused, extras) {
   const result = { ...request };
+  if ('thoughts' in refused && result.messages) result.messages = result.messages.map(message => withThoughts(message, refused.thoughts));
   for (const name of extras) if (name in refused) delete result[name];
   if ('temperature' in refused) delete result.temperature;
   if ('max_tokens' in refused && 'max_tokens' in result) { result.max_completion_tokens = result.max_tokens; delete result.max_tokens; }
