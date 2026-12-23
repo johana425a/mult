@@ -26,7 +26,7 @@ import { createUserMessage, freezeMessage, IMAGE_OFFLOAD_REQUIRED_CODE, LlmError
 import { SessionId, deriveEventMessage } from '@deepseek-ai/dsh-session';
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import { randomUUID, createHash } from 'node:crypto';
-import { realpath, lstat, stat, mkdir, readFile, readdir } from 'node:fs/promises';
+import { realpath, lstat, stat, readFile, readdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { resolve, dirname, basename, relative, isAbsolute, sep, join } from 'node:path';
 import { createWorkspaceManagement, managementError, validNativeSnapshot, sameNativeSnapshot } from './workspace_management.mjs';
@@ -51,6 +51,7 @@ import { BEFORE_QUESTION, installSupersededContext, withoutLessonState } from '.
 import { installEarlierAnswers } from './earlier_answers.mjs';
 import { ModelCalls } from './model_calls.mjs';
 import { openStateJournal, readStateFile, writeStateFile } from './state_files.mjs';
+import { putWorkspaceRecordsInOrder, saveFolders } from './workspace_records.mjs';
 
 export const WORKSPACE_TOOLS = ['read', 'read_image', 'read_document', 'read_document_image', 'document_engine_status', 'prepare_documents', 'document_queue', 'load_workspace_dependencies', 'load_harness_tools', 'catalog_workspace', 'read_task_progress', 'save_task_progress', 'write', 'edit', 'glob', 'grep', 'pwsh', 'todo_write', 'job_output', 'job_list', 'job_kill', 'web_search', 'web_fetch', 'ask_user_question', 'exit_plan_mode', 'present'];
 // A 20 MB image, the most the chat accepts, as base64.
@@ -360,6 +361,7 @@ export async function createWorkspaceAdapter(ctx, options) {
     join(homedir(), '.gemini'), join(homedir(), '.aws'), join(homedir(), '.azure'), join(homedir(), '.kube'),
     join(homedir(), 'AppData', 'Roaming', 'Claude'), join(homedir(), 'AppData', 'Local', 'Claude'),
   ].map(canonicalExisting));
+  await putWorkspaceRecordsInOrder(options.profile);
   await ctx.plugin(Storage);
   await ctx.plugin(StorageJson, { root: join(options.profile, 'storage') });
   await ctx.plugin(StorageDomain, { backend: 'json' });
@@ -1114,11 +1116,7 @@ export async function createWorkspaceAdapter(ctx, options) {
       if (req.signal?.aborted) abort();
     });
   });
-  async function folderSummary() {
-    const destination = join(options.profile, 'workspace-folders.json');
-    await mkdir(dirname(destination), { recursive: true });
-    await writeStateFile(destination, JSON.stringify({ schema: 1, folders: registry().list().filter(publicWorkspace).map(item => item.path) }), { mode: 0o600 });
-  }
+  const folderSummary = () => saveFolders(options.profile, registry().list().filter(publicWorkspace));
   async function localInstructions(root) {
     const sections = [];
     try {

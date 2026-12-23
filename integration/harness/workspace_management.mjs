@@ -1,6 +1,6 @@
 /** Durable display/archive overlays. Never deletes an official workspace or session. */
-import { readFile, mkdir } from 'node:fs/promises';
-import { writeStateFile } from './state_files.mjs';
+import { mkdir } from 'node:fs/promises';
+import { readStateFile, writeStateFile } from './state_files.mjs';
 import { join, normalize } from 'node:path';
 import { randomUUID } from 'node:crypto';
 
@@ -19,22 +19,20 @@ export const sameNativeSnapshot = (row, expected) => Boolean(row && expected
 
 export async function createWorkspaceManagement(profile) {
   const path = join(profile, 'workspace-management.json');
-  let state = { schema: 1, workspaces: {}, reservations: {} };
-  try {
-    const parsed = JSON.parse(await readFile(path, 'utf8'));
-    if (parsed.schema !== 1 || !parsed.workspaces || !parsed.reservations
-        || Array.isArray(parsed.workspaces) || Array.isArray(parsed.reservations)) throw managementError('workspace_management_corrupt');
-    for (const [id, row] of Object.entries(parsed.workspaces)) {
-      if (!identity(id) || typeof row !== 'object' || typeof row.archived !== 'boolean'
-          || (row.name !== undefined && (typeof row.name !== 'string' || !row.name.trim() || row.name.length > 200))) {
-        throw managementError('workspace_management_corrupt');
-      }
+  // Without the record an archived workspace is listed again, and the learner can
+  // archive it again. A Host that does not start answers nothing at all.
+  let state = await readStateFile(path) ?? { schema: 1, workspaces: {}, reservations: {} };
+  if (state.schema !== 1 || !state.workspaces || !state.reservations
+      || Array.isArray(state.workspaces) || Array.isArray(state.reservations)) throw managementError('workspace_management_corrupt');
+  for (const [id, row] of Object.entries(state.workspaces)) {
+    if (!identity(id) || typeof row !== 'object' || typeof row.archived !== 'boolean'
+        || (row.name !== undefined && (typeof row.name !== 'string' || !row.name.trim() || row.name.length > 200))) {
+      throw managementError('workspace_management_corrupt');
     }
-    for (const [id, row] of Object.entries(parsed.reservations)) {
-      if (!identity(id) || !identity(row.transaction_id) || !row.patch || !row.before) throw managementError('workspace_management_corrupt');
-    }
-    state = parsed;
-  } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  }
+  for (const [id, row] of Object.entries(state.reservations)) {
+    if (!identity(id) || !identity(row.transaction_id) || !row.patch || !row.before) throw managementError('workspace_management_corrupt');
+  }
   let queue = Promise.resolve();
   async function mutate(change) {
     const run = queue.then(async () => {
