@@ -393,13 +393,14 @@ class TheWholeWay(TakesNotes, ABook):
 
         with mock.patch.object(bus, 'emit', listen):
             waiting = asyncio.create_task(self.engine.confirm_proposal(book_id=book.id))
-            while not any('materials_reading' in str(event) for event in heard):
+            # Half of the notes are written. The model is still at it.
+            while not any(event.metadata.get('pages_read') for event in heard):
                 await asyncio.sleep(0.01)
             self.model.gate.set()
             await waiting
         told = [(event.metadata.get('pages_read'), event.metadata.get('page_count')) for event in heard
                 if 'materials_reading' in str(event)]
-        self.assertEqual((told[0], told[-1]), ((0, 60), (None, None)))
+        self.assertEqual(told[-2:], [(30, 60), (None, None)])
 
     async def test_the_overview_names_the_pages_that_are_in_no_chapter(self):
         book = await self.created()

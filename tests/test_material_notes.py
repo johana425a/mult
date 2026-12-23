@@ -30,10 +30,11 @@ class Model:
         self.answers: list = []
         self.gate: asyncio.Event | None = None
 
-    async def __call__(self, system, prompt, max_tokens, effort):
+    async def __call__(self, system, prompt, max_tokens, effort, heard=lambda _so_far: None):
         self.asked.append((system, prompt, effort))
         answer = self.answers.pop(0) if self.answers else self.notes
         if self.gate is not None:
+            heard(self.notes(prompt, share=0.5))
             await self.gate.wait()
         answer = answer(prompt) if callable(answer) else answer
         if isinstance(answer, Exception):
@@ -342,6 +343,37 @@ class WaitingForThem(NotesCase):
         self.assertEqual(told[1], (None, None))
         self.assertEqual(told[-1], (None, None))
         self.assertTrue(all(count == 300 for _, count in told if count is not None))
+
+    def test_the_number_of_pages_grows_while_the_notes_are_written(self):
+        """Four parts at once end at the same time, and until then it stood at 0 of 300."""
+        told = []
+
+        async def tell(*pages):
+            told.append(pages)
+            if pages[0]:
+                self.model.gate.set()
+
+        async def turn():
+            self.model.gate = asyncio.Event()
+            reading = await read_materials({'b': pdf(100)}, {}, language='zh', ask=self.model)
+            with mock.patch.object(material_notes, '_TELL_SECONDS', 0.02):
+                self.assertTrue(await reading.wait(20, tell))
+
+        asyncio.run(turn())
+        self.assertEqual(told[0], (0, 100))
+        read, count = told[1]
+        self.assertTrue(20 < read < 80 and count == 100, told)
+
+    def test_the_thoughts_of_a_model_are_not_its_notes(self):
+        async def stream(**_request):
+            for chunk in ('<think>[1-90]', ' 先看\n[91] 全部\n</think>', '[1-3] 绪论｜', '甲\n[4-', '6] 酶｜乙'):
+                yield chunk
+
+        heard = []
+        with mock.patch('deeptutor.services.llm.stream', stream):
+            reply = asyncio.run(material_notes._ask_the_model('', '', 100, None, heard.append))
+        self.assertEqual(heard, ['', '[1-3] 绪论｜甲\n[4-'])
+        self.assertEqual(reply.text, '[1-3] 绪论｜甲\n[4-6] 酶｜乙')
 
     def test_a_part_that_ends_while_another_plan_looks_for_it_is_read_once(self):
         """A learner confirms a proposal while the reading behind it comes to its end."""

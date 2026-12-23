@@ -64,6 +64,8 @@ _LONGEST_NOTE = 600
 _MOST_PER_NOTE = 6_000
 #: The model gets the rest of a part once more when its notes stop short.
 _ATTEMPTS = 3
+#: Whoever waits hears this often how far the notes have got.
+_TELL_SECONDS = 1.0
 #: Lines that stand in for the notes on one part.
 _MOST_HEADINGS = 40
 _PAGES = {("page",), ("slide",)}
@@ -82,8 +84,9 @@ class Reply:
     whole: bool = True
 
 
-#: Asks the model: the instructions, the text, room for the answer, and how hard to think.
-Ask = Callable[[str, str, int, "str | None"], Awaitable[Reply]]
+#: Asks the model: the instructions, the text, room for the answer, how hard to think,
+#: and who hears the answer while it is written.
+Ask = Callable[[str, str, int, "str | None", Callable[[str], None]], Awaitable[Reply]]
 
 _SAY = {
     "zh": {
@@ -370,7 +373,12 @@ def _thin(rows: Sequence[_Row], part: _Part, first: int) -> bool:
 
 
 async def _take_notes(
-    part: _Part, names: Mapping[str, str], language: str, ask: Ask, reply_tokens: int
+    part: _Part,
+    names: Mapping[str, str],
+    language: str,
+    ask: Ask,
+    reply_tokens: int,
+    reached: Callable[[int], None],
 ) -> tuple[list[_Row], bool]:
     """The notes on *part*, and whether they go to its end."""
     from deeptutor.services.llm.reasoning_params import RETRY_REASONING_EFFORT
@@ -389,7 +397,13 @@ async def _take_notes(
             limit=limit,
         )
         try:
-            reply = await ask(system, part.told(names, language, first), reply_tokens, effort)
+            reply = await ask(
+                system,
+                part.told(names, language, first),
+                reply_tokens,
+                effort,
+                lambda so_far, first=first: reached(_reaches(_rows_in(so_far, part, first))),
+            )
         except Exception:
             if not rows:
                 raise
@@ -696,12 +710,15 @@ class Reading:
     def pages(self) -> tuple[int, int]:
         """How many pages have been read, and of how many. Nothing for texts without pages."""
         self._collect()
-        read = [at for at in self._rows if at not in self._tasks]
-        count = sum(map(self._pages_in, {*read, *self._tasks}))
-        return sum(map(self._pages_in, read)), count
+        read = sum(self._pages_in(at) for at in self._rows if at not in self._tasks)
+        count = read + sum(map(self._pages_in, self._tasks))
+        there = [(at, _reached.get(task, 0)) for at, task in self._tasks.items()]
+        return read + sum(self._pages_in(at, passages) for at, passages in there), count
 
-    def _pages_in(self, at: int) -> int:
-        return sum(stretch.place[:1] in _PAGES for stretch in self._parts[at].stretches)
+    def _pages_in(self, at: int, passages: int | None = None) -> int:
+        """The pages in a part, or in the first *passages* of it."""
+        stretches = self._parts[at].stretches[:passages]
+        return sum(stretch.place[:1] in _PAGES for stretch in stretches)
 
     async def wait(self, seconds: float, tell: Tell | None = None) -> bool:
         """Wait for the rest of it. What is not there after *seconds* goes on being read.
@@ -716,11 +733,13 @@ class Reading:
                     told = self.pages
                     await tell(*told)
                 await asyncio.wait(
-                    list(self._tasks.values()), timeout=left, return_when=asyncio.FIRST_COMPLETED
+                    list(self._tasks.values()),
+                    timeout=min(left, _TELL_SECONDS) if tell else left,
+                    return_when=asyncio.FIRST_COMPLETED,
                 )
         except asyncio.CancelledError:
             for task in self._tasks.values():
-                if task not in _asked:
+                if task not in _reached:
                     task.cancel()
             raise
         if tell and told is not None:
@@ -828,8 +847,9 @@ _gates: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] 
 )
 #: By what they read, so that a goal and a book ask for the same pages once.
 _running: dict[str, _Task] = {}
-#: The ones whose request has gone out. It is paid for, and its answer is kept.
-_asked: weakref.WeakSet[_Task] = weakref.WeakSet()
+#: The ones whose request has gone out, and how many passages the notes have got
+#: to. Such a request is paid for, and its answer is kept.
+_reached: weakref.WeakKeyDictionary[_Task, int] = weakref.WeakKeyDictionary()
 
 
 def _being_read(key: str) -> _Task | None:
@@ -852,9 +872,12 @@ def _begin(
     gate = _gates.setdefault(asyncio.get_running_loop(), asyncio.Semaphore(_AT_ONCE))
 
     async def read() -> list[_Row]:
+        def reached(passages: int) -> None:
+            _reached[task] = max(passages, _reached.get(task, 0))
+
         async with gate:
-            _asked.add(asyncio.current_task())
-            rows, finished = await _take_notes(part, names, language, ask, reply_tokens)
+            reached(0)
+            rows, finished = await _take_notes(part, names, language, ask, reply_tokens, reached)
         if finished:
             await asyncio.to_thread(_keep, key, rows)
         return rows
@@ -890,7 +913,11 @@ def _model() -> tuple[int, bool]:
 
 
 async def _ask_the_model(
-    system: str, prompt: str, max_tokens: int, effort: str | None
+    system: str,
+    prompt: str,
+    max_tokens: int,
+    effort: str | None,
+    heard: Callable[[str], None],
 ) -> Reply:
     from deeptutor.services.llm import clean_thinking_tags, stream
     from deeptutor.services.llm.types import StreamOutcome
@@ -904,6 +931,8 @@ async def _ask_the_model(
         outcome=outcome,
     ):
         chunks.append(chunk)
+        if "\n" in chunk:
+            heard(clean_thinking_tags("".join(chunks)))
     return Reply(clean_thinking_tags("".join(chunks)), not outcome.unfinished)
 
 
