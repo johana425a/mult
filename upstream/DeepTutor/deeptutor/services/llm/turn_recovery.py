@@ -141,7 +141,7 @@ _AUTH_MARKERS = (
 _USED_UP = re.compile(
     r"insufficient[ _](?:user[ _])?(?:quota|balance|credits?|funds)|(?:balance|quota) is (?:insufficient|not enough)"
     r"|(?<!disk )quota exceeded|exceeded_current_quota|exceeded your current quota|requires billing|credit balance|a usage limit for this account"
-    r"|overdue|arrearage|in good standing|unpaid fees|free tier of the model has been exhausted"
+    r"|overdue|arrear|in good standing|unpaid fees|free tier of the model has been exhausted"
     r"|key limit exceeded|set usage limit|budgetlimitexceeded|free-models-per-day"
     r"|欠费|余额不足|额度不足|额度已|额度失败|使用上限|套餐已|订阅套餐|公平使用策略"
     r"|usage[ _]limit (?:has been )?reached|limit exhausted|(?:subscription|package) has expired|plan does not yet include|fair usage policy"
@@ -301,6 +301,11 @@ def names_used_up_account(words: str) -> bool:
     return bool(_USED_UP.search(words))
 
 
+def is_empty_account(status: int | None, words: str) -> bool:
+    """Whether a service refused because the account has nothing left (lower-case *words*)."""
+    return status == 402 or (names_used_up_account(words) or status == 429) and is_used_up(words)
+
+
 def exception_chain(exc: BaseException | None, limit: int = 8) -> list[BaseException]:
     chain: list[BaseException] = []
     current = exc
@@ -388,7 +393,7 @@ def classify_failure(
     if status is None:
         status = status_code_of(exc) or status_from_text(words)
 
-    if status == 402 or (names_used_up_account(words) or status == 429) and is_used_up(words):
+    if is_empty_account(status, words):
         return QUOTA
     if status in _AUTH_STATUSES or any(marker in words for marker in _AUTH_MARKERS):
         return AUTH

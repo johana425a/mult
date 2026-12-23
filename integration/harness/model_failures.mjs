@@ -100,7 +100,7 @@ export function statedWait(words) {
  * The words are those of their error pages. The same as in deeptutor/services/llm/turn_recovery.py. */
 const USED_UP = new RegExp('insufficient[ _](?:user[ _])?(?:quota|balance|credits?|funds)|(?:balance|quota) is (?:insufficient|not enough)'
   + '|(?<!disk )quota exceeded|exceeded_current_quota|exceeded your current quota|requires billing|credit balance|a usage limit for this account'
-  + '|overdue|arrearage|in good standing|unpaid fees|free tier of the model has been exhausted'
+  + '|overdue|arrear|in good standing|unpaid fees|free tier of the model has been exhausted'
   + '|key limit exceeded|set usage limit|budgetlimitexceeded|free-models-per-day'
   + '|欠费|余额不足|额度不足|额度已|额度失败|使用上限|套餐已|订阅套餐|公平使用策略'
   + '|usage[ _]limit (?:has been )?reached|limit exhausted|(?:subscription|package) has expired|plan does not yet include|fair usage policy');
