@@ -105,7 +105,7 @@ async def listed_work():
 
 def settle(folder, direct=True):
     """DeepTutor with its data in *folder*, as the app starts it. Returns its default workspace."""
-    os.environ['DEEPSTEAM_HOST_MODELS'] = '1' if direct else ''
+    os.environ['DEEPSTEAM_HOST_MODELS'] = '1' if direct else '0'
     os.environ['DEEPSTEAM_STATE_ROOT'] = str(folder)
     sys.path[:0] = [str(ROOT / 'runtime/deeptutor-packages'), str(ROOT / 'upstream/DeepTutor'), str(ROOT), str(ROOT / 'scripts')]
     import deeptutor_runtime as dt

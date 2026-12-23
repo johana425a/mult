@@ -7,8 +7,13 @@
   "default_timezone": "runtime_local",
   "scope": "source_tests_notices_and_sanitized_records",
   "file_manifest": "PUBLIC-SOURCE-MANIFEST.json",
+<<<<<<< HEAD
   "source_files_hashed": 12918,
   "source_manifest_sha256": "bb84665bdad81c46f0cc7efa1d4e877efcfb244adc1dbc812c32ee224fa3e167",
+=======
+  "source_files_hashed": 12876,
+  "source_manifest_sha256": "582dfd98d9e548afd6998ce7b9befbd3901a121c075e808e03567056f5d091e2",
+>>>>>>> claude/project-thread-56gtcj
   "runtime_binaries_included": false,
   "model_weights_included": false,
   "user_data_included": false,

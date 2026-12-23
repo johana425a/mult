@@ -18,7 +18,7 @@ from typing import Any
 log = logging.getLogger(__name__)
 
 VERSION = 1
-#: Until the direct way has been compared with real models, it is chosen here.
+#: '0' brings back the way from before, on which the backend calls the models itself.
 SWITCH = 'DEEPSTEAM_HOST_MODELS'
 _TOOL = {'type': 'function', 'function': {'name': 'probe', 'description': '', 'parameters': {'type': 'object', 'properties': {}}}}
 _SEARCH = {'type': 'function', 'function': {'name': 'web_search', 'parameters': {}}}
@@ -33,7 +33,7 @@ _LENGTHS = ('max_tokens', 'max_completion_tokens', 'max_output_tokens')
 
 
 def host_models_enabled() -> bool:
-    return os.environ.get(SWITCH, '').strip().lower() in ('1', 'true', 'on')
+    return os.environ.get(SWITCH, '').strip().lower() not in ('0', 'false', 'off')
 
 
 def host_connection(config: Any) -> dict[str, Any] | None:
