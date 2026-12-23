@@ -23,6 +23,7 @@ sys.path[:0] = [str(Path(__file__).resolve().parent)]
 from harness_chat_smoke import ROOT, port, serve  # noqa: E402
 
 KEY = 'sk-fixture-direct-models-731'
+ANSWER = 'The file says 细胞膜.'
 
 
 class Provider:
@@ -56,7 +57,7 @@ class Provider:
         if not body.get('stream'):
             await begin(b'application/json')
             return await piece(json.dumps({'id': 'c', 'object': 'chat.completion', 'created': 1, 'model': body['model'], 'usage': usage,
-                'choices': [{'index': 0, 'message': {'role': 'assistant', 'content': '细胞膜'}, 'finish_reason': 'stop'}]}), last=True)
+                'choices': [{'index': 0, 'message': {'role': 'assistant', 'content': ANSWER}, 'finish_reason': 'stop'}]}), last=True)
         await begin()
         if 'never ends' in text:
             await piece(chunk({'role': 'assistant', 'content': 'Slowly '}))
@@ -71,8 +72,8 @@ class Provider:
                 'function': {'name': 'read', 'arguments': json.dumps({'file_path': self.file})}}]}))
             await piece(chunk({}, 'tool_calls', usage=usage) + 'data: [DONE]\n\n', last=True)
             return
-        await piece(chunk({'role': 'assistant', 'content': 'The file says '}))
-        await piece(chunk({'content': '细胞膜.'}) + chunk({}, 'stop', usage=usage) + 'data: [DONE]\n\n', last=True)
+        await piece(chunk({'role': 'assistant', 'content': ANSWER[:14]}))
+        await piece(chunk({'content': ANSWER[14:]}) + chunk({}, 'stop', usage=usage) + 'data: [DONE]\n\n', last=True)
 
 
 def shape(request):
@@ -250,11 +251,11 @@ async def exercise(folder, direct):
                         conversation.append(event['session_id'])
                         return answer, event['metadata'], [shape(item) for item in provider.asked[before:]]
         answer, meta, asked = await turn('Please read the file fixture.txt')
-        assert meta['status'] == 'completed' and answer.count('The file says 细胞膜.') == 1, (answer, meta)
+        assert meta['status'] == 'completed' and answer.count(ANSWER) == 1, (answer, meta)
         result['chat'], result['usage'] = asked, (meta.get('usage_summary') or {}).get('total_tokens')
         # Every turn has a connection of its own, and yet the model is the same.
         answer, meta, asked = await turn('What else does it say?', session=conversation[0])
-        assert meta['status'] == 'completed' and answer == 'The file says 细胞膜.', (answer, meta)
+        assert meta['status'] == 'completed' and answer == ANSWER, (answer, meta)
         result['second question'] = asked
         earlier = [item for item in provider.asked[-1]['body']['messages'] if item['role'] == 'assistant']
         assert len(earlier) == 2 and all(item['reasoning_content'] == 'THOUGHT_731' for item in earlier), earlier
@@ -264,11 +265,11 @@ async def exercise(folder, direct):
         await asyncio.wait_for(provider.stopped.wait(), 10)
         from deeptutor.services.llm import complete
         before = len(provider.asked)
-        assert await complete('翻译：cell membrane', system_prompt='Translate.', max_retries=0) == '细胞膜'
+        assert await complete('翻译：cell membrane', system_prompt='Translate.', max_retries=0) == ANSWER
         result['feature'] = [shape(item) for item in provider.asked[before:]]
         assert app.without_host == [], app.without_host
         if direct:
-            assert await listed_work() == {'said': '细胞膜'}
+            assert await listed_work() == {'said': ANSWER}
         # Two requests of the first question, one of the second and the stopped one, then the feature's and the listed work's.
         assert app.way == ({'backend': 0, 'relayed': 2} if direct else {'backend': 4, 'relayed': 0}), app.way
     return result
