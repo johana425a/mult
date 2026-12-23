@@ -213,9 +213,12 @@ def _runtime_availability(name: str, *, coming_soon: bool = False) -> tuple[bool
 
 
 @router.get("", response_model=ToolsListResponse)
-async def list_builtin_tools() -> ToolsListResponse:
+def list_builtin_tools() -> ToolsListResponse:
     """Return all built-in tools the chat agent can invoke, plus any
-    coming-soon placeholders for the settings page."""
+    coming-soon placeholders for the settings page.
+
+    Not a coroutine: the first list loads every tool and capability, which must
+    not hold up the event loop."""
     from deeptutor.capabilities import capability_tool_owners
 
     enabled_optional = set(get_enabled_optional_tools())

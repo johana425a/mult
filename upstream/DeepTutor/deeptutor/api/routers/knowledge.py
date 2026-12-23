@@ -1575,8 +1575,11 @@ class LlamaIndexConfigUpdate(BaseModel):
 
 
 @router.get("/knowledge-bases/rag-pipelines/llamaindex/config")
-async def get_llamaindex_pipeline_config():
+def get_llamaindex_pipeline_config():
     """Read the LlamaIndex engine's retrieval + chunking knobs.
+
+    Not a coroutine: the first reader loads the library, which takes seconds,
+    and does so in a thread of its own.
 
     ``retrieval_profile`` is what is *configured*; ``effective_retrieval_profile``
     is what would actually run — a hybrid configuration degrades to vector-only

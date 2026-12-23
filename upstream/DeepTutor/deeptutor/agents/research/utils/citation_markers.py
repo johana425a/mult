@@ -18,6 +18,10 @@ _LINKED_RE = re.compile(rf"`?\[(?P<id>{_ID})\]`?\((?P<target>[^)\n]*)\)")
 #: Everything in square brackets that starts like a marker, with the page, with
 #: several numbers, or with a number that was never given out.
 _GROUP_RE = re.compile(r"[ \t]*`?\[(?P<body>(?:CIT|PLAN)-\d[^\[\]\n]{0,200})\]`?(?!\()")
+#: The marker as the instructions spell it, copied by a writer that had no evidence.
+_WITHOUT_NUMBER_RE = re.compile(
+    r"[ \t]*`?\[(?:CIT|PLAN)(?:-(?:\.{2,}|…+|[xXnN?*]+(?:-[xXnN?*]+)?)?)?\]`?(?:\([^)\n]*\))?"
+)
 _PARTS_RE = re.compile(r"\s*(?:[,，;；、&]|\band\b|和|与)\s*")
 _PAGES_RE = re.compile(
     r"(?:第|pp?\.?|pages?|页码?)?\s*(\d+)\s*(?:[-–—~～至到]\s*(?:第|pp?\.?)?\s*(\d+)\s*)?页?", re.I
@@ -45,8 +49,9 @@ def tidy_markers(
 ) -> str:
     """Every marker as ``[CIT-1-01]``, with the page beside it.
 
-    A number that was never given out has no source and is dropped. *place_of*
-    says which page a number stands for: that page is not said a second time.
+    A marker without a number, or with one that was never given out, has no
+    source and is dropped. *place_of* says which page a number stands for: that
+    page is not said a second time.
     """
 
     def beside(citation_id: str, places: list[str]) -> str:
@@ -85,7 +90,7 @@ def tidy_markers(
         lead = match.group(0)[: len(match.group(0)) - len(match.group(0).lstrip(" \t"))]
         return lead + written
 
-    return _GROUP_RE.sub(grouped, _LINKED_RE.sub(linked, text))
+    return _GROUP_RE.sub(grouped, _LINKED_RE.sub(linked, _WITHOUT_NUMBER_RE.sub("", text)))
 
 
 __all__ = ["tidy_markers"]

@@ -613,6 +613,13 @@ def test_a_marker_is_read_however_a_model_writes_it(written, shown):
 
 
 @pytest.mark.parametrize('written,shown', [
+    ('还受激素调节。[CIT-...]', '还受激素调节。'), ('增大 `[CIT-…]`，不变', '增大，不变'), ('增大 [CIT-x-xx](#ref)。', '增大。'), ('增大 [CIT-?]。', '增大。'),
+    ('[PLAN-...] 增大 [CIT-1-01][CIT-]。', ' 增大 [CIT-1-01]。'), ('检索词 [CITE] 与 [CIT 2024]', '检索词 [CITE] 与 [CIT 2024]')])
+def test_a_marker_copied_from_the_instructions_is_not_shown(written, shown):
+    assert tidy_markers(written, {'CIT-1-01'}.__contains__, chinese=True) == shown
+
+
+@pytest.mark.parametrize('written,shown', [
     ('增大 [CIT-0-02 p4]。', '增大 [CIT-0-02]。'), ('增大 [CIT-0-02] （第 4 页）。', '增大 [CIT-0-02] （第 4 页）。'), ('增大 [CIT-0-02 《第一讲.pdf》第 4 页]。', '增大 [CIT-0-02]。'),
     ('增大 [CIT-0-02 第 4 页，表 1]。', '增大 [CIT-0-02]（表 1）。'), ('增大 [CIT-0-02 第 7 页]。', '增大 [CIT-0-02]（第 7 页）。')])
 def test_the_page_that_a_number_stands_for_is_not_said_twice(written, shown):

@@ -36,6 +36,16 @@ class DesktopPublicNavigationTests(unittest.TestCase):
         self.assertNotIn('localhost', json.dumps(value))
         self.assertEqual(value['counts'], {'materials': 0, 'lessons': 0, 'attempts': 0})
 
+    def test_the_page_offers_the_filmed_lesson_only_where_it_is(self):
+        film = Path(self.temp.name) / 'lesson.mp4'
+        with patch.object(self.api, 'healthy', new=AsyncMock(return_value=True)), \
+                patch.object(self.api, 'DEMO_VIDEO', film):
+            self.assertIs(self.client.get('/api/status').json()['example_video'], False)
+            self.assertEqual(self.client.get('/api/demo-video').status_code, 404)
+            film.write_bytes(b'film')
+            self.assertIs(self.client.get('/api/status').json()['example_video'], True)
+            self.assertEqual(self.client.get('/api/demo-video').content, b'film')
+
     def test_browser_development_entries_only_allow_known_destinations(self):
         for name, destination in [('learning', '/today'), ('settings', '/settings'), ('classroom', '/')]:
             response = self.client.get('/open/' + name, follow_redirects=False)

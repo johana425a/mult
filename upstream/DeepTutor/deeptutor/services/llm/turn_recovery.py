@@ -1138,7 +1138,7 @@ _TOO_LONG = re.compile(
     r"prompt (?:exceeds max length|超长)|(?:prompt_|total_|input)token\w*\W.{0,60}max_(?:model_)?seq_len"
     r"|(?:prompt |input )token count.{0,40}exceeds|(?:model token|token length exceed model) limit"
     r"|maximum (?:prompt|model|allowed input) length|range of input length|max message tokens"
-    r"|reduce the length of (?:the|your) (?:messages|prompt|input)|context (?:size|limit)"
+    r"|reduce the length of (?:the|your) (?:messages|prompt|input)|context (?:size|limit)|max input characters"
     r"|(?:输入|提示词|内容)(?:超长|过长)|上下文(?:长度|窗口)?.{0,6}(?:超|过长)|超[过出].{0,12}上下文",
     re.IGNORECASE,
 )
@@ -1150,7 +1150,7 @@ _CONTEXT_LIMITS = tuple(
     for pattern in (
         r"maximum context length(?: of| is)?\s*\(?([\d,]+)",
         r"\bn_ctx\W{1,5}([\d,]+)",
-        r"(?:maximum (?:prompt|model|allowed input) length|maximum number of tokens allowed"
+        r"(?:maximum (?:prompt|model|allowed input) length|maximum number of tokens allowed|configured limit"
         r"|context (?:length|window|size)|token limit|exceeds the limit)(?: of| is|:)?\s*\(?([\d,]+)",
         r"input length should be \[\d+,\s*([\d,]+)\]",
         r"([\d,]+)(?: tokens?)? maximum\b",

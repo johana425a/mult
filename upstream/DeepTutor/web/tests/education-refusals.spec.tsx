@@ -143,3 +143,30 @@ describe("a lesson form that is not complete", () => {
     expect(screen.getByRole("button", { name: "生成课堂" })).toBeEnabled();
   });
 });
+
+describe("the filmed example lesson", () => {
+  const button = () => screen.queryByRole("button", { name: "看一段教学视频" });
+
+  it.each([
+    [{}, false],
+    [{ example_video: false }, false],
+    [{ example_video: true }, true],
+  ])("is offered only where the program carries it: %o", async (status, offered) => {
+    services("");
+    const answer = vi.mocked(deepsteamServiceFetch).getMockImplementation()!;
+    let asked = 0;
+    vi.mocked(deepsteamServiceFetch).mockImplementation(async (url, options) => {
+      if (!String(url).endsWith("/status")) return answer(url, options);
+      asked += 1;
+      return new Response(JSON.stringify(status));
+    });
+    render(<EducationStudio />);
+    await waitFor(() => expect(asked).toBe(1));
+    expect(screen.getByRole("button", { name: "打开示例课堂" })).toBeInTheDocument();
+    if (offered) await waitFor(() => expect(button()).toBeInTheDocument());
+    else {
+      await waitFor(() => expect(screen.getAllByText("细胞讲义").length).toBeGreaterThan(0));
+      expect(button()).toBeNull();
+    }
+  });
+});

@@ -122,6 +122,19 @@ for (const [name, declared, silent, refused] of [['declared', 20480, false, 0], 
   });
 }
 
+test('a refusal without a size is understood when a request leaves out parts of old messages', { skip: !python, timeout: 120000 }, async () => {
+  const f = await conversation({ window: 1000000 }), more = { runtime_context: 'The folder holds these notes. ' + 'membranes.pdf '.repeat(300) };
+  try {
+    for (let i = 1; i <= 8; i += 1) await f.ask(i === 1 ? FACT : `Question ${i}: go on.`, more);
+    Object.assign(f.limits, { window: 20480, declared: 1000000, silent: true });
+    for (let i = 9; i <= 11; i += 1) {
+      const { state, sent } = await f.ask(`Question ${i}: go on.`, more);
+      assert.equal(state.status, 'completed', `turn ${i}: ${JSON.stringify(state.error)} ${sizes(sent)}`);
+      assert.ok(sent.at(-1).text.includes(FACT), `turn ${i} lost the first requirement`);
+    }
+  } finally { await f.close(); }
+});
+
 test('space is shared evenly and a cut text says how much is missing', () => {
   assert.equal(evenLimit([10, 20], 100), Infinity);
   assert.equal(evenLimit([10, 100, 100], 110), 50);
