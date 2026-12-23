@@ -5,6 +5,7 @@ DeepSteam tries again, and does not wait where that cannot help.
 """
 from __future__ import annotations
 
+import importlib
 import importlib.util
 import os
 from pathlib import Path
@@ -38,6 +39,11 @@ class AsOnWindows(unittest.TestCase):
     """The same on every system: calls of the system that refuse as often as a test says."""
 
     def setUp(self) -> None:
+        # Everything is as before when the test has ended.
+        before = patch.multiple(os, **{name: getattr(os, name) for name in CHANGED})
+        before.start()
+        self.addCleanup(before.stop)
+        system = importlib.import_module(os.name)
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name)
@@ -46,7 +52,7 @@ class AsOnWindows(unittest.TestCase):
         self.waited: list[float] = []
 
         def refusing(name):
-            really = getattr(os, name)
+            really = getattr(system, name)
 
             def call(path, *more, **options):
                 self.asked += 1
@@ -56,14 +62,13 @@ class AsOnWindows(unittest.TestCase):
 
             return call
 
-        # Everything is as before when the test has ended, also what the module changes.
-        changed = patch.multiple(os, **{name: refusing(name) for name in CHANGED})
-        changed.start()
-        self.addCleanup(changed.stop)
         clock = patch.object(time, "sleep", self.waited.append)
         clock.start()
         self.addCleanup(clock.stop)
+        # On Windows the module changes these calls as soon as it is loaded.
         module = _module()
+        for name in CHANGED:
+            setattr(os, name, refusing(name))
         with patch.object(module, "sys", SimpleNamespace(platform="win32")):
             module.wait_for_other_programs()
 

@@ -26,7 +26,10 @@ function Service([string]$Name) {
     $process.WaitForExit()
     Write-Host ("{0}: exit {1}, {2:n0} s" -f $Name, $process.ExitCode, ((Get-Date) - $clock).TotalSeconds)
     if ($process.ExitCode -ne 0) {
-        Get-Content -LiteralPath C:\tmp\e2e\service.out.txt, C:\tmp\e2e\service.err.txt -Encoding UTF8 | Select-Object -Last 40 | ForEach-Object { Write-Host "  | $_" }
+        Get-Content -LiteralPath C:\tmp\e2e\service.out.txt, C:\tmp\e2e\service.err.txt -Encoding UTF8 | Select-Object -First 90 | ForEach-Object { Write-Host "  | $_" }
+        Get-ChildItem (Join-Path $root 'logs') -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object {
+            Write-Host "==== $($_.FullName)"; Get-Content -LiteralPath $_.FullName -Encoding UTF8 -Tail 40 | ForEach-Object { Write-Host "  | $_" }
+        }
     }
     $script:Service = $process.ExitCode
 }
