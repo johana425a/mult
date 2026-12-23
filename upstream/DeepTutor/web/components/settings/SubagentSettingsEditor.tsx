@@ -1,4 +1,5 @@
 "use client";
+import { settingsErrorText } from "@/lib/learner-copy";
 import { PRODUCT_NAME } from "@/lib/product-brand";
 
 import { useSettings } from "@/features/settings/store/SettingsStore";
@@ -360,7 +361,7 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
       const stored = settings.backends?.[kind] ?? {};
       setLiveConfig({ ...defaultsForKind(kind), ...stored });
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(settingsErrorText(err));
     } finally {
       setLoading(false);
     }
@@ -377,7 +378,7 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
       // Actively re-pull this backend's catalog (CC scrapes /model live).
       setOptions(await syncBackendOptions(kind));
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(settingsErrorText(err));
     } finally {
       setSyncing(false);
     }

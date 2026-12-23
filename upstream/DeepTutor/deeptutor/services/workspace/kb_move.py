@@ -338,7 +338,7 @@ def move_kb(source_id: str, target_workspace_id: str) -> dict:
         assert_no_pending_recovery(reject_unreadable=True)
         plan = preview_kb_move(source_id, target_workspace_id)
         if plan["blockers"]:
-            raise WorkspaceError(" ".join(plan["blockers"]))
+            raise WorkspaceError("; ".join(plan["blockers"]))
         name = plan["name"]
         source_root, _ = _root(plan["source_workspace_id"])
         target_root, _ = _root(plan["target_workspace_id"])

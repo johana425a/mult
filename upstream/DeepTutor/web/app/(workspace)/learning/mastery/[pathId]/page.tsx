@@ -62,6 +62,7 @@ import {
   type BoardResult,
   type TopicSession,
 } from "@/lib/learning-api";
+import { doneOrTold } from "@/lib/done-or-told";
 import { tellWhenRead } from "@/lib/goal-materials";
 import { setPendingPrompt } from "@/lib/pending-prompt";
 import { startMasteryReview, startMasteryStudy } from "@/lib/mastery-review-start";
@@ -237,24 +238,20 @@ export default function MasteryTopicPage() {
 
   const handleReset = async () => {
     setMutationBusy(true);
-    try {
-      await redoProgress(pathId);
+    if (await doneOrTold(() => redoProgress(pathId))) {
       setSelectedId(null);
       await refresh();
       setConfirmAction(null);
-    } finally {
-      setMutationBusy(false);
     }
+    setMutationBusy(false);
   };
 
   const handleDelete = async () => {
     setMutationBusy(true);
-    try {
-      await deleteProgress(pathId);
+    if (await doneOrTold(() => deleteProgress(pathId), "delete")) {
       router.replace(scopedUrl(MASTERY_HOME));
-    } finally {
-      setMutationBusy(false);
     }
+    setMutationBusy(false);
   };
 
   const startBoardTutoring = async (knowledgePointName: string) => {

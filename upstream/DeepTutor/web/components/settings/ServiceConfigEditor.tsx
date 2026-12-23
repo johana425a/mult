@@ -68,6 +68,7 @@ import {
   stringifyExtraHeaders,
 } from "./shared";
 import type { AppLanguage } from "@/i18n/init";
+import { settingsErrorText } from "@/lib/learner-copy";
 
 // The protocol an endpoint speaks. Labels and hints are keyed by the backend
 // value so the select never invents a format the registry does not know.
@@ -442,7 +443,7 @@ export function ServiceConfigEditor({
       });
       setToast(t("Synced {{count}} models", { count: fetched.length }));
     } catch (error) {
-      setToast(error instanceof Error ? error.message : String(error));
+      setToast(settingsErrorText(error, "load"));
     } finally {
       setModelsSyncing(false);
     }

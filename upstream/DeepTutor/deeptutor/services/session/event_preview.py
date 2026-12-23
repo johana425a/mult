@@ -42,6 +42,7 @@ CARD_METADATA_KEYS = (
     "course_handoff",
     "mastery_handoff",
     "reading_evidence",
+    "confirmed_outline",
 )
 #: The same, for keys that hold a list. An empty list is not a card.
 CARD_LIST_METADATA_KEYS = ("workspace_items", "artifacts")

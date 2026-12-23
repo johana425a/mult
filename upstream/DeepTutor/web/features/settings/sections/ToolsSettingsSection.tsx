@@ -1,5 +1,6 @@
 "use client";
 
+import { settingsErrorText } from "@/lib/learner-copy";
 import Tooltip from "@/shared/ui/Tooltip";
 import { useStagedSettings } from "@/features/settings/store/useStagedSettings";
 import { useEffect, useMemo, useState } from "react";
@@ -120,7 +121,7 @@ export default function ToolsSettingsPage() {
         }
       } catch (err) {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : String(err));
+          setError(settingsErrorText(err));
         }
       }
     })();

@@ -4,13 +4,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { FolderPlus, Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { tellFailure } from "@/lib/done-or-told";
 import { useHydrated } from "@/hooks/useHydratedState";
 import Tooltip from "@/shared/ui/Tooltip";
 import { canPickWorkspaceDirectory, pickWorkspaceDirectory } from "@/lib/deepsteam-desktop";
 import { openWorkspaceFolder } from "@/lib/workspaces-api";
 import { scopedUrl, selectWorkspace } from "@/lib/workspace-scope";
-import { calmActionError } from "@/lib/learner-copy";
-import { notify } from "@/lib/notifications";
 
 /** True for Ctrl+O (Cmd+O on macOS) without Shift or Alt. */
 export function isAddWorkspaceShortcut(event: Pick<KeyboardEvent, "ctrlKey" | "metaKey" | "shiftKey" | "altKey" | "key">): boolean {
@@ -45,7 +44,7 @@ function useAddWorkspace() {
       const row = await openWorkspaceFolder(folder);
       await selectWorkspace(row.workspace_id, "/chat");
     } catch (failure) {
-      notify(calmActionError(failure, "open"), { tone: "info" });
+      tellFailure(failure, "open");
     } finally {
       adding = false;
       if (alive.current) setBusy(false);

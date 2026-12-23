@@ -48,6 +48,7 @@ import {
   type ProviderSource,
   type RegistryEdit,
 } from "@/lib/provider-registry";
+import { asJsonOrThrow } from "@/shared/api/client";
 import { browserStorage } from "@/shared/storage";
 import type { AppLanguage } from "@/i18n/init";
 
@@ -76,6 +77,7 @@ import {
   type CatalogTaskOverride,
   type TaskKindInfo,
 } from "@/lib/model-catalog-types";
+import { settingsErrorText } from "@/lib/learner-copy";
 export { CONNECTABLE_SERVICES } from "@/lib/model-catalog-types";
 export type {
   ProviderRef,
@@ -851,8 +853,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       settingsLoaded = true;
     } catch (err) {
       console.error("Failed to load settings:", err);
-      const message = err instanceof Error ? err.message : String(err);
-      setSettingsError(message);
+      setSettingsError(settingsErrorText(err, "load"));
       // Resolve the loading gate so the page can render the error UI instead
       // of staying in an infinite skeleton state.
       setCatalogEditable((current) => (current === null ? false : current));
@@ -870,11 +871,9 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         setSettingsError(
           (current) =>
             current ??
-            (err instanceof Error
-              ? t("System status unavailable: {{message}}", {
-                  message: err.message,
-                })
-              : t("System status unavailable.")),
+            t("System status unavailable: {{message}}", {
+              message: settingsErrorText(err, "load"),
+            }),
         );
       }
     }
@@ -964,7 +963,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     uiSaveQueue.current = save.catch(() => undefined);
     return save.catch((error: unknown) => {
       setToast(t("Could not save preference: {{message}}", {
-        message: error instanceof Error ? error.message : String(error),
+        message: settingsErrorText(error, "save"),
       }));
     });
   }, [applyUi, registerExtension, t]);
@@ -1518,8 +1517,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(draftEnvelope()),
       });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const payload = (await response.json()) as {
+      const payload = (await asJsonOrThrow(response)) as {
         draft: StoredDraft | null;
       };
       setStoredDraft(payload.draft ?? null);
@@ -1529,7 +1527,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     } catch (err) {
       setToast(
         t("Could not save the draft: {{message}}", {
-          message: err instanceof Error ? err.message : String(err),
+          message: settingsErrorText(err, "save"),
         }),
       );
       return false;
@@ -1551,8 +1549,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
             config: draft.services[service],
           }),
         });
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const payload = (await response.json()) as {
+        const payload = (await asJsonOrThrow(response)) as {
           catalog: Catalog;
           draft: StoredDraft | null;
         };
@@ -1587,7 +1584,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       } catch (err) {
         setToast(
           t("Could not apply: {{message}}", {
-            message: err instanceof Error ? err.message : String(err),
+            message: settingsErrorText(err, "save"),
           }),
         );
         return false;
@@ -1636,7 +1633,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       } catch (error) {
         setToast(
           t("Could not apply: {{message}}", {
-            message: error instanceof Error ? error.message : String(error),
+            message: settingsErrorText(error, "save"),
           }),
         );
         return false;
@@ -1712,7 +1709,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       } catch (error) {
         setToast(
           t("Could not apply: {{message}}", {
-            message: error instanceof Error ? error.message : String(error),
+            message: settingsErrorText(error, "save"),
           }),
         );
         return false;
@@ -1760,7 +1757,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         body: JSON.stringify(draftEnvelope()),
       });
 
-      if (!draftResponse.ok) throw new Error(`HTTP ${draftResponse.status}`);
+      await asJsonOrThrow(draftResponse);
 
       // Pages still on screen save themselves — they refresh their own local
       // state and surface their own errors. Everything else pending is
@@ -1776,8 +1773,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
           method: "POST",
           headers: { "Content-Type": "application/json" },
         });
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const payload = await response.json();
+        const payload = await asJsonOrThrow(response);
         if (!payload.catalog)
           throw new Error("Missing catalog in apply response");
         setCatalog(payload.catalog);
@@ -1795,7 +1791,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         const response = await apiFetch(apiUrl("/api/settings/draft"), {
           method: "DELETE",
         });
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        await asJsonOrThrow(response);
       }
       clearPending(
         new Map(applyingExtensions.map(({ key, payload }) => [key, payload])),
@@ -1807,7 +1803,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     } catch (err) {
       setToast(
         t("Could not apply: {{message}}", {
-          message: err instanceof Error ? err.message : String(err),
+          message: settingsErrorText(err, "save"),
         }),
       );
     } finally {
@@ -1828,8 +1824,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
             body: JSON.stringify(draftEnvelope()),
           },
         );
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const payload = (await response.json()) as {
+        const payload = (await asJsonOrThrow(response)) as {
           draft: StoredDraft | null;
         };
         const stored = payload.draft;
@@ -1858,7 +1853,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       } catch (err) {
         setToast(
           t("Could not load the preset: {{message}}", {
-            message: err instanceof Error ? err.message : String(err),
+            message: settingsErrorText(err, "load"),
           }),
         );
         return false;
@@ -1876,7 +1871,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       const response = await apiFetch(apiUrl("/api/settings/draft"), {
         method: "DELETE",
       });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      await asJsonOrThrow(response);
       clearPending();
       setStoredDraft(null);
       setSavedSignature(null);
@@ -1887,7 +1882,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     } catch (err) {
       setToast(
         t("Could not discard the draft: {{message}}", {
-          message: err instanceof Error ? err.message : String(err),
+          message: settingsErrorText(err),
         }),
       );
     } finally {

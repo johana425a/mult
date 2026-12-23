@@ -1,7 +1,7 @@
 "use client";
 
 import { PageHeader, pageActionClass, pageGridClass } from '@/components/layout/FeaturePage'
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import {
@@ -15,6 +15,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import LoadFailed from "@/components/common/LoadFailed";
 import CourseConventions from "@/components/courses/CourseConventions";
 import CourseDialog from "@/components/courses/CourseDialog";
 import CourseNextStep from "@/components/courses/CourseNextStep";
@@ -29,6 +30,7 @@ import {
   detachCourseResource,
   getCourseState,
   listCourses,
+  savedCourseParts,
   setCourseSyllabus,
   setSyllabusUnitCovered,
   updateCourse,
@@ -37,6 +39,8 @@ import {
   type StudyCourse,
 } from "@/lib/courses-api";
 import { askConfirm } from "@/lib/ask-confirm";
+import { doneOrTold } from "@/lib/done-or-told";
+import { calmActionError } from "@/lib/learner-copy";
 import {
   deleteSession,
   listAllSessions,
@@ -55,16 +59,21 @@ export default function CourseDetailPage() {
   const [courses, setCourses] = useState<StudyCourse[]>([]);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [state, setState] = useState<CourseState | null>(null);
-  const [loading, setLoading] = useState(true);
+  /** Speaks of the first reading only; later ones happen behind the page. */
+  const [opening, setOpening] = useState<"reading" | "failed" | "done">("reading");
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
+  /** Changes saved so far; what was read before the last one is out of date. */
+  const changes = useRef(0);
+
+  const read = useCallback(async () => {
+    let before: number;
+    do {
+      before = changes.current;
       const [nextCourses, nextSessions, nextState] = await Promise.all([
         listCourses({ force: true }),
         listAllSessions({ force: true }),
@@ -73,18 +82,37 @@ export default function CourseDetailPage() {
         // their own empty state from a null.
         getCourseState(courseId, { force: true }).catch(() => null),
       ]);
+      if (before !== changes.current) continue;
       setCourses(nextCourses);
       setCourse(nextCourses.find((item) => item.id === courseId) ?? null);
       setSessions(nextSessions);
       setState(nextState);
-    } finally {
-      setLoading(false);
-    }
+    } while (before !== changes.current);
   }, [courseId]);
 
+  const open = useCallback(async () => {
+    setOpening("reading");
+    try {
+      await read();
+      setOpening("done");
+    } catch {
+      setOpening("failed");
+    }
+  }, [read]);
+
   useEffect(() => {
-    void load();
-  }, [load]);
+    void open();
+  }, [open]);
+
+  /** Saves a change and shows it on the page, which stays as it is meanwhile. */
+  const change = useCallback(
+    async (save: () => Promise<unknown>) => {
+      await save();
+      changes.current += 1;
+      await doneOrTold(read, "load");
+    },
+    [read],
+  );
 
   const courseSessions = useMemo(
     () =>
@@ -100,83 +128,68 @@ export default function CourseDetailPage() {
     [courseSessions],
   );
 
+  // The list of conversations says itself when one of these three fails.
   const patchSession = useCallback(
-    async (sessionId: string, patch: SessionOrganizationPatch) => {
-      await updateSessionOrganization(sessionId, patch);
-      await load();
-    },
-    [load],
+    (sessionId: string, patch: SessionOrganizationPatch) =>
+      change(() => updateSessionOrganization(sessionId, patch)),
+    [change],
   );
 
   const renameSession = useCallback(
-    async (sessionId: string, title: string) => {
-      await updateSessionTitle(sessionId, title);
-      await load();
-    },
-    [load],
-  );
-
-  const attachResource = useCallback(
-    async (input: {
-      kind: CourseResourceKind;
-      ref_id: string;
-      label: string;
-    }) => {
-      await attachCourseResource(courseId, input);
-      await load();
-    },
-    [courseId, load],
-  );
-
-  const detachResource = useCallback(
-    async (resourceId: string) => {
-      await detachCourseResource(courseId, resourceId);
-      await load();
-    },
-    [courseId, load],
-  );
-
-  const saveInstructions = useCallback(
-    async (instructions: string) => {
-      const updated = await updateCourse(courseId, { instructions });
-      setCourse(updated);
-    },
-    [courseId],
-  );
-
-  const saveSyllabus = useCallback(
-    async (units: { id?: string; title: string; topics: string[] }[]) => {
-      await setCourseSyllabus(courseId, units);
-      await load();
-    },
-    [courseId, load],
-  );
-
-  const toggleUnit = useCallback(
-    async (unitId: string, covered: boolean) => {
-      await setSyllabusUnitCovered(courseId, unitId, covered);
-      await load();
-    },
-    [courseId, load],
-  );
-
-  const setArchived = useCallback(
-    async (archived: boolean) => {
-      const updated = await updateCourse(courseId, {
-        status: archived ? "archived" : "active",
-      });
-      setCourse(updated);
-    },
-    [courseId],
+    (sessionId: string, title: string) =>
+      change(() => updateSessionTitle(sessionId, title)),
+    [change],
   );
 
   const removeSession = useCallback(
     async (sessionId: string) => {
       if (!(await askConfirm(t("Permanently delete this chat and its tutor threads? This cannot be undone.")))) return;
-      await deleteSession(sessionId);
-      await load();
+      await change(() => deleteSession(sessionId));
     },
-    [load, t],
+    [change, t],
+  );
+
+  const attachResource = useCallback(
+    (input: { kind: CourseResourceKind; ref_id: string; label: string }) =>
+      doneOrTold(() => change(() => attachCourseResource(courseId, input)), "save"),
+    [change, courseId],
+  );
+
+  const detachResource = useCallback(
+    (resourceId: string) =>
+      doneOrTold(() => change(() => detachCourseResource(courseId, resourceId)), "save"),
+    [change, courseId],
+  );
+
+  const saveSyllabus = useCallback(
+    (units: { id?: string; title: string; topics: string[] }[]) =>
+      doneOrTold(() => change(() => setCourseSyllabus(courseId, units)), "save"),
+    [change, courseId],
+  );
+
+  const toggleUnit = useCallback(
+    (unitId: string, covered: boolean) =>
+      doneOrTold(
+        () => change(() => setSyllabusUnitCovered(courseId, unitId, covered)),
+        "save",
+      ),
+    [change, courseId],
+  );
+
+  /** For what belongs to the course alone: the answer is the new course. */
+  const patchCourse = useCallback(
+    (patch: Parameters<typeof updateCourse>[1]) =>
+      doneOrTold(async () => {
+        const updated = await updateCourse(courseId, patch);
+        changes.current += 1;
+        setCourse(updated);
+      }, "save"),
+    [courseId],
+  );
+
+  const saveInstructions = useCallback(
+    (instructions: string) => patchCourse({ instructions }),
+    [patchCourse],
   );
 
   const confirmDelete = useCallback(async () => {
@@ -187,17 +200,15 @@ export default function CourseDetailPage() {
       await deleteCourse(course.id);
       router.push("/courses");
     } catch (error) {
-      setDeleteError(
-        error instanceof Error && error.message
-          ? error.message
-          : t("Delete failed"),
-      );
+      setDeleteError(calmActionError(error, "delete"));
     } finally {
       setDeleteBusy(false);
     }
-  }, [course, router, t]);
+  }, [course, router]);
 
-  if (loading) {
+  if (opening === "failed") return <LoadFailed onRetry={() => void open()} />;
+
+  if (opening === "reading") {
     return (
       <div className="space-y-4" aria-label={t("Loading course")}>
         <div className="h-10 w-64 animate-pulse rounded bg-[var(--muted)]" />
@@ -223,6 +234,7 @@ export default function CourseDetailPage() {
     );
   }
 
+  const parts = state ?? savedCourseParts(course);
   const rootCount = activeSessions.filter(
     (session) => !session.preferences?.parent_session_id,
   ).length;
@@ -295,7 +307,9 @@ export default function CourseDetailPage() {
                   type="button"
                   onClick={() => {
                     setMenuOpen(false);
-                    void setArchived(course.status !== "archived");
+                    void patchCourse({
+                      status: course.status === "archived" ? "active" : "archived",
+                    });
                   }}
                   className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-[var(--muted)]"
                 >
@@ -334,7 +348,7 @@ export default function CourseDetailPage() {
 
       <div className="mt-4">
         <CourseSyllabus
-          state={state}
+          state={parts}
           onSave={saveSyllabus}
           onToggle={toggleUnit}
         />
@@ -343,7 +357,7 @@ export default function CourseDetailPage() {
       <div className={`mt-4 ${pageGridClass(2)}`}>
         <CourseResources
           courseId={course.id}
-          resources={state?.resources ?? []}
+          resources={parts.resources ?? []}
           onAttach={attachResource}
           onDetach={detachResource}
         />
@@ -406,6 +420,7 @@ export default function CourseDetailPage() {
         onClose={() => setEditOpen(false)}
         onSave={async (input) => {
           const updated = await updateCourse(course.id, input);
+          changes.current += 1;
           setCourse(updated);
           setCourses((previous) =>
             previous.map((item) => (item.id === updated.id ? updated : item)),

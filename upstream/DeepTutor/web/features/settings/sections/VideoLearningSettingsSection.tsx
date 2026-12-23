@@ -12,6 +12,7 @@ import {
   testInvidious,
   type VideoLearningSettings,
 } from "@/lib/video-learning-api";
+import { settingsErrorText } from "@/lib/learner-copy";
 
 const DEFAULTS: VideoLearningSettings = {
   version: 1,
@@ -35,13 +36,7 @@ export default function VideoLearningSettingsPage() {
   useEffect(() => {
     void getVideoLearningSettings()
       .then(setLive)
-      .catch((error) =>
-        setMessage(
-          error instanceof Error
-            ? error.message
-            : t("Settings could not be loaded."),
-        ),
-      )
+      .catch((error) => setMessage(settingsErrorText(error, "load")))
       .finally(() => setLoading(false));
   }, [t, draftRevision]);
 
@@ -55,9 +50,7 @@ export default function VideoLearningSettingsPage() {
           : t("Invidious unavailable: {{message}}", result),
       );
     } catch (error) {
-      setMessage(
-        error instanceof Error ? error.message : t("Connection test failed."),
-      );
+      setMessage(settingsErrorText(error, "connect"));
     }
   };
 

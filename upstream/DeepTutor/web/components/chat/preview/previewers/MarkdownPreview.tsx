@@ -9,9 +9,9 @@ import { useTextSource } from "./useTextSource";
  * Markdown preview that reuses the chat's main MarkdownRenderer (math,
  * tables, code highlight, mermaid all auto-detected).
  */
-export default function MarkdownPreview({ url }: { url: string }) {
+export default function MarkdownPreview({ url, filename }: { url: string; filename: string }) {
   const { t } = useTranslation();
-  const state = useTextSource(url);
+  const state = useTextSource(url, filename);
 
   if (state.kind === "loading") {
     return (

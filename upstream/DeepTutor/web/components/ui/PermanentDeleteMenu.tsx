@@ -4,6 +4,7 @@ import { useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { WorkspaceContextMenu } from './WorkspaceContextMenu'
 import { ConfirmDialog } from './ConfirmDialog'
+import { settingsErrorText } from '@/lib/learner-copy'
 
 /** One confirmation and one in-flight request; failures keep the object and retry visible. */
 export function PermanentDeleteMenu({ children, title, description, onDelete, onOpen, disabled = false, className = '' }: {
@@ -26,7 +27,7 @@ export function PermanentDeleteMenu({ children, title, description, onDelete, on
     setBusy(true)
     setError('')
     try { await onDelete(); setConfirm(false) }
-    catch (reason) { setError(reason instanceof Error ? reason.message : t('Delete failed')) }
+    catch (reason) { setError(settingsErrorText(reason, 'delete')) }
     finally { inFlight.current = false; setBusy(false) }
   }
   return <>

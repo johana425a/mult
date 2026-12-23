@@ -38,6 +38,7 @@ import {
   type UpdateJobStatus,
 } from "@/lib/app-update";
 import { normalizeVersionTag } from "@/lib/version";
+import { settingsErrorText } from "@/lib/learner-copy";
 
 const POLL_INTERVAL_MS = 800;
 const POLL_TIMEOUT_MS = 120_000;
@@ -81,15 +82,11 @@ export default function AboutSettingsPage() {
       setJob(next.job);
       setError(next.check_error || "");
     } catch (cause) {
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : (t("Unable to load version information.") as string),
-      );
+      setError(settingsErrorText(cause, "load"));
     } finally {
       setLoading(false);
     }
-  }, [t]);
+  }, []);
 
   useEffect(() => {
     void load();
@@ -141,15 +138,11 @@ export default function AboutSettingsPage() {
       setLiveChecks({ enabled: next.check_enabled });
       setJob(next.job);
     } catch (cause) {
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : (t("Unable to check for updates.") as string),
-      );
+      setError(settingsErrorText(cause, "load"));
     } finally {
       setChecking(false);
     }
-  }, [t]);
+  }, []);
 
   const changeChecks = (enabled: boolean) => setChecks({ enabled });
 
@@ -161,15 +154,11 @@ export default function AboutSettingsPage() {
       setJob(next);
       setConfirmOpen(false);
     } catch (cause) {
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : (t("Unable to start the update.") as string),
-      );
+      setError(settingsErrorText(cause));
     } finally {
       setRequesting(false);
     }
-  }, [t]);
+  }, []);
 
   const engineVersion =
     normalizeVersionTag(status?.current_version) ??

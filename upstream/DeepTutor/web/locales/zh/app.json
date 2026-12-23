@@ -1777,8 +1777,8 @@
   "Delete this chat?": "删除此对话？",
   "Search chat history...": "搜索历史对话...",
   "No knowledge bases available": "暂无可用的知识库",
-  "Could not load settings from the backend.": "无法从后端加载设置。",
-  "Verify the backend is running and NEXT_PUBLIC_API_BASE points to a reachable host. For Docker, see data/user/settings/system.json.": "请确认后端正在运行，且 NEXT_PUBLIC_API_BASE 指向可访问的主机。Docker 部署请参考 data/user/settings/system.json。",
+  "The settings could not be loaded.": "设置没能读出来。",
+  "DeepSteam may still be starting. Wait a moment, then press Retry. Your saved settings are kept.": "DeepSteam 可能还在启动。请稍等片刻，再点「重试」。已保存的设置不会丢。",
   "Delete this turn?": "删除此轮对话？",
   "Failed to load GeoGebra": "加载 GeoGebra 失败",
   "GeoGebra rejected {{count}} command(s)": "GeoGebra 拒绝了 {{count}} 条命令",
@@ -6210,5 +6210,13 @@
   "It is damaged.": "文件已损坏。",
   "Its name is too long for this computer.": "名字或路径太长，这台电脑存不下。",
   "Its place in the archive is not valid.": "它在压缩包里的位置无效。",
-  "Quiz me on \"{{name}}\". Start with one multiple-choice question.": "考我「{{name}}」，先出一道选择题。"
+  "Quiz me on \"{{name}}\". Start with one multiple-choice question.": "考我「{{name}}」，先出一道选择题。",
+  "An answer is still being written. Wait for it or press Stop, then start the research. Your outline is kept.": "上一条回答还在写。等它写完，或者先点「停止」，再开始研究。大纲已经保留。",
+  "An answer is still being written. Wait for it or press Stop, then delete.": "还有回答正在写。等它写完，或者先点「停止」，再删除。",
+  "An answer is still being written. Wait for it or press Stop, then send your change.": "还有回答正在写。等它写完，或者先点「停止」，再发送。你改的内容还在。",
+  "{{name}} could not be read, so it was not attached. It may have been moved, be locked by another program, or exist only in the cloud.": "“{{name}}”读不出来，没有附上。它可能被移走了、正被别的程序占用，或者只存在网盘里、还没下载到电脑。",
+  "Reading the added files. You can send the question when they are here.": "正在读取刚添加的文件，读完就能发送。",
+  "Choose an existing folder on this computer first.": "请先选择这台电脑上已有的文件夹。",
+  "The workspace uses {{path}}": "工作区使用这个文件夹：{{path}}",
+  "The workspace uses the selected folder directly. Files stay where they are.": "直接使用选中的文件夹，里面的文件留在原处，不会移动或复制。"
 }

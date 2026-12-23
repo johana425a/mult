@@ -1782,8 +1782,8 @@
   "Delete this chat?": "Delete this chat?",
   "Search chat history...": "Search chat history...",
   "No knowledge bases available": "No knowledge bases available",
-  "Could not load settings from the backend.": "Could not load settings from the backend.",
-  "Verify the backend is running and NEXT_PUBLIC_API_BASE points to a reachable host. For Docker, see data/user/settings/system.json.": "Verify the backend is running and NEXT_PUBLIC_API_BASE points to a reachable host. For Docker, see data/user/settings/system.json.",
+  "The settings could not be loaded.": "The settings could not be loaded.",
+  "DeepSteam may still be starting. Wait a moment, then press Retry. Your saved settings are kept.": "DeepSteam may still be starting. Wait a moment, then press Retry. Your saved settings are kept.",
   "Delete this turn?": "Delete this turn?",
   "Failed to load GeoGebra": "Failed to load GeoGebra",
   "GeoGebra rejected {{count}} command(s)": "GeoGebra rejected {{count}} command(s)",
@@ -6210,5 +6210,13 @@
   "It is damaged.": "It is damaged.",
   "Its name is too long for this computer.": "Its name is too long for this computer.",
   "Its place in the archive is not valid.": "Its place in the archive is not valid.",
-  "Quiz me on \"{{name}}\". Start with one multiple-choice question.": "Quiz me on \"{{name}}\". Start with one multiple-choice question."
+  "Quiz me on \"{{name}}\". Start with one multiple-choice question.": "Quiz me on \"{{name}}\". Start with one multiple-choice question.",
+  "An answer is still being written. Wait for it or press Stop, then start the research. Your outline is kept.": "An answer is still being written. Wait for it or press Stop, then start the research. Your outline is kept.",
+  "An answer is still being written. Wait for it or press Stop, then delete.": "An answer is still being written. Wait for it or press Stop, then delete.",
+  "An answer is still being written. Wait for it or press Stop, then send your change.": "An answer is still being written. Wait for it or press Stop, then send your change.",
+  "{{name}} could not be read, so it was not attached. It may have been moved, be locked by another program, or exist only in the cloud.": "{{name}} could not be read, so it was not attached. It may have been moved, be locked by another program, or exist only in the cloud.",
+  "Reading the added files. You can send the question when they are here.": "Reading the added files. You can send the question when they are here.",
+  "Choose an existing folder on this computer first.": "Choose an existing folder on this computer first.",
+  "The workspace uses {{path}}": "The workspace uses {{path}}",
+  "The workspace uses the selected folder directly. Files stay where they are.": "The workspace uses the selected folder directly. Files stay where they are."
 }

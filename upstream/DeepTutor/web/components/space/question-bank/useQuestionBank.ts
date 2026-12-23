@@ -1,8 +1,8 @@
 "use client";
 
+import { tellFailure } from "@/lib/done-or-told";
 import { calmActionError } from "@/lib/learner-copy";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { notify } from "@/lib/notifications";
 import { isPaused } from "@/lib/question-bank-answers";
 import {
   addEntryToCategory,
@@ -270,9 +270,7 @@ export function useQuestionBank(
       await action();
       return true;
     } catch (err) {
-      notify(calmActionError(err, "action"), {
-        tone: "error",
-      });
+      tellFailure(err, "action");
       return false;
     }
   }, []);

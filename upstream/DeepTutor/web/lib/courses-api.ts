@@ -119,6 +119,31 @@ export interface CourseState {
   };
 }
 
+/**
+ * The outline and the materials as the course itself holds them.
+ *
+ * They stand in while the whole picture cannot be read: an outline that looks
+ * empty invites the learner to write a new one over the saved one.
+ */
+export function savedCourseParts(
+  course: StudyCourse,
+): Pick<CourseState, "resources" | "syllabus"> {
+  const units = course.syllabus.map((unit) => ({ ...unit, wrong_questions: 0 }));
+  return {
+    resources: course.resources.map((resource) => ({
+      ...resource,
+      available: true,
+      detail: {},
+    })),
+    syllabus: {
+      total: units.length,
+      covered: units.filter((unit) => unit.covered).length,
+      next: units.find((unit) => !unit.covered) ?? null,
+      units,
+    },
+  };
+}
+
 export const DEFAULT_COURSE_COLORS = [
   "#C65D2E",
   "#3F6F8F",

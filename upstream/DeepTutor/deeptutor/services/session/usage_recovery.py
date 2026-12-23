@@ -65,7 +65,7 @@ def recover_summary(
             if not path.is_relative_to(root):
                 continue
             try:
-                data = json.loads(path.read_text())
+                data = json.loads(path.read_text(encoding="utf-8"))
                 report = data.get("summary", data)
                 by_model = report.get("by_model")
                 if (

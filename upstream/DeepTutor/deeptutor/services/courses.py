@@ -323,7 +323,7 @@ class CourseService:
     def _assert_unique(courses: list[StudyCourse], name: str, except_id: str = "") -> None:
         folded = name.casefold()
         if any(course.id != except_id and course.name.casefold() == folded for course in courses):
-            raise CourseNameConflictError(f"A course named {name!r} already exists.")
+            raise CourseNameConflictError(f'A course named "{name}" already exists.')
 
     def list_courses(self) -> list[StudyCourse]:
         with self._lock:

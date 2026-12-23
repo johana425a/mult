@@ -120,7 +120,7 @@ function askedTurn(content: string, ...after: object[]) {
       sessionId="session"
       onCopyAssistantMessage={async () => undefined}
       onRegenerateMessage={async () => undefined}
-      onEditMessage={async () => undefined}
+      onEditMessage={async () => true}
       onDeleteTurn={async () => undefined}
     />,
   );

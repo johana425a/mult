@@ -27,7 +27,7 @@ export default function TextPreview({
   filename: string;
 }) {
   const { t } = useTranslation();
-  const state = useTextSource(url);
+  const state = useTextSource(url, filename);
   const lang = langForFilename(filename) ?? "text";
 
   if (state.kind === "loading") {

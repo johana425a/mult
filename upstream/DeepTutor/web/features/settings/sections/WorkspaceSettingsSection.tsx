@@ -9,6 +9,8 @@ import { AdvancedSettings, SettingSection, SettingsPageHeader, inputClass, subPa
 import { WorkspaceResourcePicker } from '@/components/workspaces/WorkspaceResourcePicker'
 import { SystemWorkspaceSnapshot } from '@/components/workspaces/SystemWorkspaceSnapshot'
 import { canPickWorkspaceDirectory, folderName, openWorkspaceDirectory, pickWorkspaceDirectory } from '@/lib/deepsteam-desktop'
+import { settingsErrorText } from '@/lib/learner-copy'
+import { serviceMessage } from '@/lib/service-message'
 import { manageWorkspace } from '@/lib/workspace-management'
 import { subscribeSessionChanges } from '@/lib/session-events'
 import {
@@ -82,7 +84,7 @@ function WorkspaceRow({ row, run, busy }: { row: ChatWorkspaceRegistration; run:
             <div className="flex gap-2"><button type="submit" disabled={!destination.trim()} className={primaryClass}>{t('Start migration')}</button><button type="button" className={actionClass} onClick={() => setMoving(false)}>{t('Cancel')}</button></div>
           </form>
         )}
-        {row.error && <p role="alert" className="mt-2 text-xs text-[var(--destructive)]">{row.error}</p>}
+        {row.error && <p role="alert" className="mt-2 text-xs text-[var(--destructive)]">{serviceMessage(row.error)}</p>}
         {row.kind === 'system' && <SystemWorkspaceSnapshot />}
       </div>
     </article>
@@ -120,7 +122,7 @@ export default function WorkspaceSettingsSection() {
   }, [])
   useEffect(() => {
     mounted.current = true
-    const reload = () => { void refresh().catch(err => { if (mounted.current) setError(String(err.message)) }) }
+    const reload = () => { void refresh().catch(err => { if (mounted.current) setError(settingsErrorText(err, 'load')) }) }
     const unsubscribe = subscribeSessionChanges(reload)
     reload()
     return () => { mounted.current = false; ++refreshGeneration.current; unsubscribe() }
@@ -135,7 +137,7 @@ export default function WorkspaceSettingsSection() {
       setNotice(t('Workspace updated.'))
       return true
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setError(settingsErrorText(err))
       return false
     } finally { setBusy(false) }
   }
@@ -147,11 +149,11 @@ export default function WorkspaceSettingsSection() {
           if (!canPickWorkspaceDirectory()) { setCreating(true); return }
           setBusy(true); setError('')
           try { const selected = await pickWorkspaceDirectory(); if (selected) { setPath(selected); setName(folderName(selected)); setCreating(true) } }
-          catch (failure) { setError(failure instanceof Error ? failure.message : 'The folder could not be opened.') }
+          catch (failure) { setError(settingsErrorText(failure, 'open')) }
           finally { setBusy(false) }
         }} className={primaryClass}><Plus size={15} />{t('New workspace')}</button>
       } />
-      {error && <div role="alert" className="mb-4 rounded-lg border border-[var(--destructive)] p-3 text-sm text-[var(--destructive)]">{error}{!catalog && <button className="ml-3 underline" onClick={() => void refresh().catch(err => setError(String(err.message)))}>{t('Retry')}</button>}</div>}
+      {error && <div role="alert" className="mb-4 rounded-lg border border-[var(--destructive)] p-3 text-sm text-[var(--destructive)]">{error}{!catalog && <button className="ml-3 underline" onClick={() => void refresh().catch(err => setError(settingsErrorText(err, 'load')))}>{t('Retry')}</button>}</div>}
       {(busy || notice) && <p role="status" className="mb-4 text-sm text-[var(--muted-foreground)]">{busy ? t('Working. Migration copies and verifies your files; please wait…') : notice}</p>}
       {!catalog ? (!error && <div aria-busy="true" className="h-44 animate-pulse rounded-xl bg-[var(--muted)]" />) : (
         <fieldset disabled={busy} className="min-w-0 disabled:opacity-70">
@@ -159,7 +161,7 @@ export default function WorkspaceSettingsSection() {
             {creating && (
               <form data-anim="fold" className={`${subPanelClass} my-4 space-y-3 p-4 sm:p-5`} onSubmit={async event => {
                 event.preventDefault()
-                if (!path.trim()) { setError('Choose an existing folder on this computer first.'); return }
+                if (!path.trim()) { setError(t('Choose an existing folder on this computer first.')); return }
                 if (await run(() => saveWorkspace({ name: name.trim(), resources, path: path.trim() }))) { setName(''); setPath(''); setResources(inheritedWorkspaceResources()); setCreating(false) }
               }}>
                 <label className="block text-sm">{t('Workspace name')}<input autoFocus className={`${inputClass} mt-1`} value={name} onChange={event => setName(event.target.value)} required maxLength={100} placeholder={t('e.g. Probability')} /></label>
@@ -167,10 +169,10 @@ export default function WorkspaceSettingsSection() {
                 {canPickWorkspaceDirectory() && <button type="button" className={actionClass} onClick={async () => {
                   setError(''); setBusy(true)
                   try { const selected = await pickWorkspaceDirectory(); if (selected) { setPath(selected); if (!name.trim()) setName(folderName(selected)) } }
-                  catch (failure) { setError(failure instanceof Error ? failure.message : 'The folder could not be opened.') }
+                  catch (failure) { setError(settingsErrorText(failure, 'open')) }
                   finally { setBusy(false) }
                 }}><FolderInput size={15} />{t("Choose folder")}</button>}
-                <p className="break-all text-xs leading-relaxed text-[var(--muted-foreground)]">{path ? `Workspace location: ${path}` : 'Read and process the selected folder in place. Files are not moved or copied automatically.'}</p>
+                <p className="break-all text-xs leading-relaxed text-[var(--muted-foreground)]">{path ? t('The workspace uses {{path}}', { path }) : t('The workspace uses the selected folder directly. Files stay where they are.')}</p>
                 <WorkspaceResourcePicker value={resources} onChange={setResources} />
                 <div className="flex gap-2"><button type="submit" disabled={!name.trim() || !path.trim()} className={primaryClass}>{t('Create workspace')}</button><button type="button" className={actionClass} onClick={() => setCreating(false)}>{t('Cancel')}</button></div>
               </form>
