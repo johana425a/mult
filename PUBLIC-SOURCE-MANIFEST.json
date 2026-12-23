@@ -988,9 +988,9 @@
     },
     {
       "path": "docs/adr-0082-what-claude-models-accept.md",
-      "bytes": 5447,
-      "sha256": "5a66bb2a1b66acd060d61ecd618fe8cbb3b00bdea82786f03c844073b1bdf1be",
-      "git_blob_sha": "37e81d0a64d6219b0efdcf26ef008d828ef76fcd"
+      "bytes": 6137,
+      "sha256": "126e2e5aae6f672644e11d68ecba48803877a5d1db4c22e0a78876ee1539c55a",
+      "git_blob_sha": "968e74b9b8853c32361c23f9510328ec96b8b89a"
     },
     {
       "path": "docs/adr-0083-scanned-pages-by-place.md",
@@ -2014,9 +2014,9 @@
     },
     {
       "path": "integration/harness/earlier_answers.mjs",
-      "bytes": 5418,
-      "sha256": "a1d137ce3e351e8e604718cc3c38c09d53e436df638fc0cad9304be6907c4fb1",
-      "git_blob_sha": "3fab1773d25d86c8832a3eda4c893897bc6084b4"
+      "bytes": 5478,
+      "sha256": "b6258c4af7f2b987b58e12d037ff6dd4cea61c0a671ca9bd7aba20d0163ee0ec",
+      "git_blob_sha": "dfa83dbeb0f068d0191ee33f7c7fb0128ef004f4"
     },
     {
       "path": "integration/harness/execution_errors.mjs",
@@ -2236,9 +2236,9 @@
     },
     {
       "path": "integration/harness/test/earlier_answers.test.mjs",
-      "bytes": 6854,
-      "sha256": "5e799f094e88c2e88a55da95d3574ccedba274c547b2447834e54a3754b4422d",
-      "git_blob_sha": "d10f7616376f16fad381e4017fe60a2d8aa847a8"
+      "bytes": 7296,
+      "sha256": "899172608ec3683426e662c47b809d376e4daf507015abb2250e203e8dde4428",
+      "git_blob_sha": "f9b43b1924f0802141632037aba2a75c33856471"
     },
     {
       "path": "integration/harness/test/execution_errors.test.mjs",
@@ -8200,9 +8200,9 @@
     },
     {
       "path": "tests/test_claude_models.py",
-      "bytes": 18824,
-      "sha256": "460633229878085d305132022f19046c8085a1604f23e39d167d888e99df8029",
-      "git_blob_sha": "0f3aad836f76c2f6accb01f6f84bdc7067fd9889"
+      "bytes": 19148,
+      "sha256": "8185133920d86a1419aead58f7a22afa336855b4d660115fb7fb0bd73ec7ec4f",
+      "git_blob_sha": "8b154acc57aaf1975adb296003e17d240197eff3"
     },
     {
       "path": "tests/test_companion_wait.py",
@@ -50845,9 +50845,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/llm/anthropic_models.py",
-      "bytes": 6738,
-      "sha256": "5205aac9f6572ee3924afcb477a385516cebdb020b24956f77d90d07eb5aff56",
-      "git_blob_sha": "e4d2d315274419d6dae820446656c3fdfd308ed4"
+      "bytes": 6970,
+      "sha256": "f98a29466a2206bb8d49d440a7a506432289c5f7e0a82fb1d080b3fa4571f04c",
+      "git_blob_sha": "2bd85b35c6ff2bd0877dd82dc295e9585852ea6b"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/llm/capabilities.py",
@@ -50971,9 +50971,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/llm/provider_core/anthropic_provider.py",
-      "bytes": 30438,
-      "sha256": "23c5b0cb07ead3688554131cb4be311c8250a36db37be47b206fdbf980c68d22",
-      "git_blob_sha": "f4f70cb00330ebb3d3fc4e9180e4756a414f4de7"
+      "bytes": 30670,
+      "sha256": "3b74860dc7c8b2b2296282cd92c1221fdebc953e337bfd6fe960bd95052a8934",
+      "git_blob_sha": "80d12e8c61fa9247592cf91f399954e0d16e13af"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/llm/provider_core/azure_openai_provider.py",
