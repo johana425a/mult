@@ -266,9 +266,16 @@ test('a host approval card is granted only with the nonce issued with it', async
     workspaces: { questionBinding: () => null, events: async () => ({ session: {} }), assertInteractive: async () => {} } });
   const ask = ctx.handlers['user-questions/request'][0];
   const card = policy.hostCard('repair_check', false, ['manage_repair verify']);
+  // The card is stored before it can be shown, which takes longer on a busy computer.
+  const shown = async () => {
+    for (;;) {
+      const [record] = (await surface.state(agent.id, { panel_poll: true })).pending_questions;
+      if (record) return record;
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+  };
   const granted = ask({ agent, wait: { callId: 'cmd1' }, questions: [card] }, async () => {});
-  await new Promise(resolve => setTimeout(resolve, 50));
-  const [record] = (await surface.state(agent.id, { panel_poll: true })).pending_questions;
+  const record = await shown();
   assert.equal(record.host_permission, true);
   assert.match(record.answer_nonce, /^[a-f0-9]{32}$/);
   const allow = { answers: [{ id: card.id, selected: [card.options[1].label] }] };
@@ -278,8 +285,7 @@ test('a host approval card is granted only with the nonce issued with it', async
   assert.equal(policy.approvedOnce(await granted, card), true);
   // Declining needs no nonce.
   const declined = ask({ agent, wait: { callId: 'cmd2' }, questions: [card] }, async () => {}).catch(cause => cause);
-  await new Promise(resolve => setTimeout(resolve, 50));
-  const [second] = (await surface.state(agent.id, { panel_poll: true })).pending_questions;
+  const second = await shown();
   assert.equal((await surface.answer(agent.id, second.id, { cancel: true })).cancelled, true);
   assert.equal((await declined).code, 'ASK_CANCELLED');
 });
