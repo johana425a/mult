@@ -38,7 +38,7 @@ it("shows nothing when nothing was damaged or the service does not answer", asyn
 });
 
 it("has a Chinese sentence for every case", () => {
-  for (const what of ["conversations", "workspaces", "learning", "classroom", "reading", "usage"] as const)
+  for (const what of ["conversations", "workspaces", "learning", "classroom", "reading", "tasks", "usage"] as const)
     for (const saved of [{}, { messages: 2 }]) {
       const [text] = rescuedText({ what, kept: "", saved: saved as Record<string, number> });
       expect((zh as Record<string, string>)[text]).toMatch(/损坏/);

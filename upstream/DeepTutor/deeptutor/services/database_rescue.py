@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from integration import database_rescue as rescue
-from integration.database_rescue import is_damaged, is_waiting, noticing_damage
+from integration.database_rescue import is_damaged, is_waiting, noticing_damage, repeated
 
 
 def prepared(
@@ -56,5 +56,6 @@ __all__ = [
     "is_waiting",
     "noticing_damage",
     "prepared",
+    "repeated",
     "rescued_files",
 ]

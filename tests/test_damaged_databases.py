@@ -318,6 +318,18 @@ def test_the_reading_list_and_the_record_of_usage_open_again(tmp_path):
     assert [entry["what"] for entry in database_rescue.rescued_files()] == ["reading", "usage"]
 
 
+def test_a_question_goes_on_when_the_tasks_are_damaged(tmp_path):
+    """Every question reads the tasks of its conversation."""
+    from deeptutor.services.task_board import CreateCard, TaskBoardStore
+    board = TaskBoardStore(tmp_path / "tasks.sqlite")
+    board.create(CreateCard(title="复习线粒体"))
+    wreck(board.path, "cards")
+    assert board.context_text("", "s1") == ""
+    board.create(CreateCard(title="复习叶绿体"))
+    assert [card.title for card in board.read().cards] == ["复习叶绿体"]
+    assert database_rescue.rescued_files()[0]["what"] == "tasks"
+
+
 def test_a_picture_is_taken_when_the_record_of_picture_checks_is_lost(tmp_path):
     from types import SimpleNamespace
     from integration.model_image_verification import ImageVerificationRegistry
