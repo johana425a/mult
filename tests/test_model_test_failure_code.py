@@ -95,7 +95,7 @@ class ModelTestFailureCodeTests(unittest.TestCase):
         self.assertEqual("failed", run.events[-1]["type"])
         self.assertEqual("model_connection_failed", run.events[-1]["code"])
 
-    def _tested(self, *, provider="custom", tools=None, window=None, address="/v1", key="k"):
+    def _tested(self, *, provider="custom", tools=None, window=None, address="/v1", key="k", instead=None):
         """The whole test against a service that answers ``tools`` when it is offered one."""
         asked = []
 
@@ -124,6 +124,8 @@ class ModelTestFailureCodeTests(unittest.TestCase):
                 if self.headers["Authorization"] != "Bearer k":
                     return self.reply(401, {"error": {"message": "Invalid token"}})
                 asked.append(bool(body.get("tools")))
+                if instead:
+                    return self.reply(200, instead)
                 message = {"role": "assistant", "content": "OK"}
                 if body.get("tools") and tools:
                     status, message = tools
@@ -167,6 +169,17 @@ class ModelTestFailureCodeTests(unittest.TestCase):
         """Without /v1 a relay answers with its start page. The test passed, and every question failed."""
         end, _ = self._tested(address="")
         self.assertEqual(("failed", "model_address_wrong"), (end["type"], end.get("code")), end)
+
+    def test_a_refusal_with_the_status_200_is_named(self):
+        """MiniMax and GLM do that. The test said only that the answer was empty."""
+        for instead, code in (
+            ({"base_resp": {"status_code": 1008, "status_msg": "insufficient balance"}}, "model_rate_or_quota_limit"),
+            ({"base_resp": {"status_code": 2049, "status_msg": "invalid api key"}}, "account_sign_in_required"),
+            ({"code": 500, "msg": "404 NOT_FOUND", "success": False}, "model_address_wrong"),
+        ):
+            with self.subTest(code=code):
+                end, _ = self._tested(instead=instead)
+                self.assertEqual(("failed", code), (end["type"], end.get("code")), end)
 
     def test_an_address_and_a_key_work_as_they_were_pasted(self):
         for case in ({"address": "/v1/chat/completions"}, {"address": "/v1/\u200b "}, {"key": "Bearer k"}, {"key": "“k”"}):

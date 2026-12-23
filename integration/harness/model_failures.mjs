@@ -81,9 +81,25 @@ export const readsNoPictures = text => NO_PICTURES.test(String(text ?? '').toLow
 export const WITHOUT_SIGHT = 'MODEL_VISION_UNSUPPORTED: The selected model does not read pictures. Choose one that does, or ask without the picture.';
 /** The address of the website of a service, or one with a part too much: a relay answers it with its start page and the
  * status 200, others with the 404 or 405 of their web server. The same as in deeptutor/services/llm/turn_recovery.py. */
-const NO_SERVICE = /invalid url \(|404 page not found|cannot post \/|<!doctype html|<html/;
-export const WRONG_ADDRESS = 'MODEL_ADDRESS_WRONG: There is no model service at the address of this connection. The address in model settings usually ends in /v1.';
+const NO_SERVICE = /invalid url \(|404 page not found|404 not_found|cannot post \/|<!doctype html|<html/;
+export const WRONG_ADDRESS = 'MODEL_ADDRESS_WRONG: There is no model service at the address of this connection. In model settings, enter the base URL from the documentation of the provider; it usually ends in /v1.';
 const noServiceThere = (status, text) => text.includes('model_address_wrong') || status === 405 || status === 404 && NO_SERVICE.test(text);
+/** MiniMax's own numbers, and the status that others give the same refusal. */
+const MINIMAX = { 1000: 500, 1001: 504, 1002: 429, 1004: 401, 1008: 402, 1013: 500, 1024: 500, 1033: 500, 1039: 429, 1041: 429, 1045: 429,
+  2022: 404, 2045: 429, 2046: 429, 2047: 429, 2049: 401, 2053: 402, 2064: 503, 2066: 504 };
+
+/** The status that an answer means, when a service refuses with the status 200: MiniMax in `base_resp`, GLM and others with
+ * `code` and `msg`. Null for a real answer. The same as in integration/model_failures.py. */
+export function refusalStatus(answer) {
+  if (!answer || typeof answer !== 'object' || ['choices', 'data', 'output'].some(part => answer[part] && Object.keys(answer[part]).length)) return null;
+  const own = answer.base_resp?.status_code;
+  if (own) return MINIMAX[own] ?? 400;
+  const { code, success } = answer, text = answer.msg ?? answer.message;
+  if (typeof text !== 'string' || !text || success !== false && [undefined, null, '', 0, 200, '0', '200'].includes(code)) return null;
+  const status = Number(/^\s*([45]\d\d)\b/.exec(text)?.[1] ?? code);
+  return status >= 400 && status <= 599 ? status : 400;
+}
+
 /** What the learner's agent gets; it contains 'safety check declined', which names this failure in every text. */
 export const DECLINED = "MODEL_DECLINED: The model's safety check declined this content. Word the question differently or choose another model.";
 /** A provider's safety check, not a fault of the request, stopped the answer: DeepSeek, Alibaba Cloud, OpenAI (the second
@@ -91,7 +107,7 @@ export const DECLINED = "MODEL_DECLINED: The model's safety check declined this 
 export const isDeclined = text => any(String(text ?? '').toLowerCase(), ['content exists risk', 'data_inspection_failed', 'datainspectionfailed',
   'may contain inappropriate content', 'potentially violating our usage policy', 'content management policy', 'content_policy_violation',
   'content_filter', 'limited access to this content for safety reasons', 'sensitive content', 'sensitive information', '敏感内容',
-  'sensitivecontentdetected', 'riskdetection', 'considered high risk', 'new_sensitive', 'content violates usage guidelines',
+  'sensitivecontentdetected', 'riskdetection', 'considered high risk', 'new_sensitive', 'flagged as sensitive', 'content violates usage guidelines',
   'input was flagged', 'safety check declined']);
 /** A provider answers only so many requests of this account at once, and others were under way: Kimi, Claude, relays,
  * and GLM, whose limits count nothing else and whose words speak of a rate. */

@@ -15,7 +15,7 @@ DECLINED = "MODEL_DECLINED: The model's safety check declined this content. Word
 _DECLINED_WORDS = ('content exists risk','data_inspection_failed','datainspectionfailed','may contain inappropriate content',
                    'potentially violating our usage policy','content management policy','content_policy_violation','content_filter',
                    'limited access to this content for safety reasons','sensitive content','sensitive information','敏感内容',
-                   'sensitivecontentdetected','riskdetection','considered high risk','new_sensitive','content violates usage guidelines',
+                   'sensitivecontentdetected','riskdetection','considered high risk','new_sensitive','flagged as sensitive','content violates usage guidelines',
                    'input was flagged','safety check declined')
 
 
@@ -26,7 +26,7 @@ _WRONG_KEY = ('login expired','sign in','sign-in','authentication required','rep
 #: The rules and tools of DeepSteam alone need about 10,000 tokens.
 SMALL_WINDOW=16_000
 #: The address of the website of a service, or one with a part too much.
-WRONG_ADDRESS='MODEL_ADDRESS_WRONG: There is no model service at the address of this connection. The address in model settings usually ends in /v1.'
+WRONG_ADDRESS='MODEL_ADDRESS_WRONG: There is no model service at the address of this connection. In model settings, enter the base URL from the documentation of the provider; it usually ends in /v1.'
 #: Ollama, LM Studio and llama.cpp, where the learner sets the size. The same as in integration/harness/model_failures.mjs.
 SET_BY_THE_LEARNER=('larger context length','try increasing it','model_window_too_small')
 
@@ -41,6 +41,30 @@ def is_declined(words):
 UNREACHED=re.compile(r'connection refused|econnrefused|connection attempts failed|enotfound|eai_again|enetunreach|ehostunreach'
     r'|getaddrinfo|name or service not known|no address associated|name resolution|connect timeout|connect_timeout|http tunneling'
     r'|model service could not be reached')
+
+
+#: MiniMax's own numbers, and the status that others give the same refusal.
+_MINIMAX={1000:500,1001:504,1002:429,1004:401,1008:402,1013:500,1024:500,1033:500,1039:429,1041:429,1045:429,
+          2022:404,2045:429,2046:429,2047:429,2049:401,2053:402,2064:503,2066:504}
+
+
+def refusal_status(answer):
+    """The status that an answer means, when a service refuses with the status 200.
+
+    MiniMax says it in ``base_resp``, GLM and others with ``code`` and ``msg``. ``None``
+    for a real answer. The same as in integration/harness/model_failures.mjs.
+    """
+    if not isinstance(answer,dict) or any(answer.get(part) for part in ('choices','data','output')):
+        return None
+    own=(answer.get('base_resp') or {}).get('status_code')
+    if own:
+        return _MINIMAX.get(own,400)
+    code=answer.get('code');text=answer.get('msg') or answer.get('message')
+    if not isinstance(text,str) or not text or answer.get('success') is not False and code in (None,'',0,200,'0','200'):
+        return None
+    number=re.match(r'\s*([45]\d\d)\b',text)
+    number=number.group(1) if number else str(code)
+    return int(number) if re.fullmatch(r'[45]\d\d',number) else 400
 
 
 def failure_details(exc):
