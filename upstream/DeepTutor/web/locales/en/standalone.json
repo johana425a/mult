@@ -873,6 +873,7 @@
   "The model service is busy. Wait a moment and try again.": "The model service is busy. Wait a moment and try again.",
   "The selected provider reports a usage limit for this account. Check that account quota.": "The model service says that this account has no quota or balance left. Check the account, or choose another model.",
   "The model's safety check declined this content. Word the question differently or choose another model.": "The model's safety check declined this content. Word the question differently or choose another model.",
+  "The model service could not be reached. Check the network, and whether your proxy, VPN or the model on this computer is running.": "The model service could not be reached. Check the network, and whether your proxy, VPN or the model on this computer is running.",
   "The provider does not offer the selected model. Check its name and address in model settings.": "The provider does not offer the selected model. Check its name and address in model settings.",
   "The request exceeds the context window of the selected model.": "The request is too long for the selected model. Choose a smaller part of the material, or a model with a larger context.",
   "The model could not accept this request as sent. It was not retried unchanged.": "The model service did not accept this request. Choose another model, or check the model settings.",

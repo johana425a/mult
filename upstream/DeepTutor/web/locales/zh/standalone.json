@@ -873,6 +873,7 @@
   "The model service is busy. Wait a moment and try again.": "模型服务现在很忙，请稍等一会儿再试。",
   "The selected provider reports a usage limit for this account. Check that account quota.": "模型服务说这个账号的额度或余额用完了。请到服务商那里查看，或者换一个模型。",
   "The model's safety check declined this content. Word the question differently or choose another model.": "模型的安全检查没有通过这部分内容。请换个说法，或者换一个模型。",
+  "The model service could not be reached. Check the network, and whether your proxy, VPN or the model on this computer is running.": "连不上模型服务。请检查网络，再看看代理软件或本机的模型程序有没有在运行。",
   "The provider does not offer the selected model. Check its name and address in model settings.": "服务商那里没有当前选择的模型。请在模型设置里检查模型名称和服务地址。",
   "The request exceeds the context window of the selected model.": "这次的内容对所选模型来说太长。请缩小阅读范围，或者换一个上下文更大的模型。",
   "The model could not accept this request as sent. It was not retried unchanged.": "模型服务没有接受这次请求。请换一个模型，或者检查模型设置。",

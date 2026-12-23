@@ -510,7 +510,7 @@ export async function createWorkspaceAdapter(ctx, options) {
   await ctx.plugin(sessionCompaction({
     routeFor: (agent, signal) => runRoutes.has(agent.id) || modelStates[agent.id]?.execution_snapshot
       ? activeRoute(agent.id, signal) : null,
-    outputTokens, userText: (agent, event) => userText(agent.id, event),
+    outputTokens, userText: (agent, event) => userText(agent.id, event), agentOf: id => ctx.agents.get(id),
     async seedShortened({ id }) {
       if (!modelStates[id] || modelStates[id].seed_shortened) return;
       modelStates[id].seed_shortened = true;
