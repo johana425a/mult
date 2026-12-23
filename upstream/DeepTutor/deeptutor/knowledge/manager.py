@@ -2350,11 +2350,7 @@ class KnowledgeBaseManager:
 
     def get_all_github_sources(self):
         """Scan every KB and return (kb_name, source_dict) pairs."""
-        result = []
-        for kb_name in self.list_knowledge_bases():
-            for src in self.get_github_sources(kb_name):
-                result.append((kb_name, src))
-        return result
+        return self._sources_of_every_base("github_sources")
 
     # ------------------------------------------------------------------
     # Web source management
@@ -2468,11 +2464,17 @@ class KnowledgeBaseManager:
 
     def get_all_web_sources(self) -> list[tuple[str, dict]]:
         """Scan every KB and return (kb_name, source_dict) pairs."""
-        result = []
-        for kb_name in self.list_knowledge_bases():
-            for source in self.get_web_sources(kb_name):
-                result.append((kb_name, source))
-        return result
+        return self._sources_of_every_base("web_sources")
+
+    def _sources_of_every_base(self, kind: str) -> list[tuple[str, dict]]:
+        """Each source of ``kind`` with the name of its base. Reads the list of bases once."""
+        return [
+            (kb_name, source)
+            for kb_name in self.list_knowledge_bases()
+            for source in self._read_kb_metadata(self.base_dir / kb_name / "metadata.json").get(
+                kind, []
+            )
+        ]
 
     @staticmethod
     def _read_kb_metadata(metadata_file):

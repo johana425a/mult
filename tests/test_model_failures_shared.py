@@ -33,6 +33,9 @@ def test_the_backend_names_a_provider_failure(case):
     details = failure_details(ProviderAnswer(case['text'], case['status']))
     assert {name: details[name] for name in ('code', 'again', 'scope')} == {name: case[name] for name in ('code', 'again', 'scope')}
     assert details.get('retry_after_ms') == case.get('wait_ms')
+    if 'window' in case:
+        # With the size, the Host needs no further attempts to find it out.
+        assert recovery.stated_context_limit(details['message']) == case['window']
     # Only the name and the sentence travel on to the turn.
     learner_side(case, code=details['code'], text=details['message'])
 

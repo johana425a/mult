@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from pathlib import Path
 
@@ -35,9 +36,9 @@ class GitHubSourceSyncService(BaseSourceSyncService):
         token = set_current_user(self._owner)
         try:
             base_dir = self.effective_base_dir
-            manager = KnowledgeBaseManager(base_dir=base_dir)
+            manager = await asyncio.to_thread(KnowledgeBaseManager, base_dir=base_dir)
 
-            all_sources = manager.get_all_github_sources()
+            all_sources = await asyncio.to_thread(manager.get_all_github_sources)
             for kb_name, source in all_sources:
                 if not source.get("enabled", True):
                     continue

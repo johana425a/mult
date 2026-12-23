@@ -129,7 +129,7 @@ class TestTheSheet:
     @pytest.mark.parametrize("language", ["en", "zh"])
     @pytest.mark.parametrize("format", ["csv", "xlsx"])
     def test_the_template_can_be_imported_as_it_is(self, language, format):
-        file = asyncio.run(api.import_template(format, language))
+        file = api.import_template(format, language)
         result = preview(file.body, f"template.{format}")
         assert (len(result["questions"]), result["errors"]) == (4, [])
 

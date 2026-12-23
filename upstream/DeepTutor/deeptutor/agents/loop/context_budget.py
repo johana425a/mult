@@ -110,7 +110,7 @@ def detect_counter_name() -> str:
     """Name of the tokenizer ``count_tokens`` will actually use in this process.
 
     ``count_tokens`` swallows a missing or broken tiktoken and silently drops to
-    a chars/4 estimate; probing the same import keeps the reported counter from
+    an estimate by length; probing the same import keeps the reported counter from
     claiming an accuracy the numbers do not have.
     """
     try:
