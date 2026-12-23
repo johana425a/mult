@@ -631,3 +631,33 @@ def test_the_list_of_users_of_a_model_names_only_the_learners_own_workspaces(tmp
 
     usage = asyncio.run(knowledge.get_embedding_usage())["knowledge_bases"]
     assert [(row["name"], row["workspace_name"]) for row in usage] == [("库 ws_g", ""), ("库 ws_1", "生化")]
+
+
+# --- what the page of the running state says --------------------------------
+
+
+@pytest.mark.parametrize("size, detail", [(0, "m-small"), (1536, "m-small · 1536d"), (None, "")])
+def test_a_working_base_is_not_reported_as_incomplete(monkeypatch, size, detail):
+    """The size of the embedding model is optional, so an unset one is no fault."""
+    from types import SimpleNamespace
+
+    from deeptutor.services import embedding
+    from deeptutor.services.config.readiness import knowledge_base_rows
+    from deeptutor.services.rag.preflight import engine_preflight
+
+    def config():
+        if size is None:
+            raise ValueError("Embedding model not set.")
+        return SimpleNamespace(model="m-small", dim=size)
+
+    monkeypatch.setattr(embedding, "get_embedding_config", config)
+    report = engine_preflight("llamaindex")
+    check = next(row for row in report["checks"] if row["key"] == "embedding")
+    assert report["ok"] is (size is not None)
+    assert check["detail"] == detail or size is None
+    [row] = knowledge_base_rows(
+        [{"label": "讲义库", "status": "ready", "prerequisites_ready": report["ok"]}]
+    )
+    assert row["detail_code"] == (
+        "rag_prerequisite_missing" if size is None else "knowledge_base_ready"
+    )

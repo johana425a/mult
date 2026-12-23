@@ -52,12 +52,14 @@ def _active_embedding() -> tuple[str | None, int]:
 
 def _llamaindex_preflight() -> dict:
     emb_model, emb_dim = _active_embedding()
+    size = f" · {emb_dim}d" if emb_dim else ""
     checks = [
         _check(
             "embedding",
             "Active embedding model",
-            bool(emb_model) and emb_dim > 0,
-            f"{emb_model} · {emb_dim}d" if emb_model else "Configure one in the model catalog.",
+            # The size may stay unset: this engine then takes the provider's own.
+            bool(emb_model),
+            f"{emb_model}{size}" if emb_model else "Configure one in the model catalog.",
         )
     ]
     try:
