@@ -87,6 +87,13 @@ test('what the startup screen does after the data phase', () => {
   assert.equal(move.nextStep({ state: 'pending', reason: 'profile_pending' }, { relaunched: true }), 'continue_without_profile');
   assert.equal(move.nextStep({ state: 'pending', reason: 'previous_running' }, { relaunched: false }), 'previous_running');
   assert.equal(move.nextStep({ state: 'pending', reason: 'not_enough_space' }, { relaunched: false }), 'no_space');
+  // A move that has begun can be postponed too: the services must not start then.
+  for (const state of ['copying', 'profile_done']) {
+    assert.equal(move.nextStep({ state, reason: 'profile_pending' }, { relaunched: false }), 'relaunch');
+    assert.equal(move.nextStep({ state, reason: 'previous_running' }, { relaunched: true }), 'previous_running');
+    assert.equal(move.nextStep({ state, reason: 'not_enough_space' }, { relaunched: false }), 'no_space');
+  }
+  for (const state of ['partial', 'skipped']) assert.equal(move.nextStep({ state, reason: 'destination_in_use' }, { relaunched: false }), 'continue');
   assert.equal(move.nextStep({ state: 'done' }, { relaunched: false }), 'continue');
   assert.equal(move.nextStep({ state: 'error' }, { relaunched: false }), 'continue');
 });
@@ -103,6 +110,37 @@ test('the result note names the earlier version and what to enter again', () => 
   assert.doesNotMatch(move.resultNote({ state: 'done', source_version: '<b>x</b>' }, 'en'), /[<>]/);
   assert.equal(move.resultNote({ state: 'done' }, 'xx'), move.resultNote({ state: 'done' }, 'en'));
   assert.match(move.resultNote({ state: 'done', source_version: '2026.10.19-r11.6-settings' }, 'ar'), /r11\.6-settings/);
+});
+
+test('records that stayed behind are never called moved', () => {
+  for (const broken of [null, { state: 'error' }]) {
+    assert.equal(move.brokeOff(broken), true);
+    assert.equal(move.resultNote(broken, 'zh'), move.WORDS.zh.notMoved);
+  }
+  assert.equal(move.brokeOff({ state: 'partial' }), false);
+  for (const item of ['learning-records', 'learning-content']) {
+    assert.equal(move.resultNote({ state: 'partial', failed: ['uploads', item] }, 'zh'), move.WORDS.zh.notMoved);
+  }
+  assert.equal(move.resultNote({ state: 'partial', failed: ['uploads'] }, 'zh'), move.WORDS.zh.partial);
+});
+
+test('the services starting before the move has finished leave a note', () => {
+  const note = root => path.join(root, 'data', '.previous-install', 'services-started');
+  for (const state of ['pending', 'copying', 'profile_done']) {
+    const stateRoot = stateWith({ state });
+    assert.equal(move.noteServicesStart({ fs, path, stateRoot }), true, state);
+    assert.ok(fs.existsSync(note(stateRoot)), state);
+  }
+  for (const state of ['done', 'partial', 'none', 'skipped']) {
+    const stateRoot = stateWith({ state });
+    assert.equal(move.noteServicesStart({ fs, path, stateRoot }), false, state);
+    assert.ok(!fs.existsSync(note(stateRoot)), state);
+  }
+  // The helper that carries the data over reads the same file.
+  const helper = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'previous_install_migration.py'), 'utf8');
+  assert.match(helper, /STARTED_NOTE = "services-started"/);
+  const full = { ...fs, readFileSync: fs.readFileSync, writeFileSync: () => { throw new Error('ENOSPC'); } };
+  assert.equal(move.noteServicesStart({ fs: full, path, stateRoot: stateWith({ state: 'copying' }) }), false);
 });
 
 test('progress wording uses readable sizes', () => {

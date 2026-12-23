@@ -16,6 +16,15 @@ Rules this module keeps:
   (paths below the old folder, SQLite write-ahead logs), and only then renamed
   into place. A journal records each step, so an interrupted move resumes
   and a finished one is never repeated.
+* Once the services have started, nothing is moved any more: what the learner
+  wrote in the new version stays. The desktop leaves a note for that when it
+  starts them although the move did not finish (``STARTED_NOTE``).
+* One file that cannot be read or one damaged database does not keep the rest
+  of its folder behind. It is left out or copied as it is, and reported.
+* A file that another program holds, or a full disk, postpones the move: the
+  desktop says so and does not start the services. A file that stays locked is
+  treated as unreadable after a few tries, so that the app always opens.
+* Only one move runs at a time, also after the desktop itself was killed.
 * Plain-text credentials (API keys and tokens in settings files) are not
   copied; the learner enters them again. Values protected by Windows DPAPI for
   this Windows account are copied as they are, after checking that this
@@ -53,11 +62,22 @@ from typing import Callable, Iterable
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from runtime_lifecycle import operation_lock  # noqa: E402
 from storage_paths import select_storage  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 JOURNAL_VERSION = 1
 WORK_FOLDER = Path("data") / ".previous-install"
+# Written by desktop/previous-install.cjs when the services start before the
+# move has finished.
+STARTED_NOTE = "services-started"
+# How often a locked file may postpone the move, and how long each try waits for
+# it (a virus scanner lets go within seconds, an open app does not). Leaving one
+# file behind is a small loss; for the learning records and chats themselves the
+# learner gets more tries to close whatever holds them.
+POSTPONED_AT_MOST = 2
+RECORDS_POSTPONED_AT_MOST = 6
+LOCKED_WAIT_SECONDS = 5.0
 SERVICE_PORTS = (3791, 3792, 3793, 3794, 3795, 3796, 8011)
 MARKER = ".deepsteam-installed"
 REGISTRY_PATH = r"Software\Microsoft\Windows\CurrentVersion\Uninstall"
@@ -80,15 +100,21 @@ ITEMS = (
     ("extensions", "extensions", "data", "program"),
 )
 
-# Signs that the destination has already been used. Before the first service
-# start none of these exist: the installer only prepares default settings.
-DATA_MARKERS = (
-    "data/learning.sqlite3",
-    "data/deeptutor/.deeptutor/data/user/chat_history.db",
-)
+# Signs that the destination has already been used, and the item each belongs
+# to. Before the first service start none of these exist: the installer only
+# prepares default settings.
+MARKER_ITEMS = {
+    "learning-records": "data/learning.sqlite3",
+    "learning-content": "data/deeptutor/.deeptutor/data/user/chat_history.db",
+}
+DATA_MARKERS = tuple(MARKER_ITEMS.values())
 USED_MARKERS = (*DATA_MARKERS, "runtime/desktop-profile/desktop-preferences.json")
 
-# Never copied: rebuilt caches, process records, locks and per-install tokens.
+# Folders of the learner and of extensions move whole. There "cache", "x.lock" or
+# "runtime.json" is somebody's file: many Node packages have a folder "cache".
+WHOLE_ITEMS = {"materials", "uploads", "learning-content", "classrooms", "extensions"}
+# Never copied from the other items: rebuilt caches, process records, locks and
+# per-install tokens.
 SKIP_NAMES = {
     "cache", "code cache", "gpucache", "dawncache", "dawngraphitecache", "dawnwebgpucache",
     "grshadercache", "shadercache", "crashpad", "blob_storage_tmp",
@@ -110,6 +136,7 @@ REBOUND_BY_BACKEND = {
 
 SECRET_KEY = re.compile(r"(?i)(?:^|[_-])(?:api[_-]?key|apikey|api[_-]?token|access[_-]?token|refresh[_-]?token|secret[_-]?key|client[_-]?secret|password|token|secret)$")
 SQLITE_HEADER = b"SQLite format 3\x00"
+UNUSABLE_DATABASE = {sqlite3.SQLITE_ERROR, sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB}
 
 
 # ---------------------------------------------------------------- small tools
@@ -173,20 +200,29 @@ def remove_owned(path: Path, owner: Path) -> None:
     if is_link(path):
         os.unlink(target)
     elif target.is_dir():
-        shutil.rmtree(target)
+        shutil.rmtree(target, onexc=_remove_read_only)
     elif target.exists():
         os.unlink(target)
 
 
+def _remove_read_only(action, path, error) -> None:
+    """Windows deletes a read-only file only after the mark is taken off."""
+    if not isinstance(error, PermissionError):
+        raise error
+    os.chmod(path, stat.S_IWRITE)
+    action(path)
+
+
 def rename(source: Path, target: Path) -> None:
-    """Rename on one volume; a just-closed window or a scanner may hold a
-    handle for a moment, so retry briefly before giving up."""
-    for attempt in range(50):
+    """Rename on one volume. Windows refuses it while anything below the folder
+    is open, and a virus scanner opens every file that was just copied, so
+    retry for a minute before giving up."""
+    for attempt in range(300):
         try:
             os.replace(longpath(source), longpath(target))
             return
         except PermissionError:
-            if attempt == 49:
+            if attempt == 299:
                 raise
             time.sleep(0.2)
 
@@ -501,11 +537,22 @@ def strip_secrets(value, found: list, trail: str = ""):
 
 # ----------------------------------------------------------------- copying
 
+def disk_full(error: Exception) -> bool:
+    return (getattr(error, "errno", None) == errno.ENOSPC or getattr(error, "winerror", None) == 112
+            or getattr(error, "sqlite_errorcode", 0) & 0xFF == sqlite3.SQLITE_FULL)
+
+
 class Interrupted(Exception):
     """The older installation changed or locked a file during the copy."""
 
 
+class Unreadable(Exception):
+    """One file of the older installation cannot be read by anybody."""
+
+
 def skipped(item: str, relative: str) -> bool:
+    if item in WHOLE_ITEMS:
+        return False
     lowered = relative.replace("\\", "/").lower()
     name = lowered.rsplit("/", 1)[-1]
     if name in SKIP_NAMES or name.endswith(SKIP_SUFFIXES):
@@ -542,45 +589,98 @@ def measure(source: Path, item: str) -> tuple[int, int]:
     return total, files
 
 
-def copy_file(source: Path, target: Path, progress: Callable[[int], None]) -> None:
+def in_use(path: Path) -> bool:
+    """Whether another program holds this file that Python could not open.
+
+    ``open()`` says only "permission denied" (errno 13) in both cases; Windows
+    itself tells a sharing or lock violation from missing rights.
+    """
+    if os.name != "nt":
+        return False
+    import ctypes
+    from ctypes import wintypes
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+                                     wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    kernel32.CreateFileW.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    # Read access, shared with everybody, only if the file exists.
+    handle = kernel32.CreateFileW(str(longpath(path)), 0x80000000, 7, None, 3, 0, None)
+    if handle != wintypes.HANDLE(-1).value:
+        kernel32.CloseHandle(handle)
+        return True  # it was held a moment ago
+    return ctypes.get_last_error() in (32, 33)
+
+
+def copy_file(source: Path, target: Path, progress: Callable[[int], None], postpone: bool = True) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        with open(longpath(source), "rb") as reader, open(longpath(target), "wb") as writer:
-            while True:
+    held = Interrupted if postpone else Unreadable
+    deadline = time.monotonic() + LOCKED_WAIT_SECONDS
+    while True:
+        try:
+            reader = open(longpath(source), "rb")
+            break
+        except OSError as error:
+            if not (isinstance(error, PermissionError) and in_use(source)):
+                raise Unreadable(source.name) from error
+            if time.monotonic() >= deadline:
+                raise held(source.name) from error
+            time.sleep(0.25)
+    with reader, open(longpath(target), "wb") as writer:
+        while True:
+            try:
                 chunk = reader.read(4 * 1024 * 1024)
-                if not chunk:
-                    break
-                writer.write(chunk)
-                progress(len(chunk))
-            writer.flush()
-            os.fsync(writer.fileno())
-        shutil.copystat(longpath(source), longpath(target), follow_symlinks=False)
-    except OSError as error:
-        # Another process holds the file open (sharing or lock violation):
-        # the older app is still running. Anything else is a real failure
-        # of this item and must not postpone the move forever.
-        if getattr(error, "winerror", None) in (32, 33):
-            raise Interrupted("locked") from error
-        raise
+            except PermissionError as error:  # it is open, so a part of it is locked
+                raise held(source.name) from error
+            except OSError as error:
+                raise Unreadable(source.name) from error
+            if not chunk:
+                break
+            writer.write(chunk)
+            progress(len(chunk))
+        writer.flush()
+        os.fsync(writer.fileno())
+    shutil.copystat(longpath(source), longpath(target), follow_symlinks=False)
+    # A read-only copy could be neither adjusted nor deleted on Windows.
+    os.chmod(longpath(target), os.stat(longpath(target)).st_mode | stat.S_IWRITE)
     if os.stat(longpath(source)).st_size != os.stat(longpath(target)).st_size:
-        raise Interrupted("changed")
+        raise held(source.name)
 
 
-def copy_item(item: str, source: Path, target: Path, progress: Callable[[int], None]) -> int:
-    """Byte copy into ``target`` (which must not exist). Returns files copied."""
+def copy_item(item: str, source: Path, target: Path, progress: Callable[[int], None], left_out: list,
+              postponed: int = 0) -> int:
+    """Byte copy into ``target`` (which must not exist). Returns files copied.
+
+    Files and folders that cannot be read go to ``left_out``. An item is not
+    moved without the database that it is about. A locked file raises
+    ``Interrupted`` until the item was ``postponed`` often enough.
+    """
     if is_link(source):
         return 0
     if longpath(source).is_file():
+        postpone = postponed < (RECORDS_POSTPONED_AT_MOST if item in MARKER_ITEMS else POSTPONED_AT_MOST)
         target.mkdir(parents=True)
-        copy_file(source, target / source.name, progress)
+        copy_file(source, target / source.name, progress, postpone)
         for suffix in ("-wal", "-shm"):
             sibling = Path(str(source) + suffix)
             if longpath(sibling).is_file():
-                copy_file(sibling, target / sibling.name, progress)
+                copy_file(sibling, target / sibling.name, progress, postpone)
         return 1
+    needed = MARKER_ITEMS.get(item, "").removeprefix(next(row[1] for row in ITEMS if row[0] == item) + "/")
+
+    def required(relative: str) -> bool:
+        name = relative.replace("\\", "/").removesuffix("-wal")
+        return name == "." or (needed + "/").startswith(name + "/")
+
+    def leave_out(relative: str, error: Exception) -> None:
+        if required(relative):
+            raise error
+        left_out.append(relative)
+
     count = 0
     target.mkdir(parents=True)
-    for folder, directories, names in os.walk(longpath(source)):
+    for folder, directories, names in os.walk(longpath(source), onerror=lambda error: leave_out(
+            os.path.relpath(error.filename, longpath(source)), error)):
         relative_folder = os.path.relpath(folder, longpath(source))
         directories[:] = [name for name in directories
                           if not is_link(Path(folder) / name)
@@ -589,7 +689,14 @@ def copy_item(item: str, source: Path, target: Path, progress: Callable[[int], N
             relative = os.path.normpath(os.path.join(relative_folder, name))
             if skipped(item, relative) or is_link(Path(folder) / name):
                 continue
-            copy_file(Path(folder) / name, target / relative, progress)
+            try:
+                copy_file(Path(folder) / name, target / relative, progress,
+                          postponed < (RECORDS_POSTPONED_AT_MOST if required(relative) else POSTPONED_AT_MOST))
+            except Unreadable as error:
+                leave_out(relative, error)
+                if longpath(target / relative).exists():
+                    os.unlink(longpath(target / relative))
+                continue
             count += 1
         for name in directories:
             (target / os.path.normpath(os.path.join(relative_folder, name))).mkdir(parents=True, exist_ok=True)
@@ -774,14 +881,21 @@ def is_secret_settings(item: str, relative: str) -> bool:
 
 
 def adjust_item(item: str, staged: Path, paths: PathMap, credentials: dict) -> dict:
-    stats = {"paths": 0, "secrets_removed": []}
+    stats = {"paths": 0, "secrets_removed": [], "damaged": 0}
     for database in sqlite_files(staged):
         relative = os.path.relpath(database, longpath(staged)).replace("\\", "/")
-        if item == "learning-settings" and relative in REBOUND_BY_BACKEND:
-            # Still fold the log so the backend opens one complete file.
-            adjust_sqlite(database, PathMap(()), credentials)
-            continue
-        stats["paths"] += adjust_sqlite(database, paths, credentials)
+        # The backend relocates its own catalog. Still fold the log, so that it
+        # opens one complete file.
+        rebound = item == "learning-settings" and relative in REBOUND_BY_BACKEND
+        try:
+            stats["paths"] += adjust_sqlite(database, PathMap(()) if rebound else paths, credentials)
+        except sqlite3.DatabaseError as error:
+            # Damaged in the older version too, or a learner's own file of a
+            # kind this SQLite does not know: it moves as it is. The keys in
+            # the learning records must be checked, so those do not.
+            if item == "learning-records" or getattr(error, "sqlite_errorcode", 0) & 0xFF not in UNUSABLE_DATABASE:
+                raise
+            stats["damaged"] += 1
     for current, _directories, names in os.walk(longpath(staged)):
         for name in names:
             path = Path(current) / name
@@ -839,8 +953,8 @@ class Migration:
             journal["reason"] = reason
         self.save(journal)
         # Staging copies and replaced defaults are no longer needed.
-        for folder in ("staging", "replaced"):
-            target = self.work / folder
+        for name in ("staging", "replaced", STARTED_NOTE):
+            target = self.work / name
             if longpath(target).exists():
                 try:
                     remove_owned(target, self.work)
@@ -854,6 +968,17 @@ class Migration:
 
     def old_install_busy(self, source: dict) -> bool:
         return not services_stopped(self.ports) or self.desktop_check(Path(source["state_root"]))
+
+    def used_meanwhile(self, journal: dict) -> bool:
+        """Whether the services have run since the move stopped.
+
+        The note of the desktop says so. Without it, a database that this move
+        has not put there yet does.
+        """
+        if longpath(self.work / STARTED_NOTE).exists():
+            return True
+        return any(journal["items"].get(key, {}).get("state", "waiting") in {"waiting", "copying", "staged"}
+                   and longpath(self.state_root / relative).exists() for key, relative in MARKER_ITEMS.items())
 
     # phases -------------------------------------------------------------
     def roots(self, source: dict, base: str) -> tuple[Path, Path]:
@@ -901,27 +1026,35 @@ class Migration:
         if journal.get("state") in FINAL_STATES or journal.get("state") == "pending":
             return journal  # finished, nothing to do, or deferred (older app open, space short)
         source = journal["source"]
-        if phase == "data":
-            if not self._phase_done(journal, "profile"):
-                if not without_profile:
-                    # The window's profile can only be copied before the
-                    # window opens: the desktop restarts itself once for it.
-                    journal["reason"] = "profile_pending"
-                    self.save(journal)
-                    return journal
-                for key, _relative, item_phase, _base in ITEMS:
-                    entry = journal["items"].setdefault(key, {"state": "waiting"})
-                    if item_phase == "profile" and entry["state"] not in {"done", "absent", "failed"}:
-                        entry.update(state="failed", error="profile_in_use")
-            started = any(journal["items"].get(key, {}).get("state") not in (None, "waiting")
-                          for key, _relative, item_phase, _base in ITEMS if item_phase == "data")
-            if not started and any(longpath(self.state_root / item).exists() for item in DATA_MARKERS):
-                # The new version was used meanwhile: never overwrite that.
-                return self.finish(journal, "skipped", "destination_in_use")
+        if phase == "data" and self.used_meanwhile(journal):
+            # The new version was used meanwhile: never overwrite that, and
+            # name every part that stays in the older one.
+            for key, relative, _phase, base in ITEMS:
+                entry = journal["items"].setdefault(key, {"state": "waiting"})
+                if entry["state"] in {"done", "absent", "failed"}:
+                    continue
+                source_root, destination_root = self.roots(source, base)
+                self.give_up(key, destination_root / relative)
+                if longpath(source_root / relative).exists():
+                    entry.update(state="failed", error="destination_in_use")
+                else:
+                    entry.update(state="absent")
+            return self.finish(journal, "partial", "destination_in_use")
         if self.old_install_busy(source):
             journal["reason"] = "previous_running"
             self.save(journal)
             return journal
+        if phase == "data" and not self._phase_done(journal, "profile"):
+            if not without_profile:
+                # The window's profile can only be copied before the window
+                # opens: the desktop restarts itself once for it.
+                journal["reason"] = "profile_pending"
+                self.save(journal)
+                return journal
+            for key, _relative, item_phase, _base in ITEMS:
+                entry = journal["items"].setdefault(key, {"state": "waiting"})
+                if item_phase == "profile" and entry["state"] not in {"done", "absent", "failed"}:
+                    entry.update(state="failed", error="profile_in_use")
         mapping = PathMap(
             (old, str(self.roots(source, base)[1] / relative))
             for _key, relative, _phase, base in ITEMS
@@ -950,13 +1083,18 @@ class Migration:
             except Interrupted:
                 # The older app touched its files: stop, keep the journal and
                 # try again on the next launch. Nothing was replaced.
-                self.discard_staging(key)
-                entry.update(state="waiting")
+                self.give_up(key, destination_root / relative)
+                entry.update(state="waiting", postponed=entry.get("postponed", 0) + 1)
                 journal["reason"] = "previous_running"
                 self.save(journal)
                 return journal
             except Exception as error:  # noqa: BLE001 - never stop the app start
-                self.discard_staging(key)
+                self.give_up(key, destination_root / relative)
+                if disk_full(error):
+                    entry.update(state="waiting")
+                    journal["reason"] = "not_enough_space"
+                    self.save(journal)
+                    return journal
                 entry.update(state="failed", error=type(error).__name__)
                 self.save(journal)
         journal.pop("reason", None)
@@ -964,12 +1102,15 @@ class Migration:
             journal["state"] = "profile_done"
             self.save(journal)
             return journal
-        failed = [key for key, entry in journal["items"].items() if entry.get("state") == "failed"]
+        failed = [key for key, entry in journal["items"].items() if entry.get("state") == "failed" or entry.get("left_out")]
         reenter = sorted(set(self.credentials.get("reenter", []) + journal.get("reenter", [])))
         if reenter:
             journal["reenter"] = reenter
         emit(event="progress", done=total, total=total)
         return self.finish(journal, "partial" if failed else "done")
+
+    def profile_over(self, journal: dict) -> bool:
+        return journal.get("state") in FINAL_STATES or bool(journal.get("items")) and self._phase_done(journal, "profile")
 
     @staticmethod
     def _phase_done(journal: dict, phase: str) -> bool:
@@ -980,6 +1121,17 @@ class Migration:
         staged = self.work / "staging" / key
         if longpath(staged).exists():
             remove_owned(staged, self.work)
+
+    def give_up(self, key: str, destination: Path) -> None:
+        """Leave one item behind: the new version keeps its own defaults."""
+        replaced = self.work / "replaced" / key
+        try:
+            for name in os.listdir(longpath(replaced)) if longpath(replaced).exists() else ():
+                if not longpath(destination.parent / name).exists():
+                    rename(replaced / name, destination.parent / name)
+            self.discard_staging(key)
+        except OSError:
+            pass  # what is left in the work folder does no harm
 
     def move_item(self, journal, key, source: Path, destination: Path, mapping, progress) -> None:
         entry = journal["items"][key]
@@ -996,20 +1148,23 @@ class Migration:
             self.save(journal)
             single = longpath(source).is_file()
             before = measure(source, key)[0]
-            files = copy_item(key, source, staged, progress)
+            left_out: list = []
+            files = copy_item(key, source, staged, progress, left_out,
+                              postponed=entry.get("postponed", 0))
             stats = adjust_item(key, staged, mapping, self.credentials)
             entry.update(state="staged", single=single, files=files, bytes=before,
-                         paths_moved=stats["paths"], secrets_removed=len(stats["secrets_removed"]))
+                         paths_moved=stats["paths"], secrets_removed=len(stats["secrets_removed"]),
+                         left_out=len(left_out), damaged=stats["damaged"])
             if stats["secrets_removed"]:
                 journal.setdefault("reenter", []).append(key)
             self.save(journal)
         if entry["state"] == "staged":
             # Set the unused defaults aside (kept until the move finishes).
-            if longpath(replaced).exists():
-                remove_owned(replaced, self.work)
-            replaced.mkdir(parents=True)
+            replaced.mkdir(parents=True, exist_ok=True)
             for path in self._destination_parts(destination, single):
                 if longpath(path).exists() or is_link(path):
+                    if longpath(replaced / path.name).exists():
+                        remove_owned(replaced / path.name, self.work)
                     rename(path, replaced / path.name)
             entry.update(state="swapping")
             self.save(journal)
@@ -1023,6 +1178,8 @@ class Migration:
             elif longpath(staged).exists() and not longpath(destination).exists():
                 rename(staged, destination)
             if longpath(staged).exists():
+                if not single or os.listdir(longpath(staged)):
+                    raise FileExistsError(key)  # somebody else has written there
                 remove_owned(staged, self.work)
             entry.update(state="done", at=now())
             self.save(journal)
@@ -1045,6 +1202,8 @@ def summary(journal: dict) -> dict:
         "source_version": (journal.get("source") or {}).get("version"),
         "copied": sorted(key for key, entry in items.items() if entry.get("state") == "done"),
         "failed": sorted(key for key, entry in items.items() if entry.get("state") == "failed"),
+        # Moved, except for files that could not be read.
+        "incomplete": sorted(key for key, entry in items.items() if entry.get("left_out")),
         "reenter": sorted(set(journal.get("reenter") or [])),
     }
 
@@ -1059,8 +1218,15 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     try:
         migration = Migration(args.install_root)
-        journal = (migration.journal() if args.phase == "status"
-                   else migration.run(args.phase, args.source, without_profile=args.without_profile))
+        journal = migration.journal()
+        # The window waits for the profile phase: no waiting when it is over.
+        over = args.phase == "status" or args.phase == "profile" and migration.profile_over(journal)
+        if not over:
+            # A helper whose desktop was killed still copies. Two at once would
+            # delete and rename each other's staged files.
+            migration.work.mkdir(parents=True, exist_ok=True)
+            with operation_lock(migration.work / "move.lock", timeout=3600):
+                journal = migration.run(args.phase, args.source, without_profile=args.without_profile)
         emit(**summary(journal))
         return 0
     except Exception as error:  # noqa: BLE001 - the desktop must always start

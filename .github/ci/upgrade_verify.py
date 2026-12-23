@@ -46,6 +46,22 @@ def get(url: str):
         return response.status, response.read().decode("utf-8", "replace")
 
 
+def unchanged(expected: dict, before: dict) -> tuple[bool, list]:
+    """Whether the older installation is byte for byte as it was, except for
+    files that the test itself wrote there in the older app's name."""
+    after = file_hashes(Path(expected["state_root"]))
+    ignored = set(expected.get("written_by_the_old_app", []))
+    changed = sorted(name for name in (set(before) | set(after)) - ignored if before.get(name) != after.get(name))
+    return not changed, changed[:10]
+
+
+def report(results: dict, target: Path) -> int:
+    target.write_text(json.dumps(results, indent=2, ensure_ascii=False), encoding="utf-8")
+    for name, value in results.items():
+        print(f"{value.split(':', 1)[0]:8} {name}{(' -' + value.split(':', 1)[1]) if ':' in value else ''}")
+    return 1 if any(value.startswith("FAIL") for value in results.values()) else 0
+
+
 def check(new_root: Path, expected: dict, before: dict) -> dict:
     sys.path.insert(0, str(new_root))
     sys.path.insert(0, str(new_root / "scripts"))
@@ -133,9 +149,7 @@ def check(new_root: Path, expected: dict, before: dict) -> dict:
             record(f"{name} is this install's own", path.read_bytes() != (old_state / "runtime/harness-state" / name).read_bytes()
                    if (old_state / "runtime/harness-state" / name).exists() else True)
 
-    after = file_hashes(old_state)
-    changed = sorted(name for name in set(before) | set(after) if before.get(name) != after.get(name))
-    record("older installation unchanged", not changed, changed[:10])
+    record("older installation unchanged", *unchanged(expected, before))
 
     try:
         status, _body = get("http://127.0.0.1:3791/api/status")
@@ -149,13 +163,9 @@ def main() -> int:
     if sys.argv[1] == "hash":
         Path(sys.argv[3]).write_text(json.dumps(file_hashes(Path(sys.argv[2])), indent=1), encoding="utf-8")
         return 0
-    new_root, expected, before, report = (Path(sys.argv[2]), json.loads(Path(sys.argv[3]).read_text(encoding="utf-8")),
+    new_root, expected, before, target = (Path(sys.argv[2]), json.loads(Path(sys.argv[3]).read_text(encoding="utf-8")),
                                           json.loads(Path(sys.argv[4]).read_text(encoding="utf-8")), Path(sys.argv[5]))
-    results = check(new_root, expected, before)
-    report.write_text(json.dumps(results, indent=2, ensure_ascii=False), encoding="utf-8")
-    for name, value in results.items():
-        print(f"{value.split(':', 1)[0]:8} {name}{(' -' + value.split(':', 1)[1]) if ':' in value else ''}")
-    return 1 if any(value.startswith("FAIL") for value in results.values()) else 0
+    return report(check(new_root, expected, before), target)
 
 
 if __name__ == "__main__":

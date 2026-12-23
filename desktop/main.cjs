@@ -610,9 +610,11 @@ async function carryOverPreviousInstall() {
     try { window.webContents.send('deepsteam:startup-copy', { ...startupWording(), ...extra }); } catch {}
   };
   sendCopy(previousInstall.movingCopy(language, null));
-  const result = await previousInstall.runDataPhase({ spawn, path, python, root,
+  const moveData = () => previousInstall.runDataPhase({ spawn, path, python, root,
     withoutProfile: previousInstallRelaunched,
     onProgress: (progress) => sendCopy(previousInstall.movingCopy(language, progress)) });
+  let result = await moveData();
+  if (previousInstall.brokeOff(result) && !closing) result = await moveData();
   const step = previousInstall.nextStep(result, { relaunched: previousInstallRelaunched });
   if (step === 'relaunch') {
     // Copy the window profile on a fresh start, before Chromium opens it.
@@ -626,11 +628,10 @@ async function carryOverPreviousInstall() {
       report: { ok: false, reason: 'port_in_use', services: [{ service: 'portal', port: 3791, holder_kind: 'deepsteam' }] } });
   if (step === 'no_space')
     return showStartupFailure('error-services', 'service_start', { code: 'PREVIOUS_NO_SPACE', report: { ok: false, reason: 'disk_full', services: [] } });
-  if (result && ['done', 'partial'].includes(result.state)) {
-    // The interface language came over with the settings.
-    language = detectStartupLanguage();
-    previousInstallNote = previousInstall.resultNote(result, language);
-  }
+  // The interface language came over with the settings.
+  if (['done', 'partial'].includes(result?.state)) language = detectStartupLanguage();
+  previousInstallNote = previousInstall.resultNote(result, language);
+  if (!closing) previousInstall.noteServicesStart({ fs, path, stateRoot });
   sendStartupCopy();
   return true;
 }
