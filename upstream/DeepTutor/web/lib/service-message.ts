@@ -69,6 +69,7 @@ const CODED_FAILURES: Record<string, string> = {
   OUTPUT_LIMIT: 'The selected model reached its answer limit before the lesson was complete. Choose a smaller part of the material, or another model.',
   model_context_unavailable: 'The context size of this model is not known. Enter it in the model settings, then generate again.',
   MODEL_NOT_FOUND: 'The provider does not offer the selected model. Check its name and address in model settings.',
+  MODEL_DECLINED: "The model's safety check declined this content. Word the question differently or choose another model.",
   model_image_unverified: 'The selected model could not read a test picture, and this material has pictures. Choose a model that accepts images, or use the text only.',
 }
 

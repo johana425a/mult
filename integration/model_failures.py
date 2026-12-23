@@ -9,6 +9,19 @@ import uuid
 log = logging.getLogger(__name__)
 
 
+#: Contains 'safety check declined', which names this failure in every text.
+DECLINED = "MODEL_DECLINED: The model's safety check declined this content. Word the question differently or choose another model."
+# DeepSeek, Alibaba Cloud, OpenAI, Azure OpenAI; the last one is ours.
+_DECLINED_WORDS = ('content exists risk','data_inspection_failed','datainspectionfailed','may contain inappropriate content',
+                   'potentially violating our usage policy','content management policy','content_policy_violation','content_filter',
+                   'safety check declined')
+
+
+def is_declined(words):
+    """Whether a provider's safety check, not a fault of the request, stopped the answer."""
+    return any(item in words for item in _DECLINED_WORDS)
+
+
 def failure_details(exc):
     from fastapi import HTTPException
     from deeptutor.services.llm.provider_core.base import LLMProvider
@@ -38,6 +51,11 @@ def failure_details(exc):
         status=429
         message=('The model service is busy. Wait a moment and try again.' if retryable else
                  'The selected provider reports a usage limit for this account. Check that account quota.')
+    elif is_declined(words):
+        # The same words are declined again; the Host leaves out what was
+        # declined before it asks the next question (declined_history.mjs).
+        status=400;code='model_declined';phase='request'
+        message=DECLINED
     elif status==404 or status in (400,422) and is_missing_model(words):
         # Only the name and the address in the settings can be wrong here.
         code='model_not_found';phase='configuration'

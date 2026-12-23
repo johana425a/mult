@@ -14,10 +14,10 @@ sys.path[:0] = [str(ROOT), str(ROOT / 'upstream' / 'DeepTutor')]
 from integration.model_failures import failure_details  # noqa: E402
 
 
-def openai_events(text, ended):
+def openai_events(text, ended, word='stop'):
     piece = lambda delta, finish=None: {'id': 'c', 'object': 'chat.completion.chunk', 'created': 1, 'model': 'm',  # noqa: E731
                                         'choices': [{'index': 0, 'delta': delta, 'finish_reason': finish}]}
-    return [piece({'content': text}), *([piece({}, 'stop')] if ended else [])]
+    return [piece({'content': text}), *([piece({}, word)] if ended else [])]
 
 
 def claude_events(text, ended):
@@ -90,6 +90,16 @@ def test_half_an_answer_is_a_failure_or_is_asked_for_again(kind, events, answers
         answers.extend([events('half', False), events('whole', True)])
         again = await ask(provider)
         assert (again.content, again.finish_reason, len(answers)) == ('whole', 'stop', 0)
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('word', ['content_filter', 'sensitive'])
+def test_an_answer_that_a_safety_check_stopped_is_a_failure(word, answers):
+    async def run():
+        answers.append(openai_events('half', True, word))
+        stopped = await ask(provider_of('openai', answers.url))
+        assert (stopped.finish_reason, len(answers)) == ('error', 0)
+        assert failure_details(RuntimeError(stopped.content))['code'] == 'model_declined'
     asyncio.run(run())
 
 
