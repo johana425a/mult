@@ -255,6 +255,9 @@ class BookProposal(BaseModel):
     scope: str = ""
     target_level: str = ""
     estimated_chapters: int = 0
+    #: How long the text of a chapter is to be, ``[600, 800]`` in characters or words, when
+    #: the learner said so (ADR 0109). Without it the depth of the book decides.
+    chapter_length: list[int] | None = None
     rationale: str = ""
 
 

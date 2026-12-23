@@ -1414,6 +1414,8 @@
   "Scope": "范围",
   "Target level": "目标水平",
   "Estimated chapters": "预计章节数",
+  "Words per chapter": "每章字数",
+  "Set by the depth": "按深度决定",
   "Knowledge bases used": "使用的知识库",
   "No knowledge bases selected. The book will rely on general knowledge.": "未选择知识库。本书将依赖通用知识生成。",
   "Loading spine…": "正在加载主线…",

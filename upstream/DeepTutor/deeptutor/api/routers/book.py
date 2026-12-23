@@ -655,17 +655,21 @@ async def health_check() -> dict[str, str]:
 
 
 @router.get("/books/estimate-basis")
-async def estimate_basis(depth: str = "standard") -> dict[str, Any]:
+async def estimate_basis(
+    depth: str = "standard", language: str = "en", chapter_length: str = ""
+) -> dict[str, Any]:
     """Per-chapter generation cost, keyed by content type.
 
     The spine editor sums this over whatever chapters currently exist, so the
     estimate stays live while the user edits without a request per keystroke —
     and stays honest, because the numbers come from the same templates the
-    architect plans from.
+    architect plans from. *chapter_length* is the one of the proposal, "600-800".
     """
     from deeptutor.book.estimate import chapter_basis
+    from deeptutor.book.lengths import Length
 
-    return {"depth": depth, "basis": chapter_basis(depth)}
+    basis = chapter_basis(depth, language=language, length=Length.read(chapter_length))
+    return {"depth": depth, "basis": basis}
 
 
 @router.get("/books/block-types")

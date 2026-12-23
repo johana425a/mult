@@ -24,6 +24,7 @@ import type {
   SourcePlace,
   Spine,
 } from "@/lib/book-types";
+import type { ChapterLength } from "@/lib/chapter-length";
 import { unitOf } from "@/lib/reading-place";
 import LinesTextarea from "@/shared/ui/LinesTextarea";
 import Tooltip from "@/shared/ui/Tooltip";
@@ -183,6 +184,10 @@ export interface SpineEditorProps {
   loading?: boolean;
   /** Book depth, so the estimate matches what will actually be generated. */
   depth?: BookDepth;
+  /** Decides whether the estimate counts characters or words. */
+  language?: string;
+  /** The length that the learner asked for in the proposal, in place of the depth's. */
+  chapterLength?: ChapterLength | null;
   /** The book's current block-type choice, if it already has one. */
   initialBlockTypes?: string[];
 }
@@ -192,6 +197,8 @@ export default function SpineEditor({
   onConfirm,
   loading = false,
   depth = "standard",
+  language,
+  chapterLength,
   initialBlockTypes,
 }: SpineEditorProps) {
   const { t } = useTranslation();
@@ -274,11 +281,12 @@ export default function SpineEditor({
     };
   }, [typesOpen]);
   const [basis, setBasis] = useState<EstimateBasis | null>(null);
+  const wanted = chapterLength?.join("-");
 
   useEffect(() => {
     let cancelled = false;
     void bookApi
-      .estimateBasis(depth)
+      .estimateBasis(depth, language, wanted)
       .then((result) => {
         if (!cancelled) setBasis(result.basis);
       })
@@ -288,7 +296,7 @@ export default function SpineEditor({
     return () => {
       cancelled = true;
     };
-  }, [depth]);
+  }, [depth, language, wanted]);
 
   const estimate = useMemo(() => {
     if (!basis) return null;

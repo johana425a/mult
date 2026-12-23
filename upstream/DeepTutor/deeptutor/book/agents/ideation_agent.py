@@ -16,6 +16,7 @@ from deeptutor.services.llm.types import StreamOutcome
 from deeptutor.utils.model_replies import first_value, passage, whole_number, words
 
 from ..inputs import IdeationContext
+from ..lengths import Length, says_a_number
 from ..models import BookProposal
 
 
@@ -91,6 +92,7 @@ class IdeationAgent(BaseAgent):
         # description there are; "Untitled Book" said nothing in any language.
         title = words(first_value(data, ("title", "book_title", "name", "书名", "标题")), 120)
         intent = " ".join(ctx.user_intent.split())
+        length = Length.read(data.get("chapter_length")) if says_a_number(intent) else None
         return BookProposal(
             title=title or words(intent, 40) or "Untitled Book",
             description=passage(first_value(data, ("description", "summary", "简介")), 2_000)
@@ -98,6 +100,7 @@ class IdeationAgent(BaseAgent):
             scope=passage(first_value(data, ("scope", "范围")), 2_000),
             target_level=words(data.get("target_level"), 80) or "mixed",
             estimated_chapters=estimated,
+            chapter_length=length.row if length else None,
             rationale=passage(first_value(data, ("rationale", "reason", "理由")), 2_000),
         )
 
@@ -105,7 +108,7 @@ class IdeationAgent(BaseAgent):
 _FALLBACK_SYSTEM = (
     "Propose ONE coherent book that satisfies the learner's intent. "
     'Output JSON: {"title", "description", "scope", "target_level", '
-    '"estimated_chapters", "rationale"}.'
+    '"estimated_chapters", "chapter_length", "rationale"}.'
 )
 _FALLBACK_USER = "{ideation_context}\n\nRespond with the JSON object only."
 

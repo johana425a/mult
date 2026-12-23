@@ -23,6 +23,7 @@ from deeptutor.core.assessment import RESULT_MARKS, result_of
 from deeptutor.services.workspace.context import current_workspace_id
 from deeptutor.utils.passages import shares
 
+from .brief import is_long
 from .models import (
     BookInputs,
     ChatMessageSnapshot,
@@ -30,6 +31,7 @@ from .models import (
     NotebookRef,
     SelectedText,
 )
+from .overview_copy import overview_copy
 from .source_files import read_files
 
 logger = logging.getLogger(__name__)
@@ -437,6 +439,12 @@ async def build_book_inputs(
             )
         if read.files:
             source_context += "\n\n" + await asyncio.to_thread(_briefs, read.files)
+
+    if is_long(intent):
+        # A pasted manuscript is read page by page, like a file. What stands in the middle
+        # of it would not reach the chapters otherwise (ADR 0109).
+        name = overview_copy(language)["pasted_text"]
+        texts.append(SelectedText(id="request", name=name, text=intent))
 
     if mode == "general" and current_workspace_id() and not selected:
         source_inventory = {

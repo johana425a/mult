@@ -39,7 +39,7 @@ class DeepDiveGenerator(BlockGenerator):
         )
         notes = await noted(ctx.sources, room=SHORT_TOKENS, language=ctx.language)
         data = await llm_json(
-            user_prompt=notes + user_prompt + ctx.emphasis(),
+            user_prompt=ctx.request(user_prompt, told=notes),
             system_prompt=get_book_prompt(prompts, "system"),
             max_tokens=500,
             temperature=0.4,

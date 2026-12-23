@@ -10,7 +10,7 @@ outline_system: |
     ],
     "key_takeaway": "<= 40 words crisp takeaway"
   }
-  Rules: 3-5 subsections, whose target_words add up to the target total; concise
+  Rules: 3-5 subsections, whose target_words add up to the length of the whole section; concise
   headings; align with the chapter's learning objectives; do NOT write the
   body — only the plan. When there is source text, plan from it: every focus
   names the concepts, numbers or examples of the text that the part explains.
@@ -22,11 +22,15 @@ outline_user: |
   {objectives_block}
   Section focus: {focus_topic}
   Section role: {section_role}
-  Target total words: {target_words}
-  The other parts of this page are about the following. Do not repeat them:
-  {others_block}
+  Length of the whole section: {length}
 
   Respond with the JSON outline only.
+
+outline_running: |
+  This section is one continuous text and not an explanation. Every subsection is a stretch
+  of it, in reading order. Its focus says where the stretch begins and where it ends; each
+  one goes on exactly where the one before it stops, and none overlaps. Leave heading, intro
+  and key_takeaway as empty strings.
 
 subsection_system: |
   You are the Subsection writer of DeepTutor's BookEngine. Produce one
@@ -42,9 +46,14 @@ subsection_user: |
   Chapter: {chapter_title}
   Section focus: {section_focus}
   Section opener (style reference): {outline_intro}
+  The section consists of these subsections, in this order:
+  {parts_block}
+
+  You write only the one marked "→". Do not repeat what the others explain, do not introduce
+  the whole topic again at the beginning, and do not sum up or look ahead at the end.
   Subsection heading: {heading}
   Subsection role: {role}
   Focus: {focus}
-  Target words: {target_words}
+  Length: {length}
 
   Write the Markdown body now (start with the H3 heading).

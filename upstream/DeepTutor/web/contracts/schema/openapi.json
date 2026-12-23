@@ -16245,7 +16245,7 @@
     },
     "/api/books/estimate-basis": {
       "get": {
-        "description": "Per-chapter generation cost, keyed by content type.\n\nThe spine editor sums this over whatever chapters currently exist, so the\nestimate stays live while the user edits without a request per keystroke —\nand stays honest, because the numbers come from the same templates the\narchitect plans from.",
+        "description": "Per-chapter generation cost, keyed by content type.\n\nThe spine editor sums this over whatever chapters currently exist, so the\nestimate stays live while the user edits without a request per keystroke —\nand stays honest, because the numbers come from the same templates the\narchitect plans from. *chapter_length* is the one of the proposal, \"600-800\".",
         "operationId": "estimate_basis_api_books_estimate_basis_get",
         "parameters": [
           {
@@ -16255,6 +16255,26 @@
             "schema": {
               "default": "standard",
               "title": "Depth",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "language",
+            "required": false,
+            "schema": {
+              "default": "en",
+              "title": "Language",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "chapter_length",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Chapter Length",
               "type": "string"
             }
           },

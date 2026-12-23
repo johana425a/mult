@@ -12,6 +12,7 @@ system: |
     "scope": "what is in / out of scope, in 1-2 sentences",
     "target_level": "introductory | intermediate | advanced | mixed",
     "estimated_chapters": <integer>,
+    "chapter_length": <[lowest, highest] or null>,
     "rationale": "1-2 sentences justifying the structure based on the inputs"
   }
 
@@ -22,6 +23,12 @@ system: |
   - When the learner names a number of chapters, or wants one for each chapter
     of the materials, ``estimated_chapters`` is that number. Merge nothing;
     there is no upper limit.
+  - When the learner says how long a chapter is to be, ``chapter_length`` is that length, in
+    characters for Chinese and Japanese and in words for other languages. Write a single
+    number twice, 0 for a side without a limit, and divide a length for the whole book by
+    its chapters. Otherwise it is null; do not choose one yourself.
+  - A text that the learner pasted to be made into a book is the manuscript: its chapters
+    and their order are those of the book.
   - All knowledge bases listed under [Knowledge Sources] will be used as
     grounding material in later stages; do not re-select among them.
   - Use the same language as the learner's intent.

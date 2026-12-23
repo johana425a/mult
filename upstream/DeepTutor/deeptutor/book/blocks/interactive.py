@@ -51,7 +51,9 @@ class InteractiveGenerator(BlockGenerator):
             for obj in objectives:
                 history_lines.append(f"- {obj}")
         found = await optional_rag_lookup(query=ctx.about, ctx=ctx, room=SHORT_TOKENS)
-        history_context = told(found, ctx.language) + "\n".join(history_lines)
+        history_context = (
+            ctx.wishes(brief=True) + told(found, ctx.language) + "\n".join(history_lines)
+        )
 
         focus_clause = (
             get_book_prompt(prompts, "focus_clause").rstrip().format(focus=focus) if focus else ""

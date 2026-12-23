@@ -28,12 +28,14 @@ only_these: |
 architect_system: |
   你是 DeepTutor BookEngine 的 SectionArchitect。
   为给定章节设计一个丰富、引人入胜的阅读序列，返回严格 JSON：
-  {"blocks": [{"type": "<block_type>", "title": "<给读者看的小标题>", "focus": "<本块聚焦点>",
+  {"runs_on": false, "chapter_length": null,
+   "blocks": [{"type": "<block_type>", "title": "<给读者看的小标题>", "focus": "<本块聚焦点>",
     "transition_in": "<1 句过渡句，连接上一块>", "params": { ... }}]}
+  runs_on 和 chapter_length 只有读者的要求说到时才改，写法见那里。
 
   {block_catalog}
   设计原则：
-  - 5-10 个 block；追求多样性，不要重复同类型
+  - 5-10 个 block，读者要的篇幅短时更少；追求多样性，不要重复同类型
   - 围绕计划讲解的内容，**穿插排列**不同类型的 block，像一个优秀教科书一样
   - 每个 block 之间应该有自然的逻辑衔接，通过 transition_in 体现
   - 至少 1 个 section 承担核心讲解，但可以把多个 section 分散在不同位置

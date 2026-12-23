@@ -531,7 +531,7 @@ class WhatTheWriterSees(unittest.TestCase):
         (_, plan), *parts = self.asked
         self.assertIn('米氏方程｜米氏常数的定义；竞争性抑制', plan)
         self.assertIn(SUBJECTS[12], plan)
-        self.assertIn('- 酶的调节', plan)
+        self.assertIn('- [section] 酶的调节\n→ [section] 米氏常数与抑制剂', plan)
         self.assertEqual(len(parts), 2)
         for (_, prompt), page in zip(parts, (12, 13)):
             self.assertIn(f'[书.pdf 第 {page} 页] {SUBJECTS[page]}', prompt)

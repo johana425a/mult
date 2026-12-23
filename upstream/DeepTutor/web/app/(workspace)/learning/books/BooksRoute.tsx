@@ -1249,6 +1249,8 @@ function BookPageInner() {
                   onConfirm={handleConfirmSpine}
                   loading={confirmingSpine}
                   depth={detail.book.depth}
+                  language={detail.book.language}
+                  chapterLength={detail.book.proposal?.chapter_length}
                   initialBlockTypes={
                     Array.isArray(detail.book.metadata?.block_types)
                       ? (detail.book.metadata.block_types as string[])

@@ -43,6 +43,11 @@ draft_system: |
   - The number of chapters is the proposal's ``estimated_chapters``.
   - ``learner_request`` holds the learner's own words. When they ask for a
     number, a division or an order of the chapters, do what they say.
+  - ``learning_objectives`` stand above the chapter for its reader: what they
+    understand or can do after it. Nothing that is meant for the author belongs
+    there, such as a length, a style or what to leave out; whoever writes the
+    chapter has ``learner_request``. In a book that is not for learning, such as
+    a story, the list is empty and the summary says what happens.
   - Every chapter should ``cover`` at least one concept node; every concept
     node should be covered by at least one chapter.
   - ``source_pages`` are the pages of the materials that the chapter is

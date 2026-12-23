@@ -132,11 +132,20 @@ export const bookApi = {
    *
    * Fetched once; the spine editor sums it locally so the estimate stays live
    * while chapters are edited. The numbers derive from the same templates the
-   * architect plans from, so they cannot drift from reality.
+   * architect plans from, so they cannot drift from reality. `chapterLength`
+   * is the one of the proposal, "600-800".
    */
-  estimateBasis: (depth: BookDepth = "standard") =>
+  estimateBasis: (
+    depth: BookDepth = "standard",
+    language = "en",
+    chapterLength = "",
+  ) =>
     request<{ depth: string; basis: EstimateBasis }>(
-      `/books/estimate-basis?depth=${encodeURIComponent(depth)}`,
+      `/books/estimate-basis?${new URLSearchParams({
+        depth,
+        language,
+        chapter_length: chapterLength,
+      })}`,
     ),
   /**
    * Load a book.

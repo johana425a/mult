@@ -28,6 +28,7 @@ import time
 from .agents.page_planner import SectionArchitect, runnable_block
 from .blocks.base import BlockContext, get_block_registry
 from .blocks.text import generate_bridge_text
+from .brief import BookBrief
 from .evidence import ChapterSources
 from .model_selection import current_book_model
 from .models import (
@@ -36,6 +37,7 @@ from .models import (
     BlockType,
     Book,
     Chapter,
+    ContentType,
     Page,
     PageStatus,
     SourceAnchor,
@@ -218,7 +220,7 @@ class BookCompiler:
             stage=STAGE_COMPILATION,
         )
 
-        sources = await self._sources_of(book_id, chapter, language)
+        sources, brief = await self._read_for(book_id, chapter, language)
 
         await self._plan_if_needed(
             book_id,
@@ -228,6 +230,7 @@ class BookCompiler:
             language=language,
             depth=depth,
             sources=sources,
+            brief=brief,
         )
 
         page.status = PageStatus.GENERATING
@@ -242,6 +245,7 @@ class BookCompiler:
             knowledge_bases=knowledge_bases or [],
             rag_enabled=self.options.rag_enabled,
             sources=sources,
+            brief=brief,
         )
 
         sem = asyncio.Semaphore(max(1, self.options.block_concurrency))
@@ -299,18 +303,47 @@ class BookCompiler:
         )
         return page
 
-    async def _sources_of(self, book_id: str, chapter: Chapter, language: str) -> ChapterSources:
-        """What the book was made from, as *chapter* sees it. A long textbook takes a moment."""
+    async def _read_for(
+        self, book_id: str, chapter: Chapter, language: str
+    ) -> tuple[ChapterSources, BookBrief]:
+        """What *chapter* is written from, and how the learner wants it.
 
-        def load() -> ChapterSources:
+        A long textbook takes a moment to open.
+        """
+
+        def load() -> tuple[ChapterSources, BookBrief]:
             try:
                 report = self.storage.load_exploration(book_id)
             except Exception as exc:  # noqa: BLE001
                 logger.warning("The sources of %s could not be opened: %s", book_id, exc)
                 report = None
-            return ChapterSources(report, chapter, language=language)
+            return (
+                ChapterSources(report, chapter, language=language),
+                self._brief_for(book_id, chapter, language),
+            )
 
         return await asyncio.to_thread(load)
+
+    def _brief_for(self, book_id: str, chapter: Chapter, language: str) -> BookBrief:
+        book, inputs = self.storage.load_book(book_id), self.storage.load_inputs(book_id)
+        spine = self.storage.load_spine(book_id)
+        proposal = book.proposal if book else None
+        chapters = [
+            row
+            for row in (spine.chapters if spine else [])
+            if row.content_type != ContentType.OVERVIEW
+        ]
+        at = next((at for at, row in enumerate(chapters) if row.id == chapter.id), 0)
+        before = chapters[at - 1].page_ids if at else []
+        return BookBrief.of(
+            chapter,
+            language=language,
+            request=inputs.user_intent if inputs else "",
+            level=proposal.target_level if proposal else "",
+            length=proposal.chapter_length if proposal else None,
+            chapters=chapters,
+            page_before=self.storage.load_page(book_id, before[0]) if before else None,
+        )
 
     # ── Block-level helpers ──────────────────────────────────────────────
 
@@ -335,6 +368,7 @@ class BookCompiler:
         block used to go straight to the generator: a block of a book made from
         files was written again without those files.
         """
+        sources, brief = await self._read_for(book.id, chapter, book.language)
         await self._generate_with_retry(
             self.registry.get(block.type),
             BlockContext(
@@ -345,7 +379,8 @@ class BookCompiler:
                 language=book.language,
                 knowledge_bases=book.knowledge_bases,
                 rag_enabled=self.options.rag_enabled,
-                sources=await self._sources_of(book.id, chapter, book.language),
+                sources=sources,
+                brief=brief,
             ),
             block,
         )
@@ -532,6 +567,7 @@ class BookCompiler:
         language: str = "en",
         depth: str | None = None,
         sources: ChapterSources | None = None,
+        brief: BookBrief | None = None,
     ) -> None:
         if is_planned(page):
             return
@@ -553,6 +589,7 @@ class BookCompiler:
             language=language,
             depth=depth,
             allowed=allowed,
+            brief=brief,
         )
         page.blocks = planned
         self.storage.refresh_page(page, planned=True)

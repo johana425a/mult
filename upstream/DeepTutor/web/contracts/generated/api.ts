@@ -876,7 +876,7 @@ export interface paths {
      *     The spine editor sums this over whatever chapters currently exist, so the
      *     estimate stays live while the user edits without a request per keystroke —
      *     and stays honest, because the numbers come from the same templates the
-     *     architect plans from.
+     *     architect plans from. *chapter_length* is the one of the proposal, "600-800".
      */
     readonly get: operations["estimate_basis_api_books_estimate_basis_get"];
     readonly put?: never;
@@ -19642,7 +19642,9 @@ export interface operations {
   readonly estimate_basis_api_books_estimate_basis_get: {
     readonly parameters: {
       readonly query?: {
+        readonly chapter_length?: string;
         readonly depth?: string;
+        readonly language?: string;
       };
       readonly header?: {
         readonly Authorization?: string | null;

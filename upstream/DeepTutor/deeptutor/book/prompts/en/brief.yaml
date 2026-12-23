@@ -1,0 +1,91 @@
+# What the learner said about the book, and how it is followed when a chapter is
+# designed and when each of its blocks is written (ADR 0109).
+
+asked: |
+  [What the learner asked of this book, in their own words]
+  {request}
+
+part_of_it: |
+  [… the part of it that is about this chapter …]
+  {passage}
+
+readers: |
+  [Level of the readers]
+  {level}
+
+chapters: |
+  [The chapters of the book]
+  {rows}
+
+length: |
+  [Length of a chapter]
+  The learner confirmed {length} for every chapter in the proposal. Where the words above
+  say something else, this counts.
+
+plan_rules: |
+  [How to design the chapter as asked]
+  - These words are about the whole book. Follow everything in them that concerns this
+    chapter. Where they differ from the design principles, the learner is right: whoever
+    wants nothing but a story gets no exercises, flash cards or figures.
+  - What was said about another chapter alone does not concern this one, and what another
+    chapter covers is not covered here.
+  - When the learner said how long a chapter is to be, chapter_length is [lowest, highest],
+    counted in {unit}. Write a single number twice, 0 for a side without a limit, and
+    divide a length for the whole book by its chapters. The target_words of all section
+    and text blocks together make up this length, so there are fewer blocks; one or two
+    are fine. Otherwise chapter_length is null.
+  - What is to appear only once stands in the focus of one block alone.
+  - A text that the learner pasted is the manuscript: every focus says which stretch of it
+    the block writes, where it begins and where it ends. The blocks do not overlap and
+    together they leave nothing out.
+  - runs_on is true for a chapter that is read as one continuous text, such as a story, a
+    script, a speech, an essay or a letter: each block goes on where the one before it
+    stopped. It is false for a chapter that explains a subject.
+
+write_rules: |
+  [How to write as asked]
+  - Follow everything that concerns this block: the kind of text, its tone, how to address
+    the reader, which examples to use, which sentences and names to keep, what to leave
+    out. Where it differs from the writing instructions, the learner is right.
+  - A length, or "only once", was said about the whole chapter, and you write only one
+    block of it. How long this block is to be stands below. What is to appear only once
+    appears here only if the description of this block names it.
+  - A text that the learner pasted is the manuscript. Write the stretch of it that belongs
+    to this block, and change none of its facts, names or their order.
+  - Do not mention these wishes, and do not say that you followed them.
+
+page_plan: |
+  [The plan of this chapter]
+  {rows}
+
+  You write only the block marked "→". The reader knows what the blocks before it have
+  explained, so do not introduce it again; do not run ahead into the blocks after it.
+
+before: |
+  [How the previous chapter ends]
+  {text}
+
+so_far: |
+  [What is already written of this chapter]
+  {text}
+
+  Go on from here. Do not tell again what has been told, do not go back to an earlier
+  time or scene, and do not introduce the characters and the background again.
+
+goes_on: |
+  [What is already written behind your block]
+  {text}
+
+  Your text leads up to this and does not run past it.
+
+again: |
+  [Your last version]
+  {text}
+
+  Your last version has {count} {unit}. This block is to have {length}. {way} it to that length;
+  its content, its kind of text and what the learner asked for stay the same. Return only the
+  new text.
+
+shorter: Shorten
+
+longer: Extend

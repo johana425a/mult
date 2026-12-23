@@ -14,6 +14,7 @@ import { SaveDestination, useCreationStart } from '@/components/learning/Library
 import type { CreateBookPayload } from '@/lib/book-api'
 import type { BookOrder } from '@/lib/book-orders'
 import type { Book, BookDepth, BookProposal } from '@/lib/book-types'
+import { chapterLengthText, readChapterLength } from '@/lib/chapter-length'
 import { hydrateTopicSource } from '@/hooks/useTopicSourceLibrary'
 import { ChosenMaterials } from '@/components/space/learning/ChosenMaterials'
 import { SourcesStep } from '@/components/space/learning/TopicWizardSteps'
@@ -450,6 +451,8 @@ function ProposalForm({
   savedKbs?: string[]
 }) {
   const { t } = useTranslation()
+  /** What is being typed, while "600–8" is not yet a length. */
+  const [length, setLength] = useState<string | null>(null)
   const shown: ProposalMaterial[] = materials.length > 0
     ? materials
     : (savedKbs ?? []).map(kb => ({ key: kb, label: knowledgeBaseName(kb), state: 'read' }))
@@ -507,6 +510,21 @@ function ProposalForm({
           max={60}
           value={proposal.estimated_chapters}
           onChange={e => update({ estimated_chapters: Number(e.target.value) || 0 })}
+          className="mt-1 w-full rounded-md border border-[var(--border)] bg-[var(--background)] px-2.5 py-1.5 text-sm text-[var(--foreground)]"
+        />
+      </label>
+      <label className="block">
+        <span className="text-xs uppercase tracking-wider text-[var(--muted-foreground)]">
+          {t('Words per chapter')}
+        </span>
+        <input
+          value={length ?? chapterLengthText(proposal.chapter_length)}
+          onChange={e => {
+            setLength(e.target.value)
+            update({ chapter_length: readChapterLength(e.target.value) })
+          }}
+          onBlur={() => setLength(null)}
+          placeholder={t('Set by the depth')}
           className="mt-1 w-full rounded-md border border-[var(--border)] bg-[var(--background)] px-2.5 py-1.5 text-sm text-[var(--foreground)]"
         />
       </label>

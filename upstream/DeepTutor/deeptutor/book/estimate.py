@@ -16,41 +16,40 @@ retyped without a round trip per keystroke.
 
 from __future__ import annotations
 
-from .agents.page_planner import _TEMPLATES_V2
-from .models import BlockType, ContentType, depth_scale
+from .agents.page_planner import _TEMPLATES_V2, PROSE_BLOCKS, SHORTEST_BLOCK
+from .lengths import Length, in_unit
+from .models import ContentType, depth_scale
 
 # Rough throughput of one block, end to end (prompt + generation + persist).
 # Prose blocks dominate; the small structured ones are far quicker.
 _SECONDS_PER_PROSE_BLOCK = 45.0
 _SECONDS_PER_SUPPORT_BLOCK = 15.0
 
-_PROSE_TYPES = frozenset({BlockType.SECTION, BlockType.TEXT})
 
+def chapter_basis(
+    depth: str | None = None, *, language: str | None = None, length: Length | None = None
+) -> dict[str, dict[str, float]]:
+    """Per-content-type cost of one chapter at *depth*, or of one that is *length* long.
 
-def chapter_basis(depth: str | None = None) -> dict[str, dict[str, float]]:
-    """Per-content-type cost of one chapter at *depth*.
-
-    Returns ``{content_type: {"blocks": n, "words": n, "seconds": n}}``.
+    Returns ``{content_type: {"blocks": n, "words": n, "seconds": n}}``. The words are
+    counted the way readers of *language* count them, which is in characters for some.
     """
     scale = depth_scale(depth)
     basis: dict[str, dict[str, float]] = {}
 
     for content_type, template in _TEMPLATES_V2.items():
-        words = 0.0
-        seconds = 0.0
-        for block_type, params in template:
-            target = params.get("target_words")
-            if isinstance(target, (int, float)):
-                words += float(target) * scale
-            seconds += (
-                _SECONDS_PER_PROSE_BLOCK
-                if block_type in _PROSE_TYPES
-                else _SECONDS_PER_SUPPORT_BLOCK
-            )
+        prose = sum(block_type in PROSE_BLOCKS for block_type, _params in template)
+        support = len(template) - prose
+        words = in_unit(sum(params.get("target_words", 0) for _, params in template), language)
+        if length:
+            # The planner shares a short chapter between fewer pieces of prose.
+            prose = min(prose, max(1, length.goal // SHORTEST_BLOCK))
         basis[content_type.value] = {
-            "blocks": float(len(template)),
-            "words": round(words),
-            "seconds": round(seconds),
+            "blocks": float(prose + support),
+            "words": length.goal if length else round(words * scale),
+            "seconds": round(
+                prose * _SECONDS_PER_PROSE_BLOCK + support * _SECONDS_PER_SUPPORT_BLOCK
+            ),
         }
 
     # The overview chapter is rendered deterministically from the spine — no

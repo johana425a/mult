@@ -1305,6 +1305,8 @@
   "Scope": "Scope",
   "Target level": "Target level",
   "Estimated chapters": "Estimated chapters",
+  "Words per chapter": "Words per chapter",
+  "Set by the depth": "Set by the depth",
   "Knowledge bases used": "Knowledge bases used",
   "No knowledge bases selected. The book will rely on general knowledge.": "No knowledge bases selected. The book will rely on general knowledge.",
   "Loading spine…": "Loading spine…",

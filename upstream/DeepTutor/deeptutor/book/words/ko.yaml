@@ -1,0 +1,57 @@
+# 한국어: what the app itself writes into a book. See ../fixed_words.py.
+
+guide:
+  chapter_title: 이 책을 읽는 방법
+  chapter_summary: 개념 지도와 장 목록을 모은, 자동으로 만들어진 안내 페이지입니다.
+  objectives:
+  - 책 전체의 장 구성을 한눈에 보기
+  - 장과 장 사이의 개념 관계 이해하기
+  - 자신의 목표에 맞는 읽기 순서 고르기
+  intro_title: 이 책을 읽는 방법
+  intro_body: 아래 그림은 각 장의 내용이 서로 어떻게 이어지는지 보여 줍니다. 그 아래에는 전체 {chapters}개 장의 목록이 있습니다. 위에서부터 차례로 읽는 것을
+    권하지만, 궁금한 장부터 읽어도 됩니다.
+  untitled_book: 이 책
+  concept_map_title: 개념 지도
+  chapter_index_title: 장 목록
+  chapter_index_heading: '## 장 목록'
+  deep_dive_title: '{topic} (심화)'
+  deep_dive_objective: '{topic} 더 깊이 이해하기'
+  deep_dive_summary: ‘{parent}’ 장에서 한 가지 주제를 더 자세히 다룹니다.
+  sources_partly: '너무 길어서 전부 읽지 못했고, 전체에서 고르게 고른 부분만 사용했습니다: {names}.'
+  sources_unread: '읽을 수 없어서 이 책에 쓰지 않았습니다: {names}.'
+  sources_beside: '지식 베이스의 문서 {count}개는 끝까지 읽지 않았습니다: {names}.'
+  sources_skimmed: '장 구성을 정할 때 다음 자료는 제목만 보았습니다: {names}.'
+  sources_left_out: '어느 장에도 쓰지 않은 자료의 페이지: {names}.'
+  sources_pictures: 자료에 있는 그림, 표, 수식 가운데 {count}곳은 원래 모습을 확인하지 않았습니다. 이 책의 관련 내용은 글자만을 근거로 합니다.
+  comma: ', '
+  pasted_text: 붙여 넣은 글
+callout:
+  key_idea: 핵심
+  common_pitfall: 흔한 오해
+  warning: 주의
+  insight: 더 깊이
+  connection: 연결
+  summary: 정리
+  tip: 도움말
+export:
+  takeaway: 핵심
+  answer: 정답
+  front: 앞면
+  back: 뒷면
+  sources: 출처
+  general: 선택한 자료에는 이 장의 내용이 없습니다. 모델의 일반 지식으로 쓴 내용입니다.
+  comma: ', '
+  chapters: 장
+  note: 메모
+  untitled_book: 제목 없는 책
+  untitled_chapter: 제목 없는 장
+  not_generated: (이 장은 아직 만들어지지 않았습니다.)
+  separator: ': '
+  figure: 그림
+  interactive: 움직이는 그림
+  animation: 애니메이션
+  source_code: '소스 코드: {kind}'
+  omitted: '(앱 안에서만 열 수 있는 항목: {kind}.)'
+  'true': 맞음
+  'false': 틀림
+unwritten: 이 부분은 이번에 쓰지 못했습니다. 이 블록을 다시 만들면 채워집니다.
