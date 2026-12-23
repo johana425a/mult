@@ -800,7 +800,7 @@ class ContextBuilder:
             except Exception as exc:
                 logger.warning("The older turns could not be summarized: %s", type(exc).__name__)
                 refusal = failure_details(exc)
-                if smaller or refusal["code"] != "model_context_exceeded":
+                if smaller or refusal["code"] not in ("model_context_exceeded", "model_window_too_small"):
                     break
                 # The window is smaller than the settings say. The refusal may name it.
                 window = stated_context_limit(refusal["message"]) or room

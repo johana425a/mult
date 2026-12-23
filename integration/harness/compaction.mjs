@@ -19,7 +19,8 @@
  * - how much of the earlier conversation a new session gets with its first
  *   question (conversation_seed.mjs). The question itself stays whole;
  * - how large the window really is. The declared size may only be a default, so
- *   what a provider refused is remembered for the next requests to that model.
+ *   what a provider refused is remembered for the next requests to that model,
+ *   but not for long: the learner can give a model on this computer a larger one.
  *
  * The official compaction measures a turn before its question is in the session.
  * A long question, or the conversation that a new session starts from, is
@@ -39,6 +40,7 @@ import { PRUNE_MARKER } from '@deepseek-ai/dsh-compaction-tool-result-pruner';
 import { CONTEXT_WINDOW_EXCEEDED_CODE, freezeMessage } from '@deepseek-ai/dsh-llm';
 import { SEED, shorterSeed } from './conversation_seed.mjs';
 import { BEFORE_QUESTION, shareSent, withoutSuperseded } from './superseded_context.mjs';
+import { denseTokens } from './token_estimate.mjs';
 
 const THRESHOLD_RATIO = 0.8;
 const RETAIN_RATIO = 0.16;
@@ -56,6 +58,8 @@ const MAX_SUMMARIES = 3;
 const RELIEF_RATIO = 0.7;
 // Part of a refused size to aim at when the provider does not say its limit.
 const GUESS_RATIO = 0.7;
+/** How long a refused size counts. After that the next request finds out again, which costs one refusal. */
+const LEARNED_MS = 600_000;
 const USED_RESULT_MARKER = '\n\n[... The middle of this tool result was removed after you had read it, to make room. '
   + 'Call the tool again if you need that part. ...]\n\n';
 const MIN_RESULT_CHARS = 1000;
@@ -72,13 +76,6 @@ const NOT_SENT = 'Not sent:';
 const textOf = content => (content ?? []).filter(block => block?.type === 'text').map(block => block.text).join('\n');
 const clip = (text, limit) => text.length <= limit ? text
   : `${text.slice(0, Math.ceil(limit * 0.7))} [...] ${text.slice(-Math.floor(limit * 0.3))}`;
-
-/** The official meter counts four characters per token. A Chinese character
- * costs more than half a token, so Chinese text needs a correction. */
-export function denseTokens(text) {
-  const dense = text.match(/[\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uffef]/gu)?.length ?? 0;
-  return Math.ceil(dense * 0.35);
-}
 
 /** The largest limit for which these lengths, each cut to it, fit in `space`. */
 export function evenLimit(lengths, space) {
@@ -194,8 +191,10 @@ export function keepFinishedAnswer(chunk, delivered) {
 export function sessionCompaction({ routeFor, outputTokens, userText, seedShortened = () => {}, agentOf = () => {} }) {
   /** Agent -> why its last request failed. */
   const failures = new WeakMap();
-  /** Model -> the smallest window that its provider showed by refusing a request. */
+  /** Model -> the smallest window that its provider showed by refusing a request, and when. */
   const windows = new Map();
+  /** Agent -> the model in `windows` that refused its last request. */
+  const refusedBy = new WeakMap();
   /** The signals of the turns whose first request was held back once. */
   const heldBack = new WeakSet();
   return class SessionCompaction extends BasicCompaction {
@@ -210,6 +209,8 @@ export function sessionCompaction({ routeFor, outputTokens, userText, seedShorte
       ctx.on('agent/request-error', async ({ agent, failure, signal }, next) => {
         failures.set(agent, failure.message);
         const answer = await next();
+        // The question failed for its size. The learner may change that before the next one, so it is asked anew.
+        if (failure.code === CONTEXT_WINDOW_EXCEEDED_CODE && answer?.kind !== 'retry') windows.delete(refusedBy.get(agent));
         if (!failure.message?.startsWith(NOT_SENT) || signal.aborted) return answer;
         // The service has not refused anything yet. When nothing got shorter it still
         // gets the request, because the declared window may be smaller than the real one.
@@ -254,11 +255,12 @@ export function sessionCompaction({ routeFor, outputTokens, userText, seedShorte
       const output = outputTokens(route) ?? info.defaultMaxTokens;
       const stated = statedWindow(reason);
       // An estimate has a fraction: only a part of some messages is sent. A budget is in whole tokens.
-      const window = Math.floor(Math.min(declared, windows.get(key) ?? Infinity, stated, size));
-      if (Number.isFinite(size)) windows.set(key, window);
+      const known = windows.get(key), learned = known && performance.now() - known.at < LEARNED_MS ? known.window : Infinity;
+      const window = Math.floor(Math.min(declared, learned, stated, size));
+      if (Number.isFinite(size)) windows.set(key, { window, at: performance.now() });
       const budget = contextBudget(window, output);
       // Without a stated size, the window may be much smaller than what was refused.
-      return budget && { ...budget, output, guessed: Number.isFinite(size) && stated >= size };
+      return budget && { ...budget, output, key, guessed: Number.isFinite(size) && stated >= size };
     }
 
     async compactIfNeeded(agent, trigger, signal) {
@@ -268,6 +270,7 @@ export function sessionCompaction({ routeFor, outputTokens, userText, seedShorte
       const forced = trigger === 'context-overflow';
       let sizes = this.price(session);
       const budget = await this.budgetFor(route, signal, ...(forced ? [sizes.total + outputTokens(route), failures.get(agent)] : []));
+      if (forced && budget) refusedBy.set(agent, budget.key);
       if (!budget || (!forced && sizes.total < budget.threshold)) return null;
       // Without room for the next request, a failed summary must not end the turn.
       const urgent = forced || sizes.total >= budget.hard;

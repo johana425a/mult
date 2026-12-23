@@ -4,7 +4,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { contextBudget, denseTokens, digestMessages, evenLimit, keepFinishedAnswer, quoteMessages, readableStart, shortenMessages, statedWindow, writtenSummary } from '../compaction.mjs';
+import { contextBudget, digestMessages, evenLimit, keepFinishedAnswer, quoteMessages, readableStart, shortenMessages, statedWindow, writtenSummary } from '../compaction.mjs';
+import { denseTokens } from '../token_estimate.mjs';
 import { conversation, python } from './support/conversation.mjs';
 
 const FACT = 'My exam is on March 9. Always answer with a table.';
@@ -163,6 +164,21 @@ for (const [name, declared, silent, refused] of [['declared', 0, false, 0], ['un
     } finally { await f.close(); }
   });
 }
+
+test('a window that the learner has made larger counts at the next question', { skip: !python, timeout: 60000 }, async () => {
+  const f = await conversation({ window: 8192, declared: 65536 });
+  try {
+    const { state, sent } = await f.ask('Hello.');
+    assert.equal(state.status, 'failed');
+    assert.ok(sent.length && sent.every(item => item.refused));
+    f.limits.window = 200000;
+    for (const text of ['Again.', 'And now?']) {
+      const next = await f.ask(text);
+      assert.equal(next.state.status, 'completed', JSON.stringify(next.state.error));
+      assert.deepEqual(next.sent.map(item => [item.refused, item.summary]), [[undefined, false]], 'one request, and nothing was summarized');
+    }
+  } finally { await f.close(); }
+});
 
 test('a question that is longer than the declared window is sent once as it is', { skip: !python, timeout: 60000 }, async () => {
   const f = await conversation({ window: 1000000, declared: 24576 });

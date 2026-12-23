@@ -42,6 +42,8 @@ RUNTIME_SOURCE_FILES += ("background_work.mjs", "background_seats.mjs", "backgro
 RUNTIME_SOURCE_FILES += ("declined_history.mjs", "earlier_answers.mjs")
 # ADR-0110: what a later message has replaced is not sent again, imported by workspaces.mjs and compaction.mjs.
 RUNTIME_SOURCE_FILES += ("superseded_context.mjs",)
+# ADR-0036: what a model in Ollama holds, and the size of a request, imported by sidecar.mjs, the connections and compaction.mjs.
+RUNTIME_SOURCE_FILES += ("ollama_window.mjs", "token_estimate.mjs")
 # ADR-0036: the conversation that a new session starts from, imported by execution_tasks.mjs and compaction.mjs.
 RUNTIME_SOURCE_FILES += ("conversation_seed.mjs",)
 # ADR-0092: files keep the mark by which Excel knows UTF-8, imported by workspaces.mjs.

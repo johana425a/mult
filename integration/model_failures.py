@@ -23,6 +23,12 @@ _DECLINED_WORDS = ('content exists risk','data_inspection_failed','datainspectio
 _WRONG_KEY = ('login expired','sign in','sign-in','authentication required','replace the api key','更换对应产品类型')
 
 
+#: The rules and tools of DeepSteam alone need about 10,000 tokens.
+SMALL_WINDOW=16_000
+#: Ollama, LM Studio and llama.cpp, where the learner sets the size. The same as in integration/harness/model_failures.mjs.
+SET_BY_THE_LEARNER=('larger context length','try increasing it','model_window_too_small')
+
+
 def is_declined(words):
     """Whether a provider's safety check, not a fault of the request, stopped the answer."""
     return any(item in words for item in _DECLINED_WORDS)
@@ -86,6 +92,9 @@ def failure_details(exc):
         message='The request exceeds the context window of the selected model.'
         # With the size, the Host needs no further attempts to find it out.
         if limit:=stated_context_limit(words):message+=f' Its maximum context length is {limit} tokens.'
+        if limit<SMALL_WINDOW if limit else any(x in words for x in SET_BY_THE_LEARNER):
+            code='model_window_too_small'
+            message=f'MODEL_WINDOW_TOO_SMALL: {message} Give it a larger one in the program that runs it, such as Ollama or LM Studio, or choose another model.'
     elif status in (400,413,422) or any(x in words for x in ('invalid_request','invalid request','context_length_exceeded','could not accept this request')):
         status=status if status in (400,413,422) else 400
         code='model_request_rejected';phase='request'

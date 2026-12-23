@@ -13,6 +13,7 @@ import { KeptThoughts, countOn } from './kept_thoughts.mjs';
 import { RequestLimits } from './model_limits.mjs';
 import { postJson } from './model_network.mjs';
 import { providerRequest } from './model_requests.mjs';
+import { refuseWhatIsCut } from './ollama_window.mjs';
 import { connectionName, modelSeats, takeSeat } from './model_seats.mjs';
 
 export const PLAN_VERSION = 1;
@@ -206,7 +207,9 @@ export class ModelConnections {
       // The learner waits for this answer: it takes its seat at once.
       const seat = await takeSeat(this.seats, connectionName(plan.base_url, key), { priority: 'now', model: body.model, signal });
       try {
-        const response = await this.post(plan.base_url + path, { headers: { ...plan.headers, Authorization: `Bearer ${key}` }, body, network: plan.network, signal });
+        const url = plan.base_url + path, way = { headers: { ...plan.headers, Authorization: `Bearer ${key}` }, network: plan.network, signal };
+        await refuseWhatIsCut(url, body, way);
+        const response = await this.post(url, { ...way, body });
         this.#seatOf.set(response, seat);
         return response;
       } catch (error) {
