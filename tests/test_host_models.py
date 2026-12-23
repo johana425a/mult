@@ -435,6 +435,21 @@ def test_levels_and_tools_a_relay_refuses(both):
     assert asked[-1]['body']['reasoning_effort'] == 'none'
 
 
+@pytest.mark.parametrize('refusal, level', [
+    ('"gemma3:4b" does not support thinking', None),
+    ("invalid reasoning value: 'max' (must be \"high\", \"medium\", \"low\", or \"none\")", 'high')])
+def test_a_thinking_strength_that_ollama_refuses(both, refusal, level):
+    pair = both(name='custom', model='some-local-model', effort='max')
+    asked, got = pair.agree(QUESTION, [(400, error(refusal)), CHAT])
+    assert asked[-1]['body'].get('reasoning_effort') == level and got['content']
+
+
+def test_a_service_that_does_not_know_the_count_of_tokens(both):
+    pair = both(name='custom', model='some-local-model')
+    asked, got = pair.agree(QUESTION, [(400, error("Unrecognized request argument supplied: stream_options")), CHAT])
+    assert 'stream_options' in asked[0]['body'] and 'stream_options' not in asked[-1]['body'] and got['content']
+
+
 CALL = {'id': 'call_1', 'type': 'function', 'function': {'name': 'read', 'arguments': '{}'}}
 #: The second step came without a thought, as DeepSeek often does it.
 TWO_STEPS = [{'role': 'user', 'content': '读一读'}, {'role': 'assistant', 'content': None, 'reasoning_content': '先看第一页', 'tool_calls': [CALL]},

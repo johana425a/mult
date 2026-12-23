@@ -23,10 +23,11 @@ from .turn_recovery import stated_context_limit
 #: What each route and model refused, with what it takes instead (None: nothing).
 _REFUSED: dict[tuple[str, str], dict[str, int | str | None]] = {}
 _UNKNOWN = ("unsupported", "not support", "unknown parameter", "unrecognized", "not permitted", "deprecated", "不支持")
-_REFUSAL = (*_UNKNOWN, "only the default", "is allowed", "not allowed", "conflict", "invalid temperature")
+_REFUSAL = (*_UNKNOWN, "only the default", "is allowed", "not allowed", "conflict", "invalid temperature", "invalid reasoning")
 #: DeepSeek and Kimi want a thought with every earlier answer. Other services do not know the field.
 _THOUGHT_MISSING = ("passed back", "must be passed", "is missing")
 _THOUGHT_UNKNOWN = (*_UNKNOWN, "unknown name", "unexpected")
+_EFFORT_REFUSED = re.compile("reasoning_effort|invalid reasoning|not support (?:thinking|reasoning)")
 #: DeepSeek V4 Pro refuses an empty one.
 _NO_THOUGHT = " "
 _LENGTHS = ("max_tokens", "max_completion_tokens", "max_output_tokens")
@@ -117,11 +118,14 @@ def refused_setting(exc: Exception, request: dict[str, Any]) -> tuple[str, int |
         and "tools" in text
     ):
         return "reasoning_with_tools", None
-    if request.get("reasoning_effort") and "reasoning_effort" in text:
-        words = re.findall(r"[a-z]+", message.partition("supported values")[2])
+    # Ollama speaks of a reasoning value, and of thinking when the model has none.
+    if request.get("reasoning_effort") and _EFFORT_REFUSED.search(text):
+        words = re.findall(r"[a-z]+", " ".join(re.split("supported values|must be", message)[1:]))
         level = nearest_effort([word for word in words if word in LEVELS], request["reasoning_effort"])
         return "reasoning_effort", level if level != request["reasoning_effort"] else None
     extra = request.get("extra_body") or {}
+    if request.get("stream_options") and re.search("stream[_ ]options", text):
+        return "stream_options", None
     if "temperature" in text and ("temperature" in request or "temperature" in extra):
         return "temperature", None
     if any(marker in text for marker in _UNKNOWN):
@@ -169,6 +173,8 @@ def _without(
         request["extra_body"] = {name: value for name, value in extra.items() if name not in refused}
     if "temperature" in refused:
         request.pop("temperature", None)
+    if "stream_options" in refused:
+        request.pop("stream_options", None)
     if "max_tokens" in refused and "max_tokens" in request:
         request["max_completion_tokens"] = request.pop("max_tokens")
     if longest := min(filter(None, (refused.get("length"), refused.get("room"))), default=None):
