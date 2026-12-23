@@ -11,7 +11,7 @@ import time
 from typing import Any
 from uuid import uuid4
 
-from .context_window_detection import detect_context_window
+from .context_window_detection import detect_context_window, loaded_ollama_window
 from .embedding_endpoint import redact_embedding_endpoint_for_display
 from .model_catalog import get_model_catalog_service, redact_catalog_secrets
 from .provider_runtime import (
@@ -59,6 +59,17 @@ async def _answer_soon(complete: Callable[..., Awaitable[str]], config: Any, **k
     )
 
 
+#: Every question offers the model tools, to read material and to search.
+_PROBE_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "read_page",
+        "description": "Read one page of the open book.",
+        "parameters": {"type": "object", "properties": {"page": {"type": "integer"}}},
+    },
+}
+
+
 async def _vectors_soon(client: Any, texts: list[str]) -> list[list[float]]:
     """The same for embeddings, whose waits are made for indexing a library."""
     if hasattr(client.adapter, "_MAX_RETRIES"):
@@ -72,6 +83,9 @@ async def _vectors_soon(client: Any, texts: list[str]) -> list[list[float]]:
 def connection_failure_code(exc: Exception) -> str:
     """The code of a failed test, the same one a failed answer would carry."""
     from deeptutor.services.llm.turn_recovery import (
+        TOOLS_UNSUPPORTED,
+        WINDOW_TOO_SMALL,
+        calls_no_tools,
         classify_failure,
         exception_chain,
         failure_code_for,
@@ -84,6 +98,10 @@ def connection_failure_code(exc: Exception) -> str:
         return code
     # The adapters pass on the words of the provider, but often not its status.
     text = failure_text(exc).lower()
+    if calls_no_tools(text):
+        return TOOLS_UNSUPPORTED
+    if WINDOW_TOO_SMALL in text:
+        return WINDOW_TOO_SMALL
     status = re.search(r"\bhttp (\d{3})\b", text)
     if status and status[1] == "429":
         return "model_rate_or_quota_limit"
@@ -329,13 +347,8 @@ class ConfigTestRunner:
         run.emit("response", "Received LLM response.", snippet=snippet[:400])
         if not snippet:
             raise ValueError("LLM returned an empty response.")
-        run.emit(
-            "info",
-            (
-                "Basic LLM completion succeeded. Chat additionally validates "
-                "streaming and provider tool compatibility at runtime."
-            ),
-        )
+        run.emit("info", "Basic LLM completion succeeded.")
+        await self._check_what_a_question_needs(run, llm_config)
 
         run.emit("info", "Detecting model context window.")
         detection = await detect_context_window(
@@ -358,6 +371,35 @@ class ConfigTestRunner:
             "info",
             "Context window detection is available in Settings and was not written automatically.",
         )
+
+    async def _check_what_a_question_needs(self, run: TestRun, llm_config: Any) -> None:
+        """Room for the rules, and tools. Without them the test passed and every question failed."""
+        from integration.model_failures import SMALL_WINDOW
+
+        from deeptutor.services.llm import get_token_limit_kwargs
+        from deeptutor.services.llm.factory import complete_with_config
+        from deeptutor.services.llm.turn_recovery import calls_no_tools, failure_text
+
+        window = await loaded_ollama_window(llm_config)
+        if window and window < SMALL_WINDOW:
+            raise ValueError(
+                f"MODEL_WINDOW_TOO_SMALL: Ollama gives this model {window} tokens. "
+                "One question needs about 10,000, and the answer needs room as well."
+            )
+        run.emit("info", "Offering the model a tool, as every question does.")
+        try:
+            await _answer_soon(
+                complete_with_config,
+                llm_config,
+                prompt="Reply with OK.",
+                tools=[_PROBE_TOOL],
+                **get_token_limit_kwargs(llm_config.model, max_tokens=64),
+            )
+        except Exception as exc:
+            if calls_no_tools(failure_text(exc)):
+                raise
+            # A limit per minute, for example. The connection itself has just answered.
+            run.emit("info", f"The request with a tool brought no answer: {exc}")
 
     async def _test_task(self, run: TestRun, catalog: dict[str, Any]) -> None:
         from deeptutor.services.model_selection.tasks import task_service_configured

@@ -5929,6 +5929,8 @@
   "The provider could not be reached. Check the address and your network.": "连不上提供方。检查接口地址和网络。",
   "The provider is busy right now. Wait a moment, then test again.": "提供方这会儿很忙，稍等一下再测。",
   "The provider refused the request. Check the model ID, the address and the reasoning effort.": "提供方拒绝了这次请求。检查模型 ID、接口地址和推理强度。",
+  "This model answers, but it cannot call tools, and DeepSteam needs them for every question. Choose a model that supports tool calling, or turn on tool calling in the program that runs it.": "这个模型能回答，但不能使用工具，而 DeepSteam 的每次提问都要用到工具。请换一个支持工具调用的模型，或在运行这个模型的程序里打开工具调用。",
+  "This model answers, but its context is too small for a question. In Ollama or LM Studio, set the context length to at least 32K, then test again.": "这个模型能回答，但上下文太小，放不下一次提问。请在 Ollama 或 LM Studio 里把上下文长度调到至少 32K，再测试一次。",
   "The address answers, but there is no search service behind it. Check the provider's address.": "这个地址有回应，但那里没有搜索服务。请检查提供方地址。",
   "This provider needs an API key. Enter it on the provider page, then test again.": "这个提供方需要 API 密钥。到「管理提供方连接」里填好，再测一次。",
   "This provider has no address yet. Enter it on the provider page, then test again.": "这个提供方还没有填写地址。到「管理提供方连接」里填好，再测一次。",

@@ -1,6 +1,9 @@
 """A failed connection test names its cause, so the page can say what to check."""
 
 import asyncio
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -88,6 +91,77 @@ class ModelTestFailureCodeTests(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 15)
         self.assertEqual("failed", run.events[-1]["type"])
         self.assertEqual("model_connection_failed", run.events[-1]["code"])
+
+    def _tested(self, *, provider="custom", tools=None, window=None):
+        """The whole test against a service that answers ``tools`` when it is offered one."""
+        asked = []
+
+        class Service(BaseHTTPRequestHandler):
+            def reply(self, status, value):
+                data = json.dumps(value).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_GET(self):
+                if self.path == "/api/ps" and window:
+                    self.reply(200, {"models": [{"name": "small:latest", "model": "small:latest", "context_length": window}]})
+                else:
+                    self.reply(404, {"error": "not found"})
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                asked.append(bool(body.get("tools")))
+                message = {"role": "assistant", "content": "OK"}
+                if body.get("tools") and tools:
+                    status, message = tools
+                    if status != 200:
+                        return self.reply(status, {"error": {"message": message}})
+                self.reply(200, {"id": "a", "object": "chat.completion", "created": 1, "model": "small", "choices": [
+                    {"index": 0, "message": message, "finish_reason": "stop"}]})
+
+            def log_message(self, *_args):
+                pass
+
+        service = ThreadingHTTPServer(("127.0.0.1", 0), Service)
+        self.addCleanup(service.server_close)
+        self.addCleanup(service.shutdown)
+        threading.Thread(target=service.serve_forever, daemon=True).start()
+        catalog = {
+            "connections": [{"id": "c", "name": "x", "provider": provider, "binding": provider, "api_key": "k",
+                             "base_url": f"http://127.0.0.1:{service.server_port}/v1", "source_service": "llm"}],
+            "services": {"llm": {"active_profile_id": "p", "active_model_id": "m", "profiles": [
+                {"id": "p", "name": "x", "binding": provider, "provider_ref": {"connection_id": "c"},
+                 "models": [{"id": "m", "name": "small", "model": "small"}]}]}},
+        }
+        run = TestRun(id="r", service="llm")
+        with (
+            patch.dict("os.environ", {"NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}),
+            patch("deeptutor.services.config.loader.get_agent_params", return_value={}),
+        ):
+            ConfigTestRunner()._run_sync(run, catalog)
+        return run.events[-1], asked
+
+    def test_a_model_that_cannot_take_a_question_does_not_pass(self):
+        """It answered "OK", the test passed, and then every question failed."""
+        end, asked = self._tested(tools=(400, "registry.ollama.ai/library/small does not support tools"))
+        self.assertEqual(("failed", "model_tools_unsupported"), (end["type"], end.get("code")), end)
+        self.assertEqual([False, True], asked)
+        end, asked = self._tested(provider="ollama", window=4096)
+        self.assertEqual(("failed", "model_window_too_small"), (end["type"], end.get("code")), end)
+        self.assertEqual([False], asked)
+
+    def test_a_model_that_can_take_a_question_passes(self):
+        call = {"role": "assistant", "content": None, "tool_calls": [
+            {"id": "c", "type": "function", "function": {"name": "read_page", "arguments": "{}"}}]}
+        for case in ({}, {"tools": (200, call)}, {"provider": "ollama", "window": 32768},
+                     # The service has just answered; only its limit per minute is used up.
+                     {"tools": (429, "Rate limit reached")}):
+            with self.subTest(**case):
+                end, _ = self._tested(**case)
+                self.assertEqual("completed", end["type"], end)
 
     def test_a_provider_that_never_answers_ends_the_test(self):
         """With the retries of background work this took many minutes."""

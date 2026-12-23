@@ -17,6 +17,8 @@ test("a failed model test says what to check, in the learner's language", () => 
   assert.match(said("model_connection_failed", "Connection error."), /地址和网络/);
   assert.match(said("provider_unavailable", "Error code: 503"), /很忙/);
   assert.match(said("provider_rejected", "Error code: 400"), /拒绝/);
+  assert.match(said("model_tools_unsupported", "does not support tools"), /支持工具调用/);
+  assert.match(said("model_window_too_small", "MODEL_WINDOW_TOO_SMALL: 4096"), /32K/);
   assert.match(said("internal_error", "LLM returned an empty response."), /测试详情/);
   assert.match(said(undefined, "something else"), /测试详情/);
 });
