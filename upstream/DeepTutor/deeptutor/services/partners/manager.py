@@ -33,6 +33,7 @@ from deeptutor.partners.config.paths import (
     get_partner_dir,
     get_partner_sessions_dir,
 )
+from deeptutor.services.file_io import atomic_write_text
 from deeptutor.services.partners.interaction import forget_partner_stores
 from deeptutor.services.partners.links import forget_partner_links
 from deeptutor.services.partners.runtime import PartnerRunner
@@ -1567,9 +1568,9 @@ class PartnerManager:
 
     def _save_souls(self, souls: list[dict[str, str]]) -> None:
         self._partners_dir.mkdir(parents=True, exist_ok=True)
-        self._souls_file.write_text(
+        atomic_write_text(
+            self._souls_file,
             yaml.dump(souls, allow_unicode=True, default_flow_style=False),
-            encoding="utf-8",
         )
 
     def _seed_default_souls(self) -> None:

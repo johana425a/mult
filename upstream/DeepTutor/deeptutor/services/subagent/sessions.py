@@ -17,6 +17,7 @@ import json
 import logging
 from typing import Any
 
+from deeptutor.services.file_io import atomic_write_text
 from deeptutor.services.path_service import get_path_service
 
 logger = logging.getLogger(__name__)
@@ -49,7 +50,7 @@ def _load() -> dict[str, Any]:
 def _save(data: dict[str, Any]) -> None:
     path = _path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    atomic_write_text(path, json.dumps(data, ensure_ascii=False, indent=2))
 
 
 def get_session(key: str) -> str | None:

@@ -750,7 +750,12 @@ class RuntimeSettingsService:
         self.load_ima(include_process_overrides=False)
         self.load_llamaindex(include_process_overrides=False)
         self.load_graphrag()
-        self.load_lightrag()
+        try:
+            self.load_lightrag()
+        except ValueError as exc:
+            # Its knowledge bases say so when they are asked (see load_lightrag).
+            # The app and every other conversation do not depend on them.
+            _warn_unreadable_document("lightrag", self.path_for("lightrag"), type(exc).__name__)
         self.load_lightrag_server()
 
     def render_environment(self) -> dict[str, str]:

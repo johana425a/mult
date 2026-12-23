@@ -32,7 +32,9 @@ from deeptutor.services.config.loader import (
     DEFAULT_CHAT_PARAMS,
     PROJECT_ROOT,
     get_runtime_settings_dir,
+    read_yaml_settings,
 )
+from deeptutor.services.file_io import atomic_write_text
 from deeptutor.utils.config_manager import ConfigManager
 
 # ── Schema definition ────────────────────────────────────────────────────
@@ -112,15 +114,14 @@ def _read_agents_yaml() -> dict[str, Any]:
     path = _agents_yaml_path()
     if not path.exists():
         return {}
-    with open(path, encoding="utf-8") as f:
-        return yaml.safe_load(f) or {}
+    return read_yaml_settings(path)
 
 
 def _write_agents_yaml(data: dict[str, Any]) -> None:
-    path = _agents_yaml_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        yaml.safe_dump(data, f, default_flow_style=False, allow_unicode=True, sort_keys=False)
+    atomic_write_text(
+        _agents_yaml_path(),
+        yaml.safe_dump(data, default_flow_style=False, allow_unicode=True, sort_keys=False),
+    )
 
 
 def _get_at(d: dict[str, Any], path: tuple[str, ...]) -> dict[str, Any]:
