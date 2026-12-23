@@ -44,6 +44,7 @@ from typing import Any
 from deeptutor.services.model_selection.conversation import session_llm_selection
 from deeptutor.services.prompt.language import is_chinese as _is_zh
 from deeptutor.services.singleflight_cache import AsyncSingleFlightTTLCache
+from deeptutor.utils.passages import both_ends
 from deeptutor.utils.plain_math import plain_math
 
 logger = logging.getLogger(__name__)
@@ -59,7 +60,7 @@ _LLM_TIMEOUT = 12.0
 # follow-up question has to avoid repeating; anything older is already
 # summarized by where the waypoint sits.
 _HISTORY_TURNS = 4
-_MAX_MESSAGE_CHARS = 700
+_MAX_MESSAGE_CHARS = 1_200
 # Entries are tiny and keyed on transcript position, so a session generates a
 # handful over its life. The cap is a leak guard, not a tuning knob.
 _CACHE_LIMIT = 256
@@ -190,7 +191,7 @@ async def _load_transcript(
     for message in messages[-_HISTORY_TURNS:]:
         content = " ".join(str(message.get("content") or "").split())
         if content:
-            tail.append((str(message.get("role")), content[:_MAX_MESSAGE_CHARS]))
+            tail.append((str(message.get("role")), both_ends(content, _MAX_MESSAGE_CHARS)))
     return (tail, f"{len(messages)}", session_llm_selection(session))
 
 
@@ -225,7 +226,7 @@ Rules:
 - Reply with the question alone. No quotes, no prefix, no markdown, no trailing commentary.
 - First person, as the learner would type it. Under 14 words.
 - End with a question mark.
-- It must be about the current waypoint, and it must not ask something the tutor's last message already answered.
+- It must be about the current waypoint, and it must not ask something the tutor's last message already answered. [… 2300 …] in a message stands for 2300 characters that are not shown to you; the learner has read them.
 - Prefer the question that opens the point up: a distinction, a why, a boundary case, a "what happens if". Avoid yes/no questions and avoid asking for a definition the conversation already gave.
 
 Good: "Why does the router need the intent and not just the query?"
@@ -243,7 +244,7 @@ _SYSTEM_ZH = """你要写出学习者此刻**可以问导师的一个问题**。
 - 只回复那个问题本身。不要引号、不要前缀、不要 markdown、不要任何补充说明。
 - 第一人称，像学习者自己打出来的。不超过 25 个字。
 - 以问号结尾。
-- 必须是关于当前这个知识点的，且不能问导师上一条消息已经回答过的东西。
+- 必须是关于当前这个知识点的，且不能问导师上一条消息已经回答过的东西。消息里的 [… 2300 …] 表示中间有 2300 个字没有给你看，学习者已经读过。
 - 优先选那种能把问题打开的：一个区别、一个为什么、一个边界情况、一个"如果……会怎样"。避免是非题，也避免去问对话里已经给过的定义。
 
 好："路由为什么需要意图，而不是只看查询本身？"

@@ -91,6 +91,7 @@ from deeptutor.services.config import parse_language
 from deeptutor.services.config.loader import get_capability_params
 from deeptutor.services.llm import get_llm_config, prepare_multimodal_messages
 from deeptutor.services.llm.provider_core.tool_arguments import preserve_latex_escapes
+from deeptutor.services.llm.reasoning_params import SHORT_REPLY
 from deeptutor.services.llm.request_compat import is_stream_options_unsupported
 from deeptutor.services.practice.importing import listed_options
 from deeptutor.services.prompt import get_prompt_manager
@@ -178,12 +179,15 @@ DEFAULT_MAX_QUIZ_ITERATIONS_PER_QUESTION = 5
 # follow-up agent while these five calls ignored it. ``EXPLORE_FINISH`` went
 # with them: it had been dead since it was written, referenced nowhere.
 FINALIZATION_REPAIR_ATTEMPTS = 2
-# Tool-result summarizer (Phase 1 reflection step). The summarizer runs
-# after every tool_result returned during Explore; its compressed output
-# replaces the raw tool message in the loop's buffer so subsequent
-# iterations — and the exploration_trace passed downstream — see only the
-# distilled version. Cost: one extra main-model LLM call per tool result.
+# Tool-result summarizer (Phase 1 reflection step). What Explore found goes on
+# word for word while there is room for it: the plan and the questions quote it,
+# and a summary costs a call and loses the exact words. Beyond that a summary
+# replaces the raw tool message in the loop's buffer, for the next iterations
+# and for the exploration_trace passed downstream.
 TOOL_SUMMARIZER_TEMPERATURE = 0.2
+#: What all results of the phase may hold together as they are, or a quarter of
+#: the model's window where that is less.
+WHOLE_RESULTS_CHARS = 60_000
 #: A result up to this length goes on as it is. A summary would hardly be
 #: shorter, costs a call and the time for it, and loses the exact words.
 SHORT_TOOL_RESULT = 2_000
@@ -1302,7 +1306,9 @@ class QuestionPipeline:
                 model=self.model,
                 max_tokens=self.tool_summarizer_max_tokens,
                 binding=self.binding,
-                reasoning_effort=self.reasoning_effort,
+                # DeepSteam: with the learner's own level deepseek-flash spent
+                # the whole budget on thinking and wrote nothing.
+                reasoning_effort=SHORT_REPLY["reasoning_effort"],
             ),
         }
         kwargs["stream_options"] = {"include_usage": True}
@@ -1381,10 +1387,10 @@ class QuestionPipeline:
         """Serialize the explore loop's post-initial messages into a
         markdown blob consumed by the plan + quiz prompts.
 
-        Tool results in ``loop_messages`` have already been replaced by the
-        Tool Summarizer's output (the explore host substitutes them inside
-        ``dispatch_tools``), so this renderer never has to compress anything
-        — it just lays the buffer out in a readable form.
+        Tool results in ``loop_messages`` that did not fit have already been
+        replaced by the Tool Summarizer's output (the explore host substitutes
+        them inside ``dispatch_tools``), so this renderer never has to compress
+        anything — it just lays the buffer out in a readable form.
 
         The final FINISH assistant message is included as a labeled "final
         exploration preface" block so the planner can read the same closing
@@ -1455,7 +1461,7 @@ class QuestionPipeline:
                     "trace.iteration_tool_result",
                     n=iteration,
                     tool=name,
-                    default=f"Iteration {iteration} — Tool result (summarized): {name}",
+                    default=f"Iteration {iteration} — Tool result: {name}",
                 )
                 blocks.append(f"### {header}\n\n{content or '(empty)'}")
 
@@ -2405,16 +2411,16 @@ class _BaseLoopHost:
 class _ExploreLoopHost(_BaseLoopHost):
     """Drives the Explore phase. FINISH streams live to the chat bubble.
 
-    Layers a Tool Summarizer over the base ``dispatch_tools``: after the
-    parent dispatch returns, this host fires one main-model LLM call per
-    ``role=tool`` message to compress the raw result into a concise summary,
-    streams that summary to a "Reflecting..." trace node, and substitutes it
-    back into the loop's message buffer. Downstream phases see only the
-    summarized version via the exploration_trace.
+    Layers a Tool Summarizer over the base ``dispatch_tools``: once the results
+    together no longer fit (``WHOLE_RESULTS_CHARS``), this host fires one
+    main-model LLM call per further ``role=tool`` message to compress the raw
+    result into a concise summary, streams that summary to a "Reflecting..."
+    trace node, and substitutes it back into the loop's message buffer.
     """
 
     _stage = STAGE_EXPLORING
     _trace_id_prefix = "quiz-explore-iter"
+    _kept_whole = 0
 
     async def dispatch_tools(
         self,
@@ -2435,9 +2441,14 @@ class _ExploreLoopHost(_BaseLoopHost):
                 name_by_id[tc_id] = str(tc.get("name") or "tool")
 
         summarized: list[dict[str, Any]] = []
+        room = self._pipeline._sources.room(WHOLE_RESULTS_CHARS, 4)
         for message in outcome.tool_messages:
             new_message = dict(message)
             content = str(message.get("content") or "")
+            if self._kept_whole + len(content) <= room:
+                self._kept_whole += len(content)
+                summarized.append(new_message)
+                continue
             tc_id = str(message.get("tool_call_id") or "")
             tool_name = name_by_id.get(tc_id, "tool")
             summary = await self._pipeline._summarize_tool_result(

@@ -188,18 +188,23 @@ async def test_all_questions_of_a_quiz_begin_alike(monkeypatch, tmp_path, readin
     assert '第 1 题：酶的本质是？' in model.user(-1)
 
 
-async def test_only_a_long_result_is_worth_a_summary(monkeypatch, tmp_path):
-    short, long = '酶是蛋白质。' * 100, '酶是蛋白质。' * 1000
-    model, _, _ = await make(monkeypatch, tmp_path, [('question_bank', {'action': 'overview'})], FOUND, PLAN, question(1), question(2),
-                             results={'question_bank': short})
-    assert len(model.requests) == 5 and short in model.requests[1]['messages'][-1]['content']
-    model, _, _ = await make(monkeypatch, tmp_path, [('question_bank', {'action': 'overview'})], '概括：酶是蛋白质。', FOUND, PLAN, question(1), question(2),
-                             results={'question_bank': long})
-    assert len(model.requests) == 6 and model.requests[2]['messages'][-1]['content'] == '概括：酶是蛋白质。'
+async def test_what_was_found_stays_whole_while_there_is_room(monkeypatch, tmp_path):
+    looks = [('question_bank', {'action': 'overview'}), ('read_memory', {})]
+    found = {'question_bank': '酶是蛋白质。' * 6_000, 'read_memory': '学过辅酶。' * 6_000}
+    model, _, _ = await make(monkeypatch, tmp_path, looks, '概括：学过辅酶。', FOUND, PLAN, question(1), question(2), results=found)
+    # The first one fits and reaches plan and questions word for word; the second is shortened, without thinking.
+    assert len(model.requests) == 6 and found['read_memory'] in model.user(1) and model.requests[1]['reasoning_effort'] == 'none'
+    assert [message['content'] for message in model.requests[2]['messages'][-2:]] == [found['question_bank'], '概括：学过辅酶。']
+    assert all(found['question_bank'] in model.user(number) for number in (3, 4, 5))
+    # A model with a small window has room for less; a short result is never worth the call.
+    model, _, _ = await make(monkeypatch, tmp_path, looks[:1], '概括：酶是蛋白质。', FOUND, PLAN, question(1), question(2), results=found, window=16_000)
+    assert model.requests[2]['messages'][-1]['content'] == '概括：酶是蛋白质。'
+    model, _, _ = await make(monkeypatch, tmp_path, looks[:1], FOUND, PLAN, question(1), question(2), results={'question_bank': '酶是蛋白质。' * 300}, window=4_000)
+    assert len(model.requests) == 5
 
 
 async def test_a_summary_that_fails_is_told_without_the_error(monkeypatch, tmp_path):
-    long = '酶是蛋白质。' * 1000
+    long = '酶是蛋白质。' * 12_000
     model, stream, _ = await make(monkeypatch, tmp_path, [('question_bank', {'action': 'overview'})], RuntimeError('Error code: 400 - secret detail'),
                                   FOUND, PLAN, question(1), question(2), results={'question_bank': long})
     assert long in model.requests[2]['messages'][-1]['content']

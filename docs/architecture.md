@@ -214,5 +214,6 @@ Partner が回答を保存する際には、公開形式の結果辞書と正式
 | 0091 | [キーは Windows のアカウントで保護して保存する](adr-0091-keys-sealed-for-the-windows-account.md) |
 | 0092 | [資料の多い依頼では、一覧を名前で渡し、指示を途中で変えず、読んだ結果を短く返す](adr-0092-a-task-with-many-files.md) |
 | 0093 | [質問をよく読んでから答えさせる](adr-0093-a-question-is-read-before-it-is-answered.md) |
+| 0094 | [次の手順には、見つけた文をそのまま、余分を付けずに渡す](adr-0094-what-a-step-is-handed.md) |
 | 0096 | [途中経過はすぐ届け、読んだ記録だけを既読にする](adr-0096-live-progress-and-read-marks.md) |
 | 0097 | [記憶のページと小さな表示を学習者の言葉にする](adr-0097-pages-in-the-learners-words.md) |

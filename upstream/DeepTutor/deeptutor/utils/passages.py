@@ -30,6 +30,15 @@ def best_passage(text: str, query: str, limit: int) -> str:
     return ("…" if start else "") + piece + ("…" if start + limit < len(text) else "")
 
 
+def both_ends(text: str, limit: int) -> str:
+    """The beginning and the end of a long message, with ``[… 2300 …]`` for what is left out."""
+    text = (text or "").strip()
+    if len(text) <= limit:
+        return text
+    head, tail = text[: limit // 2].rstrip(), text[-(limit // 2) :].lstrip()
+    return f"{head}\n[… {len(text) - len(head) - len(tail)} …]\n{tail}"
+
+
 def shares(lengths: list[int], limit: int) -> list[int]:
     """How much of *limit* each of several texts gets; short ones pass theirs on."""
     given = [0] * len(lengths)
@@ -42,4 +51,4 @@ def shares(lengths: list[int], limit: int) -> list[int]:
     return given
 
 
-__all__ = ["best_passage", "shares"]
+__all__ = ["best_passage", "both_ends", "shares"]

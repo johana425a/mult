@@ -60,13 +60,13 @@ explore:
 
     # How to make each iteration count
 
-    Before you decide what this reply will be, review the conversation so far — your earlier ``THINK`` notes, the tool calls you already made, and the summarized tool results that came back. Then ask:
+    Before you decide what this reply will be, review the conversation so far — your earlier ``THINK`` notes, the tool calls you already made, and the tool results that came back. Then ask:
 
     1. What do I now know that I didn't at the start of this turn?
     2. What is still missing or uncertain for producing {num_questions} grounded questions at the requested type / difficulty?
     3. What is the smallest next action that closes the biggest remaining gap — another retrieval, reading a specific source, looking up an external reference, more reflection, or finishing?
 
-    Pick the action that follows from that analysis. Do **not** repeat a retrieval you already ran with the same arguments; do not call a tool whose result you already have summarized in the conversation.
+    Pick the action that follows from that analysis. Do **not** repeat a retrieval you already ran with the same arguments; do not call a tool whose result you already have in the conversation.
 
     # Available capabilities (objective inventory — use only what helps)
 
@@ -122,7 +122,7 @@ explore:
     Begin exploring.
 
 # ---------------------------------------------------------------------------
-# Tool Summarizer (single-shot, runs after every tool result in Phase 1)
+# Tool Summarizer (single-shot, runs in Phase 1 once the results together no longer fit)
 # ---------------------------------------------------------------------------
 # Used by the explore loop to compress raw tool results before they go back
 # to the model. The summary replaces the original tool message in the loop's
@@ -150,7 +150,7 @@ tool_summarizer:
 # ---------------------------------------------------------------------------
 plan:
   system: |-
-    You are the Quiz Planner. Given the exploration trace (Phase 1's full reasoning + tool-call history with summarized results) and the user's parameters, lay out exactly the questions to generate.
+    You are the Quiz Planner. Given the exploration trace (Phase 1's full reasoning + tool-call history with the results) and the user's parameters, lay out exactly the questions to generate.
 
     Reply MUST begin with ``PLAN`` on the very first line. After the label, output exactly one JSON object of the form:
 
@@ -177,7 +177,7 @@ plan:
     6. If the exploration trace shows the agent diagnosed prior quiz history, do not repeat prior topics; if learner weak areas were identified, bias coverage toward them where consistent with the user's request.
     7. Do NOT write the question text or answer in this phase — only the template fields.
   user_template: |-
-    ## Exploration trace (Phase 1's full thought + tool-call history, with summarized tool results)
+    ## Exploration trace (Phase 1's full thought + tool-call history, with the tool results)
     {exploration_trace}
 
     ## User request (original)
@@ -194,7 +194,7 @@ plan:
 # ---------------------------------------------------------------------------
 quiz_step:
   system: |-
-    You are writing **one** quiz question according to a template the planner has already fixed (at the end of the user message). The exploration trace (Phase 1's full reasoning + tool-call history with summarized results) and prior question texts are provided so you can ground the question and avoid duplicates.
+    You are writing **one** quiz question according to a template the planner has already fixed (at the end of the user message). The exploration trace (Phase 1's full reasoning + tool-call history with the results) and prior question texts are provided so you can ground the question and avoid duplicates.
 
     # Output protocol (mandatory — every reply must comply)
 
@@ -246,7 +246,7 @@ quiz_step:
     Enabled tools:
     {tool_list}
   user_template: |-
-    ## Exploration trace (Phase 1's full thought + tool-call history, with summarized tool results)
+    ## Exploration trace (Phase 1's full thought + tool-call history, with the tool results)
     {exploration_trace}
 
     ## Full plan (all questions in this turn)
@@ -409,5 +409,5 @@ empty:
 trace:
   iteration_thought: "Iteration {n} — Thought"
   iteration_tool_call: "Iteration {n} — Tool call: {tool}"
-  iteration_tool_result: "Iteration {n} — Tool result (summarized): {tool}"
+  iteration_tool_result: "Iteration {n} — Tool result: {tool}"
   finish_note: "Final exploration preface (also shown to the user)"
