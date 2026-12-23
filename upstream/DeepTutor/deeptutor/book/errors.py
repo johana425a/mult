@@ -5,6 +5,14 @@ class BookPausedError(RuntimeError):
     """Raised when a paused book rejects compilation work."""
 
 
+class ModelAway(RuntimeError):
+    """The model does not answer just now. What a chapter still lacks can be written later."""
+
+    def __init__(self, message: str, code: str = "") -> None:
+        super().__init__(message)
+        self.code = code
+
+
 class OutlineUnavailable(RuntimeError):
     """The model wrote no outline a book could be made from."""
 
@@ -19,4 +27,4 @@ class BookModelGone(RuntimeError):
         )
 
 
-__all__ = ["BookModelGone", "BookPausedError", "OutlineUnavailable"]
+__all__ = ["BookModelGone", "BookPausedError", "ModelAway", "OutlineUnavailable"]

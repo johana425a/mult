@@ -53,6 +53,13 @@ export const DECLINED = "MODEL_DECLINED: The model's safety check declined this 
 export const isDeclined = text => any(String(text ?? '').toLowerCase(), ['content exists risk', 'data_inspection_failed', 'datainspectionfailed',
   'may contain inappropriate content', 'potentially violating our usage policy', 'content management policy', 'content_policy_violation',
   'content_filter', 'safety check declined']);
+/** A provider answers only so many requests of this account at once, and others were under way: Kimi, Claude, relays,
+ * and GLM, whose limits count nothing else and whose words speak of a rate. */
+const FULL = /concurren|simultaneous|并发|同时请求|\b1302\b/i;
+export function isFull(error) {
+  for (let item = error, depth = 0; item && depth < 6; item = item.cause, depth += 1) if (item.status === 429 && FULL.test(item.text ?? item.message)) return true;
+  return false;
+}
 const STATUS_IN_TEXT = [
   /\bhttp(?:\/\d+(?:\.\d+)?)?\s+([1-5]\d{2})\b/i,
   /\b(?:error\s+code|http_status|status(?:\s+code)?|status_code)\s*[:=]\s*['"]?([1-5]\d{2})\b|['"](?:code|status|status_code|http_status)['"]\s*:\s*['"]?([1-5]\d{2})\b/i,

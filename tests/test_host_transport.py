@@ -392,6 +392,8 @@ def test_work_behind_the_screen_waits_while_the_provider_refuses_and_the_learner
                 refused = await asyncio.create_task(ask(client))
             assert refused.status_code == 429 and 0 < int(refused.headers['retry-after']) <= 30
             assert failure_details(httpx.HTTPStatusError('429 Rate limit reached', request=refused.request, response=refused))['again'] == 'later'
+            # A book reads these words. Taken for an empty account they stopped it.
+            assert failure_details(RuntimeError(f'Error: HTTP 429: {refused.text}'))['again'] == 'later'
             assert len(provider.asked) == 1
             provider.reply = lambda request: request.answer(200, CHAT)
             assert (await ask(client)).status_code == 200

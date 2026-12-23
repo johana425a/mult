@@ -7,14 +7,16 @@ from contextvars import Context
 from types import SimpleNamespace
 from unittest import mock
 
+import httpx
 import pytest
 
 from deeptutor.book import book_work, engine as engine_module
 from deeptutor.book.models import BlockStatus, BlockType, BookStatus, Chapter, Page, PageStatus, Spine
 from deeptutor.services import background_work
 from integration import background_work as bg
-from tests.test_background_work_runner import host, pytestmark  # noqa: F401
+from tests.test_background_work_runner import asked, host, pytestmark  # noqa: F401
 from tests.test_book_generation import ABook
+from tests.test_host_transport import provider  # noqa: F401
 
 
 class Shelf(ABook):
@@ -190,6 +192,82 @@ def test_a_provider_that_fails_pauses_the_book_and_says_so(shelf):
     book = shelf.storage.load_book('b1')
     assert (book.status, book.metadata['pause_kind']) == (BookStatus.PAUSED, 'provider')
     assert shelf.began == ['p1', 'p2'] and shelf.states()[2:] == ['pending', 'pending']
+
+
+def ask_a_service(shelf, provider, refused, wait='1'):  # noqa: F811
+    """Each part of a chapter asks the model once. The requests with the numbers in ``refused`` meet a limit."""
+    from deeptutor.services.llm.exceptions import LLMRateLimitError
+    shelf.engine.compiler.options.block_retry_backoff_seconds = 0
+    provider.reply = lambda request: request.answer(429, b'{"error": {"message": "Rate limit reached"}}', {'Retry-After': wait}) \
+        if len(provider.asked) in refused else request.answer(200, b'{"ok": true}')
+
+    def through(write):
+        async def _generate(ctx):
+            try:
+                await asked(provider)
+            except httpx.HTTPStatusError as error:
+                raise LLMRateLimitError(f'Error: HTTP 429: {error.response.text}', provider='custom') from error
+            return await write(ctx)
+        return _generate
+    for writer in shelf.writers.values():
+        writer._generate = through(writer._generate)
+
+
+async def for_the_model(shelf):
+    async with asyncio.timeout(20):
+        while [(row['reason'] or {}).get('code') for row in await shelf.listed()] != ['connection']:
+            await asyncio.sleep(0.02)
+
+
+def test_a_limit_that_passes_does_not_stop_the_book(shelf, provider):  # noqa: F811
+    """The chapters failed within a second while the scheduler waited, and the learner had to press Continue."""
+    ask_a_service(shelf, provider, refused=(3, 4))
+
+    async def story():
+        await shelf.engine.resume_book(book_id='b1')
+        await for_the_model(shelf)
+        page = shelf.storage.load_page('b1', 'p1')
+        # What is written stays, and the rest is not shown as failed.
+        assert (page.status, page.error) == (PageStatus.PENDING, '')
+        assert [block.status.value for block in page.blocks][:4] == ['ready', 'ready', 'pending', 'pending']
+        assert not any('failure' in block.metadata for block in page.blocks)
+        assert shelf.engine.is_worker_live('b1') and shelf.storage.load_book('b1').status == BookStatus.COMPILING
+        return await shelf.written()
+    assert run(story()) == ['ready'] * 4
+    # Asked again after the wait it met the limit once more, and waited once more.
+    assert shelf.began == ['p1', 'p1', 'p1', 'p2', 'p3', 'p4']
+    parts = sum(len(shelf.storage.load_page('b1', f'p{n}').blocks) for n in range(1, 5))
+    assert sum(len(writer.written) for writer in shelf.writers.values()) == parts
+    assert shelf.storage.load_book('b1').status == BookStatus.READY
+
+
+def test_a_chapter_that_waits_for_the_model_ends_with_a_pause(shelf, provider):  # noqa: F811
+    ask_a_service(shelf, provider, refused=(1, 2), wait='2')
+
+    async def story():
+        await shelf.engine.resume_book(book_id='b1')
+        await for_the_model(shelf)
+        async with asyncio.timeout(1.5):
+            await shelf.engine.pause_book(book_id='b1')
+        await asyncio.sleep(2.5)
+        assert [row['state'] for row in await shelf.listed()] == ['stopped']
+        assert shelf.states() == ['pending'] * 4 and shelf.began == ['p1']
+        await shelf.engine.resume_book(book_id='b1')
+        return await shelf.written()
+    assert run(story()) == ['ready'] * 4
+
+
+def test_a_limit_that_stays_pauses_the_book_after_all(shelf, provider, monkeypatch):  # noqa: F811
+    ask_a_service(shelf, provider, refused=range(1, 500), wait='0.1')
+    monkeypatch.setattr(engine_module, '_MOST_WAITS', 2)
+
+    async def story():
+        await shelf.engine.resume_book(book_id='b1')
+        await shelf.written()
+    run(story())
+    book = shelf.storage.load_book('b1')
+    assert (book.status, book.metadata['pause_reason']) == (BookStatus.PAUSED, 'The model service is busy. Wait a moment and try again.')
+    assert shelf.began == ['p1'] * 3 + ['p2'] * 3 and shelf.states() == ['error', 'error', 'pending', 'pending']
 
 
 def test_a_chapter_that_cannot_be_written_does_not_hold_up_the_others(shelf):

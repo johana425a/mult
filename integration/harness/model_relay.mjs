@@ -48,7 +48,8 @@ const modelIn = body => { try { const { model } = JSON.parse(body.toString('utf8
 function notAsked(res, { name, again, status, retry_after_ms: wait }) {
   if (again === 'soon') { res.writeHead(502, { 'Content-Type': 'application/json', [RELAY_HEADER]: 'failed' }); res.end(JSON.stringify({ code: name, kind: 'interrupted' })); return; }
   res.writeHead(status === 503 ? 503 : 429, { 'Content-Type': 'application/json', [RELAY_HEADER]: 'answered', ...(wait ? { 'Retry-After': String(Math.ceil(wait / 1000)) } : {}) });
-  res.end(JSON.stringify({ error: { code: name, message: status === 503 ? 'The server is overloaded.' : 'Rate limit reached.' } }));
+  // In the words of a provider: our own name for it says "quota", which reads as an empty account.
+  res.end(JSON.stringify({ error: status === 503 ? { code: 'overloaded', message: 'The server is overloaded.' } : { code: 'rate_limit_exceeded', message: 'Rate limit reached.' } }));
 }
 
 export async function relayModelRequest(req, res, signal, seats) {
@@ -97,6 +98,8 @@ export async function relayModelRequest(req, res, signal, seats) {
   if (answer.statusCode >= 400) answer.body.on('data', part => { if (size < REFUSAL_BYTES) refusal.push(part); size += part.length; });
   // An answer that breaks off must break off for the caller too, never end quietly.
   let broken = null;
+  const cutNow = () => { if (seat.signal.reason.midway) answer.body.destroy(seat.signal.reason); };
+  if (seat.signal.aborted) cutNow(); else seat.signal.addEventListener('abort', cutNow, { once: true });
   await pipeline(answer.body, res).catch(error => { broken = error; answer.body.destroy(); res.destroy(); });
   if (answer.statusCode >= 400) seat.release(new ProviderError(Buffer.concat(refusal).toString('utf8'), { status: answer.statusCode, headers: new Headers(answer.headers['retry-after'] ? { 'retry-after': String(answer.headers['retry-after']) } : {}) }));
   else if (!broken) seat.release('answered');
