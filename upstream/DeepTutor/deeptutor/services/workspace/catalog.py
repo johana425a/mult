@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, Any
 import uuid
 
 from deeptutor.multi_user.context import get_current_user
-from deeptutor.services.workspace.identity import carried_workspace_id
+from deeptutor.services.workspace.identity import carried_workspace_id, folder_name
 from deeptutor.services.workspace.models import WorkspaceBinding, WorkspaceError
 from deeptutor.utils.secret_files import ensure_private_directory
 
@@ -485,7 +485,7 @@ class WorkspaceCatalogMixin:
             )
             before = row["path"]
             # A folder is offered under its own name: that must not undo a chosen one.
-            if name != root.name[:100] or row["display_name"] == Path(before).name:
+            if name != folder_name(root)[:100] or row["display_name"] == folder_name(before)[:100]:
                 row["display_name"] = name
             row.update(
                 path=str(root),
