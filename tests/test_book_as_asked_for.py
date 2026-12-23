@@ -27,6 +27,7 @@ from deeptutor.book.agents import page_planner  # noqa: E402
 from deeptutor.book.agents.ideation_agent import IdeationAgent  # noqa: E402
 from deeptutor.book.agents.page_planner import SectionArchitect  # noqa: E402
 from deeptutor.book.blocks import _llm_writer, base  # noqa: E402
+from deeptutor.book.blocks._prompts import load_book_prompts  # noqa: E402
 from deeptutor.book.brief import BookBrief, is_long, words_about  # noqa: E402
 from deeptutor.book.compiler import CompilerOptions  # noqa: E402
 from deeptutor.book.engine import BookEngine  # noqa: E402
@@ -142,6 +143,20 @@ class WhatTheProposalSays(unittest.TestCase):
         self.assertEqual(estimate.chapter_basis(language='ja')['theory']['words'],
                          2 * estimate.chapter_basis(language='en')['theory']['words'])
         self.assertEqual(estimate.chapter_basis(length=Length(600, 800))['overview']['words'], 0)
+
+
+class WhatTheContentsSay(unittest.TestCase):
+    def test_what_is_meant_for_the_author_stays_out_of_the_contents(self):
+        """The critique asked for it, and the contents of a book said "1200 to 1500 characters, no quiz"."""
+        for language, words in (('zh', ('写给作者的要求', '两处都不放', '不算问题')),
+                                ('en', ('meant for the author', 'into either', 'it is no issue'))):
+            prompts = load_book_prompts('spine_synthesizer', language)
+            draft, critique = (' '.join(prompts[step].split()) for step in ('draft_system', 'critique_system'))
+            for word, prompt in zip(words, (draft, draft, critique)):
+                self.assertIn(word, prompt, language)
+            for field in ('``summary``', '``learning_objectives``', '``learner_request``'):
+                self.assertIn(field, draft, language)
+                self.assertIn(field, critique, language)
 
 
 class HowAChapterIsPlanned(WithAModel):

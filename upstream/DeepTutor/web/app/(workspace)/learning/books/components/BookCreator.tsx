@@ -220,7 +220,7 @@ export default function BookCreator({
         >
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
-              <span className="text-sm font-semibold text-[var(--foreground)]">
+              <span className="shrink-0 text-sm font-semibold text-[var(--foreground)]">
                 {formCollapsed ? t('Inputs') : t('Configure inputs')}
               </span>
               {formCollapsed && intent.trim() && (
@@ -480,54 +480,57 @@ function ProposalForm({
           className="mt-1 w-full resize-none rounded-md border border-[var(--border)] bg-[var(--background)] px-2.5 py-1.5 text-sm text-[var(--foreground)]"
         />
       </label>
-      <label className="block">
+      <label className="block sm:col-span-2">
         <span className="text-xs uppercase tracking-wider text-[var(--muted-foreground)]">
           {t('Scope')}
         </span>
-        <input
+        <textarea
           value={proposal.scope}
           onChange={e => update({ scope: e.target.value })}
-          className="mt-1 w-full rounded-md border border-[var(--border)] bg-[var(--background)] px-2.5 py-1.5 text-sm text-[var(--foreground)]"
+          rows={2}
+          className="mt-1 w-full resize-none rounded-md border border-[var(--border)] bg-[var(--background)] px-2.5 py-1.5 text-sm text-[var(--foreground)]"
         />
       </label>
-      <label className="block">
-        <span className="text-xs uppercase tracking-wider text-[var(--muted-foreground)]">
-          {t('Target level')}
-        </span>
-        <input
-          value={proposal.target_level === proposedLevel ? levelLabel(proposal.target_level, t) : proposal.target_level}
-          onChange={e => update({ target_level: e.target.value })}
-          className="mt-1 w-full rounded-md border border-[var(--border)] bg-[var(--background)] px-2.5 py-1.5 text-sm text-[var(--foreground)]"
-        />
-      </label>
-      <label className="block">
-        <span className="text-xs uppercase tracking-wider text-[var(--muted-foreground)]">
-          {t('Estimated chapters')}
-        </span>
-        <input
-          type="number"
-          min={1}
-          max={60}
-          value={proposal.estimated_chapters}
-          onChange={e => update({ estimated_chapters: Number(e.target.value) || 0 })}
-          className="mt-1 w-full rounded-md border border-[var(--border)] bg-[var(--background)] px-2.5 py-1.5 text-sm text-[var(--foreground)]"
-        />
-      </label>
-      <label className="block">
-        <span className="text-xs uppercase tracking-wider text-[var(--muted-foreground)]">
-          {t('Words per chapter')}
-        </span>
-        <input
-          value={length ?? chapterLengthText(proposal.chapter_length)}
-          onChange={e => {
-            setLength(e.target.value)
-            update({ chapter_length: readChapterLength(e.target.value) })
-          }}
-          onBlur={() => setLength(null)}
-          placeholder={t('Set by the depth')}
-          className="mt-1 w-full rounded-md border border-[var(--border)] bg-[var(--background)] px-2.5 py-1.5 text-sm text-[var(--foreground)]"
-        />
-      </label>
+      <div className="grid grid-cols-1 gap-3 sm:col-span-2 sm:grid-cols-3">
+        <label className="block">
+          <span className="text-xs uppercase tracking-wider text-[var(--muted-foreground)]">
+            {t('Target level')}
+          </span>
+          <input
+            value={proposal.target_level === proposedLevel ? levelLabel(proposal.target_level, t) : proposal.target_level}
+            onChange={e => update({ target_level: e.target.value })}
+            className="mt-1 w-full rounded-md border border-[var(--border)] bg-[var(--background)] px-2.5 py-1.5 text-sm text-[var(--foreground)]"
+          />
+        </label>
+        <label className="block">
+          <span className="text-xs uppercase tracking-wider text-[var(--muted-foreground)]">
+            {t('Estimated chapters')}
+          </span>
+          <input
+            type="number"
+            min={1}
+            max={60}
+            value={proposal.estimated_chapters}
+            onChange={e => update({ estimated_chapters: Number(e.target.value) || 0 })}
+            className="mt-1 w-full rounded-md border border-[var(--border)] bg-[var(--background)] px-2.5 py-1.5 text-sm text-[var(--foreground)]"
+          />
+        </label>
+        <label className="block">
+          <span className="text-xs uppercase tracking-wider text-[var(--muted-foreground)]">
+            {t('Words per chapter')}
+          </span>
+          <input
+            value={length ?? chapterLengthText(proposal.chapter_length)}
+            onChange={e => {
+              setLength(e.target.value)
+              update({ chapter_length: readChapterLength(e.target.value) })
+            }}
+            onBlur={() => setLength(null)}
+            placeholder={t('Set by the depth')}
+            className="mt-1 w-full rounded-md border border-[var(--border)] bg-[var(--background)] px-2.5 py-1.5 text-sm text-[var(--foreground)]"
+          />
+        </label>
+      </div>
       <div className="block sm:col-span-2">
         <span className="text-xs uppercase tracking-wider text-[var(--muted-foreground)]">
           {t('Materials used')}

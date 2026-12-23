@@ -44,10 +44,13 @@ draft_system: |
   - ``learner_request`` holds the learner's own words. When they ask for a
     number, a division or an order of the chapters, do what they say.
   - ``learning_objectives`` stand above the chapter for its reader: what they
-    understand or can do after it. Nothing that is meant for the author belongs
-    there, such as a length, a style or what to leave out; whoever writes the
-    chapter has ``learner_request``. In a book that is not for learning, such as
+    understand or can do after it. In a book that is not for learning, such as
     a story, the list is empty and the summary says what happens.
+  - ``summary`` stands in the contents of the book for its reader: what the
+    chapter is about.
+  - Nothing that is meant for the author belongs into either, such as a length,
+    a style, how units are written, how many exercises, or what to leave out;
+    whoever writes the chapter has ``learner_request``.
   - Every chapter should ``cover`` at least one concept node; every concept
     node should be covered by at least one chapter.
   - ``source_pages`` are the pages of the materials that the chapter is
@@ -93,7 +96,11 @@ critique_system: |
   Look for:
   - Concept nodes never covered by any chapter (or vice versa).
   - A number, a division or an order of the chapters that is not what the
-    learner asked for (``learner_request``).
+    learner asked for (``learner_request``). What it says about the writing
+    (length, style, units, number of exercises, what to leave out) is done by
+    whoever writes the chapters: it is no issue when the outline does not
+    mention it, only when it stands in a ``summary`` or in
+    ``learning_objectives``.
   - A chapter that comes before what it builds on.
   - The edges of the concept graph point from a prerequisite to the concept
     that depends on it. That is agreed and not an issue.

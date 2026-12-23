@@ -27,6 +27,15 @@ class TeachingStructureTests(unittest.TestCase):
         self.assertIn("机制", note)
         self.assertIn("例子", note)
 
+    def test_the_usual_words_for_a_part_count(self):
+        # A lesson with its own heading "例子：" was said to have no example.
+        self.assertEqual(teaching_structure_missing(
+            "蓝标签的意思是“看重量再分”，不是“去西边”。\n\n"
+            "**例子：** 箱子重 5 kg，规则写的是“5 kg 或以下”，所以放西边。\n\n"
+            "注意和红标签的不同。"), ["exam"])
+        for text in ("**例：** 甲重 7 kg。", "举个最简单的情形：甲重 7 kg。", "打个比方，标签像路标。"):
+            self.assertNotIn("example", teaching_structure_missing(text), text)
+
     def test_empty_text_is_missing_everything(self):
         self.assertEqual(
             teaching_structure_missing(""),
