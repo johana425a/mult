@@ -12,7 +12,7 @@
     "PACKAGE-MANIFEST.json",
     "PUBLIC-SOURCE-MANIFEST.json"
   ],
-  "file_count": 13040,
+  "file_count": 13039,
   "files": [
     {
       "path": ".gitattributes",
@@ -7519,12 +7519,6 @@
       "bytes": 1831,
       "sha256": "07524036fdfb9546cd82e8b33aa872c61ceec2c047ab88cb903386cbc5e961a2",
       "git_blob_sha": "3f35ab2e4ead2e41f2e1f241442719750e4415dd"
-    },
-    {
-      "path": "tests/no-transport.mjs",
-      "bytes": 11,
-      "sha256": "8e609bb71c20b858c77f0e9f90bb1319db8477b13f9f965f1a1e18524bf50881",
-      "git_blob_sha": "cb0ff5c3b541f646105198ee23ac0fc3d805023e"
     },
     {
       "path": "tests/official-npm-sources.test.mjs",
