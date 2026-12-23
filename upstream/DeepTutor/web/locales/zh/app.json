@@ -6208,5 +6208,6 @@
   "Its place in the archive is not valid.": "它在压缩包里的位置无效。",
   "Quiz me on \"{{name}}\". Start with one multiple-choice question.": "考我「{{name}}」，先出一道选择题。",
   "An answer is still being written. Wait for it or press Stop, then start the research. Your outline is kept.": "上一条回答还在写。等它写完，或者先点「停止」，再开始研究。大纲已经保留。",
-  "An answer is still being written. Wait for it or press Stop, then delete.": "还有回答正在写。等它写完，或者先点「停止」，再删除。"
+  "An answer is still being written. Wait for it or press Stop, then delete.": "还有回答正在写。等它写完，或者先点「停止」，再删除。",
+  "An answer is still being written. Wait for it or press Stop, then send your change.": "还有回答正在写。等它写完，或者先点「停止」，再发送。你改的内容还在。"
 }

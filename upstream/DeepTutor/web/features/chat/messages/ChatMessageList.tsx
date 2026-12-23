@@ -1791,7 +1791,7 @@ export const UserMessage = memo(function UserMessage({
   index: number;
   onPreviewAttachment?: (attachment: MessageAttachment) => void;
   onCopy?: CopyHandler;
-  onEdit?: (messageId: number, newContent: string) => void;
+  onEdit?: ChatMessageListProps["onEditMessage"];
   editDisabled?: boolean;
   siblingInfo?: SiblingInfo;
   onSwitchBranch?: (parentMessageId: number | null, childId: number) => void;
@@ -1832,15 +1832,15 @@ export const UserMessage = memo(function UserMessage({
     setEditing(false);
     setDraft(msg.content);
   };
-  const submitEdit = () => {
+  const submitEdit = async () => {
     const trimmed = draft.trim();
     if (!trimmed || trimmed === msg.content) {
       cancelEdit();
       return;
     }
     if (typeof msg.id !== "number") return;
-    onEdit?.(msg.id, trimmed);
-    setEditing(false);
+    // What the learner typed stays in its box until it is on its way.
+    if ((await onEdit?.(msg.id, trimmed)) !== false) setEditing(false);
   };
 
   // Everything this turn carried — file attachments plus the request
@@ -1992,10 +1992,10 @@ export const UserMessage = memo(function UserMessage({
                   cancelEdit();
                 } else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
                   e.preventDefault();
-                  submitEdit();
+                  void submitEdit();
                 } else if (shouldSubmitOnEnter(e, isComposingRef.current)) {
                   e.preventDefault();
-                  submitEdit();
+                  void submitEdit();
                 }
               }}
               onCompositionStart={onCompositionStart}
@@ -2017,7 +2017,7 @@ export const UserMessage = memo(function UserMessage({
                 </button>
                 <button
                   type="button"
-                  onClick={submitEdit}
+                  onClick={() => void submitEdit()}
                   disabled={!draft.trim() || draft.trim() === msg.content}
                   className="rounded-md bg-[var(--primary)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--primary-foreground)] hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
                 >
@@ -2751,7 +2751,8 @@ const ChatMessageRows = memo(function ChatMessageRows({
   onDeleteTurn?: (messageId: number) => void;
   /** Edit-branching: selected sibling at each branch point. */
   selectedBranches?: Record<string, number>;
-  onEditMessage?: (messageId: number, newContent: string) => void;
+  /** Resolves to false when the change could not be sent. */
+  onEditMessage?: (messageId: number, newContent: string) => void | Promise<boolean>;
   onSwitchBranch?: (parentMessageId: number | null, childId: number) => void;
   /**
    * Deliver an ``ask_user`` reply back to the backend so the agentic

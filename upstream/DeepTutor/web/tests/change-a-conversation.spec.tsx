@@ -18,6 +18,8 @@ const fixture = vi.hoisted(() => ({
   asked: [] as number[],
   saved: [] as Array<Record<string, number>>,
   notices: [] as string[],
+  /** What the edit box hears: may it close? */
+  sentChange: [] as boolean[],
 }));
 
 vi.mock("@/lib/notifications", async (original) => ({
@@ -68,13 +70,16 @@ const row = (id: number, parent: number | null, role: string, content: string) =
 });
 
 function Page({ question }: { question: number }) {
-  const { state, loadSession, sendMessage, deleteTurn } = useChatStateAdapter();
+  const { state, loadSession, sendMessage, deleteTurn, editMessage } = useChatStateAdapter();
   const shown = buildVisiblePath(state.messages, state.selectedBranches).messages;
   return (
     <>
       <button onClick={() => void loadSession("s1")}>Load</button>
       <button onClick={() => void sendMessage("什么是抑制剂？")}>Ask</button>
       <button onClick={() => void deleteTurn(question)}>Delete</button>
+      <button onClick={async () => fixture.sentChange.push(await editMessage(question, "底物是什么？"))}>
+        Change
+      </button>
       <output>{shown.map((message) => message.content).join(" / ")}</output>
     </>
   );
@@ -107,6 +112,7 @@ afterEach(() => {
   fixture.asked = [];
   fixture.saved = [];
   fixture.notices = [];
+  fixture.sentChange = [];
 });
 
 it("keeps what came after a deleted question, and the next question follows it", async () => {
@@ -175,4 +181,24 @@ it("says why nothing was deleted", async () => {
   expect(fixture.asked).toEqual([3]);
   expect(fixture.notices).toEqual(["还有回答正在写。等它写完，或者先点「停止」，再删除。"]);
   expect(shown()).toContain("什么是底物？");
+});
+
+it("says why a changed question is not sent, and sends it afterwards", async () => {
+  await open(3);
+  await press("Ask");
+  await press("Change");
+  expect(fixture.sentChange).toEqual([false]);
+  expect(fixture.notices).toEqual([
+    "还有回答正在写。等它写完，或者先点「停止」，再发送。你改的内容还在。",
+  ]);
+  cleanup();
+
+  fixture.sent = [];
+  await open(3);
+  await press("Change");
+  expect(fixture.sentChange).toEqual([false, true]);
+  expect(shown()).toBe("什么是酶？ / 酶是催化剂。 / 底物是什么？ / ");
+  expect(fixture.sent.find((message) => message.type === "start_turn")).toMatchObject({
+    content: "底物是什么？", parent_message_id: 2,
+  });
 });

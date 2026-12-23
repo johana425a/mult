@@ -124,7 +124,7 @@ import {
   isSpecificSubmissionKind,
   learnerNotice,
 } from "@/lib/learner-failure";
-import { calmActionError } from "@/lib/learner-copy";
+import { calmActionError, calmActionNotice } from "@/lib/learner-copy";
 import {
   REGENERATE_FINGERPRINT,
   isDuplicateSend,
@@ -1813,7 +1813,8 @@ interface ChatContextValue {
    *  Uses the composer's current capability / refs 鈥?only the text is
    *  taken from ``newContent``. Re-runs the turn from the original's
    *  parent context. */
-  editMessage: (messageId: number, newContent: string) => Promise<void>;
+  /** Resolves to false when the new version could not be sent: the words are still the learner's. */
+  editMessage: (messageId: number, newContent: string) => Promise<boolean>;
   /** Switch which sibling is currently visible at a branch point. */
   switchBranch: (parentMessageId: number | null, childId: number) => void;
   renameSessionTitle: (title: string) => Promise<void>;
@@ -4978,19 +4979,22 @@ export function ChatStateAdapterProvider({
   );
 
   const editMessage = useCallback(
-    async (messageId: number, newContent: string) => {
+    async (messageId: number, newContent: string): Promise<boolean> => {
       const generation = runtimeGeneration.current;
       const trimmed = newContent.trim();
-      if (!trimmed) return;
       const currentState = stateRef.current;
       const key = currentState.selectedKey;
-      if (!key) return;
-      const session = currentState.sessions[key];
-      if (!session) return;
+      const session = key ? currentState.sessions[key] : undefined;
+      if (!trimmed || !key || !session) return false;
       // Edits create a new branch via a fresh turn 鈥?block while one is
       // already running so we don't queue against an in-flight stream
       // (matches the delete-turn guard).
-      if (session.isStreaming) return;
+      if (session.isStreaming) {
+        notify(i18n.t(
+          "An answer is still being written. Wait for it or press Stop, then send your change.",
+        ), { tone: "info" });
+        return false;
+      }
       let original: MessageItem | undefined;
       try {
         original = await resolvePersistedMessage(
@@ -5002,12 +5006,17 @@ export function ChatStateAdapterProvider({
               ? await loadSession(session.sessionId)
               : undefined,
         );
-      } catch {
-        return;
+      } catch (error) {
+        console.error("Failed to edit message:", error);
       }
-      if (!original || generation !== runtimeGeneration.current) return;
       // The learner may have opened another conversation meanwhile.
-      if (stateRef.current.selectedKey !== key) return;
+      if (generation !== runtimeGeneration.current || stateRef.current.selectedKey !== key) {
+        return false;
+      }
+      if (!original) {
+        notify(calmActionNotice(), { tone: "error" });
+        return false;
+      }
       // Only the words are edited: the files and references of the question stay.
       // The server takes the embedded pictures out of its documents again.
       const asked = original.requestSnapshot;
@@ -5028,6 +5037,7 @@ export function ChatStateAdapterProvider({
         undefined,
         asked?.memoryReferences,
       );
+      return true;
     },
     [loadSession, sendMessage],
   );
