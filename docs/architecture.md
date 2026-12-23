@@ -30,11 +30,14 @@ flowchart TD
 | 一覧にするだけの命令の見分け | [`listing_commands.mjs`](../integration/harness/listing_commands.mjs) |
 | モデルの提供元への接続（OpenAI 互換） | [`model_connections.mjs`](../integration/harness/model_connections.mjs) |
 | 提供元のクラスから読み取る接続計画 | [`model_connection.py`](../integration/model_connection.py) |
+| 提供元の失敗の名前と、頼み直しの判断 | [`model_failures.mjs`](../integration/harness/model_failures.mjs)、[`model_failures.py`](../integration/model_failures.py) |
 | バックエンドが組み立てた要求の出口 | [`host_transport.py`](../integration/host_transport.py)、[`model_relay.mjs`](../integration/harness/model_relay.mjs) |
 | Host のモデル呼び出しの計測と報告 | [`model_calls.mjs`](../integration/harness/model_calls.mjs) |
 | 報告された呼び出しを利用記録に書く | [`model_usage.py`](../integration/model_usage.py) |
 | 公式の価格表と一か月の上限 | [`model_prices.py`](../upstream/DeepTutor/deeptutor/services/llm/model_prices.py)、[`spending_limit.py`](../upstream/DeepTutor/deeptutor/services/llm/spending_limit.py) |
 | 学習者の質問を最後に置く順番 | [`question_last.mjs`](../integration/harness/question_last.mjs) |
+| 置き換わった古い状態を、後の要求から除く | [`superseded_context.mjs`](../integration/harness/superseded_context.mjs) |
+| 複数のプロンプトが使う共通の決まり | [`shared_rules.py`](../upstream/DeepTutor/deeptutor/services/prompt/shared_rules.py) |
 | モデルの安全確認が止めた部分を、後の要求から除く | [`declined_history.mjs`](../integration/harness/declined_history.mjs) |
 | 前の回答を、いま質問するモデルが受け取れる形にする（思考、呼び出しの名前） | [`earlier_answers.mjs`](../integration/harness/earlier_answers.mjs) |
 | 道具の結果と一緒に返す、モデル自身の思考 | [`kept_thoughts.py`](../integration/kept_thoughts.py) |
@@ -56,15 +59,32 @@ flowchart TD
 | Claude と DeepSeek のモデルが受け付ける思考の強さの判断 | [`effort_levels.py`](../upstream/DeepTutor/deeptutor/services/llm/effort_levels.py)、[`reasoning.py`](../upstream/DeepTutor/deeptutor/services/model_selection/reasoning.py) |
 | アプリの決まりを各モデルの要求に入れる処理 | [`unified_model_runtime.py`](../integration/unified_model_runtime.py) |
 | 会話で頼んだ予約の保存と実行 | [`service.py`](../upstream/DeepTutor/deeptutor/services/cron/service.py)、[`executor.py`](../upstream/DeepTutor/deeptutor/services/cron/executor.py) |
-| 学習者の資料を調査レポートの出典にする処理 | [`file_sources.py`](../upstream/DeepTutor/deeptutor/agents/research/utils/file_sources.py) |
+| 学習者の資料を調査レポートの出典にする処理 | [`readings.py`](../upstream/DeepTutor/deeptutor/agents/research/utils/readings.py)、[`citation_markers.py`](../upstream/DeepTutor/deeptutor/agents/research/utils/citation_markers.py) |
+| 出題とレポートの各手順に渡す資料の選択 | [`turn_sources.py`](../upstream/DeepTutor/deeptutor/agents/_shared/turn_sources.py) |
+| 会話に付けた資料の裏での読み取り | [`attachment_reading.py`](../upstream/DeepTutor/deeptutor/services/session/attachment_reading.py) |
+| 資料の読み取りの待ち行列と、Python からの頼み方 | [`document_jobs.py`](../integration/document_jobs.py)、[`document_reader_call.py`](../integration/document_reader_call.py) |
+| 資料の通読メモと、知識ベースの中の資料 | [`material_notes.py`](../upstream/DeepTutor/deeptutor/learning/material_notes.py)、[`knowledge_documents.py`](../upstream/DeepTutor/deeptutor/learning/knowledge_documents.py) |
+| 裏で動く作業の台帳と、始めてよいかの判断 | [`background_work.mjs`](../integration/harness/background_work.mjs) |
+| モデルの接続ごとの席と、会話を先にする順番 | [`background_seats.mjs`](../integration/harness/background_seats.mjs)、[`model_seats.mjs`](../integration/harness/model_seats.mjs) |
+| 裏の作業の実行（Host の中と、DeepTutor の中） | [`background_runner.mjs`](../integration/harness/background_runner.mjs)、[`background_work.py`](../integration/background_work.py) |
+| 本を書く各段階に渡す学習者の言葉と、章の長さ | [`brief.py`](../upstream/DeepTutor/deeptutor/book/brief.py)、[`lengths.py`](../upstream/DeepTutor/deeptutor/book/lengths.py) |
+| テキストファイルの文字コード | [`text_encoding.py`](../upstream/DeepTutor/deeptutor/utils/text_encoding.py) |
+| 知識ベースの一覧の変更と、追加したファイルの保存 | [`catalog_lock.py`](../upstream/DeepTutor/deeptutor/services/config/catalog_lock.py)、[`uploads.py`](../upstream/DeepTutor/deeptutor/knowledge/uploads.py) |
+| 書き終えた回答と、小テストの問題の読み直し | [`answer_check.py`](../integration/answer_check.py)、[`second_look.py`](../upstream/DeepTutor/deeptutor/utils/second_look.py) |
 | この環境で使える機能の判断 | [`capability_availability.py`](../upstream/DeepTutor/deeptutor/runtime/capability_availability.py) |
 | 再生成が終わるまでの元の回答の保管 | [`replaced_answer.py`](../upstream/DeepTutor/deeptutor/services/session/replaced_answer.py) |
 | サービスが返す文の翻訳 | [`service-message.ts`](../upstream/DeepTutor/web/lib/service-message.ts) |
+| 保存するキーの保護 | [`secret_files.py`](../upstream/DeepTutor/deeptutor/utils/secret_files.py) |
+| 旧版からの引き継ぎ | [`previous_install_migration.py`](../scripts/previous_install_migration.py)、[`previous-install.cjs`](../desktop/previous-install.cjs) |
+| 会話から開いた画像と PDF の別ウィンドウ | [`file-window.cjs`](../desktop/file-window.cjs) |
+| 途中経過をためずに画面へ届ける処理 | [`live_streams.py`](../upstream/DeepTutor/deeptutor/api/utils/live_streams.py) |
 | テーマの色と風景 | [`globals.css`](../upstream/DeepTutor/web/app/globals.css)、[`scenic-themes.css`](../upstream/DeepTutor/web/app/scenic-themes.css) |
 | 操作に伴う動き | [`interaction-motion.ts`](../upstream/DeepTutor/web/shared/ui/interaction-motion.ts) |
 | 拡張機能と修復処理の管理 | [`extensions.mjs`](../integration/harness/extensions.mjs)、[`repairs.mjs`](../integration/harness/repairs.mjs)、[`repair_bundle.py`](../scripts/repair_bundle.py) |
 
-OpenMAIC は Pi 互換のイベントを受け渡します。この対話処理では Pi 独自のモデル実行ループを追加で起動しません。共通化の対象は対話中のエージェントの呼び出しです。講座の生成・編集・再生、資料の解析、音声処理、バックグラウンドサービスは各コンポーネントが担います。
+OpenMAIC は Pi 互換のイベントを受け渡します。この対話処理では Pi 独自のモデル実行ループを追加で起動しません。共通化の対象は対話中のエージェントの呼び出しです。講座の生成・編集・再生と音声処理は各コンポーネントが担います。
+
+言語モデルへの要求は、どの機能から出たものも Host から提供元に送ります。OpenAI 互換の会話は Host が要求を組み立て、ほかの要求はバックエンドが組み立てたものを Host がそのまま運びます（[ADR 0100](adr-0100-the-host-calls-the-model.md)）。資料の読み取りは一つの待ち行列を通り、中身が同じ資料は一度だけ読みます（[ADR 0103](adr-0103-one-reading-of-a-document.md)）。長い資料の読み取り、本、知識ベース、記憶の整理、パートナーの予約は、Host の台帳が順番と状態を管理し、作業の中身は DeepTutor が実行します（[ADR 0104](adr-0104-one-scheduler-for-background-work.md)）。
 
 ## 画面間で共有する処理規則
 
