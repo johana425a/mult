@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 from typing import Any
 
+from deeptutor.agents._shared.json_output import first_json_object
 from deeptutor.agents.base_agent import BaseAgent
 from deeptutor.utils.latex_text import loads_with_latex
 
@@ -150,13 +151,16 @@ class VisionSolverAgent(BaseAgent):
           * bare JSON in the tail of a reasoning-model answer (``<think>``
             blocks are stripped first — e.g. Qwen3-VL-*-Thinking emits a long
             thinking preamble before the final JSON object);
-          * prose appended after the object (start at the first object brace
-            and drop everything after the final closing brace);
+          * prose around the object, also with braces of its own such as
+            ``$P_{1}$``;
           * inline comments and trailing commas, common model slips.
         """
         text = re.sub(r"<think>[\s\S]*?</think>", "", response)
         matches = re.findall(r"```(?:json)?\s*([\s\S]*?)\s*```", text)
         json_str = matches[-1] if matches else text
+        as_written = first_json_object(json_str)
+        if as_written is not None:
+            return as_written
         json_str = re.sub(r"//.*?$", "", json_str, flags=re.MULTILINE)
         json_str = re.sub(r"/\*.*?\*/", "", json_str, flags=re.DOTALL)
         start = json_str.find("{")

@@ -60,7 +60,7 @@ import type {
 import { apiFetch, apiUrl } from "@/lib/api";
 import { notify } from "@/lib/notifications";
 import { docIconFor } from "@/lib/doc-attachments";
-import { knowledgeBaseName } from "@/lib/knowledge-helpers";
+import { knowledgeBaseKey, knowledgeBaseName } from "@/lib/knowledge-helpers";
 import { useVoiceAutoplay } from "@/hooks/useVoiceAutoplay";
 import {
   SPEECH_PLAYBACK_FAILURE_MESSAGE,
@@ -1863,7 +1863,7 @@ export const UserMessage = memo(function UserMessage({
     ...(snap?.knowledgeBases ?? [])
       .filter(
         (name) =>
-          !availableKbNames || availableKbNames.has(name) || agentKinds[name],
+          !availableKbNames || availableKbNames.has(knowledgeBaseKey(name)) || agentKinds[name],
       )
       .map((name): ContextTreeItem => {
         const agentKind = agentKinds[name];

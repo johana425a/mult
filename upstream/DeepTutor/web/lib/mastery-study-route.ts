@@ -30,7 +30,14 @@ export function isMasteryDraftSessionReady({
   );
 }
 
-/** Sending the first turn requires a committed local draft, not a server ID. */
+/**
+ * Sending the first turn requires a committed local draft, not a server ID.
+ *
+ * The mode is not compared with the one the page was opened in: that one only
+ * starts the draft, and the learner may change it before the first message. As
+ * long as the two had to agree, the page waited for ever for a conversation
+ * that nobody was opening.
+ */
 export function isMasteryDraftSendReady(input: {
   binding: { routeKey: string; draftKey: string } | null;
   routeKey: string;
@@ -39,7 +46,6 @@ export function isMasteryDraftSendReady(input: {
   masteryPathId: string | null;
   pathId: string;
   masterySessionMode: string | null;
-  requestedMode: string;
 }): boolean {
   return Boolean(
     input.binding &&
@@ -47,6 +53,6 @@ export function isMasteryDraftSendReady(input: {
     input.binding.draftKey === input.sessionKey &&
     input.workspaceMode === "mastery_path" &&
     input.masteryPathId === input.pathId &&
-    input.masterySessionMode === input.requestedMode,
+    input.masterySessionMode,
   );
 }

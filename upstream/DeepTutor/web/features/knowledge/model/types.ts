@@ -15,6 +15,7 @@ export type {
   IndexingLLMSelection,
   KnowledgeBaseFile,
   KnowledgeBaseSummary,
+  KnowledgeImportReport,
   KnowledgeTaskResponse,
   KnowledgeUploadPolicy,
   LightRagConfig,

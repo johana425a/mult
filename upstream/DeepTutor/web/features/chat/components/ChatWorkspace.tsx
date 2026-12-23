@@ -4,7 +4,7 @@
 
 import { ResourceReuseContext, useResourceReusePolicy } from "@/components/chat/home/ResourceReuse";
 import { retainedKnowledgeBases } from "@/lib/resource-reuse";
-import { knowledgeBaseRef } from "@/lib/knowledge-helpers";
+import { knowledgeBaseKey, knowledgeBaseRef } from "@/lib/knowledge-helpers";
 import { scopedUrl } from "@/lib/workspace-scope";
 import { watchingRoute } from "@/lib/learning-routes";
 
@@ -350,7 +350,7 @@ export default function ChatWorkspace() {
   const [knowledgeBases, setKnowledgeBases] = useState<KnowledgeBase[]>([]);
   const [knowledgeBasesLoaded, setKnowledgeBasesLoaded] = useState(false);
   const availableKbNames = useMemo(
-    () => new Set(knowledgeBases.map(knowledgeBaseRef)),
+    () => new Set(knowledgeBases.map((kb) => knowledgeBaseKey(knowledgeBaseRef(kb)))),
     [knowledgeBases],
   );
   // Sent-message reference chips show the readable KB name; the snapshot
@@ -1295,7 +1295,7 @@ export default function ChatWorkspace() {
   useEffect(() => {
     if (!knowledgeBasesLoaded) return;
     const selected = state.knowledgeBases;
-    const pruned = selected.filter((name) => availableKbNames.has(name));
+    const pruned = selected.filter((name) => availableKbNames.has(knowledgeBaseKey(name)));
     if (pruned.length !== selected.length) setKBs(pruned);
   }, [availableKbNames, knowledgeBasesLoaded, state.knowledgeBases, setKBs]);
 
@@ -2233,28 +2233,6 @@ export default function ChatWorkspace() {
     [sendMessage, shouldAutoScrollRef, state.isStreaming],
   );
 
-  const handleToggleKB = useCallback(
-    (name: string) => {
-      const current = state.knowledgeBases;
-      const providerOf = (kbName: string) => {
-        const kb = knowledgeBases.find((item) => knowledgeBaseRef(item) === kbName);
-        return kb?.metadata?.rag_provider || kb?.statistics?.rag_provider || "";
-      };
-      const selectingOss = providerOf(name) === "pageindex-oss";
-      setKBs(
-        current.includes(name)
-          ? current.filter((kb) => kb !== name)
-          : [
-              ...(selectingOss
-                ? current.filter((kb) => providerOf(kb) !== "pageindex-oss")
-                : current),
-              name,
-            ],
-      );
-    },
-    [knowledgeBases, setKBs, state.knowledgeBases],
-  );
-
   // Real knowledge bases and connected subagents render as separate composer
   // controls even though both travel through the knowledge_bases request path.
   const kbOptions = useMemo(
@@ -2271,6 +2249,11 @@ export default function ChatWorkspace() {
   const selectedKbOnly = useMemo(
     () => state.knowledgeBases.filter((n) => !agentNameSet.has(n)),
     [state.knowledgeBases, agentNameSet],
+  );
+  const handleKnowledgeBasesChange = useCallback(
+    (refs: string[]) =>
+      setKBs([...state.knowledgeBases.filter((n) => agentNameSet.has(n)), ...refs]),
+    [setKBs, state.knowledgeBases, agentNameSet],
   );
   const handleSelectAgent = useCallback(
     (name: string | null) => {
@@ -2842,7 +2825,7 @@ export default function ChatWorkspace() {
                 capabilities={visibleCapabilities}
                 onSetCapMenuOpen={setCapMenuOpen}
                 onSetSpaceMenuOpen={setSpaceMenuOpen}
-                onToggleKB={handleToggleKB}
+                onKnowledgeBasesChange={handleKnowledgeBasesChange}
                 onSelectLLM={setLLMSelection}
                 taskSessionId={state.sessionId}
                 conversationId={conversationId}
