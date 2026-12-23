@@ -38,13 +38,15 @@ function reconnected(message, { provider, model }, name) {
   return { ...message, source: { ...source, provider, model, replayState: { ...source.replayState, response: { ...response, provider, model } } } };
 }
 
+const plainId = id => id.replace(REFUSED, '_');
+
 /** New names for the calls of the answers in `foreign`, and for the results that follow them. */
 function withCallIds(messages, foreign) {
-  const taken = new Set(messages.filter(message => isAnswer(message) && !foreign.has(message)).flatMap(message => message.content.filter(calls).map(call => call.id)));
+  const taken = new Set(messages.filter(message => isAnswer(message) && !foreign.has(message)).flatMap(message => message.content.filter(calls).flatMap(call => [call.id, plainId(call.id)])));
   let now = new Map();
   /** OpenAI's Responses names have a second part, which means nothing to others. */
   function rename(id) {
-    const plain = id.split('|')[0].replace(REFUSED, '_').slice(0, LONGEST_ID) || 'call';
+    const plain = plainId(id.split('|')[0]).slice(0, LONGEST_ID) || 'call';
     let name = plain;
     for (let count = 2; taken.has(name); count += 1) name = `${plain.slice(0, LONGEST_ID - 1 - String(count).length)}_${count}`;
     taken.add(name); now.set(id, name);

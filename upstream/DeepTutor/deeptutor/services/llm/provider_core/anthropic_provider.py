@@ -57,6 +57,11 @@ def _writes(event: Any) -> bool:
     )
 
 
+def _tool_id(name: Any) -> str:
+    """The name of a call in the letters that this format takes; Kimi writes ``functions.read:0``."""
+    return re.sub(r"[^a-zA-Z0-9_-]", "_", str(name or ""))
+
+
 def _gen_tool_id() -> str:
     return "toolu_" + "".join(secrets.choice(_ALNUM) for _ in range(22))
 
@@ -197,7 +202,7 @@ class AnthropicProvider(LLMProvider):
         content = msg.get("content")
         block: dict[str, Any] = {
             "type": "tool_result",
-            "tool_use_id": msg.get("tool_call_id", ""),
+            "tool_use_id": _tool_id(msg.get("tool_call_id")),
         }
         if isinstance(content, list):
             block["content"] = self._convert_user_content(content)
@@ -259,7 +264,7 @@ class AnthropicProvider(LLMProvider):
             blocks.append(
                 {
                     "type": "tool_use",
-                    "id": tc.get("id") or _gen_tool_id(),
+                    "id": _tool_id(tc.get("id")) or _gen_tool_id(),
                     "name": func.get("name", ""),
                     "input": args,
                 }
@@ -450,9 +455,9 @@ class AnthropicProvider(LLMProvider):
 
         output = claude_output(model_name, reasoning_effort, max_tokens)
         thinking = (output.get("thinking") or {}).get("type")
-        if thinking == "enabled" and self._answers_a_tool_without_thinking(anthropic_msgs):
-            # With a token budget, a tool's result must follow the thinking
-            # that asked for it, and the Harness hands none back.
+        if rules and thinking == "enabled" and self._answers_a_tool_without_thinking(anthropic_msgs):
+            # With a token budget, Claude wants a tool's result to follow the
+            # thinking that asked for it, and the Harness hands none back.
             output = claude_output(model_name, "none", max_tokens)
             thinking = None
         thinks = thinking in {"enabled", "adaptive"}

@@ -47,6 +47,9 @@ test('the calls of another model get names that every service takes, and so do t
 test('a model keeps its own names, without the part that belongs to one connection', () => {
   const messages = [answer(called('functions.read:0')), result('functions.read:0'), answer(called('call_1|fc_' + 'a'.repeat(50))), result('call_1|fc_' + 'a'.repeat(50)), question];
   assert.deepEqual(names(forModel({ ...now, messages }, 'deepseek-flash')), ['functions.read:0', '=functions.read:0', 'call_1', '=call_1']);
+  // The Claude format writes its colon as an underscore, so no other call may have that name.
+  const mixed = [answer(called('functions.read:0')), result('functions.read:0'), answer(called('functions.read:0'), { by: 'kimi-k3' }), result('functions.read:0'), question];
+  assert.deepEqual(names(forModel({ ...now, messages: mixed }, 'deepseek-flash')), ['functions.read:0', '=functions.read:0', 'functions_read_0_2', '=functions_read_0_2']);
 });
 
 test('nothing changes where there is nothing to do', () => {
