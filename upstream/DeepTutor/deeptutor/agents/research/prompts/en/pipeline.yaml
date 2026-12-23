@@ -320,6 +320,7 @@ report:
       - Attach citations precisely to the sentence they support. Do not dump a long citation cluster at the end of a paragraph.
       - If the evidence contains NO ``[CIT-...]`` markers (research phase retrieved nothing for this section), write the section without any ``[CIT-...]`` at all, and append a short final note: "No external evidence was retrieved for this section; the conclusions reflect the model's prior knowledge."
       - Preserve concrete facts, numbers, and named entities — do not smudge them into vague claims.
+      - <<rule:calculation>>
       - Do not duplicate content already covered by sibling sections.
       - **The section body MUST start with a single H2 heading**: ``## {section_number}. <section title>`` (i.e. this section is number {section_number}). Emit the heading exactly once. Never produce ``## ## ...``; never keep ``[S1]``-style internal IDs; never drop the leading ``{section_number}.`` number.
       - For sub-sections within this section, use H3 headings prefixed with this section's number: ``### {section_number}.1 <sub-title>``, ``### {section_number}.2 <sub-title>`` — do NOT restart sub-numbering at 1 across sections.

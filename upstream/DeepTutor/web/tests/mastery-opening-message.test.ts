@@ -15,3 +15,13 @@ test("the opening message speaks of chosen materials only when there are some", 
   assert.doesNotMatch(masteryOpeningMessage("outline", say, { hasMaterials: false }), /materials/);
   assert.doesNotMatch(masteryOpeningMessage("outline", say), /materials/);
 });
+
+test("a review of one point names it, in the language of the screen", () => {
+  const spoken = masteryOpeningMessage(
+    "review",
+    (key, vars) => key.replace("{{name}}", String(vars?.name)),
+    { objective: "Km", dueTitles: ["another point"] },
+  );
+  assert.equal(spoken, 'Quiz me on "Km". Start with one multiple-choice question.');
+  assert.match(masteryOpeningMessage("review", say), /already learned/);
+});

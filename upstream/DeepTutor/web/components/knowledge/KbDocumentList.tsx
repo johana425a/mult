@@ -28,7 +28,7 @@ import {
 } from "@/features/knowledge/api/files";
 import { docIconFor, formatBytes } from "@/lib/doc-attachments";
 import { interfaceLocale } from "@/lib/datetime";
-import { UNREAD_REASONS } from "@/lib/knowledge-helpers";
+import { unreadReason } from "@/lib/knowledge-helpers";
 import { formatRelativeTime } from "@/lib/relative-time";
 
 interface KbDocumentListProps {
@@ -362,7 +362,7 @@ export default function KbDocumentList({
               </div>
               {file.unread && (
                 <div className="text-[10px] leading-snug text-amber-700 dark:text-amber-300">
-                  {t(UNREAD_REASONS[file.unread] ?? UNREAD_REASONS.unreadable)}
+                  {t(unreadReason(node.name, file.unread))}
                 </div>
               )}
             </div>

@@ -84,3 +84,13 @@
 ## 確認
 
 `tests/test_book_generation.py`、`tests/test_book_model_failures.py`、`tests/test_local_documents_in_full.py`、`tests/test_visualization_payloads.py`、`web/tests/book-workspace-sources.spec.tsx`、`web/tests/lines-textarea.spec.tsx`、`web/tests/book-quiz-block.spec.tsx`、`web/tests/book-highlights.spec.tsx`、`web/tests/model-failure-reasons.spec.tsx`
+
+## 一章ずつ書く本の一時停止（2026-12-23 追記）
+
+「開いた章だけを書く」本で、章を書いている途中に一時停止し、「続ける」を押すと、アプリは残りの全部の章を書き始めました。12 章の本では、頼んでいない 11 章分の料金がかかります。
+
+「続ける」は、止めたときに書きかけだった章だけを続けます。本は、開いた章だけを書く本のままです。残りを全部書くのは、本が休んでいるときの「全部の章を書く」を押したときだけです。最初から全部を書くことにした本は、これまでどおり残りの章を続けます。
+
+止めた時点で計画中だった章は、まだ中身がありません。そのため、書きかけの章の番号を、止めるときに本の情報（`stopped_pages`）へ残します。
+
+`tests/test_book_generation.py`（`ABookWrittenAsItIsRead`）。

@@ -19,7 +19,7 @@ from deeptutor.services.config.runtime_settings import (
 )
 
 from . import cache
-from .engines.factory import get_parser
+from .engines.factory import get_parser, is_engine_available
 from .types import ParsedDocument, ParserError
 
 logger = logging.getLogger(__name__)
@@ -45,8 +45,10 @@ def _display_extension(source_path: str | Path, supported: frozenset[str]) -> st
 # single-select is a default, not a per-file command: a mixed KB (MinerU PDFs
 # plus .txt/.md notes) must not hard-fail the whole ingest batch on the files
 # the chosen engine was never built for (#1502). ``text_only`` leads because
-# it is lossless for text files and needs no model.
-_FALLBACK_ENGINE_PREFERENCE = ("text_only", "markitdown", "tika")
+# it is lossless for text files and needs no model. Tika is not among them: it
+# runs on a server of its own, and without one it took every file and then
+# called an old .ppt damaged. Whoever has such a server chooses it by name.
+_FALLBACK_ENGINE_PREFERENCE = ("text_only", "markitdown")
 
 
 def _find_fallback_engine(
@@ -59,16 +61,27 @@ def _find_fallback_engine(
     decision into an import-time failure.
     """
     for name in _FALLBACK_ENGINE_PREFERENCE:
-        if name == primary_engine:
+        if name == primary_engine or not is_engine_available(name):
             continue
-        try:
-            parser = get_parser(name)
-        except Exception:
-            continue
+        parser = get_parser(name)
         supported = parser.supported_formats()
         if not supported or _matches_supported_format(source_path, supported):
             return name, parser, parser.resolve_config()
     return None
+
+
+def readable_formats() -> frozenset[str]:
+    """The file types that can be read on this computer as it is set up now.
+
+    The chosen engine reads its own, and an installed stand-in what the chosen
+    one was not built for. The adapters also know the formats of engines that
+    are not installed. To offer those only leads to a refusal after the upload.
+    """
+    formats: set[str] = set()
+    for name in dict.fromkeys((get_parse_service().active_engine(), *_FALLBACK_ENGINE_PREFERENCE)):
+        if is_engine_available(name):
+            formats |= get_parser(name).supported_formats()
+    return frozenset(formats)
 
 
 class ParseService:
@@ -268,4 +281,4 @@ def get_parse_service() -> ParseService:
     return _service
 
 
-__all__ = ["ParseService", "get_parse_service"]
+__all__ = ["ParseService", "get_parse_service", "readable_formats"]

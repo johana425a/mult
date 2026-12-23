@@ -3,7 +3,10 @@
 import { useTranslation } from "react-i18next";
 import { useEffect, useState } from "react";
 import { ArrowRight, Star, Trash2 } from "lucide-react";
+import { formatBytes } from "@/lib/doc-attachments";
+import { calmActionError } from "@/lib/learner-copy";
 import { knowledgeBaseRef } from "@/lib/knowledge-helpers";
+import { serviceMessage } from "@/lib/service-message";
 import {
   listWorkspaces,
   previewKnowledgeMove,
@@ -54,7 +57,7 @@ export default function KbSettingsSection({
     try {
       setMovePreview(await previewKnowledgeMove(sourceId, targetWorkspaceId));
     } catch (error) {
-      setMoveError(error instanceof Error ? error.message : String(error));
+      setMoveError(calmActionError(error));
     } finally {
       setMoveBusy(false);
     }
@@ -66,7 +69,7 @@ export default function KbSettingsSection({
     try {
       await onMove?.(targetWorkspaceId);
     } catch (error) {
-      setMoveError(error instanceof Error ? error.message : String(error));
+      setMoveError(calmActionError(error));
     } finally {
       setMoveBusy(false);
     }
@@ -187,12 +190,12 @@ export default function KbSettingsSection({
           </button>
           {movePreview && (
             <div className="space-y-2 text-[11.5px] text-[var(--muted-foreground)]">
-              <p>{t("{{count}} files · {{bytes}} bytes", { count: movePreview.files, bytes: movePreview.bytes })}</p>
+              <p>{t("{{count}} files · {{size}}", { count: movePreview.files, size: formatBytes(movePreview.bytes) })}</p>
               {movePreview.assignments.length > 0 && (
                 <p>{t("Assignments updated: {{names}}", { names: movePreview.assignments.map((row) => row.display_name).join(", ") })}</p>
               )}
               {movePreview.blockers.map((blocker) => (
-                <p key={blocker} role="alert" className="text-red-600">{blocker}</p>
+                <p key={blocker} role="alert" className="text-red-600">{serviceMessage(blocker)}</p>
               ))}
               {movePreview.blockers.length === 0 && (
                 <button

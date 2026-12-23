@@ -62,7 +62,7 @@ class InstallerArtifactTests(unittest.TestCase):
         steps = re.split(r'\n      - ', WORKFLOW.read_text('utf-8'))
         unchecked = [step for step in steps if 'actions/download-artifact' in step and 'pattern: component-*' not in step]
         self.assertEqual(unchecked, [])
-        self.assertEqual(sum('installer_artifact.py --run' in step for step in steps), 5)
+        self.assertEqual(sum('installer_artifact.py --run' in step for step in steps), 6)
 
 
 if __name__ == '__main__':

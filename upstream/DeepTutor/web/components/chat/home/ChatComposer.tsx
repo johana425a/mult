@@ -93,7 +93,7 @@ type SpaceSelectionCounts = {
 };
 import type { ContextTreeItem } from "./ContextReferenceTree";
 import SelectedResources from "./SelectedResources";
-import { knowledgeBaseName, knowledgeBaseRef } from "@/lib/knowledge-helpers";
+import { knowledgeBaseName, knowledgeBaseRef, toggleKnowledgeBase } from "@/lib/knowledge-helpers";
 import { ComposerInput, type ComposerInputHandle } from "./ComposerInput";
 import { useVoiceRecorder } from "@/hooks/useVoiceRecorder";
 import type { CapabilityDef } from "@/features/capabilities/presentation";
@@ -260,7 +260,7 @@ export default memo(function ChatComposer({
   capabilities,
   onSetCapMenuOpen,
   onSetSpaceMenuOpen,
-  onToggleKB,
+  onKnowledgeBasesChange,
   onSelectLLM,
   onSelectNotebookPicker,
   onSelectBookPicker,
@@ -389,7 +389,7 @@ export default memo(function ChatComposer({
   capabilities: CapabilityDef[];
   onSetCapMenuOpen: (open: boolean | ((prev: boolean) => boolean)) => void;
   onSetSpaceMenuOpen: (open: boolean | ((prev: boolean) => boolean)) => void;
-  onToggleKB: (name: string) => void;
+  onKnowledgeBasesChange: (refs: string[]) => void;
   onSelectLLM: (selection: LLMSelection | null) => void;
   onSelectNotebookPicker: () => void;
   onSelectBookPicker: () => void;
@@ -695,10 +695,12 @@ export default memo(function ChatComposer({
     persona: selectedPersona ? 1 : 0,
     memory: selectedMemoryFiles.length,
   };
+  const toggleKB = (ref: string) =>
+    onKnowledgeBasesChange(toggleKnowledgeBase(selectedKnowledgeBases, ref, knowledgeBases));
   // One selection summary for files, references, and conversation resources.
   const contextTreeItems: ContextTreeItem[] = [
     ...attachments.map((file, index): ContextTreeItem => ({key:`file-${index}`, icon:Paperclip, kind:t("Attach files"),label:file.filename,thumbnailUrl:file.type === "image" ? file.previewUrl : undefined,onClick:()=>onPreviewAttachment?.(index),onRemove:()=>onRemoveAttachment(index)})),
-    ...selectedKnowledgeBases.map((id): ContextTreeItem => ({key:`kb-${id}`,icon:Database,kind:t("Knowledge"),label:knowledgeBases.find(kb=>knowledgeBaseRef(kb)===id)?.name || knowledgeBaseName(id),onRemove:()=>onToggleKB(id)})),
+    ...selectedKnowledgeBases.map((id): ContextTreeItem => ({key:`kb-${id}`,icon:Database,kind:t("Knowledge"),label:knowledgeBases.find(kb=>knowledgeBaseRef(kb)===id)?.name || knowledgeBaseName(id),onRemove:()=>toggleKB(id)})),
     ...(personaSelection ? [{key:"persona-scope",icon:UserRound,kind:t("Response style"),label:personaSelection,onRemove:()=>onPersonaSelectionChange?.("")}] : []),
     ...(canSelectPartner && selectedPartner ? [{ key: "partner-current", icon: UserRound, kind: t("Ask partner"), label: partnerName!, onRemove: () => onSelectPartner?.(null) }] : []),
     ...(canSelectGroup && selectedPartnerGroup ? [{ key: "partner-group-current", icon: Users, kind: t("Organize partner discussion"), label: partnerGroupName!, onRemove: () => onSelectPartnerGroup?.(null) }] : []),
@@ -845,7 +847,7 @@ export default memo(function ChatComposer({
       summary: selectedKnowledgeBases.length
         ? `${selectedKnowledgeBases.length} ${t("selected")}`
         : t("Default"),
-      onClear: () => [...selectedKnowledgeBases].forEach(onToggleKB),
+      onClear: () => onKnowledgeBasesChange([]),
       label: t("Knowledge"),
       icon: Database,
       count: selectedKnowledgeBases.length,
@@ -853,7 +855,7 @@ export default memo(function ChatComposer({
         <KnowledgeSelector
           knowledgeBases={knowledgeBases}
           selected={selectedKnowledgeBases}
-          onToggle={onToggleKB}
+          onToggle={toggleKB}
           embedded
         />
       ),

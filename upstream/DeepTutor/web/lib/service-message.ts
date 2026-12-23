@@ -35,6 +35,14 @@ export const SERVICE_MESSAGE_TEMPLATES = [
   // Files attached to a question (deeptutor/utils/document_extractor.py)
   'Only the first {{kept}} of {{total}} characters were read. Attach only the part you need.',
   'Configured parser failed; using local PDF text: {{detail}}',
+  // Files added to a knowledge base (deeptutor/knowledge/uploads.py)
+  '"{{title}}" is too large to unpack here. Unpack it and upload its files in several parts.',
+  '"{{title}}" is not a ZIP archive, or it is damaged.',
+  '"{{title}}" is protected by a password. Unpack it and upload its files.',
+  '"{{title}}" holds no file that a knowledge base can read.',
+  "Knowledge base '{{title}}' already exists",
+  // Moving a knowledge base (deeptutor/services/workspace/kb_move.py)
+  "Destination already contains a knowledge base named '{{title}}'.",
   // Document reading
   'Local scan OCR stopped after {{pages}} page(s) in this request so one read stays bounded and responsive. Continue with the cursor for the next pages; every original page image stays viewable.',
   'Unit {{number}} changed length since the previous page of results, so it is returned again from its beginning.',
@@ -69,6 +77,7 @@ const CODED_FAILURES: Record<string, string> = {
   OUTPUT_LIMIT: 'The selected model reached its answer limit before the lesson was complete. Choose a smaller part of the material, or another model.',
   model_context_unavailable: 'The context size of this model is not known. Enter it in the model settings, then generate again.',
   MODEL_NOT_FOUND: 'The provider does not offer the selected model. Check its name and address in model settings.',
+  MODEL_DECLINED: "The model's safety check declined this content. Word the question differently or choose another model.",
   model_image_unverified: 'The selected model could not read a test picture, and this material has pictures. Choose a model that accepts images, or use the text only.',
 }
 

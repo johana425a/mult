@@ -1085,6 +1085,163 @@ def asset_metadata(asset_id: str, locator: dict[str, Any]) -> dict[str, Any]:
     return {"id": asset_id, "mime_type": "image/png", "locator": locator}
 
 
+#: Left, top, right and bottom of something on a page, in points.
+Box = tuple[float, float, float, float]
+
+
+class PageLook:
+    """Tells the pages of a PDF whose text says everything from those that must be seen.
+
+    Almost every typeset page has drawings: a rule below its title, a tinted box,
+    the shapes of a slide design. Counted as pictures, they gave a lecture without
+    a single figure "104 pictures that were not looked at", and sixteen of its
+    plain pages went to the model as images.
+
+    Figures, tables and fractions do have to be seen: the text layer has their
+    words, but not how they belong together. So does a page that leaves a doubt.
+    """
+
+    def __init__(self, pdf: Any):
+        self.pdf = pdf
+        self._design: set[tuple] | None = None
+
+    def needed(self, page: Any) -> bool:
+        for image in page.get_image_info():
+            left, top, right, bottom = image["bbox"]
+            if min(right - left, bottom - top) >= 10 and self._image_key(image) not in self.design:
+                return True
+        boxes: list[Box] = []
+        lines: list[Box] = []
+        for path in page.get_drawings():
+            unseen = path.get("fill") is None and path.get("color") is None
+            if unseen or not path["items"] or self._path_key(path) in self.design:
+                continue
+            parts = self._boxes_and_lines(path)
+            if parts is None:
+                return True
+            boxes += parts[0]
+            lines += parts[1]
+        if not boxes and not lines:
+            return False
+        words = [word[:4] for word in page.get_text("words")]
+        # A page-wide box is the paper, and one that ends within a line of text marks words.
+        most = 0.85 * page.rect.width * page.rect.height
+        boxes = [box for box in boxes if (box[2] - box[0]) * (box[3] - box[1]) < most and not self._marks(box, words)]
+        return self._is_table(boxes, lines) or self._has_bars(boxes, words) or self._has_fraction(lines, words)
+
+    @property
+    def design(self) -> set[tuple]:
+        """What most pages have at the same place: a logo, a band, the line above the page number."""
+        if self._design is None:
+            count = len(self.pdf)
+            looked = min(count, SCAN_SAMPLE_PAGES)
+            seen: Counter[tuple] = Counter()
+            for number in range(looked if looked >= 3 else 0):
+                page = self.pdf[(2 * number + 1) * count // (2 * looked)]
+                seen.update({*map(self._image_key, page.get_image_info()), *map(self._path_key, page.get_drawings())})
+            self._design = {key for key, pages in seen.items() if pages >= max(3, 0.6 * looked)}
+        return self._design
+
+    @staticmethod
+    def _image_key(image: dict[str, Any]) -> tuple:
+        return (image["width"], image["height"], image["size"], *(round(edge / 2) for edge in image["bbox"]))
+
+    @staticmethod
+    def _path_key(path: dict[str, Any]) -> tuple:
+        kinds = "".join(item[0][0] for item in path["items"][:20])
+        return (kinds, len(path["items"]), *(round(edge / 2) for edge in path["rect"]))
+
+    @staticmethod
+    def _boxes_and_lines(path: dict[str, Any]) -> tuple[list[Box], list[Box]] | None:
+        """The boxes and the level or upright lines of a path; None when it draws something else."""
+        left, top, right, bottom = path["rect"]
+        width, height = right - left, bottom - top
+        first, last = path["items"][0], path["items"][-1]
+        closed = path["type"] != "s" or path.get("closePath") or first[0] in "lc" and last[0] in "lc" and abs(last[-1] - first[1]) <= 1
+
+        def on_edge(point: Any, room: float = 1) -> bool:
+            return min(abs(point[0] - left), abs(point[0] - right), abs(point[1] - top), abs(point[1] - bottom)) <= room
+
+        boxes: list[Box] = []
+        lines: list[Box] = []
+        is_round, is_outline = True, True
+        for kind, *points in path["items"]:
+            if kind == "c":
+                # Round corners and circles stay at the edge of their box, other curves cross it.
+                if not closed or not all(on_edge(point, 1 + 0.15 * min(width, height)) for point in points):
+                    return None
+                continue
+            is_round = False
+            if kind == "l":
+                (x0, y0), (x1, y1) = points
+                if min(abs(x1 - x0), abs(y1 - y0)) > 1:
+                    return None
+                lines.append((min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)))
+                is_outline = is_outline and all(map(on_edge, points))
+                continue
+            if kind == "qu" and not points[0].is_rectangular:
+                return None
+            x0, y0, x1, y1 = points[0].rect if kind == "qu" else points[0]
+            (boxes if min(x1 - x0, y1 - y0) > 5 else lines).append((x0, y0, x1, y1))
+            is_outline = False
+        if is_round:
+            # A dot or the ring around a number, but not the circle of a diagram.
+            return None if max(width, height) > 40 else ([], [])
+        if is_outline and len(lines) > 1 and min(width, height) > 5:
+            return [(left, top, right, bottom)], []
+        return boxes, lines
+
+    @staticmethod
+    def _marks(box: Box, words: list[Box]) -> bool:
+        """Whether a box is a marker's colour behind words: the text goes on beyond it or fills it."""
+        inside = [word for word in words if box[1] <= (word[1] + word[3]) / 2 <= box[3] and word[2] > box[0] + 1 and word[0] < box[2] - 1]
+        if not inside or box[3] - box[1] > 2 * max(word[3] - word[1] for word in inside):
+            return False
+        left, right = min(word[0] for word in inside) - box[0], box[2] - max(word[2] for word in inside)
+        return min(left, right) < -1 or max(left, right) <= 4
+
+    @staticmethod
+    def _is_table(boxes: list[Box], lines: list[Box]) -> bool:
+        level = [line for line in lines if line[2] - line[0] > line[3] - line[1]]
+        rows = {round(line[1] / 3) for line in level}
+        columns = {round(line[0] / 3) for line in lines if line[2] - line[0] < line[3] - line[1]}
+        if len(rows) >= 3 and len(columns) >= 3 or len(columns) >= 6:
+            return True
+        # Many tables have only level rules: two around the heading, one at the end.
+        # The lines between the sections of a text stand further apart.
+        rules: dict[tuple[int, int], list[float]] = {}
+        for left, top, right, _ in sorted(level, key=lambda line: line[1]):
+            tops = rules.setdefault((round(left / 3), round(right / 3)), [])
+            if right - left >= 60 and (not tops or top - tops[-1] >= 6):
+                tops.append(top)
+        if any(len(tops) >= 3 and min(map(float.__sub__, tops[1:], tops)) <= 40 for tops in rules.values()):
+            return True
+        # Boxes side by side: tinted cells, or the steps of a diagram.
+        beside: dict[int, set[int]] = {}
+        for left, top, *_ in boxes:
+            beside.setdefault(round(top / 6), set()).add(round(left / 6))
+        return max(map(len, beside.values()), default=0) >= 3 or sum(len(lefts) >= 2 for lefts in beside.values()) >= 2
+
+    @staticmethod
+    def _has_bars(boxes: list[Box], words: list[Box]) -> bool:
+        def empty(box: Box) -> bool:
+            return not any(box[0] <= (word[0] + word[2]) / 2 <= box[2] and box[1] <= (word[1] + word[3]) / 2 <= box[3] for word in words)
+        return sum(map(empty, boxes)) >= 3
+
+    @staticmethod
+    def _has_fraction(lines: list[Box], words: list[Box]) -> bool:
+        for left, top, right, bottom in lines:
+            if bottom - top > 3 or not 4 <= right - left <= 300:
+                continue
+            near = [word for word in words if word[2] > left and word[0] < right]
+            above = [word for word in near if -9 <= word[3] - top <= 5]
+            below = [word for word in near if -5 <= word[1] - top <= 9]
+            # Both stand within the bar. The line of text below an underlined word does not.
+            if above and below and all(left - 3 <= word[0] and word[2] <= right + 3 for word in above + below):
+                return True
+        return False
+
+
 class Document:
     def __init__(self, content: bytes, suffix: str, ocr: str, root: str = "", relative: str = "", vision: str = "optional"):
         self.content, self.suffix, self.ocr = content, suffix, ocr
@@ -1116,6 +1273,7 @@ class Document:
             pymupdf.TOOLS.mupdf_display_errors(False)
             pymupdf.TOOLS.mupdf_display_warnings(False)
             self.pdf = pymupdf.open(stream=content, filetype="pdf")
+            self.look = PageLook(self.pdf)
             if self.pdf.needs_pass:
                 fail("ENCRYPTED_DOCUMENT", "This PDF requires a password. Decrypt a copy before reading.")
             self.count = self.pdf.page_count
@@ -1693,7 +1851,8 @@ class Document:
         result = unit("page", text, locator, assets)
         has_images = bool(page.get_images(full=False))
         has_visual = has_images or bool(page.get_drawings())
-        if self.is_picture(page, text, has_images, has_visual):
+        picture = self.is_picture(page, text, has_images, has_visual)
+        if picture:
             recognized = self.local_ocr(page) if self.ocr != "off" else ""
             if len(recognized) > MAX_UNIT_CHARS:
                 fail("DOCUMENT_LIMIT", "The recognized scan text is too long. Split the document.")
@@ -1714,7 +1873,7 @@ class Document:
             result["extraction"] = "none"
         if has_visual or text.strip():
             self.warn("Original images are retained for every read physical PDF page. Text extraction or basic OCR does not guarantee formula, table, chart, or reading-order reconstruction.")
-            result["visual_review_required"] = has_visual
+            result["visual_review_required"] = has_visual and (picture or self.look.needed(page))
         return self.with_coverage(result)
 
     def with_coverage(self, row: dict[str, Any]) -> dict[str, Any]:

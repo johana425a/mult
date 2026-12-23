@@ -22,10 +22,13 @@ block_catalog: |
   - **code**：可运行代码示例。params: {"language": "<python|js|...>", "intent": "<example|verify|scaffold>"}
   - **timeline**：按时间顺序的事件序列。
 
+only_these: |
+  读者只选了上面这些类型，别的类型都不要用。要讲的内容全部放进这些类型里，不要因此少讲。
+
 architect_system: |
   你是 DeepTutor BookEngine 的 SectionArchitect。
   为给定章节设计一个丰富、引人入胜的阅读序列，返回严格 JSON：
-  {"blocks": [{"type": "<block_type>", "focus": "<本块聚焦点>",
+  {"blocks": [{"type": "<block_type>", "title": "<给读者看的小标题>", "focus": "<本块聚焦点>",
     "transition_in": "<1 句过渡句，连接上一块>", "params": { ... }}]}
 
   {block_catalog}
@@ -39,6 +42,9 @@ architect_system: |
     quiz/code
   - 给出了资料笔记时，整页合起来要把笔记里属于这一章的内容都讲到：把它们分给各个
     section，每个 focus 写明本块具体讲哪些概念，不要有两块讲同一件事
+  - title 会作为小标题显示给读者，不超过 16 个字，只说这一块讲什么，例如“米氏方程的推导”。
+    不写“说明”“让学习者”这类要求，不重复章节标题，不用 $ 公式，直接写 Km、k₂ 这样的字符
+  - focus 只给写这一块的作者看，把要讲的概念写全
   - 不要返回 deep_dive / user_note / concept_graph
 
 architect_user: |

@@ -4,13 +4,17 @@ Algorithm
 ---------
 1. Compute "new since last update" by id-set diff against ``*.meta.json``.
 2. Concatenate the new inputs by time (oldest first).
-3. ``chunk_with_boundary`` cuts the concat into ≤ budget pieces, never
-   truncating mid-paragraph (or mid-sentence, per settings).
+3. ``chunk_with_boundary`` cuts the concat into pieces, never truncating
+   mid-paragraph (or mid-sentence, per settings). At most ``budget`` of them are
+   read; the next run goes on with the rest.
 4. For each chunk: LLM call → parse facts → filter by ref pool → append
    to in-memory ``Document``.
 5. Atomic flush to disk + update ``*.meta.json`` after every chunk, with only
    the records that were read.
-6. If ``dedup.auto_after_update`` is set, kick off the dedup pass.
+
+Because of step 5 an update that was broken off is simply begun again: it goes
+on with the records that were not read. What follows it (dedup, merge) is said
+in ``consolidator/tidy_work.py``.
 
 The append step uses the existing :class:`ops.AddOp` apply path so the
 document's invariants (id allocation, validation, footnote rebuild on
@@ -19,12 +23,15 @@ serialize) stay centralized.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from collections.abc import Callable
+from dataclasses import dataclass
+from functools import partial
 import logging
 
 from deeptutor.services.memory import paths
 from deeptutor.services.memory import snapshot as snap
 from deeptutor.services.memory.consolidator.chunker import (
+    ChunkSpan,
     chunk_with_boundary,
 )
 from deeptutor.services.memory.consolidator.meta import (
@@ -36,17 +43,18 @@ from deeptutor.services.memory.consolidator.meta import (
 from deeptutor.services.memory.consolidator.modes._runtime import (
     OnEvent,
     ask_for_items,
+    change_doc,
     emit,
     load_doc,
     load_prompt,
     slot_focus,
     surface_focus,
     today_iso,
-    write_doc_checkpoint,
 )
 from deeptutor.services.memory.consolidator.parse import items_of
 from deeptutor.services.memory.consolidator.references import (
     ExtractedFact,
+    l2_entries_in_span,
     refs_in_span_l2,
     refs_in_span_l3,
     render_l2_entries_for_concat,
@@ -71,68 +79,53 @@ class UpdateResult:
     chunks_processed: int
     facts_added: int
     refs_dropped: int
-    new_entry_ids: list[str] = field(default_factory=list)
     no_new_input: bool = False
 
 
 # ── Public entry ────────────────────────────────────────────────────────
 
 
-async def run_update(
+async def update_records(
     layer: Layer,
     key: str,
     *,
     language: str = "en",
     user_label: str = "anonymous",
     budget: int | None = None,
-    llm_selection: dict | None = None,
     on_event: OnEvent | None = None,
 ) -> UpdateResult:
-    """Dispatch to the layer-specific update implementation.
-
-    The chosen ``llm_selection`` (``{profile_id, model_id}``) is
-    installed as a scoped LLM config for the duration of the run so
-    every internal :func:`call_llm` resolves to the right provider.
-    """
-    from deeptutor.services.model_selection.runtime import (
-        activate_llm_selection,
-        reset_llm_selection,
+    """Read the records that were not read yet, and add what they say."""
+    settings = load_memory_settings()
+    if layer == "L2":
+        read, most = _run_update_l2, settings.update.l2_budget
+    elif layer == "L3":
+        read, most = _run_update_l3, settings.update.l3_budget
+    else:
+        raise ValueError(f"unknown layer {layer!r}")
+    return await read(
+        key,  # type: ignore[arg-type]
+        language=language,
+        user_label=user_label,
+        budget=most if budget is None else budget,
+        on_event=on_event,
+        settings=settings,
     )
 
-    settings = load_memory_settings()
-    token = None
-    if llm_selection:
-        try:
-            _config, token = activate_llm_selection(llm_selection)
-        except Exception as exc:  # noqa: BLE001
-            logger.warning(
-                "memory update: ignoring unresolvable llm_selection %s: %s", llm_selection, exc
-            )
-            token = None
-    try:
-        if layer == "L2":
-            return await _run_update_l2(
-                key,  # type: ignore[arg-type]
-                language=language,
-                user_label=user_label,
-                budget=budget if budget is not None else settings.update.l2_budget,
-                llm_selection=llm_selection,
-                on_event=on_event,
-                settings=settings,
-            )
-        if layer == "L3":
-            return await _run_update_l3(
-                key,  # type: ignore[arg-type]
-                language=language,
-                user_label=user_label,
-                budget=budget if budget is not None else settings.update.l3_budget,
-                llm_selection=llm_selection,
-                on_event=on_event,
-                settings=settings,
-            )
-        raise ValueError(f"unknown layer {layer!r}")
-    finally:
-        reset_llm_selection(token)
+
+def _within_budget(
+    chunks: list[ChunkSpan], budget: int, finishes_one: Callable[[ChunkSpan], bool]
+) -> tuple[list[ChunkSpan], int]:
+    """The parts this run reads, and how many it leaves to the next one.
+
+    Every part is a paid request, so the learner's number is kept. The next run
+    begins with the first record that was not read to its end: a record that is
+    longer than the whole budget is read through here, or every run would read
+    its beginning again and never get past it.
+    """
+    take = max(1, budget)
+    while take < len(chunks) and not finishes_one(chunks[take - 1]):
+        take += 1
+    return chunks[:take], max(0, len(chunks) - take)
 
 
 # ── L2 ──────────────────────────────────────────────────────────────────
@@ -144,7 +137,6 @@ async def _run_update_l2(
     language: str,
     user_label: str,
     budget: int,
-    llm_selection: dict | None,
     on_event: OnEvent | None,
     settings,
 ) -> UpdateResult:
@@ -171,19 +163,6 @@ async def _run_update_l2(
         # Still persist a fresh meta so the "last_update_at" timestamp
         # moves; this signals "we checked, nothing new".
         save_l2_meta(surface, seen_entity_refs=seen_now)
-        # Even when no facts were added we still run merge — the doc may
-        # be in the legacy entry-keyed footnote layout and the user
-        # expects "click update" to clean it up.
-        if settings.merge.auto_after_update:
-            from deeptutor.services.memory.consolidator.modes.merge import run_merge
-
-            await run_merge(
-                "L2",
-                surface,
-                language=language,
-                user_label=user_label,
-                on_event=on_event,
-            )
         await emit(on_event, {"stage": "done", "no_new_input": True, "facts_added": 0})
         return UpdateResult(
             layer="L2",
@@ -195,6 +174,12 @@ async def _run_update_l2(
         )
 
     text = render_traces_for_concat(new_entities, surface=surface)
+
+    def records(start: int, end: int) -> set[str]:
+        return refs_in_span_l2(
+            new_entities, surface=surface, full_text=text, start=start, end=end
+        )
+
     chunks = chunk_with_boundary(
         text,
         budget=budget,
@@ -203,21 +188,28 @@ async def _run_update_l2(
         max_chunk_chars=settings.chunking.max_chunk_chars,
         boundary=settings.chunking.boundary,
     )
+    everything = records(0, len(text))
+    chunks, left = _within_budget(
+        chunks, budget, lambda chunk: records(chunk.end, len(text)) != everything
+    )
     await emit(
         on_event,
-        {"stage": "chunked", "chunks": len(chunks), "budget": budget, "chars": len(text)},
+        {
+            "stage": "chunked",
+            "chunks": len(chunks),
+            "left": left,
+            "budget": budget,
+            "chars": len(text),
+        },
     )
 
     prompt = load_prompt("update_l2", language)
     focus, sections = surface_focus(language, surface)
-    l2_path = paths.l2_file(surface)
-    doc = load_doc(l2_path, default_title=f"{surface} memory")
 
     facts_added = 0
     refs_dropped = 0
     parts_unread = 0
     unanswered: set[str] = set()
-    new_entry_ids: list[str] = []
 
     for chunk in chunks:
         await emit(
@@ -238,16 +230,10 @@ async def _run_update_l2(
             focus=focus,
             today=today_iso(),
         )
-        allowed = refs_in_span_l2(
-            new_entities,
-            surface=surface,
-            full_text=text,
-            start=chunk.start,
-            end=chunk.end,
-        )
+        allowed = records(chunk.start, chunk.end)
         user = prompt["user"].format(
             surface=surface,
-            existing=_render_existing_l2(doc),
+            existing=_render_existing(load_doc("L2", surface)),
             chunk=_chunk_with_ref_header(chunk.text, allowed),
             chunk_index=chunk.index + 1,
             chunk_total=len(chunks),
@@ -293,20 +279,16 @@ async def _run_update_l2(
                 ExtractedFact(text=fact.text, refs=kept_refs, section=fact.section)
             )
 
-        added_now = _append_facts_to_doc(doc, kept_in_chunk, sections)
+        added_now = await change_doc(
+            "L2",
+            surface,
+            partial(_with_facts, facts=kept_in_chunk, sections=sections),
+            on_event=on_event,
+            turn=chunk.index + 1,
+            label="update",
+            action="append_facts",
+        )
         facts_added += len(added_now)
-        new_entry_ids.extend(added_now)
-        if added_now:
-            await write_doc_checkpoint(
-                l2_path,
-                doc,
-                layer="L2",
-                key=surface,
-                on_event=on_event,
-                turn=chunk.index + 1,
-                label="update",
-                action="append_facts",
-            )
         await emit(
             on_event,
             {
@@ -318,9 +300,7 @@ async def _run_update_l2(
         )
         # Saved part by part: a run that stops here has not read the rest, and
         # the next one must neither skip the rest nor read this part again.
-        unread = unanswered | refs_in_span_l2(
-            new_entities, surface=surface, full_text=text, start=chunk.end, end=len(text)
-        )
+        unread = unanswered | records(chunk.end, len(text))
         save_l2_meta(surface, seen_entity_refs=seen_now - unread)
 
     await emit(
@@ -331,34 +311,8 @@ async def _run_update_l2(
             "refs_dropped": refs_dropped,
             "chunks_processed": len(chunks),
             "parts_unread": parts_unread,
-            "auto_dedup": settings.dedup.auto_after_update,
         },
     )
-
-    if settings.dedup.auto_after_update and facts_added > 0:
-        # Avoid a circular import: dedup imports settings, refs, line_doc.
-        from deeptutor.services.memory.consolidator.modes.dedup import run_dedup
-
-        await run_dedup(
-            "L2",
-            surface,
-            language=language,
-            user_label=user_label,
-            iterations=settings.dedup.iterations,
-            llm_selection=llm_selection,
-            on_event=on_event,
-        )
-
-    if settings.merge.auto_after_update:
-        from deeptutor.services.memory.consolidator.modes.merge import run_merge
-
-        await run_merge(
-            "L2",
-            surface,
-            language=language,
-            user_label=user_label,
-            on_event=on_event,
-        )
 
     return UpdateResult(
         layer="L2",
@@ -366,7 +320,6 @@ async def _run_update_l2(
         chunks_processed=len(chunks),
         facts_added=facts_added,
         refs_dropped=refs_dropped,
-        new_entry_ids=new_entry_ids,
     )
 
 
@@ -379,7 +332,6 @@ async def _run_update_l3(
     language: str,
     user_label: str,
     budget: int,
-    llm_selection: dict | None,
     on_event: OnEvent | None,
     settings,
 ) -> UpdateResult:
@@ -414,16 +366,6 @@ async def _run_update_l3(
 
     if new_count == 0:
         save_l3_meta(slot, seen_l2_entry_ids=seen_now)
-        if settings.merge.auto_after_update:
-            from deeptutor.services.memory.consolidator.modes.merge import run_merge
-
-            await run_merge(
-                "L3",
-                slot,
-                language=language,
-                user_label=user_label,
-                on_event=on_event,
-            )
         await emit(on_event, {"stage": "done", "no_new_input": True, "facts_added": 0})
         return UpdateResult(
             layer="L3",
@@ -443,21 +385,32 @@ async def _run_update_l3(
         max_chunk_chars=settings.chunking.max_chunk_chars,
         boundary=settings.chunking.boundary,
     )
+
+    def points(start: int, end: int) -> set[tuple[str, str]]:
+        found = l2_entries_in_span(entries_by_surface, start=start, end=end)
+        return {(surface, entry_id) for surface, ids in found.items() for entry_id in ids}
+
+    chunks, left = _within_budget(
+        chunks, budget, lambda chunk: len(points(chunk.end, len(text))) < new_count
+    )
     await emit(
         on_event,
-        {"stage": "chunked", "chunks": len(chunks), "budget": budget, "chars": len(text)},
+        {
+            "stage": "chunked",
+            "chunks": len(chunks),
+            "left": left,
+            "budget": budget,
+            "chars": len(text),
+        },
     )
 
     prompt = load_prompt("update_l3", language)
     focus, sections = slot_focus(language, slot)
-    l3_path = paths.l3_file(slot)
-    doc = load_doc(l3_path, default_title=_default_l3_title(slot))
 
     facts_added = 0
     refs_dropped = 0
     parts_unread = 0
-    unanswered: set[str] = set()
-    new_entry_ids: list[str] = []
+    unanswered: set[tuple[str, str]] = set()
 
     for chunk in chunks:
         await emit(
@@ -492,7 +445,7 @@ async def _run_update_l3(
         )
         user = prompt["user"].format(
             slot=slot,
-            existing=_render_existing_l3(doc),
+            existing=_render_existing(load_doc("L3", slot)),
             chunk=_chunk_with_ref_header(chunk.text, allowed),
             chunk_index=chunk.index + 1,
             chunk_total=len(chunks),
@@ -508,7 +461,7 @@ async def _run_update_l3(
         )
         if raw is None:
             parts_unread += 1
-            unanswered |= allowed
+            unanswered |= points(chunk.start, chunk.end)
             continue
         facts = _parse_facts(raw)
 
@@ -536,20 +489,16 @@ async def _run_update_l3(
                 ExtractedFact(text=fact.text, refs=kept_refs, section=fact.section)
             )
 
-        added_now = _append_facts_to_doc(doc, kept_in_chunk, sections)
+        added_now = await change_doc(
+            "L3",
+            slot,
+            partial(_with_facts, facts=kept_in_chunk, sections=sections),
+            on_event=on_event,
+            turn=chunk.index + 1,
+            label="update",
+            action="append_facts",
+        )
         facts_added += len(added_now)
-        new_entry_ids.extend(added_now)
-        if added_now:
-            await write_doc_checkpoint(
-                l3_path,
-                doc,
-                layer="L3",
-                key=slot,
-                on_event=on_event,
-                turn=chunk.index + 1,
-                label="update",
-                action="append_facts",
-            )
         await emit(
             on_event,
             {
@@ -559,16 +508,11 @@ async def _run_update_l3(
                 "added": len(added_now),
             },
         )
-        unread = unanswered | refs_in_span_l3(
-            entries_by_surface=entries_by_surface,
-            full_text=text,
-            start=chunk.end,
-            end=len(text),
-        )
+        unread = unanswered | points(chunk.end, len(text))
         save_l3_meta(
             slot,
             seen_l2_entry_ids={
-                surface: ids & meta.seen_l2_entry_ids.get(surface, set()) if surface in unread else ids
+                surface: {entry_id for entry_id in ids if (surface, entry_id) not in unread}
                 for surface, ids in seen_now.items()
             },
         )
@@ -581,33 +525,8 @@ async def _run_update_l3(
             "refs_dropped": refs_dropped,
             "chunks_processed": len(chunks),
             "parts_unread": parts_unread,
-            "auto_dedup": settings.dedup.auto_after_update,
         },
     )
-
-    if settings.dedup.auto_after_update and facts_added > 0:
-        from deeptutor.services.memory.consolidator.modes.dedup import run_dedup
-
-        await run_dedup(
-            "L3",
-            slot,
-            language=language,
-            user_label=user_label,
-            iterations=settings.dedup.iterations,
-            llm_selection=llm_selection,
-            on_event=on_event,
-        )
-
-    if settings.merge.auto_after_update:
-        from deeptutor.services.memory.consolidator.modes.merge import run_merge
-
-        await run_merge(
-            "L3",
-            slot,
-            language=language,
-            user_label=user_label,
-            on_event=on_event,
-        )
 
     return UpdateResult(
         layer="L3",
@@ -615,7 +534,6 @@ async def _run_update_l3(
         chunks_processed=len(chunks),
         facts_added=facts_added,
         refs_dropped=refs_dropped,
-        new_entry_ids=new_entry_ids,
     )
 
 
@@ -636,6 +554,13 @@ def _parse_facts(raw: str) -> list[ExtractedFact]:
             continue
         out.append(ExtractedFact(text=text, refs=refs, section=section))
     return out
+
+
+def _with_facts(
+    doc: Document, *, facts: list[ExtractedFact], sections: list[str]
+) -> tuple[Document, bool, list[str]]:
+    added = _append_facts_to_doc(doc, facts, sections)
+    return doc, bool(added), added
 
 
 def _append_facts_to_doc(
@@ -665,13 +590,7 @@ def _append_facts_to_doc(
     return new_ids
 
 
-def _render_existing_l2(doc: Document) -> str:
-    if not doc.all_entries():
-        return "(empty — first run)"
-    return serialize(doc).strip()
-
-
-def _render_existing_l3(doc: Document) -> str:
+def _render_existing(doc: Document) -> str:
     if not doc.all_entries():
         return "(empty — first run)"
     return serialize(doc).strip()
@@ -699,13 +618,4 @@ def _load_all_l2_docs() -> dict[str, Document]:
     return docs
 
 
-def _default_l3_title(slot: L3Slot) -> str:
-    return {
-        "recent": "Recent summary",
-        "profile": "User profile",
-        "scope": "Knowledge scope",
-        "preferences": "Preferences",
-    }[slot]
-
-
-__all__ = ["UpdateResult", "run_update"]
+__all__ = ["UpdateResult", "update_records"]

@@ -217,6 +217,7 @@ quiz_step:
     - 如果 ``question_type`` 是 ``short_answer``：概念性简答，期望答案是几句话。省略 ``options``（或 null）；``correct_answer`` 是参考答案文本。
     - 如果 ``question_type`` 是 ``written``：更长的论述 / 解答（一段甚至多段）。省略 ``options``（或 null）；``correct_answer`` 是参考答案文本。
     - 如果 ``question_type`` 是 ``coding``：省略 ``options``（或 null）；``correct_answer`` 是参考代码 / 伪代码 / 算法。
+    - 答案要靠数据或计算得出时，先完整算完再 ``FINISH``：``correct_answer`` 就是算出来的结果，步骤写进 ``explanation``。<<rule:calculation>>
     - 题目必须严格扣住 template 的 ``topic``，并符合 ``difficulty``。
     - 题目**不允许**重复 / 近似重复「本轮已生成题目」中的任何一项。
     - 用到查来的内容时，在 ``explanation`` 里写学习者能找到的出处：资料名称和页码、书名或网址。**不要**写工具结果里的内部编号。

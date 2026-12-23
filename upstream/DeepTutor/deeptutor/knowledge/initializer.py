@@ -68,26 +68,23 @@ class KnowledgeBaseInitializer:
             from deeptutor.knowledge.manager import KnowledgeBaseManager
 
             manager = KnowledgeBaseManager(base_dir=str(self.base_dir))
-            manager.config = manager._load_config()
-            if self.kb_name in manager.config.get("knowledge_bases", {}):
-                return
+            with manager.catalog_transaction() as catalog:
+                if self.kb_name in catalog["knowledge_bases"]:
+                    return
 
-            manager.update_kb_status(
-                name=self.kb_name,
-                status="initializing",
-                progress={
-                    "stage": "initializing",
-                    "message": "Creating directory structure...",
-                    "percent": 0,
-                    "current": 0,
-                    "total": 0,
-                },
-            )
-            manager.config = manager._load_config()
-            manager.config.setdefault("knowledge_bases", {}).setdefault(self.kb_name, {})[
-                "rag_provider"
-            ] = self.rag_provider
-            manager._save_config()
+                manager.update_kb_status(
+                    name=self.kb_name,
+                    status="initializing",
+                    progress={
+                        "stage": "initializing",
+                        "message": "Creating directory structure...",
+                        "percent": 0,
+                        "current": 0,
+                        "total": 0,
+                    },
+                )
+                manager.config["knowledge_bases"][self.kb_name]["rag_provider"] = self.rag_provider
+                manager._save_config()
         except Exception as e:
             logger.warning(f"Failed to register KB to config: {e}")
 

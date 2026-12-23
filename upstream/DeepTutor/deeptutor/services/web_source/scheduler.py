@@ -243,6 +243,7 @@ class WebSourceSyncScheduler:
                 base_dir=str(self._make_manager().base_dir),
                 max_depth=source.get("max_depth"),
                 max_pages=source.get("max_pages"),
+                priority="background",
             )
             current = await asyncio.to_thread(self.repo.get, key)
             if current is not None and current.cancel_requested:

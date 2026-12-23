@@ -23,6 +23,7 @@ from typing import Any
 
 from deeptutor.core.assessment import result_of
 from deeptutor.multi_user.paths import get_account_path_service
+from deeptutor.services.config.catalog_lock import CatalogUnreadable, read_catalog
 from deeptutor.services.memory.paths import Surface
 from deeptutor.services.memory.snapshot.entity import Entity, EntityStamp
 from deeptutor.services.path_service import get_path_service
@@ -404,15 +405,9 @@ def read_kb_entities() -> list[Entity]:
     consolidator combines both signals.
     """
     kb_root = get_path_service().get_knowledge_bases_root()
-    cfg_file = kb_root / "kb_config.json"
-    if not cfg_file.exists():
-        return []
     try:
-        cfg = json.loads(cfg_file.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return []
-    kbs = cfg.get("knowledge_bases") or {}
-    if not isinstance(kbs, dict):
+        kbs = read_catalog(kb_root / "kb_config.json").get("knowledge_bases", {})
+    except CatalogUnreadable:
         return []
     out: list[Entity] = []
     for kb_name, kb_data in sorted(kbs.items()):

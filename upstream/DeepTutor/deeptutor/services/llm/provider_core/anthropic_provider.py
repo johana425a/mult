@@ -20,6 +20,7 @@ from deeptutor.services.llm.provider_core.base import (
     LLMProvider,
     LLMResponse,
     ToolCallRequest,
+    check_end,
     until_silent,
 )
 from deeptutor.services.llm.provider_core.tool_arguments import load_tool_arguments
@@ -720,7 +721,9 @@ class AnthropicProvider(LLMProvider):
                     # The next thought starts a new paragraph.
                     await on_reasoning_delta(("\n\n" if thoughts < 0 else "") + delta.thinking)
                     thoughts = 1
-            return await stream.get_final_message()
+            message = await stream.get_final_message()
+        check_end(self.api_base or "", kwargs["model"], message.stop_reason is not None)
+        return message
 
     def get_default_model(self) -> str:
         return self.default_model

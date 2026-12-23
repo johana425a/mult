@@ -15,6 +15,7 @@ import {
   type VisualizeCanvasResult,
   type VisualizeResult,
 } from "@/lib/visualize-types";
+import { copyWhatIsUsed } from "./svg-references";
 import "./svg-theme.css";
 
 const MathAnimatorViewer = dynamic(
@@ -349,6 +350,7 @@ function sanitizeSvg(raw: string): string {
     Array.from(el.children).forEach((child) => walk(child));
   };
   walk(root);
+  copyWhatIsUsed(root);
 
   // Scope ids so multiple inlined SVGs on one page don't collide: marker /
   // clipPath / gradient defs are referenced via url(#id) or href="#id". A bare

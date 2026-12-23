@@ -126,6 +126,26 @@ def is_delta_event(event: Any) -> bool:
     return "delta" in str(getattr(event, "type", "") or "")
 
 
+#: DeepSteam: words of the services for an answer that their safety check stopped.
+_DECLINED = frozenset({"content_filter", "refusal", "sensitive"})
+#: DeepSteam: the models whose service marked the end of its last answer.
+_marks_end: set[tuple[str, str]] = set()
+
+
+def check_end(route: str, model: str, ended: bool) -> None:
+    """DeepSteam: raise when a stream closed before the answer was complete (ADR 0100).
+
+    A relay that loses its provider closes the stream in good order, and half
+    an answer looked like a whole one. Some services never mark an end, or not
+    always, so only one that did it the last time is held to it.
+    """
+    if ended:
+        _marks_end.add((route, model))
+    elif (route, model) in _marks_end:
+        _marks_end.remove((route, model))
+        raise ConnectionError("Connection error: the stream ended before the answer was complete")
+
+
 def _delivery_tracker(
     callback: Callable[[str], Awaitable[None]], delivered: list[bool]
 ) -> Callable[[str], Awaitable[None]]:
@@ -492,6 +512,13 @@ class LLMProvider(ABC):
                     finish_reason="error",
                 )
 
+            if response.finish_reason in _DECLINED:
+                # DeepSteam: what is there is no whole answer (ADR 0101).
+                response = LLMResponse(
+                    content="Error: the model's safety check declined it",
+                    finish_reason="error",
+                    usage=response.usage,
+                )
             if response.finish_reason != "error":
                 return response
             if caught_exception is None and response.failure is not None:

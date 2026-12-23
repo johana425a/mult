@@ -12,6 +12,7 @@ import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, List, Optional
 
+from deeptutor.knowledge.indexing_run import IndexingCancelled
 from deeptutor.knowledge.staging import content_hash, stage_source
 from deeptutor.services.config import resolve_llm_runtime_config
 from deeptutor.services.embedding.failures import explain_embedding_failure
@@ -428,6 +429,9 @@ class DocumentAdder:
                 raise DataVolumePermissionError(
                     format_data_volume_permission_error(self.kb_dir, cause=e)
                 ) from e
+            except IndexingCancelled:
+                # Meant for all of them. What is already indexed stays.
+                raise
             except Exception as e:
                 logger.exception(f"Failed {doc_file.name}: {e}")
                 failures.append(DocumentIndexFailure(doc_file, str(e), cause=e))

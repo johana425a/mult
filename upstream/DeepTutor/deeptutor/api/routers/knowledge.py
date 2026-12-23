@@ -6,6 +6,7 @@ Handles knowledge base CRUD operations, file uploads, and initialization.
 """
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from contextlib import contextmanager
 from datetime import datetime
 import json
@@ -13,8 +14,8 @@ import logging
 import mimetypes
 import os
 from pathlib import Path
-import re
 import shutil
+import threading
 import traceback
 from typing import TYPE_CHECKING, Annotated, Any
 from uuid import uuid4
@@ -41,13 +42,14 @@ from deeptutor.api.routers.auth import require_admin
 from deeptutor.api.utils.progress_broadcaster import ProgressBroadcaster
 from deeptutor.api.utils.task_id_manager import TaskIDManager
 from deeptutor.api.utils.task_log_stream import capture_task_logs, get_task_stream_manager
+from deeptutor.knowledge import library_work
 from deeptutor.knowledge.add_documents import (
     DocumentAdder,
     hashes_for_indexed_files,
     move_indexed_hashes,
     remove_raw_document,
 )
-from deeptutor.knowledge.failures import no_files, nothing_readable
+from deeptutor.knowledge.failures import explain, no_files, nothing_readable
 from deeptutor.knowledge.initializer import KnowledgeBaseInitializer
 from deeptutor.knowledge.kb_types import is_connected_kb, supports_local_raw_files
 from deeptutor.knowledge.manager import KnowledgeBaseManager
@@ -55,6 +57,7 @@ from deeptutor.knowledge.manifest import document_root
 from deeptutor.knowledge.naming import validate_knowledge_base_name
 from deeptutor.knowledge.progress_tracker import ProgressStage, ProgressTracker
 from deeptutor.knowledge.unread_files import record_not_added, unread_progress
+from deeptutor.knowledge.uploads import NAMES_TOO_LONG, UploadBatch, UploadRefused
 from deeptutor.logging import PROCESS_LOG_PRIVATE_ATTR
 from deeptutor.multi_user.context import (
     get_current_user,
@@ -73,6 +76,7 @@ from deeptutor.multi_user.knowledge_access import (
     list_visible_knowledge_bases as list_visible_kb_access,
 )
 from deeptutor.services.config import PROJECT_ROOT, load_config_with_main
+from deeptutor.services.config.catalog_lock import read_catalog
 from deeptutor.services.file_io import atomic_write_json
 from deeptutor.services.rag.factory import (
     DEFAULT_PROVIDER,
@@ -122,21 +126,6 @@ router = APIRouter()
 ws_router = APIRouter()
 
 _DEFAULT_EXTRACT_TEXT_FROM_PATH = extract_text_from_path
-
-# Constants for byte conversions
-BYTES_PER_GB = 1024**3
-BYTES_PER_MB = 1024**2
-
-
-def format_bytes_human_readable(size_bytes: int) -> str:
-    """Format bytes into human-readable string (GB, MB, or bytes)."""
-    if size_bytes >= BYTES_PER_GB:
-        return f"{size_bytes / BYTES_PER_GB:.1f} GB"
-    elif size_bytes >= BYTES_PER_MB:
-        return f"{size_bytes / BYTES_PER_MB:.1f} MB"
-    else:
-        return f"{size_bytes} bytes"
-
 
 _kb_base_dir = PROJECT_ROOT / "data" / "knowledge_bases"
 DEFAULT_KB_ALIASES = {"", "default", "current", "selected", "默认", "默认知识库", "当前知识库"}
@@ -267,6 +256,137 @@ def _build_unique_task_id(task_type: str, task_key_prefix: str) -> str:
     return task_manager.generate_task_id(task_type, task_key)
 
 
+async def _begin(
+    background_tasks: BackgroundTasks,
+    operation: str,
+    function: Callable[..., Awaitable[None]],
+    *arguments: Any,
+    order: dict[str, Any],
+    **named: Any,
+) -> None:
+    """Have *function* done after what already writes this knowledge base (ADR 0104).
+
+    *order* is what the next start needs to go on, should the app be closed meanwhile.
+    """
+
+    async def run() -> None:
+        await function(*arguments, **named)
+        _ended_well(order["task_id"])
+
+    try:
+        await library_work.order(operation, run, **order)
+    except library_work.HostAway:
+        background_tasks.add_task(function, *arguments, **named)
+    except Exception:
+        # Nobody will do it, with a full disk for example. The page already says that it is being done.
+        tracker = ProgressTracker(order["kb_name"], Path(order["base_dir"]))
+        tracker.task_id = order["task_id"]
+        _tell_interrupted(tracker, order["task_id"])
+        raise
+
+
+def _ended_well(task_id: str) -> None:
+    """These functions write a failure where the learner sees it. The ledger hears of it too."""
+    task = TaskIDManager.get_instance().get_task_metadata(task_id) or {}
+    if task.get("status") == "error":
+        raise RuntimeError(str(task.get("error") or "The knowledge base could not be prepared."))
+
+
+async def _go_on(
+    operation: str, kb_name: str, base_dir: Path, task_id: str, order: dict[str, Any]
+) -> None:
+    """Do what an earlier run of the app has accepted and not finished."""
+    manager = KnowledgeBaseManager(base_dir=str(base_dir))
+    entry = manager.config.get("knowledge_bases", {}).get(kb_name)
+    if entry is None:
+        return  # Deleted or moved meanwhile.
+    TaskIDManager.get_instance().take_up(f"kb_{operation}", task_id)
+    get_task_stream_manager().ensure_task(task_id)
+    tracker = ProgressTracker(kb_name, base_dir)
+    tracker.task_id = task_id
+    provider = _validate_registered_provider(entry.get("rag_provider") or DEFAULT_PROVIDER)
+    if provider == LIGHTRAG_PROVIDER and operation != "upload":
+        # Its models are confirmed for each build. Nobody is here to do that now.
+        _tell_interrupted(tracker, task_id)
+        raise RuntimeError(_INTERRUPTED)
+    try:
+        await _once_more(operation, kb_name, base_dir, task_id, order, provider)
+    except Exception as error:
+        # A model or a folder that is there no more. The functions tell the rest themselves.
+        failure = tracker.fail(error)
+        TaskIDManager.get_instance().update_task_status(task_id, "error", error=str(failure))
+        get_task_stream_manager().emit_failed(
+            task_id, str(failure), **_exception_failure_metadata(failure)
+        )
+        raise
+    _ended_well(task_id)
+
+
+async def _once_more(
+    operation: str,
+    kb_name: str,
+    base_dir: Path,
+    task_id: str,
+    order: dict[str, Any],
+    provider: str,
+) -> None:
+    if operation == "upload":
+        root = Path(order["folder_root"] or base_dir / kb_name / "raw")
+        await run_upload_processing_task(
+            kb_name=kb_name,
+            base_dir=str(base_dir),
+            uploaded_file_paths=[str(root / name) for name in order["files"]],
+            task_id=task_id,
+            rag_provider=provider,
+            folder_id=order["folder_id"],
+            folder_root=order["folder_root"],
+            accepted_indexing_snapshot=_freeze_append_indexing(
+                kb_name, base_dir, provider, order["image_analysis"]
+            ),
+        )
+    elif operation == "create":
+        await run_initialization_task(
+            KnowledgeBaseInitializer(
+                kb_name=kb_name, base_dir=str(base_dir), rag_provider=provider
+            ),
+            task_id,
+        )
+    else:
+        from deeptutor.services.embedding.config import get_embedding_config
+
+        selection = order["embedding_selection"]
+        await run_reindex_task(
+            kb_name=kb_name,
+            base_dir=str(base_dir),
+            task_id=task_id,
+            signature_hash=order["signature_hash"],
+            embedding_selection=selection,
+            embedding_config=get_embedding_config(selection) if selection else None,
+        )
+
+
+library_work.goes_on_with(_go_on, "upload", "create", "reindex")
+
+_INTERRUPTED = (
+    "Knowledge-base processing was interrupted by a server restart. "
+    "Retry the operation to continue."
+)
+
+
+def _tell_interrupted(tracker: ProgressTracker, task_id: str) -> None:
+    """Nothing goes on with this task. The learner has to ask for it again."""
+    tracker.update(
+        ProgressStage.ERROR,
+        message=_INTERRUPTED,
+        error=_INTERRUPTED,
+        error_code="knowledge_task_interrupted",
+        retryable=True,
+    )
+    get_task_stream_manager().emit_failed(
+        task_id, _INTERRUPTED, error_code="knowledge_task_interrupted", retryable=True
+    )
+
+
 def _mark_kb_queued_for_processing(
     manager: KnowledgeBaseManager,
     kb_name: str,
@@ -289,7 +409,7 @@ def _mark_kb_queued_for_processing(
     from deeptutor.services.rag.pipelines.lightrag.indexing_policy import IndexingPolicyError
     from deeptutor.services.rag.pipelines.lightrag.write_lock import write_ownership
 
-    entry = manager.config.get("knowledge_bases", {}).get(kb_name) or {}
+    entry = manager.get_kb_entry(kb_name) or {}
     ownership = (
         write_ownership(Path(manager.base_dir) / kb_name)
         if entry.get("rag_provider") == LIGHTRAG_PROVIDER
@@ -312,99 +432,25 @@ def _mark_kb_queued_for_processing(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
-def _save_zip_archive(
-    file: UploadFile,
-    sanitized_filename: str,
-    target_dir: Path,
-    allowed_extensions: set[str] | None,
-) -> list[Path]:
-    """Safely expand an uploaded ``.zip`` into ``target_dir``.
-
-    The archive itself is never persisted; each member is validated and
-    extracted via :func:`safe_extract_zip` (Zip Slip / zip-bomb / extension
-    guards). Returns the list of written file paths.
-    """
-    import tempfile
-    import zipfile
-
-    from deeptutor.utils.archive_extractor import ArchiveTooLargeError, safe_extract_zip
-
-    file.file.seek(0)
-    max_size = DocumentValidator.MAX_FILE_SIZE
-    tmp_path: Path | None = None
-    try:
-        with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as tmp:
-            tmp_path = Path(tmp.name)
-            written = 0
-            for chunk in iter(lambda: file.file.read(8192), b""):
-                written += len(chunk)
-                if written > max_size:
-                    raise HTTPException(
-                        status_code=400,
-                        detail=(
-                            f"Archive '{sanitized_filename}' exceeds maximum size limit of "
-                            f"{format_bytes_human_readable(max_size)}"
-                        ),
-                    )
-                tmp.write(chunk)
-
-        try:
-            result = safe_extract_zip(
-                tmp_path, target_dir, allowed_extensions=allowed_extensions or set()
-            )
-        except ArchiveTooLargeError as exc:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Rejected archive '{sanitized_filename}': {exc}",
-            ) from exc
-        except zipfile.BadZipFile as exc:
-            raise HTTPException(
-                status_code=400,
-                detail=f"'{sanitized_filename}' is not a valid zip archive.",
-            ) from exc
-
-        if not result.extracted:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Archive '{sanitized_filename}' contained no supported files.",
-            )
-        return result.extracted
-    finally:
-        if tmp_path is not None:
-            tmp_path.unlink(missing_ok=True)
-
-
 # Folder organization is purely a human-facing layout: folders are real
 # subdirectories under ``raw/`` (no manifest, no retrieval effect). These
 # helpers keep user-supplied relative paths safe before they touch the FS.
-_BAD_PATH_CHARS = re.compile(r'[\\:*?"<>|\x00-\x1f]')
-
-
-def _sanitize_path_segment(segment: str) -> str:
-    """Sanitize a single folder/file path segment for safe FS use."""
-    cleaned = _BAD_PATH_CHARS.sub("", segment).strip().strip(".")
-    return cleaned[:128]
-
-
 def _sanitize_rel_subdir(rel_path: str | None) -> str:
     """Return a safe POSIX relative subdir (folders only, no traversal).
 
     A leading/trailing or interior ``..``/absolute marker raises 400 so a
     crafted directory upload can never escape ``raw/``.
     """
-    if not rel_path:
-        return ""
-    parts: list[str] = []
-    for raw_seg in str(rel_path).replace("\\", "/").split("/"):
-        seg = raw_seg.strip()
-        if seg in ("", "."):
-            continue
-        if seg == "..":
-            raise HTTPException(status_code=400, detail="Invalid folder path")
-        safe = _sanitize_path_segment(seg)
-        if safe:
-            parts.append(safe)
-    return "/".join(parts)
+    try:
+        return DocumentValidator.sanitize_relative_dir(rel_path)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid folder path") from exc
+
+
+def _picked_folder(rel_paths: list[str] | None, index: int) -> str:
+    """The folders of a file that came with a picked folder; empty for a single file."""
+    rel = (rel_paths[index] if rel_paths and index < len(rel_paths) else "") or ""
+    return _sanitize_rel_subdir(rel.replace("\\", "/").rpartition("/")[0])
 
 
 def _safe_join_raw(raw_dir: Path, rel_path: str) -> Path:
@@ -417,146 +463,84 @@ def _safe_join_raw(raw_dir: Path, rel_path: str) -> Path:
     return target
 
 
+# An archive is unpacked. It is never a document of its own, and the documents in
+# it are checked one by one.
+_ARCHIVES = {".zip"}
+# One upload after another: what a failing upload takes back must not be a file
+# that another one has just found and counts on.
+_UPLOADS = threading.Lock()
+
+
+def _with_archives(documents: set[str]) -> set[str]:
+    """What may be sent to a base that takes these documents; empty for any type."""
+    return documents | _ARCHIVES if documents else documents
+
+
 def _save_uploaded_files(
     files: list[UploadFile],
     target_dir: Path,
-    allowed_extensions: set[str] | None = None,
+    documents: set[str],
     kb_name: str | None = None,
     rel_paths: list[str] | None = None,
     dest_subdir: str = "",
-) -> tuple[list[str], list[str]]:
+    provider: str = DEFAULT_PROVIDER,
+) -> UploadBatch:
     """
     Save uploaded files to the local raw/ directory.
+
+    ``documents`` are the types that the base takes, empty for any type. An
+    archive may be sent as well, and what is in it is held to the same types.
 
     When PocketBase is enabled and ``kb_name`` is supplied, each file is also
     uploaded to the PocketBase knowledge_bases record as a file attachment
     (best-effort — local write is always the primary path).
     """
-    uploaded_files: list[str] = []
-    uploaded_file_paths: list[str] = []
-    written_file_paths: list[Path] = []
-
-    from deeptutor.services.pocketbase_client import is_pocketbase_enabled
-
-    _pb_sync = is_pocketbase_enabled() and bool(kb_name)
-
-    try:
-        for idx, file in enumerate(files):
-            file_path = None
-            original_filename = file.filename or "upload"
-            try:
-                sanitized_filename = DocumentValidator.validate_upload_safety(
-                    original_filename,
+    batch = UploadBatch(target_dir, provider)
+    with _UPLOADS:
+        try:
+            for idx, file in enumerate(files):
+                name = DocumentValidator.validate_upload_safety(
+                    file.filename or "upload",
                     _get_upload_file_size(file),
-                    allowed_extensions=allowed_extensions,
+                    allowed_extensions=_with_archives(documents),
                 )
-                file.filename = sanitized_filename
-
-                # Directory uploads carry a relative path (folder/sub/file); the
-                # folder portion is preserved under raw/ so nested structure is
-                # kept verbatim. Single-file uploads have no rel path → root.
-                rel = (
-                    rel_paths[idx].replace("\\", "/")
-                    if rel_paths and idx < len(rel_paths) and rel_paths[idx]
-                    else ""
-                )
-                own_subdir = _sanitize_rel_subdir(rel.rsplit("/", 1)[0]) if "/" in rel else ""
                 # A browser folder pick reports paths relative to the chosen
                 # directory, so its ancestors are simply not in the payload.
                 # dest_subdir is how the caller re-attaches the batch to the
                 # place it belongs inside the KB (#866).
-                subdir = "/".join(part for part in (dest_subdir, own_subdir) if part)
-                dest_dir = target_dir / subdir if subdir else target_dir
-                if subdir:
-                    dest_dir.mkdir(parents=True, exist_ok=True)
-                rel_name = f"{subdir}/{sanitized_filename}" if subdir else sanitized_filename
+                folder = "/".join(filter(None, (dest_subdir, _picked_folder(rel_paths, idx))))
+                if name.endswith(".zip"):
+                    batch.add_archive(file.file, name, folder, documents)
+                else:
+                    batch.add(file.file, f"{folder}/{name}" if folder else name)
+            if not batch.paths:
+                raise UploadRefused(NAMES_TOO_LONG)
+        except BaseException as exc:
+            batch.undo()
+            if isinstance(exc, ValueError):
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            if isinstance(exc, OSError):
+                logger.exception("Could not store an upload in %s", target_dir)
+                raise HTTPException(status_code=500, detail=str(explain(exc))) from exc
+            raise
 
-                if Path(sanitized_filename).suffix.lower() == ".zip":
-                    # Expand the archive in place; register each extracted
-                    # member instead of the zip itself.
-                    for dest in _save_zip_archive(
-                        file, sanitized_filename, dest_dir, allowed_extensions
-                    ):
-                        written_file_paths.append(dest)
-                        uploaded_files.append(dest.relative_to(target_dir).as_posix())
-                        uploaded_file_paths.append(str(dest))
-                        if _pb_sync and kb_name:
-                            try:
-                                _upload_file_to_pb(kb_name, dest.name, dest)
-                            except Exception as pb_exc:
-                                logger.debug(
-                                    "PocketBase file upload failed for '%s': %s",
-                                    dest.name,
-                                    pb_exc,
-                                )
-                    continue
+    from deeptutor.services.pocketbase_client import is_pocketbase_enabled
 
-                file_path = dest_dir / sanitized_filename
-                max_size = DocumentValidator.MAX_FILE_SIZE
-                written_bytes = 0
-
-                file.file.seek(0)
-                with open(file_path, "wb") as buffer:
-                    for chunk in iter(lambda: file.file.read(8192), b""):
-                        written_bytes += len(chunk)
-                        if written_bytes > max_size:
-                            size_str = format_bytes_human_readable(max_size)
-                            raise HTTPException(
-                                status_code=400,
-                                detail=(
-                                    f"File '{sanitized_filename}' exceeds maximum size "
-                                    f"limit of {size_str}"
-                                ),
-                            )
-                        buffer.write(chunk)
-
-                DocumentValidator.validate_upload_safety(
-                    sanitized_filename, written_bytes, allowed_extensions=allowed_extensions
-                )
-                written_file_paths.append(file_path)
-                uploaded_files.append(rel_name)
-                uploaded_file_paths.append(str(file_path))
-
-                # Mirror file to PocketBase when enabled (best-effort, non-blocking).
-                if _pb_sync and kb_name:
-                    try:
-                        _upload_file_to_pb(kb_name, sanitized_filename, file_path)
-                    except Exception as pb_exc:
-                        logger.debug(
-                            "PocketBase file upload failed for '%s': %s",
-                            sanitized_filename,
-                            pb_exc,
-                        )
-            except Exception as e:
-                if file_path and file_path.exists():
-                    try:
-                        os.unlink(file_path)
-                    except OSError:
-                        pass
-
-                error_message = f"Validation failed for file '{original_filename}': {format_exception_message(e)}"
-                logger.error(error_message, exc_info=True)
-                raise HTTPException(status_code=400, detail=error_message) from e
-    except Exception:
-        for written_path in written_file_paths:
-            if written_path.exists():
-                try:
-                    os.unlink(written_path)
-                except OSError:
-                    pass
-        raise
-
-    return uploaded_files, uploaded_file_paths
+    if kb_name and is_pocketbase_enabled():
+        for path in batch.files:
+            _upload_file_to_pb(kb_name, Path(path).name, target_dir / path)
+    return batch
 
 
 async def _save_uploaded_files_off_loop(
     files: list[UploadFile],
     target_dir: Path,
-    allowed_extensions: set[str] | None = None,
+    documents: set[str],
     kb_name: str | None = None,
     rel_paths: list[str] | None = None,
     dest_subdir: str = "",
-) -> tuple[list[str], list[str]]:
+    provider: str = DEFAULT_PROVIDER,
+) -> UploadBatch:
     """:func:`_save_uploaded_files` on a worker thread.
 
     That function blocks end to end — a chunked write of every uploaded byte,
@@ -572,10 +556,11 @@ async def _save_uploaded_files_off_loop(
         _save_uploaded_files,
         files,
         target_dir,
-        allowed_extensions=allowed_extensions,
+        documents,
         kb_name=kb_name,
         rel_paths=rel_paths,
         dest_subdir=dest_subdir,
+        provider=provider,
     )
 
 
@@ -598,7 +583,6 @@ def _validate_upload_batch(
 ) -> list[dict[str, int | str | None]]:
     """Validate upload metadata before mutating KB state or writing any files."""
     validated: list[dict[str, int | str | None]] = []
-    seen_names: set[str] = set()
 
     for idx, file in enumerate(files):
         original_filename = file.filename or "upload"
@@ -615,29 +599,12 @@ def _validate_upload_batch(
             )
             raise HTTPException(status_code=400, detail=error_message) from e
 
-        rel = (
-            rel_paths[idx].replace("\\", "/")
-            if rel_paths and idx < len(rel_paths) and rel_paths[idx]
-            else ""
-        )
-        subdir = _sanitize_rel_subdir(rel.rsplit("/", 1)[0]) if "/" in rel else ""
-        duplicate_key = f"{subdir}/{sanitized_filename}" if subdir else sanitized_filename
-
-        if duplicate_key in seen_names:
-            raise HTTPException(
-                status_code=400,
-                detail=(
-                    f"Duplicate filename after sanitization: '{duplicate_key}'. "
-                    "Rename one of the files and try again."
-                ),
-            )
-
-        seen_names.add(duplicate_key)
+        subdir = _picked_folder(rel_paths, idx)
         validated.append(
             {
                 "original_filename": original_filename,
                 "sanitized_filename": sanitized_filename,
-                "path": duplicate_key,
+                "path": f"{subdir}/{sanitized_filename}" if subdir else sanitized_filename,
                 "size_bytes": size_bytes,
             }
         )
@@ -882,19 +849,27 @@ def _resolve_embedding_form(value, provider: str, entry: dict | None = None):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+def _accepted_extensions(provider: str) -> set[str]:
+    """The types of the documents a base of this engine takes; empty for any type."""
+    if provider in {PAGEINDEX_PROVIDER, PAGEINDEX_OSS_PROVIDER}:
+        from deeptutor.services.rag.pipelines.pageindex.pipeline import (
+            OSS_SUPPORTED_EXTENSIONS,
+            SUPPORTED_EXTENSIONS,
+        )
+
+        return set(
+            OSS_SUPPORTED_EXTENSIONS if provider == PAGEINDEX_OSS_PROVIDER else SUPPORTED_EXTENSIONS
+        )
+    if FileTypeRouter.active_parser_accepts_any_format():
+        return set()
+    return FileTypeRouter.get_supported_extensions()
+
+
 def _enforce_provider_formats(provider: str, files: list[UploadFile]) -> None:
     """Reject files PageIndex's document endpoint does not accept, up front."""
     if provider not in {PAGEINDEX_PROVIDER, PAGEINDEX_OSS_PROVIDER}:
         return
-    from deeptutor.services.rag.pipelines.pageindex.pipeline import (
-        OSS_SUPPORTED_EXTENSIONS,
-        SUPPORTED_EXTENSIONS,
-    )
-
-    extensions = (
-        OSS_SUPPORTED_EXTENSIONS if provider == PAGEINDEX_OSS_PROVIDER else SUPPORTED_EXTENSIONS
-    )
-
+    extensions = _accepted_extensions(provider)
     unsupported = [
         f.filename
         for f in files
@@ -930,8 +905,7 @@ def _resolve_registered_kb_name(manager: KnowledgeBaseManager, kb_name: str | No
 
 
 def _load_kb_entry_or_404(manager: KnowledgeBaseManager, kb_name: str) -> dict:
-    manager.config = manager._load_config()
-    kb_entry = manager.config.get("knowledge_bases", {}).get(kb_name)
+    kb_entry = manager.get_kb_entry(kb_name)
     if kb_entry is None:
         raise HTTPException(status_code=404, detail=f"Knowledge base '{kb_name}' not found")
     return kb_entry
@@ -1400,12 +1374,7 @@ def _knowledge_health():
         base_dir = current_kb_base_dir()
         config_file = base_dir / "kb_config.json"
         config_exists = config_file.exists()
-        config = (
-            json.loads(config_file.read_text(encoding="utf-8").strip() or "{}")
-            if config_exists
-            else {}
-        )
-        kb_count = len(config.get("knowledge_bases", {}))
+        kb_count = len(read_catalog(config_file).get("knowledge_bases", {}))
         return {
             "status": "ok",
             "config_file": str(config_file),
@@ -2046,8 +2015,9 @@ async def set_rag_active_model(payload: ActiveModelUpdate):
 @router.get("/knowledge-bases/supported-file-types", response_model=SupportedFileTypesInfo)
 async def get_supported_file_types():
     """Return the current upload policy so the web client stays in sync."""
-    allow_any_extension = FileTypeRouter.active_parser_accepts_any_format()
-    extensions = [] if allow_any_extension else sorted(FileTypeRouter.get_supported_extensions())
+    accepted = _accepted_extensions(DEFAULT_PROVIDER)
+    allow_any_extension = not accepted
+    extensions = sorted(_with_archives(accepted))
     accept_items = (
         []
         if allow_any_extension
@@ -3378,10 +3348,11 @@ async def delete_kb_file(kb_name: str, filename: str):
     }
 
 
-def _delete_kb(kb_name: str) -> dict[str, str]:
+async def _delete_kb(kb_name: str) -> dict[str, str]:
     """Delete ``kb_name``, whichever route addressed it."""
     try:
-        manager, resolved_name, _ = _writable_kb(kb_name)
+        manager, resolved_name, base_dir = _writable_kb(kb_name)
+        await library_work.forget(base_dir, resolved_name)
         success = manager.delete_knowledge_base(resolved_name, confirm=True)
     except HTTPException:
         # Re-raised before the catch-all below, which used to turn a 404 from
@@ -3417,13 +3388,13 @@ async def delete_knowledge_base_by_name(payload: DeleteKnowledgeBaseRequest):
     declared ahead of the DELETE routes for linked folders, GitHub sources and
     web sources, and a greedy converter would silently swallow all three.
     """
-    return _delete_kb(payload.name)
+    return await _delete_kb(payload.name)
 
 
 @router.delete("/knowledge-bases/{kb_name}")
 async def delete_knowledge_base(kb_name: str):
     """Delete a knowledge base."""
-    return _delete_kb(kb_name)
+    return await _delete_kb(kb_name)
 
 
 @router.get("/knowledge-bases/tasks/{task_id}/stream")
@@ -3498,41 +3469,49 @@ async def upload_files(
                 kb_name, kb_base_dir, kb_provider, image_analysis
             )
         _enforce_provider_formats(kb_provider, files)
-        allowed_extensions = (
-            set()
-            if FileTypeRouter.active_parser_accepts_any_format()
-            else FileTypeRouter.get_supported_extensions()
-        )
-        # ``.zip`` is accepted as an upload container; its members are
-        # validated against ``allowed_extensions`` during extraction and the
-        # archive itself is never indexed (``safe_extract_zip`` skips ``.zip``).
-        upload_extensions = allowed_extensions | {".zip"} if allowed_extensions else set()
-        _validate_upload_batch(files, allowed_extensions=upload_extensions, rel_paths=rel_paths)
-        uploaded_files, uploaded_file_paths = await _save_uploaded_files_off_loop(
+        documents = _accepted_extensions(kb_provider)
+        _validate_upload_batch(files, _with_archives(documents), rel_paths=rel_paths)
+        batch = await _save_uploaded_files_off_loop(
             files,
             raw_dir,
-            allowed_extensions=upload_extensions,
+            documents,
             rel_paths=rel_paths,
             dest_subdir=_sanitize_rel_subdir(dest_subdir),
+            provider=kb_provider,
         )
         task_id = _build_unique_task_id("kb_upload", kb_name)
         get_task_stream_manager().ensure_task(task_id)
 
-        logger.info(f"Uploading {len(uploaded_files)} files to KB '{kb_name}'")
+        logger.info(f"Uploading {len(batch.files)} files to KB '{kb_name}'")
 
-        _mark_kb_queued_for_processing(
-            manager,
-            kb_name,
-            task_id,
-            f"Processing {len(uploaded_files)} uploaded file(s)...",
-        )
+        try:
+            _mark_kb_queued_for_processing(
+                manager,
+                kb_name,
+                task_id,
+                f"Processing {len(batch.paths)} uploaded file(s)...",
+            )
+        except Exception:
+            batch.undo()
+            raise
 
-        background_tasks.add_task(
+        await _begin(
+            background_tasks,
+            "upload",
             run_upload_processing_task,
+            order={
+                "kb_name": kb_name,
+                "base_dir": kb_base_dir,
+                "task_id": task_id,
+                "files": [_raw_relative(Path(path), raw_dir) for path in batch.paths],
+                "folder_id": None,
+                "folder_root": None,
+                "image_analysis": image_analysis,
+            },
             accepted_indexing_snapshot=accepted_snapshot,
             kb_name=kb_name,
             base_dir=str(kb_base_dir),
-            uploaded_file_paths=uploaded_file_paths,
+            uploaded_file_paths=batch.paths,
             task_id=task_id,
             rag_provider=kb_provider,
             owner=get_current_user(),
@@ -3540,8 +3519,9 @@ async def upload_files(
         )
 
         return {
-            "message": f"Uploaded {len(uploaded_files)} files. Processing in background.",
-            "files": uploaded_files,
+            "message": f"Uploaded {len(batch.files)} files. Processing in background.",
+            "files": batch.files,
+            "import_report": batch.report,
             "task_id": task_id,
         }
     except HTTPException:
@@ -3552,6 +3532,25 @@ async def upload_files(
         # Unexpected failure (Server error)
         formatted_error = format_exception_message(e)
         raise HTTPException(status_code=500, detail=formatted_error) from e
+
+
+# A base gets its place in the list once its files are stored. Until then this
+# set keeps a second request, such as a double click, from taking the same name.
+_IN_CREATION: set[str] = set()
+
+
+@contextmanager
+def _sole_creation(kb_dir: Path):
+    key = str(kb_dir).casefold()
+    if key in _IN_CREATION:
+        raise HTTPException(
+            status_code=400, detail=f"Knowledge base '{kb_dir.name}' already exists"
+        )
+    _IN_CREATION.add(key)
+    try:
+        yield
+    finally:
+        _IN_CREATION.discard(key)
 
 
 @router.post("/knowledge-bases")
@@ -3610,7 +3609,7 @@ async def create_knowledge_base(
                     if rag_provider == LIGHTRAG_PROVIDER
                     else nullcontext()
                 )
-                with ownership:
+                with ownership, _sole_creation(_current_kb_base_dir() / valid_name):
                     result = await _create_knowledge_base_owned(
                         background_tasks,
                         name,
@@ -3645,6 +3644,8 @@ async def _create_knowledge_base_owned(
     embedding_model: str = Form(""),
 ) -> dict[str, Any]:
     """Create a new knowledge base and initialize it with files."""
+    batch: UploadBatch | None = None
+    progress_tracker: ProgressTracker | None = None
     try:
         try:
             name = validate_knowledge_base_name(name)
@@ -3705,12 +3706,18 @@ async def _create_knowledge_base_owned(
                     ),
                 )
         _enforce_provider_formats(rag_provider, files)
-        allowed_extensions = (
-            set()
-            if FileTypeRouter.active_parser_accepts_any_format()
-            else FileTypeRouter.get_supported_extensions()
-        )
-        _validate_upload_batch(files, allowed_extensions=allowed_extensions, rel_paths=rel_paths)
+        documents = _accepted_extensions(rag_provider)
+        _validate_upload_batch(files, _with_archives(documents), rel_paths=rel_paths)
+        # The files first. A base that is in the list although its files were
+        # refused can neither be used nor made again.
+        if files:
+            batch = await _save_uploaded_files_off_loop(
+                files,
+                kb_base_dir / name / "raw",
+                documents,
+                rel_paths=rel_paths,
+                provider=rag_provider,
+            )
 
         logger.info(f"Creating KB: {name} (provider={rag_provider})")
         task_id = _build_unique_task_id("kb_init", name)
@@ -3731,24 +3738,22 @@ async def _create_knowledge_base_owned(
             },
         )
         # Also store rag_provider in config (reload and update)
-        manager.config = manager._load_config()
-        if name in manager.config.get("knowledge_bases", {}):
-            manager.config["knowledge_bases"][name]["rag_provider"] = rag_provider
-            manager.config["knowledge_bases"][name]["needs_reindex"] = False
+        with manager.catalog_transaction() as catalog:
+            kb_entry = catalog["knowledge_bases"][name]
+            kb_entry["rag_provider"] = rag_provider
+            kb_entry["needs_reindex"] = False
             if embedding_selection:
                 from deeptutor.services.rag.embedding_binding import binding_fields
 
-                manager.config["knowledge_bases"][name].update(
-                    binding_fields(embedding_selection, embedding_config)
-                )
+                kb_entry.update(binding_fields(embedding_selection, embedding_config))
             if rag_provider == PAGEINDEX_OSS_PROVIDER and pageindex_mode:
-                manager.config["knowledge_bases"][name]["pageindex_mode"] = pageindex_mode
+                kb_entry["pageindex_mode"] = pageindex_mode
             if search_mode:
-                manager.config["knowledge_bases"][name]["search_mode"] = search_mode
+                kb_entry["search_mode"] = search_mode
             if indexing_snapshot is not None and files:
                 pending_policy = indexing_snapshot.persisted_policy()
                 pending_policy["policy"] = "pending_pinned"
-                manager.config["knowledge_bases"][name]["pending_indexing_policy"] = pending_policy
+                kb_entry["pending_indexing_policy"] = pending_policy
             manager._save_config()
 
         progress_tracker = ProgressTracker(name, kb_base_dir)
@@ -3778,7 +3783,7 @@ async def _create_knowledge_base_owned(
 
         # Fast path: no files uploaded — create an empty KB ready for web
         # sources, GitHub sources, or later document uploads.
-        if not files:
+        if batch is None:
             progress_tracker.update(
                 ProgressStage.COMPLETED,
                 message_key="Knowledge base created (no documents yet).",
@@ -3807,42 +3812,46 @@ async def _create_knowledge_base_owned(
                 "task_id": None,
             }
 
-        uploaded_files, _ = await _save_uploaded_files_off_loop(
-            files, initializer.raw_dir, allowed_extensions=allowed_extensions, rel_paths=rel_paths
-        )
-
         progress_tracker.update(
             ProgressStage.PROCESSING_DOCUMENTS,
             message_key="Saved {{count}} files, preparing to process...",
-            message_params={"count": len(uploaded_files)},
+            message_params={"count": len(batch.paths)},
             current=0,
-            total=len(uploaded_files),
+            total=len(batch.paths),
         )
 
         from deeptutor.services.workspace.context import current_workspace_id
 
-        background_tasks.add_task(
+        await _begin(
+            background_tasks,
+            "create",
             run_initialization_task,
             initializer,
             task_id,
+            order={"kb_name": name, "base_dir": kb_base_dir, "task_id": task_id},
             storage_workspace_id=current_workspace_id(),
         )
 
-        logger.info(f"KB '{name}' created, processing {len(uploaded_files)} files in background")
+        logger.info(f"KB '{name}' created, processing {len(batch.paths)} files in background")
 
         return {
-            "message": f"Knowledge base '{name}' created. Processing {len(uploaded_files)} files in background.",
+            "message": f"Knowledge base '{name}' created. Processing {len(batch.paths)} files in background.",
             "name": name,
-            "files": uploaded_files,
+            "files": batch.files,
+            "import_report": batch.report,
             "task_id": task_id,
         }
 
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Failed to create KB: {e}")
-        logger.debug(traceback.format_exc())
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.exception("Failed to create KB: %s", e)
+        if progress_tracker is not None:
+            # It is in the list by now, where it says why and can be tried again.
+            progress_tracker.fail(e)
+        elif batch is not None:
+            batch.undo()
+        raise HTTPException(status_code=500, detail=str(explain(e))) from e
 
 
 async def run_reindex_task(
@@ -4031,28 +4040,27 @@ async def run_reindex_task(
                         f"Re-index terminal state was not persisted for '{kb_name}'."
                     )
                 manager = KnowledgeBaseManager(base_dir=str(base_path))
-                # ProgressTracker persists through its own manager instance. Refresh
-                # this cached instance before clearing flags so stale processing
-                # state cannot overwrite the completed status it just wrote.
-                manager.config = manager._load_config()
-                # Clear the legacy mismatch / needs_reindex flags now that an
-                # index version matching the active config exists on disk.
-                kb_entry = manager.config.get("knowledge_bases", {}).get(kb_name) or {}
-                if kb_entry.get("status") != ("processing" if candidate_root else "ready"):
-                    raise RuntimeError(
-                        f"Re-index terminal state was not persisted for '{kb_name}'."
-                    )
-                if candidate_root is not None:
-                    return
-                mutated = False
-                if signature_hash != LIGHTRAG_PROVIDER and kb_entry.get("needs_reindex"):
-                    kb_entry["needs_reindex"] = False
-                    mutated = True
-                if signature_hash != LIGHTRAG_PROVIDER and kb_entry.get("embedding_mismatch"):
-                    kb_entry.pop("embedding_mismatch", None)
-                    mutated = True
-                if mutated:
-                    manager._save_config()
+                # ProgressTracker persists through its own manager instance. The
+                # transaction starts from the completed status it just wrote.
+                with manager.catalog_transaction() as catalog:
+                    # Clear the legacy mismatch / needs_reindex flags now that an
+                    # index version matching the active config exists on disk.
+                    kb_entry = catalog["knowledge_bases"].get(kb_name) or {}
+                    if kb_entry.get("status") != ("processing" if candidate_root else "ready"):
+                        raise RuntimeError(
+                            f"Re-index terminal state was not persisted for '{kb_name}'."
+                        )
+                    if candidate_root is not None:
+                        return
+                    mutated = False
+                    if signature_hash != LIGHTRAG_PROVIDER and kb_entry.get("needs_reindex"):
+                        kb_entry["needs_reindex"] = False
+                        mutated = True
+                    if signature_hash != LIGHTRAG_PROVIDER and kb_entry.get("embedding_mismatch"):
+                        kb_entry.pop("embedding_mismatch", None)
+                        mutated = True
+                    if mutated:
+                        manager._save_config()
 
             with _tell_waits(progress_tracker):
                 success = await rag_service.initialize(
@@ -4157,9 +4165,19 @@ async def reindex_knowledge_base(
         force_reindex = str(kb_entry.get("status") or "").lower() == "error"
         from deeptutor.knowledge.indexing_run import visible_run
 
+        waiting = await library_work.unfinished(kb_base_dir, kb_name)
+        rebuild = next((one for one in waiting if library_work.operation_of(one) == "reindex"), None)
+        if rebuild and not (isinstance(embedding_model, str) and embedding_model):
+            # Pressed twice, or it waits for files that are just being added.
+            return {
+                "message": f"Re-indexing '{kb_name}' in the background.",
+                "task_id": library_work.task_of(rebuild),
+                "noop": False,
+            }
         previous_run = visible_run(kb_base_dir / kb_name)
         if previous_run:
-            if previous_run["state"] == "running":
+            # What the ledger knows of ends first. Anything else keeps its right.
+            if previous_run["state"] == "running" and not waiting:
                 raise HTTPException(
                     status_code=409, detail="An indexing worker still owns this knowledge base."
                 )
@@ -4228,10 +4246,12 @@ async def reindex_knowledge_base(
         ):
             from deeptutor.services.rag.embedding_binding import binding_fields
 
-            kb_entry.update(binding_fields(embedding_selection, embedding_config))
-            kb_entry["needs_reindex"] = False
-            kb_entry["status"] = "ready"
-            manager._save_config()
+            with manager.catalog_transaction() as catalog:
+                kb_entry = catalog["knowledge_bases"][kb_name]
+                kb_entry.update(binding_fields(embedding_selection, embedding_config))
+                kb_entry["needs_reindex"] = False
+                kb_entry["status"] = "ready"
+                manager._save_config()
             return {
                 "message": "Embedding model updated for the empty knowledge base.",
                 "task_id": None,
@@ -4286,8 +4306,17 @@ async def reindex_knowledge_base(
             manager, kb_name, task_id, "Queueing re-index...", status="initializing"
         )
 
-        background_tasks.add_task(
+        await _begin(
+            background_tasks,
+            "reindex",
             run_reindex_task,
+            order={
+                "kb_name": kb_name,
+                "base_dir": kb_base_dir,
+                "task_id": task_id,
+                "signature_hash": signature_hash,
+                "embedding_selection": embedding_selection,
+            },
             kb_name=kb_name,
             base_dir=str(kb_base_dir),
             task_id=task_id,
@@ -4375,11 +4404,23 @@ async def get_indexing_run(kb_name: str):
 
 @router.post("/knowledge-bases/{kb_name}/indexing-run/{task_id}/cancel")
 async def cancel_indexing_run(kb_name: str, task_id: str):
-    from deeptutor.knowledge.indexing_run import request_cancel
+    from deeptutor.knowledge.indexing_run import IndexingCancelled, request_cancel
 
     _, name, base_dir = _writable_kb(kb_name)
     if not request_cancel(base_dir / name, task_id):
-        raise HTTPException(status_code=409, detail="This indexing run is no longer active.")
+        # Its turn has not come yet, or it has not begun to index.
+        operation = await library_work.stop(base_dir, name, task_id)
+        if operation is None:
+            raise HTTPException(status_code=409, detail="This indexing run is no longer active.")
+        tracker = ProgressTracker(name, base_dir)
+        tracker.task_id = task_id
+        failure = tracker.fail(
+            IndexingCancelled("Cancelled before it began."), kb_usable=operation != "create"
+        )
+        TaskIDManager.get_instance().update_task_status(task_id, "cancelled", error=str(failure))
+        get_task_stream_manager().emit_failed(
+            task_id, str(failure), **_exception_failure_metadata(failure)
+        )
     return {
         "cancel_requested": True,
         "message": "Cancellation takes effect at the next safe boundary; completed parser outputs remain reusable.",
@@ -4515,48 +4556,40 @@ async def websocket_progress(websocket: WebSocket, kb_name: str):
                 await websocket.send_json({"type": "progress", "data": initial_progress})
                 return
 
-            if not task_metadata:
+            if not task_metadata and not await library_work.goes_on(
+                base_dir, kb_name, expected_task_id
+            ):
                 # Task IDs and background asyncio tasks are process-local. If
                 # the browser reconnects with an expected id that this process
                 # does not know, the server was restarted (or the task was
                 # evicted) and it cannot ever produce another event. Convert
                 # that orphan into a durable, retryable terminal state so both
                 # SSE and WebSocket consumers settle immediately.
-                error_message = (
-                    "Knowledge-base processing was interrupted by a server restart. "
-                    "Retry the operation to continue."
-                )
                 if progress_task_id == expected_task_id and stage not in {
                     "completed",
                     "error",
                 }:
                     progress_tracker.task_id = expected_task_id
-                    progress_tracker.update(
-                        ProgressStage.ERROR,
-                        message=error_message,
-                        error=error_message,
-                        error_code="knowledge_task_interrupted",
-                        retryable=True,
-                    )
+                    _tell_interrupted(progress_tracker, expected_task_id)
                     initial_progress = progress_tracker.get_progress()
                 else:
                     initial_progress = {
                         "kb_name": kb_name,
                         "task_id": expected_task_id,
                         "stage": "error",
-                        "message": error_message,
-                        "error": error_message,
+                        "message": _INTERRUPTED,
+                        "error": _INTERRUPTED,
                         "error_code": "knowledge_task_interrupted",
                         "retryable": True,
                         "progress_percent": 0,
                         "timestamp": datetime.now().isoformat(),
                     }
-                get_task_stream_manager().emit_failed(
-                    expected_task_id,
-                    error_message,
-                    error_code="knowledge_task_interrupted",
-                    retryable=True,
-                )
+                    get_task_stream_manager().emit_failed(
+                        expected_task_id,
+                        _INTERRUPTED,
+                        error_code="knowledge_task_interrupted",
+                        retryable=True,
+                    )
                 await websocket.send_json({"type": "progress", "data": initial_progress})
                 return
 
@@ -4881,8 +4914,19 @@ async def sync_folder(kb_name: str, folder_id: str, background_tasks: Background
 
         # Add background task to process files
         accepted_snapshot = _freeze_append_indexing(kb_name, kb_base_dir, kb_provider)
-        background_tasks.add_task(
+        await _begin(
+            background_tasks,
+            "upload",
             run_upload_processing_task,
+            order={
+                "kb_name": kb_name,
+                "base_dir": kb_base_dir,
+                "task_id": task_id,
+                "files": [_raw_relative(Path(path), Path(folder_path)) for path in files_to_process],
+                "folder_id": folder_id,
+                "folder_root": folder_path,
+                "image_analysis": None,
+            },
             accepted_indexing_snapshot=accepted_snapshot,
             kb_name=kb_name,
             base_dir=str(kb_base_dir),

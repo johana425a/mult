@@ -31208,7 +31208,7 @@
     },
     "/api/memory/runs/start": {
       "post": {
-        "description": "Start one consolidator mode and return a run handle.\n\nThe run survives client disconnects; reconnect via\n``GET /runs/{id}/events?since=N``.",
+        "description": "Start one consolidator mode and return a run handle.\n\nThe run survives client disconnects and a restart of the app; reconnect\nvia ``GET /runs/{id}/events?since=N``. When another run still writes the\ndocument, this one waits for its turn.",
         "operationId": "start_run_api_memory_runs_start_post",
         "parameters": [
           {

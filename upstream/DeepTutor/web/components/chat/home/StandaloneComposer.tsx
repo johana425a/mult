@@ -19,7 +19,6 @@
 
 import { ResourceReuseContext, useResourceReusePolicy } from "./ResourceReuse";
 import { retainedKnowledgeBases } from "@/lib/resource-reuse";
-import { knowledgeBaseRef } from "@/lib/knowledge-helpers";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { MessageSquare } from "lucide-react";
@@ -527,32 +526,6 @@ function StandaloneComposerImpl({
   );
 
   // ── Picker handlers ───────────────────────────────────────────
-  // PageIndex-OSS bases are mutually exclusive — the engine answers from one
-  // index at a time, so picking a second silently dropped the first.
-  const handleToggleKB = useCallback(
-    (name: string) => {
-      const providerOf = (kbName: string) => {
-        const kb = knowledgeBases.find((item) => knowledgeBaseRef(item) === kbName);
-        return (
-          (kb?.metadata?.rag_provider as string | undefined) ||
-          (kb?.statistics?.rag_provider as string | undefined) ||
-          ""
-        );
-      };
-      if (selectedKnowledgeBases.includes(name)) {
-        applyKnowledgeBases(selectedKnowledgeBases.filter((kb) => kb !== name));
-        return;
-      }
-      const kept =
-        providerOf(name) === "pageindex-oss"
-          ? selectedKnowledgeBases.filter(
-              (kb) => providerOf(kb) !== "pageindex-oss",
-            )
-          : selectedKnowledgeBases;
-      applyKnowledgeBases([...kept, name]);
-    },
-    [applyKnowledgeBases, knowledgeBases, selectedKnowledgeBases],
-  );
 
   // The selected agent lives *in* `selectedKnowledgeBases` — one list reaches
   // the backend, and an agent is a member of it — so there is no second piece
@@ -564,6 +537,14 @@ function StandaloneComposerImpl({
   const selectedKbOnly = useMemo(
     () => selectedKnowledgeBases.filter((name) => !agentNameSet.has(name)),
     [agentNameSet, selectedKnowledgeBases],
+  );
+  const handleKnowledgeBasesChange = useCallback(
+    (refs: string[]) =>
+      applyKnowledgeBases([
+        ...selectedKnowledgeBases.filter((name) => agentNameSet.has(name)),
+        ...refs,
+      ]),
+    [agentNameSet, applyKnowledgeBases, selectedKnowledgeBases],
   );
   const handleSelectAgent = useCallback(
     (name: string | null) => {
@@ -877,7 +858,7 @@ function StandaloneComposerImpl({
         capabilities={resolvedCapabilities}
         onSetCapMenuOpen={setCapMenuOpen}
         onSetSpaceMenuOpen={setSpaceMenuOpen}
-        onToggleKB={handleToggleKB}
+        onKnowledgeBasesChange={handleKnowledgeBasesChange}
         onSelectLLM={applyLLMSelection}
         onSelectNotebookPicker={() => setShowNotebookPicker(true)}
         onSelectBookPicker={() => setShowBookPicker(true)}

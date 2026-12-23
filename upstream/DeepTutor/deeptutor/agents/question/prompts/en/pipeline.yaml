@@ -236,6 +236,7 @@ quiz_step:
     - If ``question_type`` is ``short_answer``: a concept-style Q&A — expected answer is a few sentences. Omit ``options`` (or null). ``correct_answer`` is the reference answer text.
     - If ``question_type`` is ``written``: a longer essay-style answer (a paragraph or more of discussion). Omit ``options`` (or null). ``correct_answer`` is the reference answer text.
     - If ``question_type`` is ``coding``: omit ``options`` (or null). ``correct_answer`` is the reference code / pseudocode / algorithm.
+    - When the answer rests on data or a calculation, work it out completely before ``FINISH``; ``correct_answer`` is what came out, and the steps are in ``explanation``. <<rule:calculation>>
     - The question must align tightly with the template's ``topic`` and respect the template's ``difficulty``.
     - The question must NOT duplicate or near-duplicate any entry in "Already-generated questions this turn".
     - When you used something you looked up, say in ``explanation`` where the learner can find it: the file and the page, the book, or the web address. Never write the internal ids of tool results.

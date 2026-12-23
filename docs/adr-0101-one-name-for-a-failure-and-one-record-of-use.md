@@ -9,6 +9,7 @@
 - 価格表が三つあり、どれも古く、知らないモデルを `gpt-4o-mini` の価格で計算していました。
 - Host の部品が使う名前（`QUOTA`、`ACCOUNT_TOKEN_INVALID`、`TIMEOUT` など）の一部を、会話の復旧が知りませんでした。残高がないときにも「もう一度お試しください」と案内することがありました。
 - 証明書の確認に失敗したときは、画面では「接続が途切れた」と出て、直し方が分かりませんでした。
+- 提供元の安全確認が一度でも内容を止めると（毒素についての質問、読んだ資料の一節など）、同じ会話の後の質問も、すべて失敗していました。モデルは毎回、会話の全体を読むからです。画面は「もう一度」とだけ案内し、頼み直しても同じ結果でした。
 
 ## 決定
 
@@ -19,6 +20,10 @@
 - 待ち時間がヘッダーになく、文の中だけにあるときも読み取ります。Gemini は一分あたりの制限にも、残高がないときと同じ「quota」の文を返すので、制限の名前（`PerMinute`、`PerDay`）で区別します。一日分を使い切ったときも短い待ち時間を示すため、待ち時間だけでは決めません。
 - 頼み直すまでの待ち時間は `tell_model_waits` で画面に伝えられます。前は、本の作成が最長 155 秒、理由を示さずに待っていました。
 - 学習者への文は `turn_recovery.py` と画面の `learner-failure.ts` が持ちます。`model_tls_failed` と `spending_limit_reached` に専用の案内を加えます。
+- 提供元の安全確認が止めたときの名前は `model_declined` です。要求を断る形（DeepSeek の `Content Exists Risk` など）も、途中で終わる形（`content_filter`、Claude の `refusal`、Zhipu の `sensitive`）も同じです。学習者には、言い方を変えるか、別のモデルを選ぶように案内します。
+- 止められた部分は、同じモデルへの後の要求に入れません（`integration/harness/declined_history.mjs`）。止められた要求は、まず、そのモデルがまだ読んでいない部分（直前の回答、答えのない質問、読んだばかりの資料）を除いて頼み直します。それでも止められたら、今の質問だけで頼みます。追加の要求は二回までです。止められる要求を何度も送ると、提供元が口座を止めることがあるためです。
+- 除いた場所には、モデル向けの短い注記を置きます。モデルは、見えない部分を推測せず、学習者にそう伝えます。会話の画面と履歴には、すべて残ります。別のモデルを選ぶと、そのモデルには全体を渡します。何を除いたかは会話ごとに保存するので、アプリを閉じても残ります。
+- 安全確認を避けるために、内容を書き換えたり、言い換えたりはしません。今の質問そのものが止められたら、そのまま学習者に伝えます。
 - `tests/fixtures/model_failures.json` を、四つの場所の共通の約束とします。名前を増やすときは、ここから増やします。
 
 ### 使用量
@@ -42,6 +47,6 @@
 
 ## 確認
 
-`tests/test_usage_record.py` は、価格の計算、二重の記録、再送、知らない口座、上限、途中の回答を止めないことを確かめます。`tests/test_model_failures_shared.py`、`integration/harness/test/model_failures.test.mjs`、`tests/learner-failure.test.mjs` は、共通の約束を読みます。`integration/harness/test/model_connections.test.mjs` は、実際の Host の一つの依頼で、記録の番号が会話の番号と同じであること、記録先が一度落ちても届くこと、文章が含まれないことを確かめます。
+`tests/test_usage_record.py` は、価格の計算、二重の記録、再送、知らない口座、上限、途中の回答を止めないことを確かめます。`tests/test_model_failures_shared.py`、`integration/harness/test/model_failures.test.mjs`、`tests/learner-failure.test.mjs` は、共通の約束を読みます。`integration/harness/test/declined_history.test.mjs` は、止められた質問、回答、資料のそれぞれで、次の質問に答えが返ることと、要求の回数を確かめます。`integration/harness/test/model_connections.test.mjs` は、実際の Host の一つの依頼で、記録の番号が会話の番号と同じであること、記録先が一度落ちても届くこと、文章が含まれないことを確かめます。
 
 画面の費用は公式の標準価格による計算で、請求額ではありません。中国の祝日の割引、地域の割増、優先処理、画像、音声、検索の料金は含みません。本物の請求とは、まだ比べていません。

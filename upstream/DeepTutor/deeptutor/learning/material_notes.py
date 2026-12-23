@@ -21,6 +21,7 @@ from __future__ import annotations
 import asyncio
 from bisect import bisect_left, bisect_right
 from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from functools import cached_property, partial
 import hashlib
@@ -32,13 +33,17 @@ from pathlib import Path
 import re
 import sys
 import time
+from typing import Any
 import weakref
 
 from deeptutor.learning.corpus_index import build_materials_manifest, by_place
 from deeptutor.learning.document_pieces import headline
 from deeptutor.learning.lesson_brief import place_label, run_label, tokens_of
 from deeptutor.learning.models import SourcePlace
+from deeptutor.services import background_work
+from deeptutor.services.llm.metrics import TurnUsage, current_usage
 from deeptutor.utils.passages import tokens_in
+from integration import background_work as ledger
 
 logger = logging.getLogger(__name__)
 
@@ -810,7 +815,7 @@ async def read_materials(
             reading._rows[at] = rows
         elif key in running or (able and not (ends and material in growing)):
             reading._begin[at] = partial(
-                _begin, key, part, dict(names), language, ask or _ask_the_model, reply_tokens
+                _begin, key, part, dict(names), language, ask, reply_tokens
             )
             reading._tasks[at] = running.get(key) or reading._begin[at]()
     return reading
@@ -864,7 +869,7 @@ def _begin(
     part: _Part,
     names: Mapping[str, str],
     language: str,
-    ask: Ask,
+    ask: Ask | None,
     reply_tokens: int,
 ) -> _Task:
     if task := _being_read(key):
@@ -875,9 +880,14 @@ def _begin(
         def reached(passages: int) -> None:
             _reached[task] = max(passages, _reached.get(task, 0))
 
+        if ask is None:
+            with suppress(ledger.HostAway):
+                return await _through_the_ledger(key, part, names, language, reply_tokens, reached)
         async with gate:
             reached(0)
-            rows, finished = await _take_notes(part, names, language, ask, reply_tokens, reached)
+            rows, finished = await _take_notes(
+                part, names, language, ask or _ask_the_model, reply_tokens, reached
+            )
         if finished:
             await asyncio.to_thread(_keep, key, rows)
         return rows
@@ -891,6 +901,102 @@ def _begin(
     task = _running[key] = asyncio.create_task(read(), name="deeptutor-material-notes")
     task.add_done_callback(over)
     return task
+
+
+# -- as work of the ledger -----------------------------------------------------
+#
+# A part is one piece of work: a learner who closes the app while a textbook is
+# being read finds its notes going on at the next start (ADR 0104).
+
+_KIND, _STEP = "material-notes", "notes"
+#: Who in this process hears how far a part is, and counts what it uses.
+_waiting_here: dict[str, tuple[Callable[[int], None], TurnUsage | None]] = {}
+
+
+async def _through_the_ledger(
+    key: str,
+    part: _Part,
+    names: Mapping[str, str],
+    language: str,
+    reply_tokens: int,
+    reached: Callable[[int], None],
+) -> list[_Row]:
+    # The text itself lies beside the notes and goes when they are there.
+    await asyncio.to_thread(_put_down, key, part, names)
+    _waiting_here[key] = reached, current_usage.get()
+    first, last = part.stretches[0], part.stretches[-1]
+    title = names.get(first.material) or first.material
+    try:
+        found = await background_work.done(
+            _KIND,
+            key,
+            title=f"{title} {_span((first, last), chinese=language == 'zh')}".rstrip(),
+            input={"language": language, "reply_tokens": reply_tokens},
+            targets=[f"{_KIND}:{key}"],
+            priority="next",
+            gone=True,  # Asked for only when no notes are kept.
+        )
+    finally:
+        _waiting_here.pop(key, None)
+    return [_Row(*row) for row in found[_STEP]["rows"]]
+
+
+async def _steps(_work: ledger.Work) -> list[ledger.Step]:
+    return [{"key": _STEP}]
+
+
+async def _one_step(_step: ledger.Step, work: ledger.Work) -> dict[str, Any]:
+    part, names = await asyncio.to_thread(_taken_up, work.key)
+    reached, usage = _waiting_here.get(work.key, (lambda _passages: None, None))
+    reached(0)
+    token = current_usage.set(usage or current_usage.get())
+    try:
+        rows, finished = await _take_notes(
+            part,
+            names,
+            work.input["language"],
+            _ask_the_model,
+            work.input["reply_tokens"],
+            reached,
+        )
+    finally:
+        current_usage.reset(token)
+    if finished:
+        await asyncio.to_thread(_keep, work.key, rows)
+    return {"rows": [[row.first, row.last, row.title, row.text] for row in rows]}
+
+
+async def _product(work: ledger.Work) -> dict[str, Any] | None:
+    if await work.result(_STEP) is None:
+        return None
+    await asyncio.to_thread(_text_of(work.key).unlink, missing_ok=True)
+    return {}
+
+
+ledger.define_work(
+    _KIND, ledger.Kind(_steps, _one_step, _product, scope=background_work.scope)
+)
+
+
+def _text_of(key: str) -> Path:
+    return _folder() / f"{key}.part"
+
+
+def _put_down(key: str, part: _Part, names: Mapping[str, str]) -> None:
+    from deeptutor.services.file_io import atomic_write_text
+
+    rows = [[s.material, s.number, s.place, s.heading, s.text] for s in part.stretches]
+    used = {s.material: names[s.material] for s in part.stretches if s.material in names}
+    text = json.dumps({"names": used, "stretches": rows}, ensure_ascii=False)
+    atomic_write_text(_text_of(key), text)
+
+
+def _taken_up(key: str) -> tuple[_Part, dict[str, str]]:
+    kept = json.loads(_text_of(key).read_text(encoding="utf-8"))
+    rows = kept["stretches"]
+    stretches = [Stretch(material, number, tuple(place), heading, text)
+                 for material, number, place, heading, text in rows]  # fmt: skip
+    return _Part(tuple(stretches)), kept["names"]
 
 
 def _model() -> tuple[int, bool]:

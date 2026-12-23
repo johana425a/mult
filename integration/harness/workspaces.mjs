@@ -45,6 +45,7 @@ import { hostRequirement, hostCard, approvedOnce, reviewLines } from './permissi
 import { listsFiles, LIST_WITHOUT_COMMAND } from './listing_commands.mjs';
 import { routeRetryPolicy } from './step_retry.mjs';
 import { keepFinishedAnswer, sessionCompaction, writtenSummary } from './compaction.mjs';
+import { installDeclinedHistory } from './declined_history.mjs';
 import { ModelCalls } from './model_calls.mjs';
 import { readStateFile, writeStateFile } from './state_files.mjs';
 
@@ -432,6 +433,14 @@ export async function createWorkspaceAdapter(ctx, options) {
   const fullAccess = agent => Boolean(agent) && accessLevel(agent.id) === 'full';
   await installExtensionTools(ctx,{profile:options.profile,fullAccess,checkedPath:(agent,path,signal)=>surfaces.checkedPath(agent,path,signal)});
   await installRepairTools(ctx,{python:options.python,checkedPath:(agent,path,signal)=>surfaces.checkedPath(agent,path,signal)});
+  installDeclinedHistory(ctx, {
+    modelOf({ sessionId, provider, model }) {
+      const chosen = runRoutes.get(sessionId)?.resolved_model ?? { provider, model };
+      return `${chosen.provider}/${chosen.model}`;
+    },
+    saved: id => modelStates[id]?.declined,
+    async save(id, declined) { if (modelStates[id]) { modelStates[id].declined = declined; await saveModelStates(); } },
+  });
   // Official maintenance/compaction streams originate at the Host, not the
   // agent scope. Bind their credentials to the exact persisted session route.
   // Never use a different session's active route or borrow ambient credentials.
