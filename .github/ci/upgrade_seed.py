@@ -27,7 +27,8 @@ from portal.storage import Store  # noqa: E402
 
 FAKE_KEY = "sk-ci-not-a-real-key-0123456789"
 state = select_storage(OLD).state_root
-expected: dict = {"old_root": str(OLD), "state_root": str(state), "fake_key": FAKE_KEY}
+version = (OLD / ".deepsteam-installed").read_text(encoding="utf-8-sig").splitlines()[0].removeprefix("DeepSteam ").strip()
+expected: dict = {"old_root": str(OLD), "version": version, "state_root": str(state), "fake_key": FAKE_KEY}
 
 
 def insert(db, table: str, values: dict) -> None:
