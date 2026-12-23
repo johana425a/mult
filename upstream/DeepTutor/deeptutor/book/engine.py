@@ -58,6 +58,7 @@ from .agents.ideation_agent import IdeationAgent
 from .agents.page_planner import runnable_block
 from .agents.source_explorer import SourceExplorer
 from .agents.spine_synthesizer import SpineSynthesizer
+from .chapter_map import after_edits
 from .compiler import BookCompiler, CompilerOptions, keep_version, systemic_failure_reason
 from .errors import BookPausedError
 from .event_hub import close_book_bus, get_book_bus
@@ -150,34 +151,6 @@ def _body_key(block: Block) -> str:
     if block.type == BlockType.TEXT and "content" in (block.payload or {}):
         return "content"
     return "body"
-
-
-def _prune_concept_graph(spine: Spine) -> int:
-    """Drop graph nodes whose chapter no longer exists, and dangling edges.
-
-    The concept graph is built once, before the reader ever opens the spine
-    editor, and is never rebuilt. Deleting a chapter therefore left its concept
-    on the Overview page's map — the book's own front page contradicting its
-    table of contents. Pruning is deterministic and costs no model call; the
-    remaining graph is still the one that was synthesised, just without the
-    parts the reader removed.
-
-    Returns the number of nodes dropped.
-    """
-    graph = spine.concept_graph
-    if not graph.nodes:
-        return 0
-
-    live_chapters = {c.id for c in spine.chapters}
-    kept = [n for n in graph.nodes if not n.chapter_id or n.chapter_id in live_chapters]
-    dropped = len(graph.nodes) - len(kept)
-    if not dropped:
-        return 0
-
-    kept_ids = {n.id for n in kept}
-    graph.nodes = kept
-    graph.edges = [e for e in graph.edges if e.src in kept_ids and e.dst in kept_ids]
-    return dropped
 
 
 def _source_quality_summary(
@@ -294,6 +267,12 @@ def _generation_error_category(message: str) -> str:
     if any(token in text for token in ("parse", "invalid json", "validation")):
         return "content"
     return "unknown"
+
+
+def _is_authored(chapter: Chapter) -> bool:
+    """Whether *chapter* is one of the outline, and not a page that came to the book by itself."""
+    deep_dive = (chapter.__pydantic_extra__ or {}).get("deep_dive")
+    return not deep_dive and not _is_auto_overview(chapter)
 
 
 def _is_auto_overview(chapter: Chapter) -> bool:
@@ -1157,14 +1136,9 @@ class BookEngine:
         # The learner may have removed a chapter, or made one of pages that had none.
         spine.left_out = await asyncio.to_thread(self._left_out, book, spine.chapters)
 
-        # Chapters the reader deleted must not survive on the concept map.
-        dropped = _prune_concept_graph(spine)
-        if dropped:
-            self.storage.append_log(
-                book_id,
-                f"pruned {dropped} concept-graph node(s) for deleted chapters",
-                op="confirm_spine",
-            )
+        written = [chapter for chapter in spine.chapters if _is_authored(chapter)]
+        spine.concept_graph = after_edits(spine.concept_graph, written, book.title)
+        book.chapter_count = len(written)
 
         # ── Inject Overview chapter (idempotent) ─────────────────────
         spine = await self._ensure_overview_chapter(spine, book, stream=stream)

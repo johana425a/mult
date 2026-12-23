@@ -436,6 +436,53 @@ class TheChapterMap(unittest.TestCase):
             '  n4["03 · end"]', '  n1 --> n2', '  n1 --> n3', '  n1 --> n4'])
 
 
+class TheMapOfAnEditedOutline(ABook):
+    """The first page of a book shows the chapters that the reader has confirmed."""
+
+    def setUp(self):
+        super().setUp()
+        titles = ('酶', '抑制剂', '历史')
+        self.outline = [Chapter(id=f'c{n}', title=title, prerequisites=[before] if before else [], order=n)
+                        for n, (title, before) in enumerate(zip(titles, ('', '酶', '')), 1)]
+        self.storage.delete_page('b1', 'p1')
+        self.map = spine_synthesizer._build_chapter_map(self.outline, ConceptGraph(), book_title='生化')
+
+    async def confirmed(self, *chapters: Chapter) -> tuple[list[str], list[tuple[str, str]], Book]:
+        await self.engine.confirm_spine(
+            book_id='b1', auto_compile=False,
+            edited_spine=Spine(book_id='b1', chapters=list(chapters), concept_graph=self.map))
+        spine = self.storage.load_spine('b1')
+        overview = next(page for page in self.storage.list_pages('b1') if page.chapter_id == spine.chapters[0].id)
+        drawn = next(block for block in overview.blocks if block.type == BlockType.CONCEPT_GRAPH)
+        graph = ConceptGraph.model_validate(drawn.payload['graph'])
+        names = {node.id: node.label for node in graph.nodes}
+        self.assertIn(f'n1(["{names[graph.nodes[0].id]}"])', drawn.payload['code']['content'])
+        return (list(names.values()), [(names[edge.src], names[edge.dst]) for edge in graph.edges],
+                self.storage.load_book('b1'))
+
+    async def test_what_was_not_touched_stays(self):
+        names, arrows, book = await self.confirmed(*self.outline)
+        self.assertEqual(names, ['生化', '酶', '抑制剂', '历史'])
+        self.assertEqual(arrows, [('酶', '抑制剂'), ('生化', '酶'), ('生化', '历史')])
+        self.assertEqual(book.chapter_count, 3)
+
+    async def test_a_chapter_that_was_renamed_moved_added_or_removed(self):
+        enzymes, inhibitors, history = self.outline
+        inhibitors.title = '竞争性抑制'
+        names, arrows, book = await self.confirmed(history, inhibitors, Chapter(id='ch_new_1', title='糖代谢'))
+        self.assertEqual(names, ['生化', '历史', '竞争性抑制', '糖代谢'])
+        self.assertEqual(arrows, [('生化', '历史'), ('生化', '竞争性抑制'), ('生化', '糖代谢')])
+        self.assertEqual(book.chapter_count, 3)
+
+    async def test_an_old_map_of_concepts_is_left_alone(self):
+        self.map = ConceptGraph(nodes=[ConceptNode(id='a', label='活化能'), ConceptNode(id='b', label='过渡态')],
+                                edges=[ConceptEdge(src='a', dst='b')])
+        await self.engine.confirm_spine(
+            book_id='b1', auto_compile=False,
+            edited_spine=Spine(book_id='b1', chapters=self.outline, concept_graph=self.map))
+        self.assertEqual(self.storage.load_spine('b1').concept_graph, self.map)
+
+
 class ABookTakenOut(unittest.TestCase):
     """The Markdown a reader takes away from the app."""
 

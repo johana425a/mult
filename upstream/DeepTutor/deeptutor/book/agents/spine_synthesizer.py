@@ -49,6 +49,7 @@ from deeptutor.utils.model_replies import (
     words,
 )
 
+from ..chapter_map import with_root
 from ..errors import OutlineUnavailable
 from ..evidence import balanced_slice, excerpt_of
 from ..materials import BookMaterials
@@ -691,24 +692,7 @@ def _build_chapter_map(
                 ConceptEdge(src=src_slug, dst=dst_slug, relation="depends_on", rationale="")
             )
 
-    # ── Virtual root for disconnected graphs ──────────────────────────
-    incoming = {e.dst for e in edges}
-    roots = [n for n in nodes if n.id not in incoming]
-    if len(roots) > 1 and book_title:
-        root_slug = _slug(book_title) or "book"
-        if root_slug in {n.id for n in nodes}:
-            root_slug = f"{root_slug}_root"
-        root_node = ConceptNode(
-            id=root_slug,
-            label=book_title,
-            description="",
-            weight=1.0,
-        )
-        nodes.insert(0, root_node)
-        for rn in roots:
-            edges.append(ConceptEdge(src=root_slug, dst=rn.id, relation="related", rationale=""))
-
-    return ConceptGraph(nodes=nodes, edges=edges)
+    return with_root(ConceptGraph(nodes=nodes, edges=edges), book_title)
 
 
 def _remove_cycles(graph: ConceptGraph) -> ConceptGraph:
