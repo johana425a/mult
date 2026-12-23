@@ -1,4 +1,4 @@
-# ADR 0088 計算と知識ベースの検索に、コマンドの許可を求めない
+# ADR 0088 計算、知識ベースの検索、ファイルの一覧に、コマンドの許可を求めない
 
 ## 背景
 
@@ -7,6 +7,7 @@
 1. 阻害剤の Ki や、表から Km と Vmax を求めるだけの計算に、モデルは Python のコードを書いて `exec` を呼びました。「ワークスペースのみ」では、コマンドのたびに許可カードが出ます（[ADR 0017](adr-0017-host-permission-owner.md)）。学習者は、読めないコードの実行を計算のたびに承認していました。
 2. 会話に知識ベースを付けても、モデルは `exec` でフォルダーを調べ、資料を探しました。知識ベースのファイルは作業フォルダーにないので、見つかりません。知識ベースの説明は DeepTutor の検索ツールの名前だけを挙げ、Harness から呼ぶ手順（`invoke_surface_tool`）を書いていませんでした。
 3. 計算を正確にしても、小さいモデルは単位を間違えます。細胞内の濃度を mmol/L のまま対数に入れ、ATP の加水分解の ΔG を −52.7 kJ/mol ではなく −34.9 kJ/mol のように答えました（`gpt-6-luna` は 8 回中 6 回が誤り）。μmol を mol で割り、kcat を 100 万倍にした答えもありました。
+4. 3 つの PDF を付けた質問で、`deepseek-flash` はまず `Get-ChildItem -Recurse` を実行しようとし、学習者に許可を求めました。同じ要求を 24 回送り直すと、3 回がこのような一覧の命令で始まりました。それまでの試験で出た命令 14 件のうち、7 件はファイルの一覧でした（2026-12-23）。
 
 ## 決定
 
@@ -16,11 +17,12 @@
 - 対数を使う式で、単位の欄に mmol/L のような単位が残っているときは、その単位を名指しし、約分できるのはどんなときかを書きます。`deepseek-flash` が「単位は約分される」と書いて −34.9 kJ/mol のまま答えることがあったためです。そのときの要求を送り直すと、一般的な確認の文では 44 回中 23 回が誤り、名指しする文では 44 回中 0 回でした（2026-12-23）。
 - 計算は「何かを実行した」ことの根拠になりますが、「資料を読んだ」「ウェブで調べた」ことの根拠にはなりません（[ADR 0024](adr-0024-evidence-before-claims.md)）。
 - 作業の一覧では「計算」の行に最後の式を示します。開くと、式と結果が 1 行ずつ並びます。実行したコードの改行も残します。
+- ファイルを一覧にするだけ、または表示するだけの命令（`Get-ChildItem`、`ls`、`os.walk` など）は実行せず、許可も求めません（`integration/harness/listing_commands.mjs`）。`glob`、`catalog_workspace`、`read`、`read_document` を使うよう、モデルへ返します。この返事は 1 ターンに 1 回だけです。大きさや日付のように、これらのツールでは分からないことのためにもう一度出された命令には、今までどおり許可カードを出します。モデルへの指示と `exec` の説明にも、一覧に許可の要らないツールを挙げます。
 - 知識ベースを付けた質問では、検索ツールの呼び方と、作業フォルダーを探しても見つからないことを、質問のたびにモデルへ伝えます（`harness_turn._runtime_context`）。
 
 ## 確認
 
-`integration/harness/test/calculator.test.mjs`、`integration/harness/test/permission_policy.test.mjs`、`tests/test_evidence_guard.py`、`tests/test_harness_turn_controls.py`、`web/tests/activity-detail.spec.tsx`、`web/tests/trace-tools.test.ts`。
+`integration/harness/test/calculator.test.mjs`、`integration/harness/test/listing_commands.test.mjs`、`tests/management-workspace.test.mjs`、`integration/harness/test/permission_policy.test.mjs`、`tests/test_evidence_guard.py`、`tests/test_harness_turn_controls.py`、`web/tests/activity-detail.spec.tsx`、`web/tests/trace-tools.test.ts`。
 
 同じ日に、本物の 2 つのモデルで、338 の範囲の計算問題 10 問（吸光度、緩衝液、酵素の精製、酸化還元電位、DNA の長さ、kcat、平衡定数、ヘモグロビン、競合阻害、沈降係数）と、上の ΔG の問題 3 回を解かせました。
 

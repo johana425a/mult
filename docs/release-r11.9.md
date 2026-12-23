@@ -9,7 +9,7 @@ r11.8.1 の後の修正をまとめた版です。モデルが知識を間違え
 - **質問をよく読んでから答える**　同じモデルに直接聞くと正しいのに、DeepSteam の中では間違えることが増えていた原因を三つ直しました（[ADR 0093](https://github.com/johana425a/mult/blob/main/docs/adr-0093-a-question-is-read-before-it-is-answered.md)）。
 - **長い資料を最後まで読む**　長い PDF、Word、電子書籍を、要約、出題、調査レポートのどれでも終わりまで読みます。スキャンの文字の読み取りは会話の裏で進みます（[ADR 0089](https://github.com/johana425a/mult/blob/main/docs/adr-0089-only-the-pages-a-step-needs.md)、[ADR 0092](https://github.com/johana425a/mult/blob/main/docs/adr-0092-a-task-with-many-files.md)）。
 - **授業は選んだモデルで作る**　授業の画面で選んだモデルが使われず、いつも既定のモデルが作っていた問題を直しました。
-- **計算のたびに許可を求めない**　計算は専用の計算機能で行い、単位の取り違えも指摘します（[ADR 0088](https://github.com/johana425a/mult/blob/main/docs/adr-0088-arithmetic-without-permission.md)）。
+- **計算やファイルの一覧で許可を求めない**　計算は専用の計算機能で行い、単位の取り違えも指摘します。資料を一覧にするだけのコマンドも、実行の許可を尋ねずに済むようにしました（[ADR 0088](https://github.com/johana425a/mult/blob/main/docs/adr-0088-arithmetic-without-permission.md)）。
 - **キーを読める形で残さない**　API キーと ChatGPT のサインインを、Windows のアカウントで保護して保存します（[ADR 0091](https://github.com/johana425a/mult/blob/main/docs/adr-0091-keys-sealed-for-the-windows-account.md)）。
 - **会話とデスクトップ版**　失敗した回答の続き、画像の添付、コピー、フォルダーの読み込みなど、会話の途中で起きる不具合を直しました。
 - **記憶のページ**　読んでいない記録を「読んだ」と数える問題を直し、画面の言葉をわかりやすくしました（[ADR 0096](https://github.com/johana425a/mult/blob/main/docs/adr-0096-live-progress-and-read-marks.md)、[ADR 0097](https://github.com/johana425a/mult/blob/main/docs/adr-0097-pages-in-the-learners-words.md)）。

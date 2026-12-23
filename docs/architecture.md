@@ -27,6 +27,7 @@ flowchart TD
 | タスクの状態遷移とエラー情報の構造化 | [`execution_tasks.mjs`](../integration/harness/execution_tasks.mjs)、[`execution_errors.mjs`](../integration/harness/execution_errors.mjs) |
 | 学習支援ツールとの接続 | [`surface_tools.mjs`](../integration/harness/surface_tools.mjs) |
 | 許可のいらない計算 | [`calculator.mjs`](../integration/harness/calculator.mjs) |
+| 一覧にするだけの命令の見分け | [`listing_commands.mjs`](../integration/harness/listing_commands.mjs) |
 | 学習者の質問を最後に置く順番 | [`question_last.mjs`](../integration/harness/question_last.mjs) |
 | 道具の結果と一緒に返す、モデル自身の思考 | [`kept_thoughts.py`](../integration/kept_thoughts.py) |
 | OpenMAIC のイベント変換 | [`harness-agent.ts`](../upstream/OpenMAIC/lib/agent/runtime/harness-agent.ts) |
@@ -207,7 +208,7 @@ Partner が回答を保存する際には、公開形式の結果辞書と正式
 | 0085 | [名前とタイトルの数式は普通の文字で書く](adr-0085-plain-names.md) |
 | 0086 | [DeepSeek の思考の強さは「なし、低、高、最高」で、画面には効く値だけを並べる](adr-0086-what-deepseek-models-accept.md) |
 | 0087 | [学習者の資料を、調査レポートの出典として扱う](adr-0087-lectures-are-sources.md) |
-| 0088 | [計算と知識ベースの検索に、コマンドの許可を求めない](adr-0088-arithmetic-without-permission.md) |
+| 0088 | [計算、知識ベースの検索、ファイルの一覧に、コマンドの許可を求めない](adr-0088-arithmetic-without-permission.md) |
 | 0089 | [出題と調査レポートは資料を一度通して読み、各手順には必要なページだけを渡す。添付のスキャンは会話の裏で読む](adr-0089-only-the-pages-a-step-needs.md) |
 | 0090 | [風景のある二つの明るいテーマ](adr-0090-scenic-themes.md) |
 | 0091 | [キーは Windows のアカウントで保護して保存する](adr-0091-keys-sealed-for-the-windows-account.md) |

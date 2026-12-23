@@ -149,7 +149,7 @@ test('arithmetic has a tool of its own, so it needs no command and no card (ADR-
   const tool = ctx.registered.get('calculate');
   assert.deepEqual(tool.execute({ units: 'none', steps: ['Km = 3 / 0.75'] }, {}), { results: [{ name: 'Km', value: 4 }] });
   assert.equal(tool.isConcurrencySafe(), true);
-  assert.match(ctx.registered.get('exec').description, /use calculate, which needs no permission/);
+  assert.match(ctx.registered.get('exec').description, /calculate, and to list or read files glob, catalog_workspace, read or read_document: these need no permission/);
   assert.equal(policy.hostRequirement('calculate', {}, 'workspace').kind, 'allow');
 });
 
