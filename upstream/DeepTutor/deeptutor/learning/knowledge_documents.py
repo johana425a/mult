@@ -21,12 +21,12 @@ import hashlib
 import logging
 import mimetypes
 from pathlib import Path
-import re
 from typing import Any
 from urllib.parse import quote
 
 from deeptutor.learning.cut_documents import Row, about, passage, rows_of
 from deeptutor.learning.models import TopicSource, TopicSourceKind
+from deeptutor.utils.natural_order import by_number
 from deeptutor.utils.passages import shares
 
 logger = logging.getLogger(__name__)
@@ -134,14 +134,7 @@ def _first_of(names: list[str], room: int, *, goal: str, taught: Collection[str]
 def _place_in(path: str) -> tuple[Any, ...]:
     """A folder's own files come before its subfolders, and both by their numbers."""
     *folders, name = path.split("/")
-    return [_by_number(folder) for folder in folders], _by_number(name)
-
-
-def _by_number(name: str) -> list[tuple[int, str]]:
-    return [
-        (int(part), "") if part.isdecimal() else (-1, part.casefold())
-        for part in re.split(r"(\d+)", name)
-    ]
+    return [by_number(folder) for folder in folders], by_number(name)
 
 
 # -- one document ------------------------------------------------------------

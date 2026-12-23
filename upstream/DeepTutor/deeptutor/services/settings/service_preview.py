@@ -67,12 +67,13 @@ def media_result(raw: bytes, content_type: str, kind: str) -> dict:
 def _failure_reason(service: str, exc: Exception) -> str:
     from deeptutor.services.config.test_runner import connection_failure_code
 
-    text = str(exc)
-    if "requires base_url" in text or "No endpoint URL configured" in text:
+    # Some adapters name the setting itself, others the words of the page for it.
+    text = str(exc).lower().replace("_", " ")
+    if "requires base url" in text or "no endpoint url configured" in text:
         return "address_missing"
-    if "requires api_key" in text:
+    if "requires api key" in text:
         return "key_missing"
-    if service == "search" and "HTTP 404" in text:
+    if service == "search" and "http 404" in text:
         return "address_wrong"
     return connection_failure_code(exc)
 

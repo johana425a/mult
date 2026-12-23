@@ -197,6 +197,7 @@ async def _list(
     category: str,
     search: str,
     limit: int,
+    offset: int,
 ) -> QuestionBankOutcome:
     mode = (filter_mode or "all").strip().lower()
     if mode not in FILTERS:
@@ -222,6 +223,7 @@ async def _list(
         category_id = int(match["id"])
 
     capped = max(1, min(int(limit or DEFAULT_LIST_LIMIT), MAX_LIST_LIMIT))
+    skipped = max(0, int(offset or 0))
     result = await store.list_notebook_entries(
         category_id=category_id,
         uncategorized=mode == "uncategorized",
@@ -229,6 +231,7 @@ async def _list(
         is_correct=False if mode == "wrong" else None,
         search=search or "",
         limit=capped,
+        offset=skipped,
     )
     items = list(result.get("items") or [])
     total = int(result.get("total") or 0)
@@ -236,8 +239,10 @@ async def _list(
         return QuestionBankOutcome(
             ok=True,
             action="list",
-            text="No question-bank entries match that filter.",
-            summary={"count": 0, "total": 0, "filter": mode},
+            text=f"That was the last of {total} entries."
+            if total
+            else "No question-bank entries match that filter.",
+            summary={"count": 0, "total": total, "filter": mode},
         )
 
     header = f"Question bank — {mode}"
@@ -248,8 +253,11 @@ async def _list(
     header += f" ({len(items)} of {total}):"
     lines = [header, ""]
     lines.extend(_render_entry(entry) for entry in items)
-    if total > len(items):
-        lines.append(f"\n... {total - len(items)} more; raise `limit` or narrow with `search`.")
+    listed = skipped + len(items)
+    if total > listed:
+        lines.append(
+            f"\n... {total - listed} more; go on with offset={listed}, or narrow with `search`."
+        )
     lines.append(
         "\nThe number in [brackets] is the entry id — pass those ids to "
         "`organize` to file them into a category."
@@ -485,6 +493,7 @@ async def run_question_bank(
     entry_ids: Any = None,
     bookmarked: bool = True,
     limit: int = DEFAULT_LIST_LIMIT,
+    offset: int = 0,
     question: str = "",
     user_answer: str = "",
     correct_answer: str = "",
@@ -512,6 +521,7 @@ async def run_question_bank(
                 category=category,
                 search=search,
                 limit=limit,
+                offset=offset,
             )
         if verb in {"organize", "unfile"}:
             return await _organize(

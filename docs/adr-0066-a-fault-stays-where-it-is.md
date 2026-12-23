@@ -59,3 +59,14 @@
 ### 確認
 
 `web/tests/buttons-tell-failures.spec.tsx`、`session-list-failures.spec.tsx`、`goal-without-outline.spec.tsx`、`attach-files.spec.tsx`、`pending-attachments.test.ts`、`course-page-keeps-place.spec.tsx`、`refusals-say-why.spec.tsx`。同じ失敗をブラウザーと模擬モデルで起こし、直す前と後を比べました。Windows に入れたアプリでは確認していません。
+
+## 授業の途中でアプリを閉じた目標（2026-12-23 追記）
+
+授業の途中でアプリを閉じると、次に開いたとき、その授業は「途中で終わった」と記録されます。ところが、目標を押さえていた印は残りました。そのため「最初から学ぶ」、削除、名前の変更、大綱の変更は、「授業を止められませんでした」と断られ続けました。新しい授業を一度始めるまで直りません。
+
+- 目標を変える前に授業を止める処理（`cancel_turn_and_wait`）は、もう終わった授業、記録が消えた授業も「止まった」と数えます。印が残っていれば、ここで外します。断るのは、授業がまだ動いていて、止められなかったときだけです。
+- 前のアプリが目標を変えている途中で閉じられたときの印は、今のアプリが始まる前のものなら外します。
+
+提供元の設定を試すときの理由（`service_preview.py`）は、アドレスがない、キーがない、という文の言い回しが二通りあっても、同じ理由として扱います。
+
+`tests/test_a_goal_after_a_closed_lesson.py`、`tests/test_service_preview_reason.py`。

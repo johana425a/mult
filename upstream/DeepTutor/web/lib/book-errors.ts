@@ -48,8 +48,8 @@ export function bookErrorMessage(
   language?: unknown,
   action: LearnerActionKind = "action",
 ): string {
-  if (error instanceof BookApiError && error.code) {
-    const known = CODE_MESSAGES[error.code];
+  if (error instanceof BookApiError) {
+    const known = CODE_MESSAGES[error.code ?? ""];
     if (known) return t(known);
     const reason = modelFailureReason(error.detail);
     if (reason) return reason;

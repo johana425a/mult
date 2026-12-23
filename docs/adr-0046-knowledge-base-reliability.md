@@ -17,6 +17,7 @@
 11. **一覧が消える。** 知識ベースの一覧（`kb_config.json`）は、複数の処理が同時に読んで書いていました。後から書いた側が、先に書いた側の変更を消します。処理が終わったのに「処理中」のまま止まるのは、このためです。Windows では、ほかのプログラムがファイルを開いていて読めない瞬間もあります。そのときは空の一覧とみなし、次の保存で一覧全体を消していました。
 12. **移した知識ベースを戻せない。** 別の作業フォルダーへ移すと、元の場所に案内だけが残ります。その案内を「同じ名前がある」と数えたので、戻せませんでした。戻せない理由も英語のままでした。
 13. **テキストファイルが文字化けする。** Shift_JIS、Big5、EUC-KR のノートは、すべて中国語の GB18030 として読んでいました。日本語、繁体字中国語、韓国語の本文が、意味のない漢字の列としてモデルに届きます。西ヨーロッパの言語も同じでした。壊れたバイトが一つあると、中国語のファイル全体を読めませんでした。メモ帳が「Unicode」で保存したファイルは、知識ベースではまったく読めず、右側の表示欄は UTF-8 以外のファイルをすべて文字化けで見せました。学校や役所に多い GBK の Web ページは、先生役のモデルが開いても置き換え記号の列でした。文字コードをページの中にだけ書いているからです。
+14. **章の順に並ばない。** 漢数字は文字コードの順では「一、七、三、九、二」と並ぶので、「第三章」が「第二章」より前に出ました。画面の一覧では「第10章」も「第2章」の前でした。フォルダー全体や知識ベース全体から学習目標を作るときも、モデルは資料をこの順で受け取りました。
 
 ## 決定
 
@@ -66,6 +67,11 @@
 - 表示欄は、UTF-8 でないファイルをサービスに読ませます（`/api/file-preview/text`）。ブラウザーの側では文字コードを推測しません。
 - Web ページは、UTF-8 として正しければ UTF-8 とし、そうでなければサーバーの申告、ページの初めの行の申告、上の推測の順に決めます。サーバーがすべてのページを UTF-8 と申告していても、古いページを読めます。会話で開くページは Host（`integration/harness/public_web_fetch.mjs` の `pageEncoding`）、読書、知識ベース、調査で取り込むページは `decode_page` が、同じ順で決めます。
 
+### 資料の並び
+
+- ファイル、フォルダー、読書の棚の名前は、中の数字の順に並べます。第一章や「三、」のような漢数字、上册・中册・下册も数字として読みます。「三羧酸循环」のように言葉の一部になっている数字は、文字のまま扱います。
+- 決まりは `utils/natural_order.py`（`by_number`）と `web/lib/natural-order.ts`（`byNumber`）にあります。両方のテストが、同じ一覧 `web/tests/fixtures/names-in-order.json` を使います。
+
 ### 一覧は一人ずつ変える
 
 - 一覧を変える処理は、読み直してから書き終えるまで `services/config/catalog_lock.py` の錠を持ちます。別のプロセスとの間は、ファイルの錠（`kb_config.lock`）で順番を守ります。変えるのは自分の項目だけです。
@@ -90,6 +96,6 @@
 
 ## 確認
 
-`tests/test_knowledge_uploads.py` がアップロードと ZIP を、`tests/test_knowledge_catalog_changes.py` が一覧の変更を、`tests/test_knowledge_base_move.py` が移動を、`tests/test_text_encodings.py`、`web/tests/text-preview-encodings.spec.tsx`、`integration/harness/test/public_web_fetch.test.mjs` が文字コードを確認します。画面は `web/tests/knowledge-upload-report.spec.tsx`、`web/tests/composer-knowledge-bases.spec.tsx`、`web/tests/knowledge-task-logs.spec.tsx` が確認します。
+`tests/test_knowledge_uploads.py` がアップロードと ZIP を、`tests/test_knowledge_catalog_changes.py` が一覧の変更を、`tests/test_knowledge_base_move.py` が移動を、`tests/test_text_encodings.py`、`web/tests/text-preview-encodings.spec.tsx`、`integration/harness/test/public_web_fetch.test.mjs` が文字コードを、`tests/test_names_in_order.py` と `web/tests/natural-order.test.ts` が並びを確認します。画面は `web/tests/knowledge-upload-report.spec.tsx`、`web/tests/composer-knowledge-bases.spec.tsx`、`web/tests/knowledge-task-logs.spec.tsx` が確認します。
 
 `tests/test_knowledge_base_reliability.py`

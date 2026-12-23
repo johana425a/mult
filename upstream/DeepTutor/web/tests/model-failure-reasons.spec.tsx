@@ -35,6 +35,11 @@ describe('why the model wrote nothing', () => {
     const request = new BookApiError(
       `book api /books/confirm-spine → 502: ${REFUSED_KEY}`, 502, 'model_authentication_required', undefined, REFUSED_KEY)
     expect(said(request)).toContain('模型设置')
+    // The settings no longer hold the book's model, and trying again would not help.
+    const gone = 'The model this book is written with was removed or replaced in the settings. Choose its model again at the top of the book, then go on.'
+    expect(said(new BookApiError(gone, 502, 'model_selection_required'))).toMatch(/书籍生成模型.*重新选一个/)
+    // A refusal has no code, but words of its own.
+    expect(said(new BookApiError('A learning requirement is required', 422))).toBe('请填写学习目标。')
     // What nobody wrote for the reader stays out of sight.
     expect(said(new BookApiError('[deepseek] HTTP 402 Insufficient Balance', 500))).toBe('这次没创建成功，可以再试一次。')
   })

@@ -610,6 +610,7 @@
   "The original document image could not be read. Its content has not been recognized.": "The original document image could not be read. Its content has not been recognized.",
   "Source images exceed the lesson input limit. Select fewer complete pages or slides; no image was omitted.": "Source images exceed the lesson input limit. Select fewer complete pages or slides; no image was omitted.",
   "Connect or choose a model first.": "Connect or choose a model first.",
+  "The model this book is written with was removed or replaced in the settings. Choose its model again at the top of the book, then go on.": "The model this book is written with was removed or replaced in the settings. Choose its model again at the top of the book, then go on.",
   "Request failed ({{status}}). Try again later.": "Request failed ({{status}}). Try again later.",
   "Initializing classroom generation": "Initializing classroom generation",
   "Researching topic": "Researching topic",

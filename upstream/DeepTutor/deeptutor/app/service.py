@@ -408,20 +408,21 @@ class TurnApplicationService:
         command_id: str | None = None,
         timeout_seconds: float = 15.0,
     ) -> bool:
-        """Stop a live turn and wait until its owner has finished teardown."""
-        if not await self.cancel_turn(turn_id, command_id=command_id):
-            return False
+        """Stop a live turn and wait until its owner has finished teardown.
+
+        A turn that has ended by itself just now, or whose end was found after
+        a restart, needs no stop. It counts as stopped, too.
+        """
+        asked = await self.cancel_turn(turn_id, command_id=command_id)
         store, _runtime = self._resolve()
         deadline = time.monotonic() + max(0.0, float(timeout_seconds))
         released = False
         while True:
             turn = await store.get_turn(turn_id)
-            status = str((turn or {}).get("status") or "")
-            lease = await self.coordinator.get_lease(turn_id)
-            if turn is not None and status not in self._ACTIVE_TURN_STATUSES and lease is None:
-                released = True
-                break
-            if turn is None and lease is None:
+            over = turn is None or str(turn.get("status") or "") not in self._ACTIVE_TURN_STATUSES
+            if not (asked or over):
+                return False
+            if over and await self.coordinator.get_lease(turn_id) is None:
                 released = True
                 break
             if time.monotonic() >= deadline:

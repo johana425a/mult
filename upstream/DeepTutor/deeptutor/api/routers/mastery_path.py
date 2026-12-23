@@ -123,13 +123,22 @@ def _validate_runnable_modules(modules: list[LearningModule], *, status_code: in
             )
 
 
+#: Before that, another run of the app was at work.
+_STARTED = time.time()
+
+
 async def _cancel_active_learning_turn(book_id: str) -> None:
     learning_store = LearningStore()
     turns = _turn_application_service()
     lease = await asyncio.to_thread(learning_store.get_path_lease, book_id)
     if lease is not None:
         if lease.session_id == "__path_api__":
-            # Another administrative mutation owns the path. The caller's
+            if lease.acquired_at < _STARTED:
+                # The app was closed in the middle of it, and nobody ends it any more.
+                await asyncio.to_thread(
+                    learning_store.release_path_lease, book_id, turn_id=lease.turn_id
+                )
+            # Else another administrative mutation owns the path. The caller's
             # acquisition attempt will return a deterministic HTTP 409.
             return
         if await turns.cancel_turn_and_wait(lease.turn_id):

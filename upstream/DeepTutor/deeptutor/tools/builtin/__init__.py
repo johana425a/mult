@@ -1498,6 +1498,12 @@ class QuestionBankTool(_PromptHintsMixin, BaseTool):
                     description="For action='list'. Max entries to return (default 20, max 100).",
                     required=False,
                 ),
+                ToolParameter(
+                    name="offset",
+                    type="integer",
+                    description="For action='list'. Entries to skip, to go on where a list ended.",
+                    required=False,
+                ),
             ],
         )
 
@@ -1519,6 +1525,7 @@ class QuestionBankTool(_PromptHintsMixin, BaseTool):
             is_correct=bool(kwargs.get("is_correct", False)),
             bookmarked=bool(kwargs.get("bookmarked", True)),
             limit=int(kwargs.get("limit") or 20),
+            offset=int(kwargs.get("offset") or 0),
         )
         if not outcome.ok:
             return ToolResult(content=outcome.error, success=False)
