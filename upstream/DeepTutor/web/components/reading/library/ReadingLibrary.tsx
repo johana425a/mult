@@ -6,6 +6,7 @@ import { learningLibrary, libraryItemKey } from "@/lib/learning-library";
 import { byNumber } from "@/lib/natural-order";
 import { activeWorkspaceId } from "@/lib/workspace-scope";
 import { useCreateRequest, useLibraryFilter, workspaceName } from "@/components/learning/LibraryWorkspace";
+import { useUntilPrepared } from "@/hooks/useUntilPrepared";
 
 import {
   LearningEmptyState,
@@ -60,7 +61,7 @@ type FolderDialogState =
 export function ReadingLibraryPage() {
   const { t, i18n } = useTranslation();
   const router = useRouter();
-  const [allCollections, setCollections] = useState<ReadingWorkspace[]>([]);
+  const [stored, setCollections] = useState<ReadingWorkspace[]>([]);
   const [materials, setMaterials] = useState<ReadingLibraryMaterial[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -69,7 +70,17 @@ export function ReadingLibraryPage() {
   const [folderDialog, setFolderDialog] = useState<FolderDialogState | null>(
     null
   );
-  const { rows: collections, picker, mixed } = useLibraryFilter(allCollections);
+  const found = useMemo(() => {
+    const words = search.trim().toLowerCase();
+    return stored.filter(
+      row =>
+        !words ||
+        [row.title, row.description, ...row.tabs.map(tab => tab.material.title)].some(text =>
+          text.toLowerCase().includes(words)
+        )
+    );
+  }, [search, stored]);
+  const { rows: collections, picker, mixed } = useLibraryFilter(found);
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ReadingWorkspace | null>(
     null
@@ -88,16 +99,24 @@ export function ReadingLibraryPage() {
   );
   useCreateRequest(create);
 
+  const load = useCallback(async () => {
+    const [collectionRows, library] = await Promise.all([
+      learningLibrary<ReadingWorkspace>("reading"),
+      learningLibrary<ReadingLibraryMaterial>("materials"),
+    ]);
+    setCollections(collectionRows.items);
+    setMaterials(library.items);
+    setError(
+      collectionRows.unavailable_workspaces.length || library.unavailable_workspaces.length
+        ? t("Some workspaces could not be loaded. Available content is shown.")
+        : ""
+    );
+  }, [t]);
+
   const refresh = useCallback(async () => {
     setError("");
     try {
-      const [collectionRows, library] = await Promise.all([
-        learningLibrary<ReadingWorkspace>("reading"),
-        learningLibrary<ReadingLibraryMaterial>("materials"),
-      ]);
-      setCollections(collectionRows.items.filter(row => !search || `${row.title} ${row.description}`.toLowerCase().includes(search.toLowerCase())));
-      setMaterials(library.items);
-      if (collectionRows.unavailable_workspaces.length || library.unavailable_workspaces.length) setError(t("Some workspaces could not be loaded. Available content is shown."));
+      await load();
     } catch (caught) {
       // Keep whatever is on screen: an empty list would claim the user has no
       // collections, which is a different statement from "the request failed".
@@ -107,12 +126,13 @@ export function ReadingLibraryPage() {
     } finally {
       setLoading(false);
     }
-  }, [search, t]);
+  }, [load]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => void refresh(), 140);
     return () => window.clearTimeout(timer);
   }, [refresh]);
+  useUntilPrepared(materials, load);
 
   // Materials still being prepared, or that failed — the list page is where a
   // user looks first, so it has to say so here rather than only inside a

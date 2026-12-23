@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from contextlib import ExitStack
 import json
 import logging
@@ -79,6 +80,29 @@ def _retry_permission_error(
             if moving and attempt == 0:
                 cleared.enter_context(given_way(*moving))
     raise ValueError("max_retries must be at least 1")
+
+
+async def finish_writing(operation: Callable[..., T], *args: Any) -> T:
+    """Change files in a thread, beside the event loop, and return only when it has ended.
+
+    Cancelling an await does not stop its thread. Whoever goes on before the
+    thread has ended removes a file that it still reads, or gives up the
+    workspace that it still writes.
+    """
+    worker = asyncio.create_task(asyncio.to_thread(operation, *args))
+    try:
+        return await asyncio.shield(worker)
+    except asyncio.CancelledError:
+        while not worker.done():  # A second cancellation changes nothing about that.
+            try:
+                await asyncio.shield(worker)
+            except asyncio.CancelledError:
+                continue
+            except Exception:
+                break
+        if not worker.cancelled():
+            worker.exception()  # Whoever cancelled does not ask how it ended.
+        raise
 
 
 def _atomic_replace(src: Path, dst: Path, *, max_retries: int = 5) -> None:
@@ -203,6 +227,7 @@ __all__ = [
     "atomic_write_json",
     "atomic_write_text",
     "file_in_use",
+    "finish_writing",
     "opened_elsewhere",
     "read_text",
     "remove_file",

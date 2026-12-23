@@ -87,6 +87,8 @@ MAX_BOOKMARKS = 200
 UNIT_REFS_NAME = "unit_refs.json"
 UNITS_DIR = "units"
 RAW_DIR = "raw"
+# What was understood of a recording so far. The transcript is a new revision and leaves it behind.
+HEARD_DIR = "heard"
 MEDIA_DIR = "media"
 MEDIA_INDEX_NAME = "media.json"
 RENDER_DIR = "render"
@@ -167,6 +169,11 @@ def _read_json(path: Path) -> Any:
 
 def content_hash(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()[:_ID_LENGTH]
+
+
+def new_material_id() -> str:
+    """For a material of its own beside another one with the same content or address."""
+    return f"rm_{uuid.uuid4().hex[:12]}"
 
 
 class ReadingStore:
@@ -1125,6 +1132,10 @@ class ReadingStore:
             return None
         return self._find_raw(self._dir(material_id))
 
+    def heard_path(self, material_id: str, piece: str) -> Path:
+        """Where the words of one piece of a recording are kept until all are there."""
+        return self._dir(material_id) / HEARD_DIR / f"{piece}.json"
+
     def media_items(self, material_id: str) -> list[dict[str, Any]]:
         """The embedded-image index: name / locator / mime / byte size rows."""
         rows = _read_json(self._dir(material_id) / MEDIA_INDEX_NAME)
@@ -1737,4 +1748,5 @@ __all__ = [
     "UNITS_DIR",
     "ReadingStore",
     "content_hash",
+    "new_material_id",
 ]

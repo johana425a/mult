@@ -26,6 +26,7 @@ import { LearningSkeleton } from "@/components/learning/LearningShell";
 import { useChatWorkspaces } from "@/hooks/useChatWorkspaces";
 import { useFileDrop } from "@/hooks/useFileDrop";
 import { useMakeFrom } from "@/hooks/useMakeFrom";
+import { useUntilPrepared } from "@/hooks/useUntilPrepared";
 import {
   READING_HOME,
   readingCollectionRoute,
@@ -99,20 +100,7 @@ export function ReadingFolderPage({ folderId }: { folderId: string }) {
     void refresh();
   }, [refresh]);
 
-  // Files still being prepared settle on their own; poll until they do so the
-  // page never shows a spinner that has long since finished.
-  const preparing = Boolean(
-    folder?.tabs.some(
-      (tab) =>
-        tab.material.status === "processing" ||
-        tab.material.status === "queued",
-    ),
-  );
-  useEffect(() => {
-    if (!preparing) return;
-    const timer = window.setInterval(() => void refresh(), 4000);
-    return () => window.clearInterval(timer);
-  }, [preparing, refresh]);
+  useUntilPrepared((folder?.tabs ?? []).map((tab) => tab.material), refresh);
 
   const readerHref = readingCollectionRoute(folderId, contentWorkspace);
 

@@ -9,6 +9,7 @@ import { useTranslation } from "react-i18next";
 
 import { useReading } from "@/context/ReadingContext";
 import { useChatStateAdapter } from "@/features/chat/ChatStateAdapter";
+import { useUntilPrepared } from "@/hooks/useUntilPrepared";
 import { courseSessionConfiguration } from "@/lib/course-session-scope";
 import { readingSendBlock } from "@/lib/reading-send-block";
 import { SESSION_LOAD_TIMEOUT_MS, sessionSubmissionBlocked } from "@/lib/session-load";
@@ -203,33 +204,7 @@ export function useReadingWorkspace(
       .catch((caught) => setNotice(calmActionError(caught, "open")));
   }, [activeId, openedId, setWorkspace, workspace]);
 
-  // Poll while anything is still being processed, backing off as the wait
-  // grows. A flat 2.5s forever means a source wedged in "processing" quietly
-  // hammers the API for as long as the tab stays open. Each finished or added
-  // source starts the pace anew.
-  const waitingFor = (workspace?.tabs ?? [])
-    .filter(({ material: { status } }) => status === "processing" || status === "queued")
-    .map((tab) => tab.material.material_id)
-    .join(" ");
-  useEffect(() => {
-    if (!waitingFor) return;
-    let attempt = 0;
-    let timer = 0;
-    let stopped = false;
-    const wait = () => {
-      if (stopped) return;
-      timer = window.setTimeout(() => {
-        attempt += 1;
-        // A failed look is not news: the next one follows.
-        void refresh().catch(() => {}).finally(wait);
-      }, Math.min(2500 * 2 ** Math.floor(attempt / 4), 30_000));
-    };
-    wait();
-    return () => {
-      stopped = true;
-      window.clearTimeout(timer);
-    };
-  }, [refresh, waitingFor]);
+  useUntilPrepared((workspace?.tabs ?? []).map((tab) => tab.material), refresh);
 
   useEffect(() => {
     if (!workspace || loading) return;

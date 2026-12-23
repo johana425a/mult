@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import astuple, dataclass
 import hashlib
 import json
 import logging
@@ -32,8 +32,9 @@ from deeptutor.reading.catalog_models import (
 from deeptutor.reading.catalog_store import ReadingCatalogStore
 from deeptutor.reading.extract import split_markdown_by_headings
 from deeptutor.reading.models import MaterialManifest, OutlineEntry, ReadingError, UnitReference
-from deeptutor.reading.store import ReadingStore, content_hash
+from deeptutor.reading.store import ReadingStore, content_hash, new_material_id
 from deeptutor.reading.domestic_video import domestic_video_source, load_domestic_video
+from deeptutor.services.file_io import atomic_write_json, finish_writing
 from deeptutor.services.web_source.markdown import strip_leading_snapshot_provenance
 from deeptutor.services.web_source.snapshot_assets import (
     ImageFetcher,
@@ -179,7 +180,12 @@ class ReadingIngestionService:
             transcriber = transcribe_audio_cues
         self._transcriber = transcriber
 
-    def queue_url(self, url: str, *, title: str = "") -> MaterialRecord:
+    def queue_url(self, url: str, *, title: str = "", reuse: bool = True) -> MaterialRecord:
+        """Note an address that is to be read, or the material that it is already.
+
+        With ``reuse=False`` an address that can be read already becomes a second
+        material of its own.
+        """
         normalized = normalize_url(url)
         if youtube_video_id(normalized):
             source_kind = SourceKind.YOUTUBE
@@ -189,10 +195,19 @@ class ReadingIngestionService:
             source_kind = SourceKind.EXTERNAL_VIDEO
         else:
             source_kind = SourceKind.WEB
-        material_id = url_material_id(normalized)
+        material_id = content_id = url_material_id(normalized)
+        known = self.catalog.get_material(material_id)
+        if known and self._can_be_read(known):
+            if reuse:
+                # Notes are fixed to what it says now, and the page may be gone since.
+                return known
+            material_id = new_material_id()
+            content_id = material_id.removeprefix("rm_")
+        elif known and known.status is not IngestionStatus.FAILED:
+            return known  # On its way already.
         fallback_title = title.strip() or (urlparse(normalized).hostname or "Web source")
         return self.catalog.upsert_material(
-            content_id=material_id,
+            content_id=content_id,
             material_id=material_id,
             filename=f"{material_id}.url",
             title=fallback_title,
@@ -206,6 +221,15 @@ class ReadingIngestionService:
             ),
             status=IngestionStatus.QUEUED,
         )
+
+    def _can_be_read(self, record: MaterialRecord) -> bool:
+        if record.status is not IngestionStatus.READY:
+            return False
+        try:
+            self.reading_store.manifest(record.material_id)
+        except ReadingError:
+            return False
+        return True
 
     @workspace_writer
     async def process_url(
@@ -241,15 +265,18 @@ class ReadingIngestionService:
                 error_detail=str(exc),
             )
 
-    async def process_urls(self, material_ids: Sequence[str]) -> list[MaterialRecord]:
-        """Bound public imports to three concurrent sources; deduplicate work."""
+    async def process_all(self, material_ids: Sequence[str]) -> list[MaterialRecord]:
+        """Do queued imports here, three sources at a time, while nobody keeps the ledger."""
         semaphore = asyncio.Semaphore(3)
-        async def process(material_id):
+
+        async def process(material_id: str) -> MaterialRecord:
             async with semaphore:
-                return await self.process_url(material_id)
-        return await asyncio.gather(*(process(identifier) for identifier in dict.fromkeys(material_ids)))
+                return await self.retry(material_id)
+
+        return await asyncio.gather(*(process(one) for one in dict.fromkeys(material_ids)))
 
     async def retry(self, material_id: str) -> MaterialRecord:
+        """Do a queued import, for the first time or once more."""
         record = self.catalog.get_material(material_id)
         if record is None:
             raise ReadingError(f"material {material_id!r} not found")
@@ -509,6 +536,9 @@ class ReadingIngestionService:
         the user to find the file again all depend on the original being on
         disk. Transcription then runs in the background like every URL import,
         instead of holding an HTTP request open for the length of a lecture.
+
+        A recording that is stored already stays as it is, and what was
+        understood of it so far with it: only a failed one is queued again.
         """
         path = Path(source)
         try:
@@ -518,7 +548,14 @@ class ReadingIngestionService:
         if not raw:
             raise ReadingError(f"{path.name} is empty")
         display_name = (filename or path.name).strip() or path.name
-        material_id = content_hash(raw)
+        material_id = await asyncio.to_thread(content_hash, raw)
+        known = self.catalog.get_material(material_id)
+        if known and self._has_original(material_id):
+            if known.status is not IngestionStatus.FAILED:
+                return known
+            return self.catalog.update_material_status(
+                material_id, IngestionStatus.PROCESSING, progress=5
+            )
         kind, render_mode, mime = _media_identity(display_name)
         duration, cover = await _probe_media(path)
 
@@ -550,6 +587,12 @@ class ReadingIngestionService:
             status=IngestionStatus.PROCESSING,
             progress=5,
         )
+
+    def _has_original(self, material_id: str) -> bool:
+        try:
+            return self.reading_store.raw_path(material_id) is not None
+        except ReadingError:
+            return False
 
     @workspace_writer
     async def process_media(
@@ -613,19 +656,26 @@ class ReadingIngestionService:
             chunks = await self._media_chunker(path)
             cues: list[TranscriptSegment] = []
             for index, (start, end, audio) in enumerate(chunks, start=1):
-                spoken = await self._transcriber(
-                    audio,
-                    filename=f"{stem}-{index:04d}.mp3",
-                    content_type="audio/mpeg",
-                    language=language,
-                )
-                cues.extend(_rebase_cues(spoken, start, end))
+                piece = f"{index:04d}-{content_hash(audio + (language or '').encode())}"
+                kept = self.reading_store.heard_path(material_id, piece)
+                heard = _heard_before(kept)
+                if heard is None:
+                    spoken = await self._transcriber(
+                        audio,
+                        filename=f"{stem}-{index:04d}.mp3",
+                        content_type="audio/mpeg",
+                        language=language,
+                    )
+                    heard = _rebase_cues(spoken, start, end)
+                    # Paid for. After a failure or a restart only the rest is asked for.
+                    await finish_writing(_keep_heard, kept, heard)
+                cues.extend(heard)
                 progress = 15 + round(index / max(1, len(chunks)) * 70)
                 self.catalog.update_material_status(
                     material_id, IngestionStatus.PROCESSING, progress=progress
                 )
             segments = build_transcript_segments(cues)
-            await asyncio.to_thread(
+            await finish_writing(
                 self._store_transcript, material_id, manifest, display_name, segments
             )
         except Exception as exc:
@@ -1093,6 +1143,7 @@ def _probe_stt_configuration() -> str:
 async def _chunk_media_audio(path: Path) -> list[tuple[float, float, bytes]]:
     if shutil.which("ffmpeg") is None:
         raise ReadingError("Video transcription requires ffmpeg on the server")
+    begun: list[subprocess.Popen[str]] = []
 
     def run() -> list[tuple[float, float, bytes]]:
         tmp_dir = Path(tempfile.mkdtemp(prefix="dt-reading-audio-"))
@@ -1127,11 +1178,22 @@ async def _chunk_media_audio(path: Path) -> list[tuple[float, float, bytes]]:
                 "libmp3lame",
                 str(pattern),
             ]
-            completed = subprocess.run(
-                command, capture_output=True, text=True, timeout=3600, check=False
-            )
-            if completed.returncode != 0:
-                raise ReadingError(completed.stderr.strip() or "ffmpeg could not read this media")
+            with subprocess.Popen(
+                command,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                encoding="utf-8",
+                errors="replace",
+            ) as cutting:
+                begun.append(cutting)
+                try:
+                    _, said = cutting.communicate(timeout=3600)
+                except BaseException:
+                    cutting.kill()
+                    raise
+            if cutting.returncode != 0:
+                raise ReadingError(said.strip() or "ffmpeg could not read this media")
             spans = _segment_list_spans(listing)
             chunks: list[tuple[float, float, bytes]] = []
             for index, chunk in enumerate(sorted(tmp_dir.glob("chunk-*.mp3"))):
@@ -1149,7 +1211,30 @@ async def _chunk_media_audio(path: Path) -> list[tuple[float, float, bytes]]:
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
-    return await asyncio.to_thread(run)
+    try:
+        return await asyncio.to_thread(run)
+    except asyncio.CancelledError:
+        # The thread goes on without us, and would keep the recording open.
+        for cutting in begun:
+            cutting.kill()
+        raise
+
+
+def _heard_before(kept: Path) -> list[TranscriptSegment] | None:
+    """What was understood of this piece in an earlier try, or ``None``."""
+    try:
+        rows = json.loads(kept.read_text(encoding="utf-8"))["heard"]
+        return [TranscriptSegment(float(start), float(end), str(text)) for start, end, text in rows]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _keep_heard(kept: Path, heard: Sequence[TranscriptSegment]) -> None:
+    try:
+        atomic_write_json(kept, {"heard": [astuple(row) for row in heard]})
+    except OSError:
+        # The lecture is still written down as long as the app runs.
+        logger.warning("One piece of a recording could not be kept", exc_info=True)
 
 
 def _segment_list_spans(listing: Path) -> dict[str, tuple[float, float]]:
@@ -1191,7 +1276,8 @@ async def _probe_media(path: Path) -> tuple[float, bytes]:
                     str(path),
                 ],
                 capture_output=True,
-                text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=120,
                 check=False,
             )

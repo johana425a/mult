@@ -53,11 +53,13 @@ from deeptutor.reading import (
     export_material,
     render_outline,
 )
+from deeptutor.reading import import_work
 from deeptutor.reading.captions import caption_material_media, captions_enabled
 from deeptutor.reading.catalog_models import MaterialRecord
 from deeptutor.reading.ingestion import (
     MAX_TRANSCRIPT_BYTES,
     ReadingIngestionService,
+    media_cover_url,
     url_material_id,
 )
 from deeptutor.reading.knowledge_capture import (
@@ -66,8 +68,8 @@ from deeptutor.reading.knowledge_capture import (
 )
 from deeptutor.reading.models import MAX_TEXT_SELECTOR_CHARS
 from deeptutor.reading.layout_upgrade import upgrade_layout
-from deeptutor.reading.store import _safe_filename
-from deeptutor.services.file_io import file_in_use
+from deeptutor.reading.store import _safe_filename, new_material_id
+from deeptutor.services.file_io import file_in_use, finish_writing
 from deeptutor.services.session.workspace_preferences import WORKSPACE_MODE_READING
 from deeptutor.services.settings.interface_settings import get_ui_language
 from deeptutor.utils.document_validator import DocumentValidator
@@ -108,7 +110,9 @@ def _record_reading_position(material_id: str, *, locator: int, percentage: floa
 
 
 def _catalog() -> ReadingCatalogStore:
-    return ReadingCatalogStore()
+    catalog = ReadingCatalogStore()
+    import_work.tell_interrupted(catalog)
+    return catalog
 
 
 def _ingestion() -> ReadingIngestionService:
@@ -116,8 +120,23 @@ def _ingestion() -> ReadingIngestionService:
     return ReadingIngestionService(ReadingStore(catalog.root), catalog)
 
 
-def _new_material_id() -> str:
-    return f"rm_{uuid.uuid4().hex[:12]}"
+async def _import_in_background(
+    background_tasks: BackgroundTasks,
+    service: ReadingIngestionService,
+    materials: list[MaterialRecord],
+) -> None:
+    """Read what is queued among *materials*, also when the app is closed meanwhile."""
+    queued = [one for one in materials if one.status is not IngestionStatus.READY]
+    answers = await asyncio.gather(*map(import_work.begin, queued), return_exceptions=True)
+    left = []
+    for one, answer in zip(queued, answers):
+        if isinstance(answer, (import_work.HostAway, import_work.WorkRefused)):
+            left.append(one.material_id)
+        elif isinstance(answer, BaseException):
+            raise answer
+    if left:
+        # Nobody keeps the ledger just now, so they are read here.
+        background_tasks.add_task(service.process_all, left)
 
 
 def _schedule_media_captions(
@@ -381,6 +400,8 @@ class EpubPairingRequest(BaseModel):
 
 class UrlImportRequest(BaseModel):
     urls: list[str] = Field(min_length=1, max_length=50)
+    # False: an address that is in the library already becomes a second material.
+    reuse: bool = True
     workspace_id: str = ""
     workspace_title: str = ""
 
@@ -581,7 +602,7 @@ async def import_urls(
         raise _http_error(exc) from exc
     service = _ingestion()
     try:
-        materials = [service.queue_url(url) for url in payload.urls]
+        materials = [service.queue_url(url, reuse=payload.reuse) for url in payload.urls]
         workspace_id = payload.workspace_id.strip()
         if workspace_id:
             for material in materials:
@@ -595,7 +616,7 @@ async def import_urls(
                 or (materials[0].title if materials else "Reading collection"),
                 [row.material_id for row in materials],
             )
-        background_tasks.add_task(service.process_urls, [material.material_id for material in materials])
+        await _import_in_background(background_tasks, service, materials)
         return {
             "materials": [row.to_dict() for row in materials],
             "workspace": workspace.to_dict() if workspace else None,
@@ -612,7 +633,6 @@ async def import_zim_article(payload: ZimArticleImportRequest) -> dict[str, Any]
     stays on the existing kiwix-serve instance, without bulk extraction.
     """
     from deeptutor.multi_user.knowledge_access import manager_for_resource, resolve_kb
-    from deeptutor.reading.catalog_models import IngestionStatus, SourceKind
     from deeptutor.reading.extract import split_markdown_by_headings
     from deeptutor.services.rag.pipelines.kiwix.client import (
         KiwixClient,
@@ -696,9 +716,10 @@ async def retry_import(material_id: str, background_tasks: BackgroundTasks) -> d
         material = service.catalog.get_material(material_id)
         if material is None:
             raise MaterialNotFound(f"material {material_id!r} not found")
-        service.catalog.update_material_status(material_id, "queued", progress=0)
-        background_tasks.add_task(service.retry, material_id)
-        return {"material": service.catalog.get_material(material_id).to_dict()}
+        if material.status is IngestionStatus.FAILED:
+            material = service.catalog.update_material_status(material_id, "queued", progress=0)
+        await _import_in_background(background_tasks, service, [material])
+        return {"material": material.to_dict()}
     except Exception as exc:
         raise _http_error(exc) from exc
 
@@ -1128,8 +1149,11 @@ async def upload_material(
         if Path(filename).suffix.lower() in _MEDIA_EXTENSIONS:
             service = ReadingIngestionService(store, _catalog())
             record = await service.queue_media(tmp_path, filename=filename)
-            background_tasks.add_task(service.process_media, record.material_id)
-            return _detail(store, store.manifest(record.material_id))
+            await _import_in_background(background_tasks, service, [record])
+            if record.status is IngestionStatus.READY and not reuse:
+                manifest = store.manifest(record.material_id)
+                record = _separate_material(service.catalog, manifest, record, filename)
+            return await asyncio.to_thread(_stable_read, store, record.material_id, _detail)
         detail = await _ingest_uploaded_document(store, tmp_path, filename=filename, reuse=reuse)
         _schedule_media_captions(background_tasks, store, detail.material_id)
         return detail
@@ -1138,7 +1162,7 @@ async def upload_material(
     except Exception as exc:
         raise _http_error(exc) from exc
     finally:
-        shutil.rmtree(tmp_dir, ignore_errors=True)
+        await finish_writing(shutil.rmtree, tmp_dir, True)
 
 
 @router.get("/materials/{material_id}", response_model=MaterialDetail)
@@ -1226,6 +1250,12 @@ async def remove_epub_pairing(pairing_id: str) -> dict[str, Any]:
 
 @router.delete("/materials/{material_id}")
 async def delete_material(material_id: str) -> dict[str, Any]:
+    try:
+        assert_learning_material_mutation(material_id)
+        if record := _catalog().get_material(material_id):
+            await import_work.give_up(record)
+    except Exception as exc:
+        raise _http_error(exc) from exc
     # A long video takes a while to delete, and so does a file that is in use.
     return await asyncio.to_thread(_delete_material, material_id)
 
@@ -1505,7 +1535,7 @@ async def save_position(material_id: str, payload: PositionPayload) -> PositionI
     store = _store()
     try:
         assert_learning_material(material_id)
-        saved = await _store_write(
+        saved = await finish_writing(
             store.save_position,
             material_id,
             ReadingPosition(
@@ -1550,7 +1580,7 @@ async def add_bookmark(material_id: str, payload: BookmarkPayload) -> BookmarkIn
     store = _store()
     try:
         assert_learning_material(material_id)
-        saved = await _store_write(
+        saved = await finish_writing(
             store.add_bookmark,
             material_id,
             payload.locator,
@@ -1567,7 +1597,7 @@ async def delete_bookmark(material_id: str, bookmark_id: str) -> dict[str, bool]
     store = _store()
     try:
         assert_learning_material(material_id)
-        removed = await _store_write(store.delete_bookmark, material_id, bookmark_id)
+        removed = await finish_writing(store.delete_bookmark, material_id, bookmark_id)
     except Exception as exc:
         raise _http_error(exc) from exc
     if not removed:
@@ -1581,7 +1611,7 @@ async def save_annotation(material_id: str, payload: AnnotationPayload) -> Annot
     store = _store()
     try:
         assert_learning_material(material_id)
-        saved = await _store_write(store.save_annotation, material_id, payload.to_annotation())
+        saved = await finish_writing(store.save_annotation, material_id, payload.to_annotation())
     except Exception as exc:
         raise _http_error(exc) from exc
     return _annotation_info(saved)
@@ -1592,7 +1622,7 @@ async def delete_annotation(material_id: str, annotation_id: str) -> dict[str, A
     store = _store()
     try:
         assert_learning_material(material_id)
-        removed = await _store_write(store.delete_annotation, material_id, annotation_id)
+        removed = await finish_writing(store.delete_annotation, material_id, annotation_id)
     except Exception as exc:
         raise _http_error(exc) from exc
     if not removed:
@@ -1628,6 +1658,34 @@ async def export(
 
 
 # === Helpers ==================================================================
+
+
+def _separate_material(
+    catalog: ReadingCatalogStore,
+    manifest: MaterialManifest,
+    original: MaterialRecord,
+    filename: str,
+) -> MaterialRecord:
+    """A material of its own over the same extracted content.
+
+    The bytes are stored once, while annotations and reading position remain
+    separate. It carries the name of the file it came from; the shared manifest
+    carries the first one's.
+    """
+    name = Path(filename).name or manifest.filename
+    material_id = new_material_id()
+    return catalog.upsert_material(
+        content_id=manifest.material_id,
+        material_id=material_id,
+        filename=name,
+        title=_copy_title(catalog, manifest, name),
+        source_kind=original.source_kind,
+        mime=manifest.mime,
+        render_mode=manifest.render_mode,
+        cover_url=media_cover_url(material_id) if original.cover_url else "",
+        duration_seconds=original.duration_seconds,
+        status=IngestionStatus.READY,
+    )
 
 
 def _copy_title(catalog: ReadingCatalogStore, manifest: Any, filename: str) -> str:
@@ -1685,48 +1743,14 @@ async def _ingest_uploaded_document(
         if upgrade_layout(store, manifest.material_id):
             manifest = store.manifest(manifest.material_id)
         catalog = _catalog()
-        if reuse or catalog.get_material(manifest.material_id) is None:
+        original = catalog.get_material(manifest.material_id)
+        if reuse or original is None:
             catalog.register_manifest(manifest)
             return _detail(store, manifest)
-        # A separate material over the same extracted content: the bytes are
-        # stored once, while annotations and reading position remain separate.
-        # It carries the name of the file it came from; the shared manifest
-        # carries the first one's.
-        name = Path(filename).name or manifest.filename
-        record = catalog.upsert_material(
-            content_id=manifest.material_id,
-            material_id=_new_material_id(),
-            filename=name,
-            title=_copy_title(catalog, manifest, name),
-            source_kind=SourceKind.FILE,
-            mime=manifest.mime,
-            render_mode=manifest.render_mode,
-            status=IngestionStatus.READY,
-        )
+        record = _separate_material(catalog, manifest, original, filename)
         return _detail(store, store.manifest(record.material_id))
 
-    return await _store_write(ingest)
-
-
-async def _store_write(operation: Callable[..., _ReadResult], *args: Any) -> _ReadResult:
-    """Wait for disk writes outside the chat loop, retaining the request's workspace lease."""
-    worker = asyncio.create_task(asyncio.to_thread(operation, *args))
-    try:
-        return await asyncio.shield(worker)
-    except asyncio.CancelledError:
-        # A second cancellation must not abandon a worker with an open source
-        # or an in-flight state mutation.
-        # Preserve the request cancellation even if the worker later fails.
-        while not worker.done():
-            try:
-                await asyncio.shield(worker)
-            except asyncio.CancelledError:
-                continue
-            except Exception:
-                break
-        if not worker.cancelled():
-            worker.exception()
-        raise
+    return await finish_writing(ingest)
 
 
 def _info(store: ReadingStore, manifest: Any) -> MaterialInfo:

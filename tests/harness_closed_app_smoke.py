@@ -214,6 +214,40 @@ def memory(_folder, _workspace):
     return ask, told
 
 
+def lecture(folder, _workspace):
+    """A recording is written down in three pieces. The first run is closed during the second one."""
+    from deeptutor.reading import import_work, ingestion
+    from deeptutor.services import voice
+
+    async def pieces(path):
+        assert path.is_file()
+        return [(float(at), at + 1.0, f'piece {at}'.encode()) for at in range(3)]
+
+    async def measured(_path):
+        return 3.0, b''
+
+    async def understood(sound, **_more):
+        with (folder / 'pieces.txt').open('a') as log:
+            log.write(sound.decode() + '\n')
+        if sys.argv[3] == 'first' and sound == b'piece 1':
+            print('far enough', flush=True)
+            await asyncio.sleep(100)
+        return f'This is {sound.decode()}.'
+    ingestion._chunk_media_audio, ingestion._probe_media, ingestion._probe_stt_configuration = pieces, measured, str
+    voice.transcribe_audio_cues = understood
+
+    async def ask():
+        source = folder / 'lecture.mp4'
+        source.write_bytes(bytes(3000))
+        await import_work.begin(await ingestion.ReadingIngestionService().queue_media(source, filename='第三讲.mp4'))
+
+    async def told():
+        service = ingestion.ReadingIngestionService()
+        record, = service.catalog.list_materials()
+        return {'status': record.status, 'words': service.reading_store.unit_text(record.material_id, 1)}
+    return ask, told
+
+
 if __name__ == '__main__':
     place, url, is_first = Path(sys.argv[1]).resolve(), sys.argv[2], sys.argv[3] == 'first'
     _, home = settle(place)
@@ -224,6 +258,6 @@ if __name__ == '__main__':
     process = begin_host(place, port(), 'http://127.0.0.1:9')
     print('host', process.pid, flush=True)
     try:
-        asyncio.run(run(is_first, *{'notes': notes, 'document': document, 'book': book, 'library': library, 'memory': memory}[sys.argv[4]](place, home)))
+        asyncio.run(run(is_first, *{'notes': notes, 'document': document, 'book': book, 'library': library, 'memory': memory, 'lecture': lecture}[sys.argv[4]](place, home)))
     finally:
         process.terminate()

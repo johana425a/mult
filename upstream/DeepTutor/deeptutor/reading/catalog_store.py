@@ -559,6 +559,17 @@ class ReadingCatalogStore:
         assert record is not None
         return record
 
+    def fail_untouched_since(self, moment: float, *, error_code: str) -> None:
+        """Imports that were under way before *moment*, and that nobody has gone on with."""
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE reading_materials SET status = 'failed', error_code = ?, error_detail = ''
+                WHERE status IN ('queued', 'processing') AND updated_at < ?
+                """,
+                (error_code, moment),
+            )
+
     def delete_material(self, material_id: str) -> bool:
         self._validate_id(material_id, "material")
         with self._lock, self._connect() as conn:

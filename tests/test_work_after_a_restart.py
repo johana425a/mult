@@ -122,6 +122,16 @@ def test_a_book_is_written_on_after_the_app_was_closed(tmp_path, provider):  # n
     assert set(before) & set(after) <= {before[-1]} and len(after) == len(set(after))
 
 
+def test_a_lecture_is_written_down_after_the_app_was_closed(tmp_path, provider):  # noqa: F811
+    process, host = app(tmp_path, provider.url, 'first', 'lecture')
+    assert any(line.startswith('far enough') for line in process.stdout)
+    close(process, host)
+    told = what_came_of_it(tmp_path, provider.url, 'lecture')
+    assert told == {'titles': ['第三讲'], 'status': 'ready', 'words': 'This is piece 0. This is piece 1. This is piece 2.'}
+    # A piece that was understood is not paid for again. The one that was cut off is, once.
+    assert (tmp_path / 'pieces.txt').read_text().splitlines() == ['piece 0', 'piece 1', 'piece 1', 'piece 2']
+
+
 def test_files_are_added_to_a_knowledge_base_after_the_app_was_closed(tmp_path, provider):  # noqa: F811
     embedded, reached, closed = [], threading.Event(), threading.Event()
 

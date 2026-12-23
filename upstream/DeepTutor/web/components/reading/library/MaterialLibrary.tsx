@@ -13,6 +13,7 @@ import { activeWorkspaceId, scopedUrl } from "@/lib/workspace-scope";
 import { SaveDestination, useLearningCreation, requestedLearningCreation, useLibraryFilter } from "@/components/learning/LibraryWorkspace";
 import { readingCollectionRoute, readingFolderRoute } from "@/lib/learning-routes";
 import { useMakeFrom } from "@/hooks/useMakeFrom";
+import { useUntilPrepared } from "@/hooks/useUntilPrepared";
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -82,24 +83,32 @@ export function MaterialLibraryPage() {
     null
   );
 
+  const load = useCallback(async () => {
+    const [library, collectionRows] = await Promise.all([
+      learningLibrary<ReadingLibraryMaterial>("materials"),
+      learningLibrary<ReadingWorkspace>("reading"),
+    ]);
+    setMaterials(library.items);
+    setCounts(null);
+    setCollections(collectionRows.items);
+    setError(
+      library.unavailable_workspaces.length || collectionRows.unavailable_workspaces.length
+        ? t("Some workspaces could not be loaded. Available content is shown.")
+        : ""
+    );
+    const requested = new URLSearchParams(window.location.search).get('assign');
+    if (requested) {
+      setAssignFor(library.items.find(row => row.material_id === requested && row.content_workspace_id === activeWorkspaceId()) ?? null);
+      const next = new URLSearchParams(window.location.search);
+      next.delete('assign');
+      router.replace(`${window.location.pathname}${next.size ? `?${next}` : ''}`, { scroll: false });
+    }
+  }, [t, router]);
+
   const refresh = useCallback(async () => {
     setError("");
     try {
-      const [library, collectionRows] = await Promise.all([
-        learningLibrary<ReadingLibraryMaterial>("materials"),
-        learningLibrary<ReadingWorkspace>("reading"),
-      ]);
-      setMaterials(library.items);
-      setCounts(null);
-      setCollections(collectionRows.items);
-      if (library.unavailable_workspaces.length || collectionRows.unavailable_workspaces.length) setError(t("Some workspaces could not be loaded. Available content is shown."));
-      const requested = new URLSearchParams(window.location.search).get('assign');
-      if (requested) {
-        setAssignFor(library.items.find(row => row.material_id === requested && row.content_workspace_id === activeWorkspaceId()) ?? null);
-        const next = new URLSearchParams(window.location.search);
-        next.delete('assign');
-        router.replace(`${window.location.pathname}${next.size ? `?${next}` : ''}`, { scroll: false });
-      }
+      await load();
     } catch (caught) {
       setError(
         calmActionError(caught, "load")
@@ -107,12 +116,13 @@ export function MaterialLibraryPage() {
     } finally {
       setLoading(false);
     }
-  }, [t, router]);
+  }, [load]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => void refresh(), 140);
     return () => window.clearTimeout(timer);
   }, [refresh]);
+  useUntilPrepared(allMaterials, load);
 
   // Until the server reports totals, derive what we can from the rows on
   // screen so the filter chips are never blank.

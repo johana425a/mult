@@ -341,6 +341,9 @@ export function AddMaterialsDialog({
       }
       if ([...outcomes.values()].some((outcome) => outcome.failure)) return;
 
+      const reuse = !usable.some(
+        (item) => item.url && item.decision === "separate",
+      );
       let workspace: ReadingWorkspace | undefined;
       if (mode === "create") {
         const name =
@@ -349,6 +352,7 @@ export function AddMaterialsDialog({
           const imported = await importReadingUrls({
             urls: urlsToImport,
             workspace_title: name,
+            reuse,
           });
           workspace = imported.workspace;
           for (const materialId of materialIds) {
@@ -368,6 +372,7 @@ export function AddMaterialsDialog({
           const imported = await importReadingUrls({
             urls: urlsToImport,
             workspace_id: workspaceId,
+            reuse,
           });
           workspace = imported.workspace;
         }
@@ -384,6 +389,7 @@ export function AddMaterialsDialog({
         await importReadingUrls({
           urls: urlsToImport,
           workspace_title: usable[0].label.slice(0, 80),
+          reuse,
         });
       }
 

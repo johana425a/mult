@@ -21,5 +21,8 @@ export function readingFailureMessage(
   if (material.error_code === "media_source_missing") {
     return t("The stored file is gone. Upload it again.");
   }
+  if (material.error_code === "import_interrupted") {
+    return t("The app was closed before this was ready. Try again.");
+  }
   return material.error_code || material.error_detail ? calmActionNotice("load") : "";
 }
