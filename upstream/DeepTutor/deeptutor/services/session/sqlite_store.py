@@ -1485,9 +1485,10 @@ class SQLiteSessionStore:
                         (
                             SELECT t.status
                             FROM turns t
-                            WHERE t.session_id = s.id
-                            ORDER BY t.updated_at DESC
-                            LIMIT 1
+                            WHERE t.rowid = (
+                                SELECT MAX(newest.rowid) FROM turns newest
+                                WHERE newest.session_id = s.id
+                            )
                         ),
                         'idle'
                     ) AS status,
@@ -1506,9 +1507,10 @@ class SQLiteSessionStore:
                         (
                             SELECT t.capability
                             FROM turns t
-                            WHERE t.session_id = s.id
-                            ORDER BY t.updated_at DESC
-                            LIMIT 1
+                            WHERE t.rowid = (
+                                SELECT MAX(newest.rowid) FROM turns newest
+                                WHERE newest.session_id = s.id
+                            )
                         ),
                         ''
                     ) AS capability
@@ -3311,8 +3313,9 @@ class SQLiteSessionStore:
             s.preferences_json,
             COUNT(CASE WHEN m.role != 'system' THEN 1 END) AS message_count,
             COALESCE(
-                (SELECT t.status FROM turns t WHERE t.session_id = s.id
-                 ORDER BY t.updated_at DESC LIMIT 1),
+                (SELECT t.status FROM turns t
+                 WHERE t.rowid = (SELECT MAX(newest.rowid) FROM turns newest
+                                  WHERE newest.session_id = s.id)),
                 'idle'
             ) AS status,
             COALESCE(
@@ -3322,8 +3325,9 @@ class SQLiteSessionStore:
                 ''
             ) AS active_turn_id,
             COALESCE(
-                (SELECT t.capability FROM turns t WHERE t.session_id = s.id
-                 ORDER BY t.updated_at DESC LIMIT 1),
+                (SELECT t.capability FROM turns t
+                 WHERE t.rowid = (SELECT MAX(newest.rowid) FROM turns newest
+                                  WHERE newest.session_id = s.id)),
                 ''
             ) AS capability,
             COALESCE(
@@ -3499,8 +3503,9 @@ class SQLiteSessionStore:
                     s.preferences_json,
                     COUNT(CASE WHEN m.role != 'system' THEN 1 END) AS message_count,
                     COALESCE(
-                        (SELECT t.status FROM turns t WHERE t.session_id = s.id
-                         ORDER BY t.updated_at DESC LIMIT 1),
+                        (SELECT t.status FROM turns t
+                         WHERE t.rowid = (SELECT MAX(newest.rowid) FROM turns newest
+                                          WHERE newest.session_id = s.id)),
                         'idle'
                     ) AS status,
                     COALESCE(
@@ -3510,8 +3515,9 @@ class SQLiteSessionStore:
                         ''
                     ) AS active_turn_id,
                     COALESCE(
-                        (SELECT t.capability FROM turns t WHERE t.session_id = s.id
-                         ORDER BY t.updated_at DESC LIMIT 1),
+                        (SELECT t.capability FROM turns t
+                         WHERE t.rowid = (SELECT MAX(newest.rowid) FROM turns newest
+                                          WHERE newest.session_id = s.id)),
                         ''
                     ) AS capability,
                     COALESCE(

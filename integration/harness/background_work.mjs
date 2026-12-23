@@ -723,7 +723,7 @@ export async function createBackgroundWork({
     work.grant = null;
     if (work.state === 'stopping') { work.state = 'stopped'; finished(work); }
     else if (work.state === 'running') Object.assign(work, { state: 'queued', reason: null });
-    else if (work.state === 'waiting' && work.reason?.code === 'connection' && seats) seats.restore(work.reason.connection, work.reason.model, work.reason, work.reason.until);
+    else if (work.state === 'waiting' && work.reason?.code === 'connection' && seats && !isOver(work.reason, clock())) seats.restore(work.reason.connection, work.reason.model, work.reason, work.reason.until);
     void keep(work);
   }
   removed = stillRemoved;

@@ -343,8 +343,8 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
         if (controller.signal.aborted || task.status === 'cancelling') {
           // Give the Host a short grace to record turn/end, then stop waiting
           // for it. A stuck Host must never keep the conversation locked.
-          stopDeadline ??= Date.now() + cancelGraceMs;
-          if (Date.now() >= stopDeadline) { controller.abort(); controller.signal.throwIfAborted(); }
+          stopDeadline ??= performance.now() + cancelGraceMs;
+          if (performance.now() >= stopDeadline) { controller.abort(); controller.signal.throwIfAborted(); }
         }
         const snapshot = await workspaces.events(task.session_id, { after_seq: task.start_seq });
         if (superseded()) return;

@@ -926,10 +926,10 @@ export async function createWorkspaceAdapter(ctx, options) {
         // Bounded wait: a local MinerU batch can take minutes on a CPU. After
         // the budget the model gets progress and keeps working; the job runs on.
         const budget = Math.min(300, Math.max(0, Number.isFinite(requested) ? requested : 25)) * 1000;
-        const started = Date.now();
+        const started = performance.now();
         let result = await documentOperation(member(exec.agent.id).id, imageTool ? 'asset' : 'read',
           imageTool ? input : { ...withoutPageBudget(args.path, input), wait_seconds: Math.min(20, budget / 1000) }, exec.signal, taskMode);
-        while (documentPending(result) && Date.now() - started < budget) {
+        while (documentPending(result) && performance.now() - started < budget) {
           try {
             await new Promise((resolve, reject) => {
               const abort = () => { clearTimeout(timer); reject(exec.signal.reason ?? new Error('cancelled')); };
@@ -1008,14 +1008,14 @@ export async function createWorkspaceAdapter(ctx, options) {
           ? ledger.source(rootId, args.source_path, Math.max(0, args.offset ?? 0), args.limit ?? 30)
           : ledger.read(rootId, Math.max(0, args.offset ?? 0), args.limit ?? 30, args.folder);
         if (name === 'save_task_progress') return ledger.update(rootId, args);
-        const deadline = Date.now() + 20000; let cursor = args.cursor; let inventoryId; let page;
+        const deadline = performance.now() + 20000; let cursor = args.cursor; let inventoryId; let page;
         do {
           exec.signal.throwIfAborted();
           page = await documentOperation(member(exec.agent.id).id, 'inventory', { path: args.path ?? '.', ...(cursor ? { cursor } : {}), limit: 200 }, exec.signal, accessLevel(exec.agent.id) === 'full');
           if (!page.ok) return page;
           cursor = page.next_cursor; inventoryId = page.inventory_id;
           await ledger.manifest(rootId, page.entries ?? [], page.catalog_complete === true && cursor == null, cursor, page);
-        } while (cursor != null && Date.now() < deadline);
+        } while (cursor != null && performance.now() < deadline);
         return { ...await ledger.read(rootId, 0, 100, args.path), inventory_id: inventoryId, next_cursor: cursor,
           catalog_complete: page.catalog_complete === true && cursor == null, total_discovered: page.total_discovered };
       },
@@ -1574,8 +1574,8 @@ export async function createWorkspaceAdapter(ctx, options) {
       // unwinding (agent idle wait + session flush). Wait for it instead of refusing.
       const occupied = () => busy.has(sessionId) || treeRunning(agent);
       if (occupied() && (operations.get(sessionId)?.signal.aborted || wakeStops.get(agent)?.aborted)) {
-        const deadline = Date.now() + 15000;
-        while (occupied() && Date.now() < deadline && !signal?.aborted) await new Promise(r => setTimeout(r, 50));
+        const deadline = performance.now() + 15000;
+        while (occupied() && performance.now() < deadline && !signal?.aborted) await new Promise(r => setTimeout(r, 50));
       }
       if (occupied()) throw new Error('workspace_session_busy');
       if (typeof input?.text !== 'string' || !input.text.trim() || input.text.length > 200000) throw new Error('workspace_input_invalid');

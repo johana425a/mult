@@ -22,12 +22,15 @@ const COOLING_MS = 60_000, RESPONSES_PAUSE_MS = 300_000;
 const NO_RESPONSES = ['responses', 'response api', 'max_output_tokens', 'instructions', 'previous_response',
   'unknown parameter', 'unrecognized request argument', 'unsupported', 'not supported'];
 
+/** For waits and ages: the clock of the computer can be put right in the middle of an answer. */
+const elapsed = () => performance.now();
+
 /** Takes turns between the keys of a connection. A key that is refused twice for its rate rests for a minute. */
 class Keys {
   #next = 0; #strikes = new Map(); #until = new Map();
   constructor(keys) { this.keys = keys; }
   next() {
-    const now = Date.now();
+    const now = elapsed();
     for (let offset = 0; offset < this.keys.length; offset += 1) {
       const index = (this.#next + offset) % this.keys.length, key = this.keys[index];
       if ((this.#until.get(key) ?? 0) > now) continue;
@@ -39,7 +42,7 @@ class Keys {
   }
   limited(key) {
     const strikes = (this.#strikes.get(key) ?? 0) + 1; this.#strikes.set(key, strikes);
-    if (strikes >= 2) this.#until.set(key, Date.now() + COOLING_MS);
+    if (strikes >= 2) this.#until.set(key, elapsed() + COOLING_MS);
   }
 }
 
@@ -78,7 +81,7 @@ export class ModelConnections {
   /** Keep the plan of one execution. */
   open(id, guard, plan) {
     if (plan?.version !== PLAN_VERSION) throw Object.assign(new Error('Unknown model connection plan'), { code: 'MODEL_CONNECTION_INVALID' });
-    const now = Date.now();
+    const now = elapsed();
     for (const [key, item] of this.#open) if (now - item.created > LIFETIME_MS) this.#open.delete(key);
     while (this.#open.size >= MOST_OPEN) this.#open.delete(this.#open.keys().next().value);
     this.#open.set(id, { plan, guard, created: now });
@@ -141,11 +144,11 @@ export class ModelConnections {
     if (plan.fallback) {
       const key = JSON.stringify([plan.base_url, plan.shape.model, plan.shape.steps.tools.body.reasoning ?? null]);
       const state = this.#responses.get(key) ?? { failures: 0, at: 0 };
-      if (state.failures < 2 || Date.now() - state.at >= RESPONSES_PAUSE_MS) {
+      if (state.failures < 2 || elapsed() - state.at >= RESPONSES_PAUSE_MS) {
         try { const answer = await this.#call(plan, plan.shape, body, signal, out, kept); this.#responses.delete(key); return answer; }
         catch (error) {
           if (!responsesRefused(error)) throw error;
-          this.#responses.set(key, { failures: state.failures + 1, at: Date.now() });
+          this.#responses.set(key, { failures: state.failures + 1, at: elapsed() });
         }
       }
       return this.#call(plan, plan.fallback, body, signal, out, kept);

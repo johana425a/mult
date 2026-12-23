@@ -352,6 +352,15 @@ test('rule 3: a refusal that counts requests at one time teaches the limit, and 
   clearInterval(alive);
 });
 
+test('rule 3: a clock that was put back does not keep the work behind waiting after a chat', async () => {
+  const clock = movableClock(), seats = createSeats({ clock, describe: () => ({ local: true }) });
+  (await seats.acquire('c')).release('answered');
+  clock.move(-86_400_000);
+  let got = null; void seats.acquire('c', { priority: 'background', what: 'w' }).then(seat => { got = seat; });
+  await delay(5);
+  assert.ok(got);
+});
+
 test('rule 3: what a refusal has taught is forgotten after an hour, and when the key is changed', async () => {
   for (const forget of [({ clock }) => clock.move(3_600_001), ({ seats }) => seats.open('c')]) {
     const clock = movableClock(), seats = createSeats({ clock }), got = [];

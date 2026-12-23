@@ -32,7 +32,7 @@ export function createSeats({ describe = () => ({}), clock = Date.now, quietMs =
   const connections = new Map(), listeners = new Set();
   const get = name => {
     if (typeof name !== 'string' || !name) throw Object.assign(new Error('SEAT_CONNECTION_REQUIRED'), { code: 'SEAT_CONNECTION_REQUIRED' });
-    if (!connections.has(name)) connections.set(name, { name, holders: new Set(), queue: [], gates: new Map(), quietUntil: 0, timer: null, learned: null, cut: null });
+    if (!connections.has(name)) connections.set(name, { name, holders: new Set(), queue: [], gates: new Map(), quiet: null, timer: null, learned: null, cut: null });
     return connections.get(name);
   };
   /** What is known about a connection (model `''`) or about one of its models:
@@ -49,6 +49,7 @@ export function createSeats({ describe = () => ({}), clock = Date.now, quietMs =
     return { limit: Math.min(planned, most), local, alone: local || most === 1, learned: most < Infinity };
   };
   const changed = connection => { for (const listener of listeners) listener(connection.name); };
+  const isQuiet = connection => connection.quiet !== null && !isOver(connection.quiet, clock());
   const usedNow = connection => [...connection.holders].filter(seat => seat.priority === 'now').length;
 
   /** Places for everything that is not "now". */
@@ -56,7 +57,7 @@ export function createSeats({ describe = () => ({}), clock = Date.now, quietMs =
     const { limit, alone } = settings(connection), now = usedNow(connection);
     // Where one request is answered after another, the place must not go to a long
     // request between two steps of a chat: the next step would cut it again.
-    if (alone && (now || clock() < connection.quietUntil)) return 0;
+    if (alone && (now || isQuiet(connection))) return 0;
     const free = now ? Math.min(limit - 1, limit - now) : Math.max(1, limit - 1);
     // After a refusal one request tries first, not all that have waited.
     return Math.max(0, gate(connection).failures ? Math.min(1, free) : free);
@@ -77,8 +78,8 @@ export function createSeats({ describe = () => ({}), clock = Date.now, quietMs =
       const entry = connection.queue.shift();
       entry.done(take(connection, entry));
     }
-    if (connection.queue.length && clock() < connection.quietUntil && !connection.timer) {
-      connection.timer = setTimeout(() => { connection.timer = null; drain(connection); }, connection.quietUntil - clock() + 1);
+    if (connection.queue.length && isQuiet(connection) && !connection.timer) {
+      connection.timer = setTimeout(() => { connection.timer = null; drain(connection); }, connection.quiet.until - clock() + 1);
       connection.timer.unref?.();
     }
   }
@@ -155,7 +156,7 @@ export function createSeats({ describe = () => ({}), clock = Date.now, quietMs =
         if (!connection.holders.delete(seat)) return;
         if (outcome === 'answered') proved(connection, seat);
         else if (outcome && outcome.name !== SEAT_NEEDED) { const failure = toldFailure(outcome); if (failure) refused(connection, seat, failure); }
-        if (priority === 'now') connection.quietUntil = settings(connection).alone ? clock() + quietMs : 0;
+        if (priority === 'now') connection.quiet = settings(connection).alone ? { from: clock(), until: clock() + quietMs } : null;
         drain(connection); changed(connection);
       },
     };

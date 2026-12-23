@@ -54,7 +54,7 @@ async def session_diagnostics(session_id: str) -> dict[str, Any]:
     try:
         connection.row_factory = sqlite3.Row
         turn = connection.execute(
-            "select id,status from turns where session_id=? order by created_at desc limit 1",
+            "select id,status from turns where session_id=? order by rowid desc limit 1",
             (session_id,),
         ).fetchone()
         if turn is None:

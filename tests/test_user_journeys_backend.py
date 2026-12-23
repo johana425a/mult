@@ -1100,6 +1100,25 @@ class StopAndRegenerateTests(JourneyCase):
         await self.assertJourneyHealthy(turn["id"], status="completed", answer="好的，我们继续。")
         self.assertEqual([None], await shown())
 
+    async def test_a_clock_that_was_put_back_does_not_leave_the_conversation_failed(self):
+        store, real = self.app.store, time.time
+        self.cap.script(fail(_HTTPError("Unauthorized", 401)))
+        turn = await self.app.send("第一次")
+        await self.app.settle(turn["id"])
+
+        async def shown():
+            sessions = [await store.get_session("s"), *await store.list_sessions(),
+                        *await store.get_session_summaries(["s"])]
+            return {row["status"] for row in sessions}
+
+        self.assertEqual({"failed"}, await shown())
+        # Windows put the time right after another system had left it wrong.
+        with patch("time.time", side_effect=lambda: real() - 9 * 3600):
+            self.cap.script(say("好的。"))
+            turn = await self.app.send("第二次")
+            await self.assertJourneyHealthy(turn["id"], status="completed", answer="好的。")
+            self.assertEqual({"completed"}, await shown())
+
     async def test_a_conversation_without_a_complete_answer_can_be_told_apart(self):
         store = self.app.store
         # The title is written after the first complete answer only.
