@@ -81,6 +81,7 @@ import {
   SUBMIT_CONNECT_RETRY_LIMIT,
 } from "@/lib/send-retry";
 import { reconcileTurnIds } from "@/lib/turn-reconcile";
+import { addedToMessage, addToAnswer, AFTER_ANSWER_MS } from "@/lib/answer-addition";
 import {
   decideFailedTurnReplay,
   isFailedTurnVisible,
@@ -554,6 +555,7 @@ type Action =
   | ({ type: "REVALIDATE_SESSION" } & SessionSnapshot)
   | { type: "SELECT_SESSION"; key: string }
   | { type: "SET_SESSION_TITLE"; key: string; title: string }
+  | { type: "ADD_TO_ANSWER"; key: string; event: StreamEvent }
   | {
       type: "RECONCILE_TURN";
       key: string;
@@ -1469,6 +1471,18 @@ function reducer(state: ProviderState, action: Action): ProviderState {
         sidebarRefreshToken: state.sidebarRefreshToken + 1,
       };
     }
+    case "ADD_TO_ANSWER": {
+      const session = state.sessions[action.key];
+      const messages = session && addToAnswer(session.messages, action.event);
+      if (!session || !messages || messages === session.messages) return state;
+      return {
+        ...state,
+        sessions: {
+          ...state.sessions,
+          [action.key]: { ...session, messages, updatedAt: Date.now() },
+        },
+      };
+    }
     case "RECONCILE_TURN": {
       // Swap the finished turn's optimistic (negative) message ids for the
       // persisted ids carried on the ``done`` event. This replaces the old
@@ -1704,11 +1718,6 @@ const initialState: ProviderState = {
   sessions: {},
   sidebarRefreshToken: 0,
 };
-
-// Grace window between the orchestrator's ``done`` event and the actual
-// WS disconnect. Keeps the connection alive long enough for post-turn
-// pushes like the LLM-generated ``session_meta`` title update to land.
-const POST_DONE_DISCONNECT_DELAY_MS = 15_000;
 
 /**
  * How long after DONE to refetch the sidebar so a post-turn title shows up.
@@ -2504,11 +2513,12 @@ export function ChatStateAdapterProvider({
       const effectiveKey = record.key;
       // A retired connection (its turn ended, or it was replaced) can never
       // act on a later turn. A finished socket stays open briefly for the
-      // post-turn metadata of its own turn; that is all it may still deliver.
+      // post-turn metadata of its own turn and for what is added below its
+      // answer; that is all it may still deliver.
       const lateMeta = runnersRef.current.get(record.key) !== record;
       if (lateMeta && !(
         record.completed &&
-        event.type === "session_meta" &&
+        (event.type === "session_meta" || addedToMessage(event) !== null) &&
         (!event.turn_id || event.turn_id === record.turn)
       )) return;
       if (record.checkReceipt) {
@@ -2531,6 +2541,10 @@ export function ChatStateAdapterProvider({
         if (record.cancelOnStart && event.type !== "done") {
           requestStopRef.current?.(record, event.turn_id);
         }
+      }
+      if (addedToMessage(event) !== null) {
+        dispatch({ type: "ADD_TO_ANSWER", key: effectiveKey, event });
+        return;
       }
       // Reading tools ask the reader to act (scroll to a locator, show a mark
       // they just made) by tagging their result metadata. Re-broadcast it as a
@@ -2711,7 +2725,8 @@ export function ChatStateAdapterProvider({
         pendingRegenerateRef.current.delete(effectiveKey);
         pendingResendRef.current.delete(effectiveKey);
         const runner = runnersRef.current.get(effectiveKey);
-        // Hold the WS open briefly so post-turn ``session_meta`` events
+        // Hold the WS open briefly so a correction below the answer (ADR
+        // 0098) and post-turn ``session_meta`` events
         // (e.g. the LLM-generated title for the first user/assistant
         // pair) can still reach us. The backend generates the title
         // before its finally block sends the subscriber sentinel, but
@@ -2723,7 +2738,7 @@ export function ChatStateAdapterProvider({
           runnersRef.current.delete(effectiveKey);
           window.setTimeout(() => {
             runner.client.disconnect();
-          }, POST_DONE_DISCONNECT_DELAY_MS);
+          }, AFTER_ANSWER_MS);
         }
         // Pick up a title written after this point 鈥?see
         // POST_DONE_TITLE_REFRESH_MS.

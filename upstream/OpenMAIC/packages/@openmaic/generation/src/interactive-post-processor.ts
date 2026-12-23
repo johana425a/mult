@@ -9,6 +9,11 @@
  * - Script tag protection during LaTeX conversion
  */
 
+import { FORMULA_MACROS } from './katex.js';
+
+/** `keepPercentSigns` of ./katex.ts, as the page runs it. */
+const KEEP_PERCENT_SIGNS = String.raw`(latex) => latex.replace(/(\\[\s\S])|%/g, (match, escaped) => escaped || '\\%')`;
+
 /**
  * Main entry point: post-process generated interactive HTML
  * Converts LaTeX delimiters and injects KaTeX rendering resources.
@@ -84,7 +89,9 @@ document.addEventListener("DOMContentLoaded", function() {
         ],
         throwOnError: false,
         strict: false,
-        trust: true
+        trust: true,
+        macros: ${JSON.stringify(FORMULA_MACROS)},
+        preProcess: ${KEEP_PERCENT_SIGNS}
     };
 
     let renderTimeout;

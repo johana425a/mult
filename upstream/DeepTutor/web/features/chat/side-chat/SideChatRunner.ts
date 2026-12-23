@@ -3,6 +3,7 @@ import type { MessageAttachment } from "@/features/chat/ChatStateAdapter";
 import { gateUserReply, WAITING_PERMISSION, waitingVersionOf } from "@/features/chat/model/chat-controls";
 import type { MessageTraceMetadata } from "@/features/chat/trace/memory";
 import { UnifiedTurnClient } from "@/features/chat/transport/UnifiedTurnClient";
+import { addedToMessage, addToAnswer, AFTER_ANSWER_MS } from "@/lib/answer-addition";
 import { apiFetch } from "@/lib/api";
 import { hasOpenQuestion } from "@/lib/ask-user-state";
 import {
@@ -215,6 +216,7 @@ export class SideChatRunner {
   private request: { message: StartTurnMessage; receipt: string } | null = null;
   private replied: { fingerprint: string; commandId: string } | null = null;
   private stopping: { commandId: string; sent: boolean; timer: ReturnType<typeof setTimeout> } | null = null;
+  private listening: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     private readonly options: {
@@ -365,16 +367,27 @@ export class SideChatRunner {
   }
 
   private receive(event: StreamEvent): void {
-    const wasStreaming = this.current.isStreaming;
-    // The title arrives after DONE; nothing else may change a finished answer.
-    if (!wasStreaming) return;
+    if (!this.current.isStreaming) {
+      // After DONE come the title and what is added below the answer. Nothing
+      // else may change a finished answer.
+      if (addedToMessage(event) !== null) {
+        this.set({ ...this.current, messages: addToAnswer(this.current.messages, event) });
+      }
+      return;
+    }
     const sessionId = this.current.sessionId;
     this.set(applySideChatEvent(this.current, event));
     if (event.type === "session" && this.current.sessionId) {
       if (sessionId !== this.current.sessionId) this.options.onSession?.(this.current.sessionId);
     }
-    if (!this.current.isStreaming) this.close();
-    else if (this.stopping) this.sendStop();
+    if (this.current.isStreaming) {
+      if (this.stopping) this.sendStop();
+      return;
+    }
+    if (event.type === "done" && this.current.end === null) {
+      this.forgetStop();
+      this.listening = setTimeout(() => this.close(), AFTER_ANSWER_MS);
+    } else this.close();
   }
 
   private sendStop(): void {
@@ -403,9 +416,15 @@ export class SideChatRunner {
     this.set({ ...this.current, isStreaming: false, currentStage: "", activeTurnId: null, end });
   }
 
-  private close(): void {
+  private forgetStop(): void {
     if (this.stopping) clearTimeout(this.stopping.timer);
     this.stopping = null;
+  }
+
+  private close(): void {
+    this.forgetStop();
+    if (this.listening) clearTimeout(this.listening);
+    this.listening = null;
     const client = this.client;
     this.client = null;
     client?.disconnect();

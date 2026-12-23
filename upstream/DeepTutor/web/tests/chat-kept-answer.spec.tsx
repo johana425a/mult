@@ -214,3 +214,22 @@ it("gives the answer back at once when stopped before anything was sent", async 
   expect(screen.getByText("第一版回答")).toBeInTheDocument();
   expect(screen.getByTestId("streaming")).toHaveTextContent("false");
 });
+
+it("puts a correction below the finished answer", async () => {
+  await goodAnswer();
+  const socket = TestSocket.instances.at(-1)!;
+  const NOTE = "\n\n> **更正**：应为第二版。";
+  act(() => {
+    socket.frame("turn-1", 4, "content", "走错的文字");
+    socket.frame("turn-1", 5, "content", NOTE, {
+      call_id: "second-reading-turn-1", call_kind: "llm_final_response", trace_role: "response",
+      trace_kind: "llm_output", added_to_message: 2,
+    });
+  });
+  await waitFor(() => expect(document.querySelector("blockquote")).toHaveTextContent("更正：应为第二版。"));
+  expect(screen.getByText("第一版回答")).toBeInTheDocument();
+  expect(screen.queryByText("走错的文字")).toBeNull();
+  // The answer was finished before, and stays so.
+  expect(screen.getByTestId("streaming")).toHaveTextContent("false");
+  expect(screen.getByRole("button", { name: "重新生成" })).toBeEnabled();
+});

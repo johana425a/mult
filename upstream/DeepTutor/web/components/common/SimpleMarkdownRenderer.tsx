@@ -406,7 +406,7 @@ export default function SimpleMarkdownRenderer({
     },
     blockquote: ({ node, ...props }: any) => (
       <blockquote
-        className={`${gap} border-l-[3px] border-[var(--muted-foreground)] pl-4 italic text-[var(--muted-foreground)] [&>p]:mb-1`}
+        className={`${gap} border-l-[3px] border-[var(--muted-foreground)] pl-4 text-[var(--muted-foreground)] [&>p]:mb-1`}
         {...props}
       />
     ),

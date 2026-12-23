@@ -5,7 +5,7 @@ from deeptutor.product_brand import PRODUCT_NAME
 
 import asyncio
 import base64
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 import contextlib
 from contextvars import Token
 from dataclasses import asdict
@@ -418,12 +418,14 @@ class TurnExecutor:
             retryable: bool = False,
         ) -> bool: ...
 
-        async def _maybe_generate_session_title(
+        async def _follow_up_answer(
             self,
-            *,
             execution: _TurnExecution,
-            session_id: str,
-            ui_language: str,
+            done: StreamEvent,
+            *,
+            language: str,
+            name_session: bool,
+            read: Callable[[], Awaitable[str | None]] | None,
         ) -> None: ...
 
     async def _answer_rows(
@@ -1794,41 +1796,19 @@ class TurnExecutor:
             pending_done_event.metadata.update(await self._answer_rows(execution, persisted_ids))
             await self._publish_live_event(execution, pending_done_event)
             await self._flush_buffered_events(execution)
-            if not is_regenerate and turn_status == "completed":
-                # Title generation is post-turn metadata. Keep it after DONE
-                # so the composer and duration clock stop as soon as the
-                # assistant answer is saved; the frontend keeps this socket
-                # open briefly so the later ``session_meta`` title update can
-                # still arrive.
-                try:
-                    # DeepSteam 2026-10-15 responsiveness: the title runs as its own task so a
-                    # message sent right away can take over the session
-                    # (start_turn cancels it) instead of being rejected.
-                    title_task = asyncio.create_task(
-                        self._maybe_generate_session_title(
-                            execution=execution,
-                            session_id=session_id,
-                            ui_language=str(payload.get("language", "en") or "en"),
-                        )
-                    )
-                    execution.title_task = title_task
-                    try:
-                        await title_task
-                    except asyncio.CancelledError:
-                        current = asyncio.current_task()
-                        if current is not None and current.cancelling():
-                            title_task.cancel()
-                            raise
-                except Exception:
-                    # Not debug: this step is the only thing that names a
-                    # conversation, and it has no other error surface. Hiding
-                    # its failures below the default log level is what let a
-                    # broken title path go unnoticed.
-                    logger.warning(
-                        "Session title generation failed for turn %s", turn_id, exc_info=True
-                    )
-            # Flush once every terminal/post-turn event (DONE, and the title
-            # ``session_meta`` above) has been published, not before: a
+            if turn_status == "completed":
+                # After DONE, so that the composer and the duration clock stop
+                # as soon as the answer is saved. The page keeps its socket
+                # open for a while to receive what comes of it.
+                await self._follow_up_answer(
+                    execution,
+                    pending_done_event,
+                    language=str(payload.get("language", "en") or "en"),
+                    name_session=not is_regenerate,
+                    read=context.runtime.second_reading,
+                )
+            # Flush once every terminal/post-turn event (DONE, and what came
+            # after the answer) has been published, not before: a
             # client that reconnects after this task's ``finally`` pops
             # ``execution`` from ``_executions`` falls back entirely to this
             # persisted backlog, and ``subscribe_turn`` synthesises an

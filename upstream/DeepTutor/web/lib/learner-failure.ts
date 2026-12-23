@@ -493,8 +493,8 @@ const LEAD: Record<LearnerFailureKind, Pair> = {
     en: "There's nothing in this message to answer yet. Add a question or a readable file and send it again.",
   },
   usage_limit: {
-    zh: "模型服务这会儿到了用量上限，你的问题已经保留。可以在「设置」里看看账号额度，或者过一会儿再试。",
-    en: "The model service has reached its usage limit for now; your question is kept. Check the account in Settings, or try again a little later.",
+    zh: "这个模型账号的余额用完了，或者到了用量上限，你的问题已经保留。到服务商的网站充值或等额度恢复后再发，也可以先换一个模型。",
+    en: "This model account has run out of balance or reached its usage limit; your question is kept. Top up with the provider or wait for the limit to reset, or pick another model for now.",
   },
   setup_needed: {
     zh: "模型账号或 API 密钥没有通过验证，在「设置」里重新连接账号或检查密钥后再继续就好，你的问题已经保留。",

@@ -922,6 +922,26 @@ class PocketBaseSessionStore:
             return False
 
     @_captured_store_context
+    async def append_to_answer(self, session_id: str, message_id: int | str, text: str) -> bool:
+        def _append():
+            messages = _pb().collection("messages")
+            row = messages.get_one(_validate_id(str(message_id)))
+            if (
+                row.role != "assistant"
+                or str(row.session_id) != session_id
+                or _find_session_record(_pb(), session_id, _current_user_id()) is None
+            ):
+                return False
+            messages.update(str(message_id), {"content": f"{row.content}{text}"})
+            return True
+
+        try:
+            return await asyncio.to_thread(_append)
+        except Exception as exc:
+            logger.warning(f"append_to_answer failed: {exc}")
+            return False
+
+    @_captured_store_context
     async def get_last_message(
         self, session_id: str, role: str | None = None
     ) -> dict[str, Any] | None:

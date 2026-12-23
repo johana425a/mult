@@ -301,6 +301,60 @@ class NativeTurnTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([e.metadata['args'] for e in calls], [{'source_id': 'at-1'}, {'locator': 7}])
         self.assertEqual([e.content for e in self.stream._history if e.type == 'content'], ['do', 'ne'])
 
+    LESSON = 'At saturating substrate the initial rate equals Vmax, because every enzyme molecule holds a substrate.'
+
+    async def lesson(self, *events):
+        """An answer after the given tool results. Returns what the Host was given."""
+        given = {}
+        async def execute(**kwargs):
+            given.update(kwargs['interaction'])
+            for seq, event in enumerate(events):
+                await kwargs['on_event']({'type': 'tool/result', 'seq': seq, 'call_id': str(seq), **event})
+            await kwargs['on_event']({'type': 'assistant/message', 'stream_id': 'answer', 'text': self.LESSON})
+            return {**DONE, 'result': self.LESSON}
+        await self.run_fixture(execute)
+        return given
+
+    async def test_the_answer_is_left_for_a_second_reading_with_its_sources(self):
+        self.pipeline.emit_result = True
+        self.context.conversation_history = [{'role': 'user', 'content': 'What is Km?'},
+                                             {'role': 'assistant', 'content': 'The Michaelis constant.'}]
+        with patch('integration.answer_check.second_reading', return_value='reads') as second:
+            await self.lesson({'tool_name': 'read', 'text': 'page 3: v = Vmax'},
+                              {'tool_name': 'calculate', 'text': '42'},
+                              {'tool_name': 'read', 'text': 'no such file', 'is_error': True})
+        self.assertEqual(self.context.runtime.second_reading, 'reads')
+        (question, answer), given = second.call_args
+        self.assertEqual((question, answer, given['material']), ('Summarize.', self.LESSON, ['page 3: v = Vmax']))
+        self.assertEqual(given['earlier'], [('user', 'What is Km?'), ('assistant', 'The Michaelis constant.')])
+        self.assertIs(given['config'], self.pipeline.llm_config)
+
+    async def test_only_an_explanation_of_the_model_is_read_again(self):
+        def says(name, value):
+            return patch.object(self.pipeline, name, Mock(return_value=value))
+        self.pipeline.emit_result = True
+        cases = {
+            'a lesson with cards': patch.dict(self.context.metadata, mastery_mode=True),
+            'a figure': patch.object(self.pipeline, 'emit_result', False),
+            'an answer that is held back': says('_capability_buffers_visible_output', True),
+            'words of the app': says('_capability_final_text_override', 'Course switched.'),
+        }
+        for reason, case in cases.items():
+            with self.subTest(reason), case, patch('integration.answer_check.second_reading') as second:
+                await self.lesson()
+                second.assert_not_called()
+                self.assertIsNone(self.context.runtime.second_reading)
+
+    async def test_the_model_hears_what_was_added_below_its_last_answer(self):
+        from integration.answer_check import below
+        note = below('Km is a concentration, not a rate.', 'en')
+        self.context.conversation_history = [{'role': 'user', 'content': 'What is Km?'},
+                                             {'role': 'assistant', 'content': 'Km is a rate.\n\n' + note}]
+        with patch('integration.answer_check.second_reading', return_value=None):
+            self.assertIn(note, (await self.lesson())['runtime_context'])
+            self.context.conversation_history[-1]['content'] = 'Km is a concentration.'
+            self.assertNotIn('correction', (await self.lesson())['runtime_context'])
+
     async def test_explicit_controls_are_separate_from_teaching_defaults(self):
         self.context.metadata['_harness_web_search'] = False
         catalog, _, disabled = turns._surface_catalog(self.pipeline, self.context)

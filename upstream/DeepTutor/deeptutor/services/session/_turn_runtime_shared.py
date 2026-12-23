@@ -1706,3 +1706,6 @@ class _TurnExecution:
     shutdown_requested: bool = False
     # The answer this turn is to replace, held back until the turn has ended.
     replaced_answer_id: int | str | None = None
+    # What goes on after DONE. The learner's next message cancels both.
+    title_task: asyncio.Task[None] | None = None
+    reading_task: asyncio.Task[str | None] | None = None

@@ -805,7 +805,7 @@
 
 /* ─── Blockquote ─── */
 .prose blockquote {
-  @apply border-l-[3px] pl-4 italic my-4;
+  @apply border-l-[3px] pl-4 my-4;
   border-color: var(--muted-foreground);
   color: var(--muted-foreground);
 }
@@ -1896,4 +1896,12 @@ div.animate-pulse:empty:not(.rounded-full)::after {
   > .md-renderer.prose
   > p:not(:has(br, .katex-display)) {
   white-space-collapse: preserve-breaks;
+}
+
+/* A formula wider than the answer is scrolled instead of cut off at the edge.
+   The padding, taken from KaTeX's margin, keeps the feet of fractions inside. */
+span.katex-display {
+  margin-block: 0.6em;
+  padding-block: 0.4em;
+  overflow: auto hidden;
 }
