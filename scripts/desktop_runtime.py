@@ -222,8 +222,10 @@ REPORT_REASONS = {"ok", "port_in_use", "service_exited", "service_start_failed",
 LOG_SIGNALS = (
     ("disk_full", "LOG_DISK_FULL", re.compile(rb"winerror 112\b|no space left on device|enospc|errno 28\b", re.I)),
     ("file_locked", "LOG_FILE_LOCKED", re.compile(rb"winerror 3[23]\b|being used by another process|ebusy|winerror 225\b|contains a virus", re.I)),
+    # Before the permissions: Windows also says "access denied" (10013, EACCES) for a port that
+    # Hyper-V or WSL has set aside for itself. No folder is to blame, a restart usually frees it.
+    ("port_in_use", "LOG_PORT_IN_USE", re.compile(rb"winerror 100(?:48|13)\b|address already in use|eaddrinuse|listen eacces\b|errno 98\b|only one usage of each socket address", re.I)),
     ("permission_denied", "LOG_PERMISSION", re.compile(rb"winerror 5\b|permissionerror|access is denied|eacces|eperm\b", re.I)),
-    ("port_in_use", "LOG_PORT_IN_USE", re.compile(rb"winerror 10048\b|address already in use|eaddrinuse|errno 98\b|only one usage of each socket address", re.I)),
     ("missing_runtime", "LOG_MISSING_MODULE", re.compile(rb"modulenotfounderror|no module named|cannot find module|err_module_not_found|dll load failed", re.I)),
 )
 _TAIL = 256 * 1024
@@ -319,6 +321,16 @@ def _holder(port):
         return None, None
 
 
+def _in_an_installation(program):
+    """Whether a program belongs to a DeepSteam: this one, or another version in its own folder."""
+    if command_in_install([program], ROOT):
+        return True
+    program = Path(program)
+    return program.is_absolute() and any(
+        (folder / "scripts" / "portal_runtime.py").is_file() and (folder / "portal" / "app.py").is_file()
+        for folder in program.parents)
+
+
 def _holder_unchecked(port):
     import psutil
     try:
@@ -331,7 +343,7 @@ def _holder_unchecked(port):
             process = psutil.Process(pid)
             name = process.name()
             try:
-                ours = command_in_install(process.cmdline()[1:], ROOT) or command_in_install([process.exe()], ROOT)
+                ours = command_in_install(process.cmdline()[1:], ROOT) or _in_an_installation(process.exe())
             except psutil.AccessDenied:
                 ours = False
         except psutil.NoSuchProcess:
@@ -341,6 +353,16 @@ def _holder_unchecked(port):
         safe = name if isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._()+-]{0,63}", name) else None
         return safe, "deepsteam" if ours else "other"
     return None, None
+
+
+def _name_holders(services):
+    for row in services:
+        row["state"] = "port_in_use"
+        holder, kind = _holder(row["port"])
+        if holder:
+            row["holder"] = holder
+        if kind:
+            row["holder_kind"] = kind
 
 
 def build_report(portal, returncode, *, log_signals=None, error=None, elapsed=None):
@@ -367,13 +389,7 @@ def build_report(portal, returncode, *, log_signals=None, error=None, elapsed=No
         reason = "ok"
     elif reason == "unverified_listener":
         reason = "port_in_use"
-        for row in services:
-            row["state"] = "port_in_use"
-            holder, kind = _holder(row["port"])
-            if holder:
-                row["holder"] = holder
-            if kind:
-                row["holder_kind"] = kind
+        _name_holders(services)
     elif reason == "cancelled":
         pass
     else:
@@ -393,6 +409,10 @@ def build_report(portal, returncode, *, log_signals=None, error=None, elapsed=No
         elif matched:
             reason, code = matched
             codes.append(code)
+            if reason == "port_in_use":
+                # The others only waited for this one.
+                services = [row for row in services if signals.get(row["service"]) == matched] or services
+                _name_holders(services)
         if reason == "service_start_failed":
             for row in services:
                 row["state"] = "not_started"
