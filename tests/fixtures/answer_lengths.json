@@ -1,5 +1,5 @@
 {
-  "purpose": "How services refuse the longest answer that a request asks for, and what is asked for next. Read by tests/test_openai_model_limits.py and integration/harness/test/model_connections.test.mjs, because the rules stand twice (ADR 0057). 'then' is [name, length], or null when the refusal stands.",
+  "purpose": "How services refuse the length of an answer or to stream it, and what is asked for next. Read by tests/test_openai_model_limits.py and integration/harness/test/model_connections.test.mjs, because the rules stand twice (ADR 0057). 'then' is [name, length], or null when the refusal stands.",
   "cases": [
     {"from": "OpenRouter", "status": 402, "asked": 32768, "then": ["room", 9120], "text": "This request requires more credits, or fewer max_tokens. You requested up to 32768 tokens, but can only afford 9120. To increase, visit https://openrouter.ai/settings/credits and upgrade to a paid account"},
     {"from": "OpenRouter, almost empty", "status": 402, "asked": 32768, "then": null, "text": "This request requires more credits, or fewer max_tokens. You requested up to 32768 tokens, but can only afford 310."},
@@ -24,6 +24,11 @@
     {"from": "a length without its limit", "status": 400, "asked": 32768, "then": ["length", 8192], "text": "Invalid value for max_tokens."},
     {"from": "the same in Chinese", "status": 400, "asked": 32768, "then": ["length", 8192], "text": "max_tokens 参数超出模型限制"},
     {"from": "OpenAI, an older model", "status": 400, "asked": 32000, "then": ["length", 16384], "text": "max_tokens is too large: 32000. This model supports at most 16384 completion tokens, whereas you provided 32000."},
-    {"from": "content that was declined", "status": 400, "asked": 32768, "then": null, "text": "The response was filtered due to the prompt triggering the content management policy."}
+    {"from": "content that was declined", "status": 400, "asked": 32768, "then": null, "text": "The response was filtered due to the prompt triggering the content management policy."},
+    {"from": "Claude, a text that is too long", "status": 400, "asked": 32768, "then": null, "text": "prompt is too long: 1200000 tokens > 1000000 maximum"},
+    {"from": "a text that is too long, through a relay", "status": 400, "asked": 32768, "then": null, "text": "This model's maximum prompt length is 131072 but the request contains 537812 tokens (request id: 20251223091234567890123)"},
+    {"from": "OpenAI, an account without proof of identity", "status": 400, "asked": 32768, "then": ["stream", null], "text": "Your organization must be verified to stream this model. Please go to: https://platform.openai.com/settings/organization/general and click on Verify Organization. If you just verified, it can take up to 15 minutes for access to propagate."},
+    {"from": "a relay that cannot stream", "status": 400, "asked": 32768, "then": ["stream", null], "text": "Streaming is not supported for this model"},
+    {"from": "a word about the options of a stream", "status": 400, "asked": 32768, "then": null, "text": "Unknown parameter: 'stream_options'."}
   ]
 }

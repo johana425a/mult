@@ -28,6 +28,7 @@ from deeptutor.reading.extensions import (
 from deeptutor.utils.model_replies import letters
 from deeptutor.reading.page_words import spoken_text, without_pictures
 from deeptutor.services.llm.exceptions import LLMError
+from deeptutor.services.llm.patience import while_it_writes
 from deeptutor.services.voice import VoiceProviderError, synthesize_speech
 from deeptutor.services.voice.audio import _parse_pcm_content_type, _pcm16_to_wav
 from integration.model_failures import failure_details
@@ -39,6 +40,7 @@ router = APIRouter()
 # trip a hanging *sync* plugin, but too short for a grounded three-question
 # quiz on a reasoning model — and a timeout used to circuit-break the extension
 # for the rest of the process.
+#: Without a sign of life of the model, or in all for an extension that asks none.
 ACTION_TIMEOUT_S = 120
 
 
@@ -290,7 +292,7 @@ async def run_extension_action(
     # sync handlers that return an awaitable after their worker has finished.
     worker: asyncio.Future | None = None
     try:
-        async with asyncio.timeout(ACTION_TIMEOUT_S):
+        async with while_it_writes(ACTION_TIMEOUT_S):
             handler = extension.run_action
             if inspect.iscoroutinefunction(handler):
                 value = await handler(action, context)

@@ -20,6 +20,7 @@ from deeptutor.services.config import PROJECT_ROOT, load_config_with_main
 from deeptutor.services.llm import stream as llm_stream
 from deeptutor.services.llm.config import get_llm_config
 from deeptutor.services.llm.exceptions import LLMConfigError
+from deeptutor.services.llm.patience import while_it_writes
 from deeptutor.services.llm.reasoning_params import WAITED_FOR_RETRIES
 from deeptutor.services.model_selection.conversation import (
     conversation_llm_scope,
@@ -426,7 +427,7 @@ async def websocket_quiz_judge(websocket: WebSocket):
                 {"role": "user", "content": [{"type": "text", "text": user_prompt}, *pictures]},
             ]
         answer, said = AnswerOnly(), False
-        async with asyncio.timeout(2 * 60):
+        async with while_it_writes(2 * 60):
             async for chunk in llm_stream(
                 prompt=user_prompt,
                 system_prompt=system_prompt,

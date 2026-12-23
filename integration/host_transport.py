@@ -30,6 +30,8 @@ from urllib.parse import unquote
 
 import httpx
 
+from integration.answers_in_one_piece import as_a_stream, as_the_service_takes_it, asks_for_a_stream
+
 log = logging.getLogger(__name__)
 
 RELAY = 'x-deepsteam-relay'
@@ -161,9 +163,12 @@ class HostWay:
         self._direct: dict[str | None, Any] = {}
 
     async def handle_async_request(self, request: Any) -> Any:
+        streamed = asks_for_a_stream(request)
+        if streamed:
+            request = as_the_service_takes_it(request, self.http)
         response = await _cancelled_once(self._send(request))
         response.stream = _answer_class(self.http)(response.stream)
-        return response
+        return await as_a_stream(response, self.http) if streamed else response
 
     async def _send(self, request: Any) -> Any:
         http = self.http

@@ -94,6 +94,29 @@ test('a stream is read as services really send it', async t => {
   }
 });
 
+test('a service that does not stream a model gives the whole answer', async t => {
+  const call = { name: 'look', arguments: '{"at": 1}' };
+  const answers = {
+    chat: { choices: [{ index: 0, finish_reason: 'tool_calls', message: { role: 'assistant', content: 'whole', reasoning_content: 'hm', tool_calls: [{ id: 'call_1', type: 'function', function: call }] } }], usage: { prompt_tokens: 3, completion_tokens: 2 } },
+    responses: { object: 'response', status: 'completed', error: null, usage: { input_tokens: 3, output_tokens: 2 }, output: [{ type: 'reasoning', id: 'rs_1', summary: [{ type: 'summary_text', text: 'hm' }] },
+      { type: 'message', id: 'msg_1', content: [{ type: 'output_text', text: 'whole' }] }, { type: 'function_call', id: 'fc_1', call_id: 'call_1', ...call }] } };
+  for (const protocol of ['chat', 'responses']) {
+    const asked = [];
+    const provider = await serve(t, (body, res) => {
+      asked.push([body.stream, 'stream_options' in body]);
+      res.writeHead(body.stream ? 400 : 200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(body.stream ? { error: { message: 'Your organization must be verified to stream this model.', param: 'stream', code: 'unsupported_value' } } : answers[protocol]));
+    });
+    const connections = new ModelConnections({ retry: { delays: [] } }), shape = { ...plan(provider.url).shape, protocol };
+    for (let time = 0; time < 2; time += 1) {
+      const seen = { text: '', thought: '' };
+      const answer = await connections.ask({ ...plan(provider.url), shape }, QUESTION, { onContent: part => { seen.text += part; }, onReasoning: part => { seen.thought += part; } });
+      assert.deepEqual([seen, answer.calls.map(({ name, arguments: given }) => ({ name, arguments: given })), answer.usage.total_tokens], [{ text: 'whole', thought: 'hm' }, [call], 5], protocol);
+    }
+    assert.deepEqual(asked, [[true, protocol === 'chat'], [false, false], [false, false]]);
+  }
+});
+
 test('the agent gets the words it knows for the end of an answer', async t => {
   let word;
   const provider = await serve(t, (_, res) => { stream(res, piece({ content: 'text' }), piece({}, word)); res.end(); });
@@ -333,7 +356,7 @@ after(() => setTimeout(() => process.exit(), 200).unref());
 const lengths = JSON.parse(await readFile(new URL('../../../tests/fixtures/answer_lengths.json', import.meta.url), 'utf8')).cases;
 test('a service that refuses the length of the answer is asked for a shorter one, and for nothing else', () => {
   for (const { from, status, asked, then, text } of lengths)
-    assert.deepEqual(refusedSetting(new ProviderError(JSON.stringify({ error: { message: text } }), { status }), { messages: [], max_tokens: asked }), then, from);
+    assert.deepEqual(refusedSetting(new ProviderError(JSON.stringify({ error: { message: text } }), { status }), { messages: [], stream: true, max_tokens: asked }), then, from);
 });
 
 test('a question that costs more than the account holds is asked again for less, and the next one for the whole length', async () => {

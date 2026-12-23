@@ -265,7 +265,7 @@ LENGTHS = json.loads((Path(__file__).parent / 'fixtures/answer_lengths.json').re
 
 @pytest.mark.parametrize('case', LENGTHS, ids=lambda case: case['from'])
 def test_a_refused_length_becomes_a_shorter_one_and_nothing_else(case):
-    then = request_limits.refused_setting(refusal(case['text'], case['status']), {'messages': [], 'max_tokens': case['asked']})
+    then = request_limits.refused_setting(refusal(case['text'], case['status']), {'messages': [], 'stream': True, 'max_tokens': case['asked']})
     assert then == (tuple(case['then']) if case['then'] else None)
 
 

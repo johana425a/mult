@@ -15,9 +15,13 @@ const REFUSAL = [...UNKNOWN, 'only the default', 'is allowed', 'not allowed', 'c
 const THOUGHT_MISSING = /passed back|must be passed|is missing/, THOUGHT_UNKNOWN = [...UNKNOWN, 'unknown name', 'unexpected'];
 /** DeepSeek V4 Pro refuses an empty one. */
 const NO_THOUGHT = ' ';
+/** OpenAI streams its newer models only to accounts that have proved who they are. */
+const NOT_STREAMED = /verified to stream|stream(?:ing|ed)? (?:responses? )?(?:is|are) not (?:supported|available|allowed)|not support stream(?:ing)?\b/;
 const LENGTHS = ['max_tokens', 'max_completion_tokens', 'max_output_tokens'];
 const LONGEST = /(?:at most|up to|no more than|less than or equal to|smaller than or equal to|<=|≤|不能超过|不超过|小于等于)\W{0,3}(\d[\d,]*)|\[\s*\d+\s*[,，]\s*(\d+)\s*\]|>\s*(\d[\d,]*), which is the maximum/gi;
 const INPUT = /([\d,]+) (?:input tokens|(?:tokens )?(?:in|from) the (?:messages|input|prompt))|context limit: ([\d,]+) \+/;
+/** The counts of tokens in a refusal; the number of a request has more digits. */
+const SIZES = /(?<![\w.-])\d[\d,]{3,8}(?![\w-])/g;
 /** A shorter answer than this is not worth it: the conversation is shortened instead. */
 const LEAST_ROOM = 4096;
 /** Any service that takes DeepSteam at all takes an answer of this length. */
@@ -74,12 +78,15 @@ export function refusedSetting(error, request, extras = []) {
     const length = LENGTHS.find(name => name in request);
     return length ? lessReserved(error.status, text, request[length]) : null;
   }
+  if (request.stream && NOT_STREAMED.test(message)) return ['stream', null];
   const refused = REFUSAL.some(word => text.includes(word));
   if (refused && 'max_tokens' in request && text.includes('max_completion_tokens') && !message.match(LONGEST)) return ['max_tokens', null];
   const length = LENGTHS.find(name => name in request);
   if (length) {
     const asked = request[length], window = statedContextLimit(message);
     if (window) {
+      // The text alone is too long, whether that number has the answer in it or not.
+      if (Math.max(0, ...(message.match(SIZES) ?? []).map(number)) - asked >= window) return null;
       // Without the size of the text nobody knows what is left. Without room, the text is too long, and the Host shortens it.
       const used = INPUT.exec(message), room = used ? window - number(used[1] ?? used[2]) : window > 2 * MODEST ? MODEST : 0;
       return room >= LEAST_ROOM && room < asked ? ['room', room] : null;
@@ -124,7 +131,8 @@ function without(request, refused, extras) {
   if ('thoughts' in refused && result.messages) result.messages = result.messages.map(message => withThoughts(message, refused.thoughts));
   for (const name of extras) if (name in refused) delete result[name];
   if ('temperature' in refused) delete result.temperature;
-  if ('stream_options' in refused) delete result.stream_options;
+  if ('stream_options' in refused || 'stream' in refused) delete result.stream_options;
+  if ('stream' in refused) result.stream = false;
   if ('max_tokens' in refused && 'max_tokens' in result) { result.max_completion_tokens = result.max_tokens; delete result.max_tokens; }
   const longest = Math.min(refused.length ?? Infinity, refused.room ?? Infinity);
   for (const name of LENGTHS) if (name in result) result[name] = Math.min(result[name], longest);

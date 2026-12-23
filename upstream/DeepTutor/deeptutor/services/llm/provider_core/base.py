@@ -16,6 +16,8 @@ from typing import Any
 
 from loguru import logger
 
+from deeptutor.services.llm.patience import sign_of_life
+
 _waiting: ContextVar[Callable[[dict[str, Any]], None] | None] = ContextVar(
     "model_waiting", default=None
 )
@@ -118,6 +120,7 @@ async def until_silent(stream: Any, is_output: Callable[[Any], bool]) -> AsyncIt
         except StopAsyncIteration:
             return
         limit = STREAM_IDLE_TIMEOUT_S if is_output(item) else FIRST_OUTPUT_TIMEOUT_S
+        sign_of_life()
         yield item
 
 
@@ -469,7 +472,6 @@ class LLMProvider(ABC):
         **kwargs: Any,
     ) -> LLMResponse:
         from deeptutor.services.llm.metrics import measure_provider_call
-        from deeptutor.services.llm.room_to_think import with_room_to_think
         from deeptutor.services.llm.multimodal import (
             has_image_parts,
             strip_image_parts,
@@ -499,29 +501,20 @@ class LLMProvider(ABC):
                 kwargs[key] = _delivery_tracker(callback, delivered)
         repaired_once = False
 
-        async def send(longest: int) -> LLMResponse:
-            return await measured_call(
-                messages=messages,
-                tools=tools,
-                model=model,
-                max_tokens=longest,
-                temperature=temperature,
-                reasoning_effort=reasoning_effort,
-                tool_choice=tool_choice,
-                **kwargs,
-            )
-
         while True:
             attempt += 1
             status_code = None
             caught_exception = None
             try:
-                response = await with_room_to_think(
-                    send,
-                    route=str(self.api_base or ""),
-                    model=model or self.get_default_model(),
+                response = await measured_call(
+                    messages=messages,
+                    tools=tools,
+                    model=model,
                     max_tokens=max_tokens,
-                    shown=kwargs.get("on_content_delta") is not None,
+                    temperature=temperature,
+                    reasoning_effort=reasoning_effort,
+                    tool_choice=tool_choice,
+                    **kwargs,
                 )
             except asyncio.CancelledError:
                 raise
