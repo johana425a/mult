@@ -514,6 +514,29 @@ class PreviousInstallMigrationTests(unittest.TestCase):
         self.assertEqual(journal["items"]["learning-content"]["left_out"], 1)
         self.assertTrue((self.new / "data" / "deeptutor" / "notes" / "week1.md").exists())
 
+    @unittest.skipUnless(os.name == "nt", "file sharing modes exist only on Windows")
+    def test_windows_tells_a_held_file_from_a_forbidden_one(self):
+        import ctypes
+        from ctypes import wintypes
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateFileW.restype = wintypes.HANDLE
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        held = self.old / "data" / "deeptutor" / ".deeptutor" / "data" / "user" / "chat_history.db"
+        self.assertFalse(pim.in_use(self.old / "data"))  # a folder is no held file
+        with redirect_stdout(io.StringIO()):
+            self.migration().run("profile", self.old)
+        # Read access and no sharing at all, as an exclusive writer has it.
+        handle = kernel32.CreateFileW(str(held), 0x80000000, 0, None, 3, 0, None)
+        self.assertNotEqual(handle, wintypes.HANDLE(-1).value)
+        try:
+            self.assertTrue(pim.in_use(held))
+            with patch.object(pim, "LOCKED_WAIT_SECONDS", 0.5):
+                journal = self.run_both_data()
+        finally:
+            kernel32.CloseHandle(handle)
+        self.assertEqual((journal["state"], journal["reason"]), ("profile_done", "previous_running"))
+        self.assertEqual(self.run_both_data()["state"], "done")
+
     def test_a_file_that_is_let_go_moves_on_the_next_launch(self):
         with redirect_stdout(io.StringIO()):
             self.migration().run("profile", self.old)
