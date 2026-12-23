@@ -121,7 +121,9 @@ export function createSeats({ describe = () => ({}), clock = Date.now, quietMs =
     // when the learner asks again during the pause: only who has waited can tell.
     if (round === own.round) { own.round++; if (!own.pause || isOver(own.pause, clock())) own.failures++; }
     const grown = Math.min(LONGEST_PAUSE_MS[again] ?? LONGEST_PAUSE_MS.later, (FIRST_PAUSE_MS[again] ?? FIRST_PAUSE_MS.later) * 2 ** (Math.max(1, own.failures) - 1));
-    const until = clock() + (failure.retry_after_ms > 0 ? failure.retry_after_ms : grown);
+    // Some say "one second" every time, for a limit of a minute. Refused again after that, it takes longer.
+    const asked = failure.retry_after_ms;
+    const until = clock() + (asked > 0 ? Math.max(asked, Math.min(grown, asked * 4 ** (own.failures - 1))) : grown);
     const current = own.pause && !isOver(own.pause, clock()) ? own.pause.until : 0;
     pauseFor(connection, own, failure, Math.max(until, current));
   }

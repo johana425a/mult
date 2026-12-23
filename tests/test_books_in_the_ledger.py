@@ -258,7 +258,7 @@ def test_a_chapter_that_waits_for_the_model_ends_with_a_pause(shelf, provider): 
 
 
 def test_a_limit_that_stays_pauses_the_book_after_all(shelf, provider, monkeypatch):  # noqa: F811
-    ask_a_service(shelf, provider, refused=range(1, 500), wait='0.1')
+    ask_a_service(shelf, provider, refused=range(1, 500), wait='0.01')
     monkeypatch.setattr(engine_module, '_MOST_WAITS', 2)
 
     async def story():

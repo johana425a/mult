@@ -72,18 +72,38 @@ function statusInText(text) {
   return found ? Number(found[1] ?? found[2]) : null;
 }
 
-const WAIT = /(?:retry|try again) in (?:(\d+)h)?(?:(\d+)m(?!s))?(?:(\d+(?:\.\d+)?)(ms|s)\b)?/g;
+const WAIT = /(?:retry|try again) (?:in|after) (?:(\d+)h)?(?:(\d+)m(?!s))?(?:(\d+(?:\.\d+)?) ?(ms|s)(?:ec(?:ond)?s?)?\b)?/g;
 
-/** Seconds that the text itself asks to wait: "Please retry in 34.2s", "try again in 7m12s". */
+/** Seconds that the text itself asks to wait: "Please retry in 34.2s", "try again after 26 seconds". */
 export function statedWait(words) {
   for (const [, hours, minutes, number, unit] of words.matchAll(WAIT))
     if (hours || minutes || number) return Number(hours ?? 0) * 3600 + Number(minutes ?? 0) * 60 + Number(number ?? 0) / (unit === 'ms' ? 1000 : 1);
   return null;
 }
 
-/** Gemini calls its limit per minute a quota too, in the words of an empty account. Only the name of the limit
- * tells them apart: it states a wait of half a minute even when the allowance of the day is used up. */
-const passingQuota = words => !any(words, ['perday', 'per day']) && (words.includes('perminute') || statedWait(words) !== null);
+/** An account with nothing left, or a plan that has ended, whatever the status says: Alibaba Cloud answers
+ * with 400, Volcengine, SiliconFlow and most relays with 403, GLM with the 429 of a limit that passes.
+ * The words are those of their error pages. The same as in deeptutor/services/llm/turn_recovery.py. */
+const USED_UP = new RegExp('insufficient[ _](?:user[ _])?(?:quota|balance|credits?|funds)|(?:balance|quota) is (?:insufficient|not enough)'
+  + '|(?<!disk )quota exceeded|exceeded_current_quota|exceeded your current quota|requires billing|credit balance|a usage limit for this account'
+  + '|overdue|arrearage|in good standing|unpaid fees|free tier of the model has been exhausted'
+  + '|key limit exceeded|set usage limit|budgetlimitexceeded|free-models-per-day'
+  + '|欠费|余额不足|额度不足|额度已|额度失败|使用上限|套餐已|订阅套餐|公平使用策略');
+/** With the status of a limit these mean the same. Elsewhere they are too common. */
+const OF_AN_ACCOUNT = /quota|balance|billing|余额/;
+const OF_A_DAY = /per[ -]?day|\b[rt]pd\b|daily|每日|每天/;
+/** Limits that pass by themselves although they speak of a quota: of requests at one time, of a minute
+ * (Gemini), and of Alibaba Cloud, which has the sentence of OpenAI's empty account for it. */
+const PASSING = new RegExp('concurren|simultaneous|并发|同时请求|per ?minute|每分钟'
+  + '|(?<!free )(?<!hour )(?<!week )(?<!month )allocated quota exceeded|current quota.*(?:aliyun|alibabacloud|qwencloud)', 's');
+
+/** Whether a refused account has to be topped up, or passes by itself. Gemini names a wait of half a minute even
+ * when the allowance of the day is used up, so the name of the limit counts before the wait. */
+function usedUp(words) {
+  const account = USED_UP.test(words) || OF_AN_ACCOUNT.test(words), wait = statedWait(words);
+  if (OF_A_DAY.test(words)) return wait === null || account;
+  return account && wait === null && !PASSING.test(words);
+}
 
 /** Whether the same request can succeed: at once, after a while, or not before something changes. */
 const AGAIN = { model_connection_interrupted: 'soon', model_overloaded: 'later' };
@@ -100,15 +120,17 @@ export function failureDetails(error) {
   const wait = causes.find(item => item.retryAfter != null)?.retryAfter;
   const details = (code, phase, number, message, retryable = false, asked = wait ?? (retryable ? statedWait(words) : null)) => ({ code, status: number, phase, retryable, message,
     again: retryable && code === 'model_rate_or_quota_limit' ? 'later' : AGAIN[code] ?? 'never', scope: SCOPE[code] ?? 'request', ...(asked != null ? { retry_after_ms: Math.round(asked * 1000) } : {}) });
-  if ([401, 403].includes(status) || any(words, ['login expired', 'sign in', 'sign-in', 'authentication required']))
+  const empty = USED_UP.test(words);
+  // Many services answer an empty account with 403 too; that one has other words.
+  if (!empty && ([401, 403].includes(status) || any(words, ['login expired', 'sign in', 'sign-in', 'authentication required'])))
     return details('model_authentication_required', 'authentication', status || 401,
       'The selected model account needs authorization. Reconnect it in model settings.');
   if (causes.some(item => isCertificateCode(item.code)) || any(words, ['certificate_verify_failed', 'tls certificate verification failed']))
     return details('model_tls_failed', 'connection', 502,
       'The model TLS certificate could not be verified. Check the system clock and trusted network or proxy certificate.');
-  if ([402, 429].includes(status) || any(words, ['usage quota exceeded', 'insufficient quota', 'insufficient balance', 'credit balance', 'rate limit'])) {
+  if (empty || [402, 429].includes(status) || words.includes('rate limit')) {
     // A plain rate limit clears by itself; an exhausted quota does not.
-    const passing = status !== 402 && (passingQuota(words) || !any(words, ['quota', 'balance', 'billing', '余额']));
+    const passing = status !== 402 && !usedUp(words);
     return details('model_rate_or_quota_limit', 'provider', 429, passing ? 'The model service is busy. Wait a moment and try again.'
       : 'The selected provider reports a usage limit for this account. Check that account quota.', passing);
   }

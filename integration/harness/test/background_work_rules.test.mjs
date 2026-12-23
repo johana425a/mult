@@ -374,6 +374,17 @@ test('rule 3: a learner who asks again and again during a pause does not make it
   assert.deepEqual(Math.round(seats.blocked('c').retry_after_ms / 1000), 9);
 });
 
+test('rule 3: a provider that asks for one second every time is asked less often, and never sooner than it says', async () => {
+  for (const [asked, waits] of [[1000, [1, 4, 16, 64]], [60_000, [60, 60, 60, 80]]]) {
+    const clock = movableClock(), seats = createSeats({ clock }), seen = [];
+    for (let n = 0; n < 4; n++) {
+      (await seats.acquire('c')).release(failure('LIMIT', 'later', { retry_after_ms: asked }));
+      const wait = seats.blocked('c').retry_after_ms; seen.push(Math.round(wait / 1000)); clock.move(wait);
+    }
+    assert.deepEqual(seen, waits);
+  }
+});
+
 test('rule 3: between two steps of a chat the local model is not given to a long request', async () => {
   const seats = createSeats({ describe: () => ({ local: true }), quietMs: 40 }), alive = setInterval(() => {}, 1000);
   const now = await seats.acquire('c');

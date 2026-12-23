@@ -18,6 +18,7 @@
 - 提供元の失敗には、`model_authentication_required` などの一組の名前だけを使います。Host の呼び出しは `integration/harness/model_failures.mjs`、バックエンドの呼び出しは `integration/model_failures.py` が名付けます。どちらも、もう一度頼めるか（`again`）、ほかの作業にも及ぶか（`scope`）、待つ時間（`retry_after_ms`）を付けます。
 - 本、問題、翻訳などの機能が頼み直すかどうかも、同じ名前で決めます（`services/llm/provider_core/base.py`）。前は別の一覧を使っていたので、残高がないときにも、通過待ちの 429 と同じように約二分間頼み直していました。提供元が頼んだ待ち時間も守ります。残りの時間より長いときは、頼み直さずに終わります。
 - 待ち時間がヘッダーになく、文の中だけにあるときも読み取ります。Gemini は一分あたりの制限にも、残高がないときと同じ「quota」の文を返すので、制限の名前（`PerMinute`、`PerDay`）で区別します。一日分を使い切ったときも短い待ち時間を示すため、待ち時間だけでは決めません。
+- 残高がない、または契約が切れた口座は、状態コードではなく文で見分けます。中国の提供元と中継サービスは、同じことを 400（Alibaba Cloud の `Arrearage`）、403（Volcengine、SiliconFlow、New API などの中継、OpenRouter のキーの上限）、通過待ちと同じ 429（GLM の `1113`、`1308` から `1321`）で返すからです。前は「混んでいます」と案内して頼み直すか、「キーを確かめてください」と案内していました。逆に、Alibaba Cloud の一分あたりの制限は OpenAI の残高不足と同じ文で、Azure OpenAI の制限の文には `quotaincrease` というリンクが入っています。どちらも残高不足と取り違えていました。語の一覧は `services/llm/turn_recovery.py` と `model_failures.mjs` にあり、各社のエラーコードの説明にある文を `tests/fixtures/model_failures.json` に入れて、両方で確かめます。
 - 頼み直すまでの待ち時間は `tell_model_waits` で画面に伝えられます。前は、本の作成が最長 155 秒、理由を示さずに待っていました。
 - 学習者への文は `turn_recovery.py` と画面の `learner-failure.ts` が持ちます。`model_tls_failed` と `spending_limit_reached` に専用の案内を加えます。
 - 提供元の安全確認が止めたときの名前は `model_declined` です。要求を断る形（DeepSeek の `Content Exists Risk` など）も、途中で終わる形（`content_filter`、Claude の `refusal`、Zhipu の `sensitive`）も同じです。学習者には、言い方を変えるか、別のモデルを選ぶように案内します。
