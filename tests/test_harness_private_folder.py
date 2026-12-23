@@ -31,7 +31,7 @@ from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 import harness_runtime
 folder = Path(tempfile.mkdtemp(dir=sys.argv[2]))
-name = subprocess.check_output(["whoami.exe"], text=True).strip()
+name = subprocess.check_output(["whoami.exe"], text=True, errors="replace").strip()
 by_name = subprocess.run(["icacls.exe", str(folder), "/grant:r", name + ":(OI)(CI)F"], capture_output=True).returncode
 harness_runtime.private_directory(folder / "state")
 (folder / "state" / "control-token").write_text("kept", encoding="utf-8")
