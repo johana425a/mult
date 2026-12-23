@@ -8,7 +8,6 @@ from dataclasses import dataclass, replace
 import io
 from pathlib import Path
 import logging
-import re
 import shutil
 import subprocess
 import tempfile
@@ -347,11 +346,6 @@ def join_contexts(found: Mapping[str, RetrievedContext], failed: Sequence[str] =
     )
 
 
-def _safe_stem(value: str, fallback: str) -> str:
-    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "-", value).strip("-.")
-    return (cleaned[:100] or fallback).lower()
-
-
 def _transcript(script: AudioOverviewScript, citations: list[SourceCitation], language: str) -> str:
     labels = (
         {"host": "Host", "expert": "Expert"}
@@ -503,7 +497,6 @@ class AudioOverviewPipeline:
     async def publish(
         self,
         *,
-        turn_id: str,
         script: AudioOverviewScript,
         context: RetrievedContext,
         request_config: AudioOverviewRequestConfig,
@@ -511,7 +504,9 @@ class AudioOverviewPipeline:
         if self.workspace_output_dir is None:
             raise AudioOverviewError("No writable runtime workspace is available.", "missing_workspace")
 
-        stem = _safe_stem(f"{turn_id}-audio-overview", "audio-overview")
+        # The folder already names the conversation and the turn. With the turn once more
+        # in its name the file had too long a path for ffmpeg and players on Windows.
+        stem = "audio-overview"
         transcript_path = self.workspace_output_dir / f"{stem}.md"
         transcript = _transcript(script, context.citations, self.language)
         try:

@@ -161,6 +161,16 @@ DeepSteam の起動スクリプト（`scripts/deeptutor_backend.py`）は、Deep
 - 画面では、HTML の書き方に合うものだけをタグとして扱い、比べる記号は文字のまま表示します（`web/lib/markdown-display.ts`、`web/lib/latex-normalize.ts`）。
 - 読み上げでも同じ書き方で見分け、文を最後まで読みます。「$500」のような金額は、数式の始まりとして扱いません（`services/voice/base.py`、`services/voice/speech_text.py`）。
 
+## 260 文字以上のファイルの場所
+
+Windows は、260 文字以上のファイルの場所を、プログラムが対応を宣言し、パソコンの設定（`LongPathsEnabled`）も有効なときだけ受け付けます。一般のパソコンでは設定が無効で、変えるには管理者の権限が必要です。GitHub の検査用のパソコンでは有効なので、これまでの検査では見つかりませんでした。
+
+一回の回答のためのフォルダーは、`D:\DeepSteam` に入れた場合で 214 文字あります。その中に結果を保存する処理が「ファイルがありません」で終わり、レポートと出題のウェブ検索、試験問題の PDF からの出題、音声解説が失敗していました。
+
+- `scripts/sitecustomize.py` が、同梱の Python が起動するたびに、長い場所を使えるようにします。Windows は二つの条件の結果をプロセス内の 1 ビットに置き、その後はそのビットだけを見ます。Go の標準ライブラリと同じ方法でこのビットを立てます。サービス、文書の読み取り、モデルが書いた Python のすべてに効きます。
+- ウェブ検索は、結果の控えを保存できなくても、見つけた内容で回答を続けます（`services/search/__init__.py`）。
+- 音声解説のファイル名から、フォルダー名と重なる番号を外しました（`capabilities/audio_overview/pipeline.py`）。ffmpeg や再生ソフトは別のプログラムなので、短い場所が必要です。
+
 ## 取り込まなかった修正
 
 - `3ce2937c8`、`2de95b69c`、`aa6f1dfc0`：復習、知識ベース、出題カードについて DeepSteam の設計と合わないため戻しました。
@@ -181,6 +191,8 @@ DeepSteam の起動スクリプト（`scripts/deeptutor_backend.py`）は、Deep
 `tests/test_capability_availability.py` が、使えない機能の表示、音声解説、同梱の ffmpeg を確認します。
 
 `tests/test_deeptutor_attached_files.py` が、添付したファイルの渡し方、読み方、失敗の理由、起動の設定を確認します。
+
+`tests/test_long_windows_paths.py` が、長い場所の扱いを確認します。GitHub の Windows では、設定を無効にしてから、利用者のパソコンと同じ長さの場所で、変更前に失敗し、変更後に動くことを確かめます。
 
 `tests/test_conversation_summary.py`、`tests/test_model_latex.py`、`tests/test_model_text_protocols.py`、`tests/test_question_sheet_import.py`、`tests/test_quiz_lookups.py`、`tests/test_mcp_replies.py`、`web/tests/mastery-study-start.spec.tsx`、`web/tests/goal-without-outline.spec.tsx` が、`dev` から取り込んだ上の修正を確認します。
 
