@@ -8,8 +8,10 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
+import os
 import re
 import sys
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -18,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'upstream' / 'DeepTutor'))
 sys.path.insert(0, str(ROOT / 'tests'))
 
-from test_book_generation import ABook  # noqa: E402
+from test_book_generation import ABook, Paths  # noqa: E402
 from test_material_notes import Model  # noqa: E402
 
 from deeptutor.book import engine as engine_module, evidence  # noqa: E402
@@ -27,14 +29,18 @@ from deeptutor.book.agents.source_explorer import SourceExplorer  # noqa: E402
 from deeptutor.book.agents.spine_synthesizer import SpineSynthesizer  # noqa: E402
 from deeptutor.book.blocks import _llm_writer, _rag_helpers, base, quiz  # noqa: E402
 from deeptutor.book.blocks._rag_helpers import RagLookup, optional_rag_lookup  # noqa: E402
+from deeptutor.book.context import build_book_context  # noqa: E402
 from deeptutor.book.evidence import PICTURE_ONLY, ChapterSources  # noqa: E402
 from deeptutor.book.inputs import BookInputs, IdeationContext  # noqa: E402
 from deeptutor.book.materials import BookMaterials  # noqa: E402
 from deeptutor.book.models import (  # noqa: E402
-    Block, BlockStatus, BlockType, BookProposal, Chapter, ExplorationReport, NotebookRef, Page, PageNote,
+    Block, BlockStatus, BlockType, Book, BookProposal, Chapter, ExplorationReport, NotebookRef, Page, PageNote,
     SelectedText, SourceAnchor, SourceChunk, Spine)
-from deeptutor.learning import material_notes  # noqa: E402
+from deeptutor.book.storage import BookStorage  # noqa: E402
+from deeptutor.learning import material_notes, topic_materials  # noqa: E402
 from deeptutor.learning.models import SourcePlace  # noqa: E402
+from deeptutor.services.session import source_inventory  # noqa: E402
+from deeptutor.tools.builtin import ReadSourceTool  # noqa: E402
 
 SUBJECTS = {12: '米氏常数等于反应速度达到最大速度一半时的底物浓度。', 13: '竞争性抑制剂使米氏常数变大，最大速度不变。',
             200: '酮体在肝脏里生成，在肝外组织里被利用。'}
@@ -545,6 +551,112 @@ class TheKnowledgeBasesAreAskedAgain(unittest.TestCase):
         old = SourceChunk(chunk_id='1', source='kb', kb_name='生化', text='米氏常数，规划时找到的。')
         found, _ = self.looked_up(ExplorationReport(chunks=[old]))
         self.assertEqual((found.text, found.passages), ('知识库的新答案', []))
+
+
+class AQuestionAboutAPage(unittest.TestCase):
+    """What a conversation can open when the learner asks about a page of a book."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory(prefix='book-questions-')
+        self.addCleanup(folder.cleanup)
+        self.storage = BookStorage(path_service=Paths(Path(folder.name)))
+        for patch in (mock.patch('deeptutor.book.context.get_book_storage', lambda: self.storage),
+                      mock.patch('deeptutor.book.storage.get_book_storage', lambda: self.storage),
+                      mock.patch.dict(os.environ, {'DEEPSTEAM_HARNESS_CORE': '1'})):
+            patch.start()
+            self.addCleanup(patch.stop)
+        source = file_of(60)
+        source['metadata']['units'][12]['assets'] = [{'id': 'fig-13'}]
+        source['metadata']['units'][39]['assets'] = [{'id': 'fig-40'}]
+        self.save('b1', '生化', [('p1', '酶动力学', '前一半。\n\n---\n\n后一半。', [pages(12, 20)]),
+                              ('p2', '糖代谢', '糖酵解。' * 3_000 + '最后一句。', [pages(30, 31)])],
+                  BookInputs(source_refs=[source]))
+
+    def save(self, book_id, title, written, inputs=None):
+        inputs = inputs or BookInputs()
+        self.storage.save_book(Book(id=book_id, title=title, language='zh'))
+        self.storage.save_inputs(book_id, inputs)
+        self.storage.save_exploration(
+            book_id, ExplorationReport(chunks=BookMaterials(inputs, language='zh').chunks))
+        chapters = []
+        for page_id, name, text, places in written:
+            chapters.append(Chapter(id=f'c-{page_id}', title=name, page_ids=[page_id], places=places))
+            self.storage.save_page(Page(id=page_id, book_id=book_id, chapter_id=f'c-{page_id}', title=name, blocks=[
+                Block(type=BlockType.TEXT, status=BlockStatus.READY, payload={'content': text})]))
+        self.storage.save_spine(Spine(book_id=book_id, chapters=chapters))
+
+    @staticmethod
+    def choice(book_id, *page_ids):
+        return {'book_id': book_id, 'page_ids': list(page_ids)}
+
+    def opened(self, *choices, earlier=(), originals=True):
+        """The manifest and the texts of a message with *choices*, after others with *earlier*."""
+        store = SimpleNamespace(get_messages=mock.AsyncMock(return_value=[
+            {'id': at, 'role': 'user', 'metadata': {'request_snapshot': {'bookReferences': [ref]}}}
+            for at, ref in enumerate(earlier, 1)]))
+        inventory = asyncio.run(source_inventory.build_inventory(
+            store, session_id='s1', leaf_message_id=None, current_turn_ordinal=len(earlier) + 1,
+            fresh_attachment_records=[], fresh_notebook_records=[], fresh_book_references=list(choices),
+            fresh_history_session_ids=[], fresh_question_entry_ids=[], book_originals=originals, language='zh'))
+        return source_inventory.render_manifest(inventory)
+
+    def test_a_page_is_there_to_its_last_word(self):
+        """It ended at the first horizontal rule, and a long section after 4,000 characters."""
+        manifest, texts = self.opened(self.choice('b1', 'p1', 'p2'), originals=False)
+        self.assertEqual(list(texts), ['bk-b1-p1', 'bk-b1-p2'])
+        self.assertIn('后一半。', texts['bk-b1-p1'])
+        self.assertIn('最后一句。', texts['bk-b1-p2'])
+        self.assertIn("name='生化 · 酶动力学'", manifest)
+        self.assertIn('Written from: 书.pdf 第 12–20 页', texts['bk-b1-p1'])
+
+    def test_two_pages_of_one_book_in_two_messages(self):
+        manifest, texts = self.opened(self.choice('b1', 'p2'), earlier=[self.choice('b1', 'p1')], originals=False)
+        self.assertEqual(sorted(texts), ['bk-b1-p1', 'bk-b1-p2'])
+        self.assertIn('previously attached (turn 1)', manifest)
+
+    def test_a_book_that_is_gone_does_not_lend_its_name_to_the_next(self):
+        self.save('b2', '细胞', [('q1', '膜', '磷脂双层。', [])])
+        _, texts = self.opened(self.choice('gone', 'x'), self.choice('b2', 'q1'))
+        self.assertEqual(list(texts), ['bk-b2-q1'])
+        self.assertIn('磷脂双层。', texts['bk-b2-q1'])
+
+    def test_the_original_of_the_page_can_be_opened(self):
+        manifest, texts = self.opened(self.choice('b1', 'p1'))
+        self.assertEqual(list(texts), ['bk-b1-p1', 'bo-b1-c-p1-0'])
+        original = texts['bo-b1-c-p1-0']
+        self.assertIn(SUBJECTS[12], original)
+        self.assertIn('标记0020', original)
+        self.assertNotIn('标记0021', original)
+        row = next(line for line in manifest.splitlines() if 'id=bo-' in line)
+        self.assertIn("name='书.pdf'  part: 第 12–20 页", row)
+        self.assertIn('length', row)
+        # The tutor sees that it is there, and opens it when the question needs it.
+        self.assertNotIn(SUBJECTS[12], manifest)
+        read = asyncio.run(ReadSourceTool().execute(source_index=texts, source_id='bo-b1-c-p1-0', pages='13'))
+        self.assertIn(SUBJECTS[13], read.content)
+        self.assertNotIn(SUBJECTS[12], read.content)
+
+    def test_the_pictures_are_those_of_its_own_pages(self):
+        _, texts = self.opened(self.choice('b1', 'p1'))
+        self.assertIn('fig-13', texts['bk-b1-p1'])
+        self.assertNotIn('fig-40', texts['bk-b1-p1'])
+        # An outline from before says nothing about pages: all of them may be meant.
+        spine = self.storage.load_spine('b1')
+        spine.chapters[0].places = []
+        self.storage.save_spine(spine)
+        _, texts = self.opened(self.choice('b1', 'p1'))
+        self.assertEqual(list(texts), ['bk-b1-p1'])
+        self.assertIn('fig-40', texts['bk-b1-p1'])
+
+    def test_a_mode_without_sources_still_gets_a_text_with_a_limit(self):
+        result = build_book_context([self.choice('b1', 'p1', 'p2'), self.choice('gone', 'x')])
+        self.assertLess(len(result.text), 12_000)
+        self.assertIn('后一半。', result.text)
+        self.assertEqual(result.warnings, ['book_not_found:gone'])
+
+    def test_a_goal_from_a_book_has_its_chapters_to_the_end(self):
+        chapters = topic_materials._load_book_materials('b1', '生化', topic_materials.MAX_TOTAL_CHARS)
+        self.assertIn('最后一句。', chapters[1].full_text)
 
 
 if __name__ == '__main__':

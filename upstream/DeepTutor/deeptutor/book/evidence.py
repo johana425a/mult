@@ -12,15 +12,16 @@ by their words, the way a lesson of a goal chooses them.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from functools import cached_property
 import re
 from typing import Any
 
 from deeptutor.learning.corpus_index import Chunk
-from deeptutor.learning.lesson_brief import run_label, scores_for
+from deeptutor.learning.lesson_brief import places_label, run_label, scores_for
 from deeptutor.learning.material_notes import fitted
+from deeptutor.learning.workspace_sources import render_units
 from deeptutor.services.llm.context_window import current_context_window
 from deeptutor.utils.passages import best_passage, tokens_in
 
@@ -124,6 +125,15 @@ class Passage:
     text: str
 
 
+@dataclass(frozen=True)
+class Original:
+    """The pages of one material that a chapter is written from, whole."""
+
+    name: str
+    label: str
+    text: str
+
+
 class ChapterSources:
     """The sources of a book as one of its chapters sees them.
 
@@ -139,14 +149,13 @@ class ChapterSources:
         self._subject = " ".join([chapter.title, chapter.summary, *chapter.learning_objectives])
         #: What the plan of the book said about all of its sources.
         self.summary = report.summary if report else ""
+        self._everything = report.chunks if report else []
         self._chunks = [
-            chunk
-            for chunk in (report.chunks if report else ())
-            if source_text(chunk) not in ("", PICTURE_ONLY)
+            chunk for chunk in self._everything if source_text(chunk) not in ("", PICTURE_ONLY)
         ]
         self._notes = report.page_notes if report else []
         self._order: dict[tuple[str, tuple[str, ...]], int] = {}
-        for chunk in self._chunks:
+        for chunk in self._everything:
             if chunk.place:
                 key = (chunk.place.material, tuple(chunk.place.first))
                 self._order.setdefault(key, len(self._order))
@@ -160,6 +169,9 @@ class ChapterSources:
         first = self._order.get((place.material, tuple(place.first)))
         last = self._order.get((place.material, tuple(place.last)))
         return range(0) if first is None or last is None else range(first, last + 1)
+
+    def _on_its_pages(self, place: SourcePlace | None) -> bool:
+        return not self._pages.isdisjoint(self._span(place))
 
     @cached_property
     def _rows(self) -> list[Chunk]:
@@ -182,11 +194,7 @@ class ChapterSources:
 
         In the order of the pages, so that what goes on over a page reads as one.
         """
-        named = {
-            at
-            for at, chunk in enumerate(self._chunks)
-            if self._pages.intersection(self._span(chunk.place))
-        }
+        named = {at for at, chunk in enumerate(self._chunks) if self._on_its_pages(chunk.place)}
         most, found = room * 2 // 3, {}
         for at in self._best(self._rows, query, named):
             if room < _SHORTEST_TOKENS and found:
@@ -204,7 +212,7 @@ class ChapterSources:
         A chapter without pages, such as one that the learner has added, gets the
         notes that share the most words with it.
         """
-        on_page = [note for note in self._notes if self._pages.intersection(self._span(note.place))]
+        on_page = [note for note in self._notes if self._on_its_pages(note.place)]
         if not on_page:
             rows = [_row(at, note.text, [note.title]) for at, note in enumerate(self._notes)]
             on_page = [self._notes[at] for at in sorted(self._best(rows, self._subject, ()))]
@@ -223,6 +231,31 @@ class ChapterSources:
         least = _CLOSE * max(total, default=0.0)
         close = [at for at, score in enumerate(total) if score >= least > 0]
         return sorted(close, key=lambda at: -total[at])
+
+    def originals(self) -> list[Original]:
+        """All that is written on the pages of the chapter, for whoever asks about them."""
+        materials: dict[str, list[SourceChunk]] = {}
+        for chunk in self._chunks:
+            if self._on_its_pages(chunk.place):
+                materials.setdefault(chunk.place.material, []).append(chunk)
+        return [
+            Original(
+                name=chunks[0].place.name,
+                label=places_label(
+                    dict.fromkeys(tuple(chunk.place.first) for chunk in chunks),
+                    chinese=self._chinese,
+                ),
+                text=_whole(chunks),
+            )
+            for chunks in materials.values()
+        ]
+
+    def pictures(self) -> Iterator[tuple[SourceChunk, dict[str, Any]]]:
+        """The pictures on the pages of the chapter, each with the page it is on."""
+        for chunk in self._everything:
+            if self._on_its_pages(chunk.place):
+                for asset in chunk.metadata.get("assets") or []:
+                    yield chunk, asset
 
     def anchors(self, passages: Iterable[Passage]) -> list[SourceAnchor]:
         """Where *passages* stand: neighbouring pages of a material as one, each only once."""
@@ -248,6 +281,15 @@ class ChapterSources:
     def _run(self, first: SourcePlace, last: SourcePlace) -> SourcePlace:
         label = run_label([first.first, last.last], chinese=self._chinese) or first.label
         return first.model_copy(update={"last": last.last, "label": label})
+
+
+def _whole(chunks: Sequence[SourceChunk]) -> str:
+    """The text of *chunks* of one material, each page below its number."""
+    if chunks[0].source != "workspace_file":
+        return "\n\n".join(chunk.text for chunk in chunks)
+    units = [{"locator": {}, **chunk.metadata, "text": source_text(chunk)} for chunk in chunks]
+    digest = str(chunks[0].metadata.get("document_sha256") or "")
+    return render_units(chunks[0].place.name, digest, units, partial=False)
 
 
 def _row(at: int, text: str, headings: Iterable[str]) -> Chunk:
@@ -283,6 +325,7 @@ def _anchor(chunk: SourceChunk, place: SourcePlace | None = None) -> SourceAncho
 __all__ = [
     "PICTURE_ONLY",
     "ChapterSources",
+    "Original",
     "Passage",
     "balanced_slice",
     "best_passage",

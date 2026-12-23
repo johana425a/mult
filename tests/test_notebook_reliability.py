@@ -20,6 +20,7 @@ from deeptutor.api.routers import mastery_path, notebook as notebook_router  # n
 from deeptutor.book.materials import BookMaterials  # noqa: E402
 from deeptutor.book.models import BookInputs  # noqa: E402
 from deeptutor.learning import topic_materials  # noqa: E402
+from deeptutor.learning.models import TopicSource  # noqa: E402
 from deeptutor.reading.catalog_store import ReadingCatalogStore  # noqa: E402
 from deeptutor.reading.knowledge_capture import (  # noqa: E402
     MAX_ROUTE_CHARS, mastery_source_records, organize_workspace_notes, send_workspace_to_notebook)
@@ -441,6 +442,23 @@ class NotesAsMaterial(WithNotebooks):
         self.assertIn('## 长', material.full_text)
         self.assertIn(KM, material.full_text)
         self.assertLessEqual(len(material.full_text), 20_200)
+
+    def test_three_textbooks_leave_room_for_the_notebook_beside_them(self) -> None:
+        notebook_id = self.manager.create_notebook('生化')['id']
+        for number in range(80):
+            self.manager.add_record([notebook_id], 'chat', f'笔记{number}', '', f'{"酶。" * 1_000}\n结尾{number}。')
+        names = ('一.pdf', '二.pdf', '三.pdf')
+        sources = [TopicSource(id=name, kind='workspace_file', source_id=name, label=name, position=at)
+                   for at, name in enumerate(names)]
+        sources.append(TopicSource(id='n', kind='notebook', source_id=notebook_id, label='生化', position=3))
+        read = [source.model_copy(update={'excerpt': '糖' * 300_000, 'available': True,
+                                          'metadata': {'path': source.source_id}}) for source in sources[:3]]
+        with mock.patch('deeptutor.services.notebook.get_notebook_manager', return_value=self.manager), \
+                mock.patch.object(topic_materials, '_read_files', lambda *_: read):
+            notes = topic_materials.build_topic_materials(sources).materials[-1]
+        self.assertTrue(notes.readable)
+        for number in range(80):
+            self.assertIn(f'结尾{number}。', notes.full_text)
 
     def test_a_book_gets_the_notes_themselves_and_whole_answers(self) -> None:
         records = [{'id': f'r{n}', 'title': f'笔记{n}', 'summary': '摘要', 'output': f'{lines(120)}\n结尾{n}'}

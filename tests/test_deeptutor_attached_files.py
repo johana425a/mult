@@ -88,7 +88,7 @@ class ManifestTests(unittest.TestCase):
         async def build():
             return await sources.build_inventory(
                 Store(), session_id="", leaf_message_id=None, current_turn_ordinal=2,
-                fresh_attachment_records=records, fresh_notebook_records=[], fresh_book_context_text="",
+                fresh_attachment_records=records, fresh_notebook_records=[],
                 fresh_book_references=[], fresh_history_session_ids=[], fresh_question_entry_ids=[],
             )
 

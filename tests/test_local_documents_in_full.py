@@ -945,7 +945,7 @@ class TheCourseOfALongTextbook(Files):
         for name in names:
             self.write(name, note(300))
         with mock.patch.multiple('deeptutor.learning.topic_materials',
-                                 MAX_LIBRARY_TOTAL_CHARS=200_000, MAX_TOTAL_CHARS=200_000):
+                                 MAX_LIBRARY_TOTAL_CHARS=200_000, MAX_PARTS_TOTAL_CHARS=60_000):
             materials = self.materials(*names)
         self.assertEqual([row.available for row in materials.materials], [True] * 5)
         self.assertEqual(materials.warnings, [])

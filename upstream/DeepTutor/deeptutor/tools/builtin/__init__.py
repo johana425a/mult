@@ -940,7 +940,8 @@ class ReadSourceTool(_PromptHintsMixin, BaseTool):
                     description=(
                         "The source identifier from the Attached Sources "
                         "manifest. Begins with one of: nb- (notebook record), "
-                        "bk- (book reference), rd- (reading unit), hs- (history "
+                        "bk- (book page), bo- (original behind a book page), "
+                        "rd- (reading unit), hs- (history "
                         "session), qb- (question-bank entry), at- (document attachment), "
                         "wf- (selected workspace source)."
                     ),

@@ -39,21 +39,21 @@ from deeptutor.learning.whole_documents import TURN_SECONDS
 
 logger = logging.getLogger(__name__)
 
-# One chapter's serialized text. Matches the chat book-context page budget, so
-# a chapter read here costs the tutor what a page selection costs chat.
-MAX_CHAPTER_CHARS = 24_000
-# Whole-book and whole-notebook ceilings. These bound the in-memory index only
-# (the manifest itself lists identities, never full text), so they can be
-# generous without touching the prompt budget.
+# One written chapter of a DeepTutor book. In English a long one has 75,000.
+MAX_CHAPTER_CHARS = 120_000
+# A file of which only parts have been read, or that comes after the library.
 MAX_BOOK_CHARS = 240_000
-MAX_NOTEBOOK_CHARS = 120_000
-MAX_TOTAL_CHARS = 600_000
+# Everything that is not a file, together: books, notebooks, conversations. It is
+# searched and read in passages (the manifest itself lists identities, never full
+# text), so this bounds the index and not a prompt.
+MAX_TOTAL_CHARS = 2_000_000
 # The fourth textbook of a course is still a textbook: it gets a small part, not
 # the message that it cannot be read.
 MIN_FILE_CHARS = 16_000
 # Textbooks read to their end behind an earlier turn. They are only searched;
-# past this, the next ones come in parts again.
+# past this, the next ones come in parts again, and share a smaller room.
 MAX_LIBRARY_TOTAL_CHARS = 12_000_000
+MAX_PARTS_TOTAL_CHARS = 480_000
 # A book with hundreds of chapters would otherwise bury the manifest.
 MAX_CHAPTERS_PER_BOOK = 40
 # What a row says about a file whose text is still on its way. A tutor that knows
@@ -184,6 +184,8 @@ def _load_book_materials(source_id: str, label: str, budget: int) -> list[TopicM
             [{"book_id": source_id, "page_ids": list(chapter.page_ids)}],
             storage=storage,
             max_chars=min(MAX_CHAPTER_CHARS, budget - spent),
+            page_char_limit=0,
+            block_char_limit=0,
         )
         text = result.text.strip()
         if not text:
@@ -243,7 +245,7 @@ def _load_notebook_material(source_id: str, label: str, budget: int) -> TopicMat
         {**record, "title": _clean_name(str(record.get("title") or "")), "notebook_name": ""}
         for record in records
     ]
-    text, _ = records_text(named, limit=min(MAX_NOTEBOOK_CHARS, budget))
+    text, _ = records_text(named, limit=budget)
     if not text:
         return TopicMaterial(
             sid="",
@@ -314,7 +316,7 @@ def _load_chat_material(source_id: str, label: str, budget: int) -> TopicMateria
             available=False,
             note="this conversation could not be read",
         )
-    text = _clip(transcript, min(MAX_NOTEBOOK_CHARS, budget))
+    text = _clip(transcript, budget)
     return TopicMaterial(
         sid=f"tc-{source_id}",
         kind="chat",
@@ -384,7 +386,7 @@ def _load_cowriter_material(source_id: str, label: str, budget: int) -> TopicMat
             available=False,
             note="this draft is empty",
         )
-    text = _clip(content, min(MAX_NOTEBOOK_CHARS, budget))
+    text = _clip(content, budget)
     return TopicMaterial(
         sid=f"tw-{source_id}",
         kind="cowriter",
@@ -419,7 +421,7 @@ def _load_partner_group_material(source_id: str, label: str, budget: int) -> Top
             available=False,
             note="this partner-group conversation could not be read",
         )
-    text = _clip(transcript, min(MAX_NOTEBOOK_CHARS, budget))
+    text = _clip(transcript, budget)
     return TopicMaterial(
         sid=f"tg-{group_id.strip()}-{session_key.strip()}",
         kind="partner_group",
@@ -492,8 +494,11 @@ def build_topic_materials(sources: Iterable[Any], *, wait: float = TURN_SECONDS)
     that has been read, and with a note that says so.
     """
     result = TopicMaterials()
+    # The files have a room of their own: three textbooks left nothing for the
+    # notebook beside them.
     budget = MAX_TOTAL_CHARS
     library = MAX_LIBRARY_TOTAL_CHARS
+    parts = MAX_PARTS_TOTAL_CHARS
     sources = sorted(sources, key=lambda item: getattr(item, "position", 0))
     # Validated against the topic's trusted current workspace before the legacy
     # cross-source origin switch below can change that context.
@@ -517,8 +522,9 @@ def build_topic_materials(sources: Iterable[Any], *, wait: float = TURN_SECONDS)
 
             grounded = texts.get(id(source))
             if grounded is not None and library <= 0:
-                room = max(MIN_FILE_CHARS, min(MAX_BOOK_CHARS, budget))
+                room = max(MIN_FILE_CHARS, min(MAX_BOOK_CHARS, parts))
                 grounded = overview_of_source(grounded, limit=room)
+                parts -= len(grounded.excerpt)
             metadata = grounded.metadata if grounded is not None else {}
             text = grounded.excerpt if grounded is not None and grounded.available else ""
             note = file_note(metadata)
@@ -535,7 +541,6 @@ def build_topic_materials(sources: Iterable[Any], *, wait: float = TURN_SECONDS)
                     pages=_pages_read(metadata),
                 )
             )
-            budget -= min(len(text), MAX_BOOK_CHARS)
             library -= len(text)
             if not result.materials[-1].available:
                 result.warnings.append(f"{kind}:{source_id}")
@@ -573,6 +578,17 @@ def build_topic_materials(sources: Iterable[Any], *, wait: float = TURN_SECONDS)
                     kind=kind,
                     name=label,
                     note=f"search with rag ({where}); this goal uses only this document",
+                )
+            )
+            continue
+        if budget <= 0:
+            add(
+                TopicMaterial(
+                    sid="",
+                    kind=kind,
+                    name=label,
+                    available=False,
+                    note="beyond this turn's material budget",
                 )
             )
             continue

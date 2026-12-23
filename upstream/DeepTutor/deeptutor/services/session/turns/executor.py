@@ -753,7 +753,11 @@ class TurnExecutor:
 
                 assert_learning_material(material_id)
             from deeptutor.agents.notebook import NotebookAnalysisAgent
-            from deeptutor.book.context import build_book_context
+            from deeptutor.book.context import (
+                BookContextResult,
+                build_book_context,
+                normalize_book_references,
+            )
             from deeptutor.core.context import Attachment, TurnRuntimeContext, UnifiedContext
             from deeptutor.services.learning_journal import get_learning_journal_store
             from deeptutor.services.memory import get_memory_store
@@ -812,14 +816,16 @@ class TurnExecutor:
                 payload.get("partner_group_references")
             )
             question_notebook_references = payload.get("question_notebook_references", []) or []
-            book_context_result = build_book_context(payload.get("book_references", []) or [])
-            book_references = book_context_result.references
+            book_references = [
+                ref.model_dump() for ref in normalize_book_references(payload.get("book_references"))
+            ]
+            book_context_result = BookContextResult()
             reading_references = _reading_references(payload.get("reading_references"))
             memory_references = _extract_memory_references(payload)
             notebook_context = ""
             history_context = ""
             question_bank_context = ""
-            book_context = book_context_result.text
+            book_context = ""
 
             from deeptutor.services.storage import get_attachment_store
 
@@ -1185,8 +1191,9 @@ class TurnExecutor:
                     current_turn_ordinal=current_turn_ordinal,
                     fresh_attachment_records=attachment_records,
                     fresh_notebook_records=resolved_notebook_records,
-                    fresh_book_context_text=book_context,
                     fresh_book_references=book_references,
+                    # A quiz or a report about a page is about the page.
+                    book_originals=is_chat_capability,
                     fresh_history_session_ids=history_references,
                     fresh_question_entry_ids=question_notebook_references,
                     fresh_partner_group_references=partner_group_references,
@@ -1268,6 +1275,12 @@ class TurnExecutor:
                     question_bank_context = await _build_question_bank_context(
                         self.store, question_notebook_references
                     )
+
+                if book_references:
+                    book_context_result = await asyncio.to_thread(
+                        build_book_context, book_references
+                    )
+                    book_context = book_context_result.text
 
                 effective_user_message = raw_user_content
                 context_parts: list[str] = []
