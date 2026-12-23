@@ -124,9 +124,9 @@
     },
     {
       "path": ".github/workflows/windows-installer.yml",
-      "bytes": 20948,
-      "sha256": "06b5c78512dbf8cfcacf1932ab51ceef7d5f19351587d65d0d8273d7e1664196",
-      "git_blob_sha": "8efa1b5c577249baf4dbdb061026b05865e7cac4"
+      "bytes": 22764,
+      "sha256": "419ca292374652267bc934985dad2ca02bd06a3bd9e7bdd80d8ed12a8d4d1f28",
+      "git_blob_sha": "737d570ff961e750e9d334b5616305cab0cd6136"
     },
     {
       "path": ".gitignore",
@@ -1294,9 +1294,9 @@
     },
     {
       "path": "docs/release-workflow.md",
-      "bytes": 9768,
-      "sha256": "9718b98c74fc5526a2de7d85932cfa72b5a0dc0d9debcb3b4747ab47ce50c1d9",
-      "git_blob_sha": "43cd6525908ee81eb449ecc55c4a5150b82bd7fa"
+      "bytes": 10260,
+      "sha256": "76665a4986484b5f9843e78a4392298cbcfb7110e5786fabd0da9ba9496e3309",
+      "git_blob_sha": "ffe3d66911ebf4fd386781ad3f86eff9e229b870"
     },
     {
       "path": "docs/review-guide.md",
@@ -7853,8 +7853,8 @@
     {
       "path": "tests/release/test_installer_artifact.py",
       "bytes": 3105,
-      "sha256": "bcd559d52006263ff359be922dc402f07e08916a22d6d945401a43b5b353e860",
-      "git_blob_sha": "76b113f462969513aa4d9a5f7c010b7352d312a3"
+      "sha256": "b80ad64cbb025f9bc9f88234e57b57df0e71434a6e0d799dcae1f5024b5d7551",
+      "git_blob_sha": "6a478b14693d551a79a4874c05f3f159c47c0203"
     },
     {
       "path": "tests/release/test_installer_extract.py",
