@@ -64,3 +64,18 @@ def test_a_search_that_is_switched_off_is_no_empty_result(ask):
 @pytest.mark.parametrize('body', [{'query': ' '}, {'query': 3}, {'query': 'x', 'provider': 'none'}, ['x']])
 def test_only_a_query_is_accepted(ask, body):
     assert ask({}, body).status_code == 422
+
+
+def test_a_searxng_whose_engines_all_refuse_is_no_empty_result(monkeypatch):
+    from deeptutor.services.search.providers import searxng
+
+    def answers(payload):
+        reply = NS(status_code=200, json=lambda: payload)
+        monkeypatch.setattr(searxng.requests, 'get', lambda *_, **__: reply)
+        return searxng.SearxngProvider().search('ATP', base_url='http://127.0.0.1:8080')
+
+    with pytest.raises(searxng.SearxngResponseError, match='CAPTCHA'):
+        answers({'results': [], 'unresponsive_engines': [['google', 'Suspended: CAPTCHA']]})
+    assert answers({'results': [], 'unresponsive_engines': []}).search_results == []
+    found = answers({'results': [{'title': 'ATP', 'url': 'https://a.b'}], 'unresponsive_engines': [['google', 'timeout']]})
+    assert [row.title for row in found.search_results] == ['ATP']
