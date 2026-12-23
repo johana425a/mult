@@ -401,7 +401,7 @@ class TurnSources:
     def short(self) -> bool:
         """Whether every step can have all of the sources."""
         length = sum(len(source.text) for source in self.main)
-        return 0 < length <= self._room(SHORT_CHARS, 6)
+        return 0 < length <= self.room(SHORT_CHARS, 6)
 
     @property
     def key(self) -> str:
@@ -411,7 +411,7 @@ class TurnSources:
             digest.update(f"{source.id}\0{source.origin}\0{source.text}\0".encode())
         return digest.hexdigest()[:16] if self.all else ""
 
-    def _room(self, limit: int, share: int) -> int:
+    def room(self, limit: int, share: int) -> int:
         """*limit*, or less for a model with a small window: a Chinese character is a token."""
         return max(1_000, min(limit, self._window // share)) if self._window else limit
 
@@ -539,7 +539,7 @@ class TurnSources:
                 blocks += [heads + read, notes]
             else:
                 all_of_it = whole and len(self._parts) == 1
-                given = shares(lengths, sum(lengths) if all_of_it else self._room(limit, 4))
+                given = shares(lengths, sum(lengths) if all_of_it else self.room(limit, 4))
                 blocks += [
                     self._written(source, chunks, room, about, lookup, numbered)
                     for (source, chunks), room in zip(opened, given, strict=True)
@@ -553,7 +553,7 @@ class TurnSources:
         """The passages for one question or sub-topic; *numbers* are those a plan has named."""
         if not self.main or self.short:
             return []
-        room = self._room(limit, 8)
+        room = self.room(limit, 8)
         chunks = [chunk for source in self.main for chunk in self._open(source)]
         named = set(numbers)
         order = [c for c in chunks if self._passages[c.chunk_id].number in named][:MAX_EXCERPTS]
@@ -577,7 +577,7 @@ class TurnSources:
         outline has read all of the file, so the pages it names are not cut short.
         """
         words = f"{title}\n{about}"
-        room = self._room(limit, 8)
+        room = self.room(limit, 8)
         if self.short:
             whole = [chunk for source in self.main for chunk in self._chunks[source.id]]
             return self._as_they_stand(self._about(whole, title, room) + whole)
@@ -587,7 +587,7 @@ class TurnSources:
         chunks = [chunk for source in sources for chunk in self._open(source)] or everything
         named_pages = _at_places(words, everything)
         length = sum(len(chunk.text) + _AROUND for chunk in named_pages)
-        room = max(room, min(length, self._room(NAMED_CHARS, 4)))
+        room = max(room, min(length, self.room(NAMED_CHARS, 4)))
         order = self._closest(chunks, title, words, room, named_pages)
         if not order and any(source.origin == MESSAGE for source in sources):
             order = _spread(chunks, (), room)
@@ -672,7 +672,7 @@ class TurnSources:
         if passages:
             return sorted(passages, key=lambda passage: passage.rank)
         chunks = [chunk for source in self.main for chunk in self._open(source)]
-        order = self._about(chunks, about, self._room(STEP_CHARS, 8)) + chunks
+        order = self._about(chunks, about, self.room(STEP_CHARS, 8)) + chunks
         return [self._passages[chunk.chunk_id] for chunk in order]
 
     @cached_property

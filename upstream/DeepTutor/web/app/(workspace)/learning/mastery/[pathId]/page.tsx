@@ -39,6 +39,7 @@ import { GoalMaterials } from "@/components/space/learning/GoalMaterials";
 import { LearningBoard } from "@/components/space/learning/LearningBoard";
 import {
   topicDisplayName,
+  topicGoalLine,
   type Translate,
 } from "@/components/space/learning/format";
 import { PathTitle } from "@/components/space/learning/PathTitle";
@@ -392,7 +393,7 @@ export default function MasteryTopicPage() {
                   onRename={handleRename}
                 />
                 <p className={PAGE_DESCRIPTION_CLASS}>
-                  {topic.metadata.description || topic.metadata.goal}
+                  {topicGoalLine(topic)}
                 </p>
               </div>
             </div>

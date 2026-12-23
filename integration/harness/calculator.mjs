@@ -215,11 +215,22 @@ export function calculate(steps) {
   });
 }
 
+const LOGARITHM = /\b(?:ln|log10|log2)\s*\(/;
+/** A concentration such as mmol/L, µmol·L⁻¹ or mM, with "m" or "µ" as `size`; without `size` it is in mol/L. */
+const CONCENTRATION = /(?<![A-Za-zµμ])(?<size>[mµμun]?)(?:mol\s*[/·⋅]?\s*L(?:⁻¹|\^?-1)?|M)(?![A-Za-z])/g;
+
 // Small models put mmol/L into a reaction quotient, or divide µmol by mol. They
-// notice it when they are asked next to the result, and hardly ever before.
-const unitCheck = steps => (steps.some(step => /\b(?:ln|log10|log2)\s*\(/.test(step))
-  ? 'Check before you answer: concentrations inside a logarithm are in mol/L (2.5 mmol/L is 2.5e-3). If they were not converted, calculate again.'
-  : 'Check before you answer: µmol and mol, or minutes and seconds, must not be mixed. If a number was not converted, calculate again.');
+// notice it when they are asked next to the result, and hardly ever before. The
+// answer "the units cancel" needs to hear when they do.
+function unitCheck({ units, steps }) {
+  if (!steps.some(step => LOGARITHM.test(step))) {
+    return 'Check before you answer: µmol and mol, or minutes and seconds, must not be mixed. If a number was not converted, calculate again.';
+  }
+  const written = [...(units ?? '').matchAll(CONCENTRATION)];
+  return written.length && written.every(({ groups }) => groups.size)
+    ? `Not ready to answer: your units say ${written[0][0]}, but concentrations inside a logarithm are in mol/L. They cancel only if as many of them stand above the line as below it, and [ADP][Pi]/[ATP] has one more above. Unless they cancel, convert them (2.5 mmol/L is 2.5e-3) and calculate again.`
+    : 'Check before you answer: concentrations inside a logarithm are in mol/L (2.5 mmol/L is 2.5e-3). If they were not converted, calculate again.';
+}
 
 export const CALCULATE_TOOL = {
   name: 'calculate',
@@ -231,9 +242,9 @@ export const CALCULATE_TOOL = {
     + `Functions: ${Object.keys(FUNCTIONS).join(', ')}. Constants: pi, e. Angles are in radians; sd divides by n-1.`,
   parameters: { units: { type: 'string', required: true, description: 'Fill this in first: the unit of every number after conversion, for example "ATP, ADP, Pi: mol/L; R: kJ/(mol K); T: K". Inside a logarithm concentrations are in mol/L. Write "none" for bare numbers.' },
     steps: { type: 'array', items: { type: 'string' }, required: true, description: 'Formulas in the order in which they are worked out, without units.' } },
-  output: { schema: { type: 'json' }, render: ({ steps }, { results }) => [{ type: 'text', text: [
+  output: { schema: { type: 'json' }, render: (asked, { results }) => [{ type: 'text', text: [
     ...results.map(({ name, value }) => `${name} = ${Array.isArray(value) ? `[${value.join(', ')}]` : value}`),
-    unitCheck(steps),
+    unitCheck(asked),
   ].join('\n') }] },
   isConcurrencySafe: () => true,
   execute: ({ steps }) => ({ results: calculate(steps) }),

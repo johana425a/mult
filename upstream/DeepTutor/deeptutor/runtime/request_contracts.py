@@ -59,7 +59,7 @@ class DeepQuestionRequestConfig(BaseModel):
     # "no per-type targets — distribute freely across allowed types".
     per_type_counts: dict[str, int] = Field(default_factory=dict)
     paper_path: str = ""
-    max_questions: int = Field(default=10, ge=1, le=100)
+    max_questions: int = Field(default=50, ge=1, le=100)
 
 
 class VisualizeRequestConfig(BaseModel):

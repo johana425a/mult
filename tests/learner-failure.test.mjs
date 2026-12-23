@@ -66,8 +66,6 @@ test('backend codes and DeepSteam prefixes map to the documented kinds', () => {
     [{ code: 'execution_connection_interrupted', retryable: true }, 'connection', true],
     [{ code: 'model_rate_or_quota_limit', retryable: false }, 'usage_limit', false],
     [{ code: 'model_rate_or_quota_limit', retryable: true }, 'busy', true],
-    [{ code: 'model_rate_or_quota_limit', retryable: true,
-      content: '模型服务暂时达到了用量上限。你的问题已经保存，请检查账号额度，或稍后点「重试」。' }, 'usage_limit', false],
     [{ code: 'insufficient_quota' }, 'usage_limit', false],
     [{ code: 'context_length_exceeded' }, 'too_long', false],
     [{ code: 'content_too_long', retryable: false }, 'too_long', false],
@@ -239,6 +237,22 @@ test('the owner-specified sentence after an automatic retry', () => {
     learnerFailureCopy({ kind: 'busy', language: 'en', autoRetried: true, canRetry: true }).text,
     "This reply didn't finish, and I already retried it automatically. Tap Regenerate to try again.",
   );
+});
+
+test('a used-up balance is named, with what helps', () => {
+  const service = read('upstream/DeepTutor/deeptutor/services/llm/turn_recovery.py');
+  const quota = service.match(/\n {4}"quota": \{([\s\S]*?)\n {4}\}/)[1];
+  const said = [...quota.matchAll(/"(?:en|zh|ja)": "([^"]+)"/g)].map(([, text]) => text);
+  assert.equal(said.length, 3);
+  for (const content of said) {
+    // The page knows by its words that to try again at once is of no use.
+    assert.deepEqual(classifyTurnFailure({ code: 'model_rate_or_quota_limit', retryable: true, content }),
+      { kind: 'usage_limit', autoRetry: false, code: 'model_rate_or_quota_limit' });
+  }
+  for (const [language, words] of [['zh-CN', ['余额', '充值', '换一个模型']], ['en', ['balance', 'Top up', 'another model']]]) {
+    const { text } = learnerFailureCopy({ kind: 'usage_limit', language });
+    for (const word of words) assert.ok(text.includes(word), `${word}: ${text}`);
+  }
 });
 
 const RAW = [

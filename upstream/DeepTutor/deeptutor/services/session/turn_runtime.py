@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from . import _turn_runtime_shared as _shared
 from .turns import (
+    AfterAnswer,
     LearningTurnAdapter,
     SessionTitleService,
     TurnContextAssembler,
@@ -28,6 +29,7 @@ class TurnRuntimeManager(
     TurnContextAssembler,
     LearningTurnAdapter,
     TurnExecutor,
+    AfterAnswer,
     TurnLifecycle,
     SessionTitleService,
 ):

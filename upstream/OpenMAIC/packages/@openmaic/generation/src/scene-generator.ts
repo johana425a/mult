@@ -6,8 +6,6 @@
  */
 
 import { nanoid } from 'nanoid';
-import katex from 'katex';
-import 'katex/contrib/mhchem';
 import type {
   Action,
   PBLProject,
@@ -18,6 +16,7 @@ import type {
 } from '@openmaic/dsl';
 import { isWidgetType, normalizeElement } from '@openmaic/dsl';
 import { MAX_VISION_IMAGES } from './constants.js';
+import katex from './katex.js';
 import {
   formatImageDescription,
   formatImagePlaceholder,

@@ -24,6 +24,20 @@ _KEY_NAME = re.compile(
 # The ending that the portal's settings use, and that the move from an earlier
 # installation carries over.
 _SEALED = "_protected"
+# The settings documents whose readers open sealed values. The move from an
+# earlier installation seals the keys in these; it leaves behind the keys of
+# every other document, because nothing there could open them.
+SEALED_DOCUMENTS = frozenset({
+    "credentials.v1.json",  # the ChatGPT sign-in
+    "document_parsing.json",
+    "ima.json",
+    "integrations.json",
+    "lightrag_server.json",
+    "mineru.json",  # the earlier name of document_parsing.json
+    "model_catalog.json",
+    "pageindex.json",
+    "settings_draft.json",
+})
 
 
 def ensure_private_directory(path: Path) -> Path:
@@ -144,4 +158,24 @@ def unseal(document: Any) -> Any:
                 _report_unopened(key, str(result[name]))
                 continue
         del result[name]
+    return result
+
+
+def keep_unopened(document: Any, loaded: Any) -> Any:
+    """Return *document* with the values that stayed sealed in *loaded*, its unsealed original.
+
+    What normalizes a settings document knows no sealed names and drops them.
+    Written back like that, a key that this account cannot open would be gone
+    for good, although nobody replaced it.
+    """
+    if not isinstance(document, dict) or not isinstance(loaded, dict):
+        return document
+    result = dict(document)
+    for name, value in loaded.items():
+        key = name.removesuffix(_SEALED)
+        if key != name and _KEY_NAME.search(key):
+            if not result.get(key):
+                result[name] = value
+        elif name in result:
+            result[name] = keep_unopened(result[name], value)
     return result

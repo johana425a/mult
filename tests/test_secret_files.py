@@ -116,6 +116,45 @@ def test_the_other_settings_hold_no_readable_key_either(account, tmp_path):
         assert KEY not in path.read_text(encoding="utf-8"), path.name
 
 
+def test_no_settings_file_loses_a_key_of_another_account(account, tmp_path):
+    settings = RuntimeSettingsService(tmp_path, process_env={})
+    settings.save_pageindex({"api_key": KEY})
+    settings.save_ima({"client_id": "c", "api_key": KEY})
+    settings.save_mineru({"mode": "cloud", "api_token": KEY})
+    settings.save_integrations({"pocketbase_admin_password": KEY})
+    names = ("pageindex", "ima", "document_parsing", "integrations")
+    files = {name: settings.path_for(name) for name in names}
+    before = {name: path.read_text(encoding="utf-8") for name, path in files.items()}
+
+    def keys():
+        return (
+            settings.load_pageindex()["api_key"],
+            settings.load_ima()["api_key"],
+            settings.load_mineru()["api_token"],
+            settings.load_integrations()["pocketbase_admin_password"],
+        )
+
+    account["as"] = "somebody else"
+    secret_files._open.cache_clear()
+    assert keys() == ("", "", "", "")
+    after = {name: path.read_text(encoding="utf-8") for name, path in files.items()}
+    assert after == before, "reading must not write"
+    # Other settings of the same file are changed, the key is not mentioned.
+    settings.save_ima({**settings.load_ima(), "client_id": "d"})
+    settings.save_mineru({**settings.load_mineru(), "mode": "local"})
+    settings.save_document_parsing(settings.load_document_parsing())
+    settings.save_pageindex({**settings.load_pageindex(), "api_key": "sk-their-own"})
+    assert keys() == ("sk-their-own", "", "", "")
+
+    account["as"] = "learner"
+    secret_files._open.cache_clear()
+    assert keys() == ("", KEY, KEY, KEY)
+    assert settings.load_ima()["client_id"] == "d"
+    assert settings.load_mineru()["mode"] == "local"
+    settings.save_ima({"client_id": "d", "api_key": ""})  # removed on purpose
+    assert settings.load_ima()["api_key"] == ""
+
+
 def test_a_chatgpt_sign_in_is_sealed_and_an_earlier_one_goes_on(account, tmp_path):
     store = CodexCredentialStore(tmp_path)
     signed_in = store.commit_credentials(
@@ -127,6 +166,51 @@ def test_a_chatgpt_sign_in_is_sealed_and_an_earlier_one_goes_on(account, tmp_pat
     store.credentials_path.write_text(json.dumps(signed_in.to_dict()), encoding="utf-8")
     assert store.load_credentials() == signed_in
     assert KEY not in store.credentials_path.read_text(encoding="utf-8")
+
+
+def test_the_move_from_an_earlier_version_seals_only_what_somebody_opens_again(account, tmp_path):
+    """Every document of SEALED_DOCUMENTS, sealed as the move does it, gives its key to its reader."""
+    settings = RuntimeSettingsService(tmp_path, process_env={})
+    sign_in = CodexCredentials(1, KEY, KEY + "-r", KEY + "-i", "account", 9_999_999_999, 0)
+    documents = {
+        "model_catalog.json": (
+            catalog_with(KEY),
+            lambda path: keys_of(ModelCatalogService(path).load())[0],
+        ),
+        "settings_draft.json": (
+            {"catalog": catalog_with(KEY)},
+            lambda path: keys_of(SettingsDraftService(path).load()["catalog"])[0],
+        ),
+        "mineru.json": ({"mode": "cloud", "api_token": KEY}, lambda _: settings.load_mineru()["api_token"]),
+        "document_parsing.json": (
+            {"engine": "mineru", "engines": {"mineru": {"api_token": KEY}}},
+            lambda _: settings.load_mineru()["api_token"],
+        ),
+        "integrations.json": (
+            {"pocketbase_admin_password": KEY},
+            lambda _: settings.load_integrations()["pocketbase_admin_password"],
+        ),
+        "pageindex.json": ({"api_key": KEY}, lambda _: settings.load_pageindex()["api_key"]),
+        "ima.json": ({"client_id": "c", "api_key": KEY}, lambda _: settings.load_ima()["api_key"]),
+        "lightrag_server.json": (
+            {"base_url": "http://127.0.0.1:9621", "api_key": KEY},
+            lambda _: settings.load_lightrag_server()["api_key"],
+        ),
+    }
+    for name, (document, key) in documents.items():
+        path = tmp_path / name
+        path.write_text(json.dumps(secret_files.seal(document)), encoding="utf-8")
+        assert KEY not in path.read_text(encoding="utf-8"), name
+        assert key(path) == KEY, name
+        for file in tmp_path.glob("*.json"):
+            file.unlink()
+
+    store = CodexCredentialStore(tmp_path)
+    generation = store.commit_credentials(sign_in, 0).generation
+    moved = secret_files.seal({**sign_in.to_dict(), "generation": generation})
+    store.credentials_path.write_text(json.dumps(moved), encoding="utf-8")
+    assert store.load_credentials().access_token == KEY
+    assert secret_files.SEALED_DOCUMENTS == {*documents, store.credentials_path.name}
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows seals")

@@ -26,9 +26,11 @@ to :mod:`deeptutor.runtime.agentic` and the shared tool-composition policy.
 from __future__ import annotations
 from deeptutor.product_brand import PRODUCT_NAME
 
+import asyncio
 from collections.abc import Awaitable, Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from enum import StrEnum
+import functools
 import json
 import logging
 from pathlib import Path
@@ -91,6 +93,7 @@ from deeptutor.services.config import parse_language
 from deeptutor.services.config.loader import get_capability_params
 from deeptutor.services.llm import get_llm_config, prepare_multimodal_messages
 from deeptutor.services.llm.provider_core.tool_arguments import preserve_latex_escapes
+from deeptutor.services.llm.reasoning_params import SHORT_REPLY
 from deeptutor.services.llm.request_compat import is_stream_options_unsupported
 from deeptutor.services.practice.importing import listed_options
 from deeptutor.services.prompt import get_prompt_manager
@@ -98,10 +101,12 @@ from deeptutor.services.prompt.language import append_language_directive
 from deeptutor.services.sandbox import exec_capability_available
 from deeptutor.utils.json_parser import parse_json_response
 from deeptutor.utils.latex_text import loads_with_latex, restore_latex
+from deeptutor.utils.second_look import look_again
 from deeptutor.agents.question.plan_contract import (
     TYPE_ALIASES, QuizGenerationError, QuizPlanningError, plan_payload, plan_issues,
-    says_there_is_nothing,
+    questions_in_paper, says_there_is_nothing,
 )
+from deeptutor.agents.question.in_order import InOrder
 from deeptutor.agents.question.quiz_tools import (
     lookup_tools,
     question_tools,
@@ -118,6 +123,8 @@ _FOLLOWS_A_QUESTION = re.compile(r"\s*(?:仿第|like question\b)", re.IGNORECASE
 #: How many questions of earlier quizzes a new one is told not to repeat.
 _ASKED_ALIKE = 4
 _ASKED_CHARS = 160
+#: A second look at a question may take this long; after that it is shown as it is.
+_SECOND_LOOK_S = 60.0
 
 STAGE_EXPLORING = "exploring"
 STAGE_PLANNING = "planning"
@@ -132,6 +139,7 @@ LABEL_PLAN = "PLAN"
 # Pairs with TracePanels.tsx's getTraceHeader extension (call_kind/role).
 CALL_KIND_QUIZ_QUESTION = "quiz_question_emitted"
 TRACE_ROLE_QUIZ_QUESTION = "quiz_question"
+TRACE_ROLE_QUIZ_CHECK = "quiz_check"
 TRACE_GROUP_QUIZ = "quiz"
 
 _PROTOCOL_EXPLORE = LabelProtocol(
@@ -148,6 +156,8 @@ _PROTOCOL_PLAN = LabelProtocol(
     final=frozenset(),
     tool_label=None,
     unshown=frozenset({LABEL_PLAN, LABEL_UNKNOWN}),
+    # The row shows the finished plan (_show_plan), not how its JSON was thought out.
+    unshown_thoughts=True,
 )
 _PROTOCOL_QUIZ = LabelProtocol(
     allowed=(LABEL_THINK, LABEL_TOOL, LABEL_FINISH),
@@ -178,12 +188,15 @@ DEFAULT_MAX_QUIZ_ITERATIONS_PER_QUESTION = 5
 # follow-up agent while these five calls ignored it. ``EXPLORE_FINISH`` went
 # with them: it had been dead since it was written, referenced nowhere.
 FINALIZATION_REPAIR_ATTEMPTS = 2
-# Tool-result summarizer (Phase 1 reflection step). The summarizer runs
-# after every tool_result returned during Explore; its compressed output
-# replaces the raw tool message in the loop's buffer so subsequent
-# iterations — and the exploration_trace passed downstream — see only the
-# distilled version. Cost: one extra main-model LLM call per tool result.
+# Tool-result summarizer (Phase 1 reflection step). What Explore found goes on
+# word for word while there is room for it: the plan and the questions quote it,
+# and a summary costs a call and loses the exact words. Beyond that a summary
+# replaces the raw tool message in the loop's buffer, for the next iterations
+# and for the exploration_trace passed downstream.
 TOOL_SUMMARIZER_TEMPERATURE = 0.2
+#: What all results of the phase may hold together as they are, or a quarter of
+#: the model's window where that is less.
+WHOLE_RESULTS_CHARS = 60_000
 #: A result up to this length goes on as it is. A summary would hardly be
 #: shorter, costs a call and the time for it, and loses the exact words.
 SHORT_TOOL_RESULT = 2_000
@@ -204,6 +217,7 @@ class QuestionType(StrEnum):
 _VALID_QUESTION_TYPES: frozenset[str] = frozenset(qt.value for qt in QuestionType)
 _TYPES_WITH_OPTIONS: frozenset[str] = frozenset({QuestionType.CHOICE.value})
 _VALID_DIFFICULTIES = ("easy", "medium", "hard")
+_PAYLOAD_FIELDS = ("question_type", "question", "options", "correct_answer", "explanation")
 _CHOICE_KEYS = ("A", "B", "C", "D")
 _FILL_IN_BLANK_TOKEN = "____"
 _CONCEPT_ANSWERS: frozenset[str] = frozenset({"true", "false"})
@@ -397,6 +411,8 @@ class QuizTemplate:
 class QuizPlan:
     analysis: str
     templates: list[QuizTemplate] = field(default_factory=list)
+    #: Of the exam paper that the quiz follows, as far as the model said it.
+    questions_in_paper: int = 0
 
 
 @dataclass(frozen=True)
@@ -428,6 +444,9 @@ class QuizPair:
     topic: str = ""
     difficulty: str = ""
     metadata: dict[str, Any] = field(default_factory=dict)
+    #: Text of the learner's material and of lookups that the question was written
+    #: from: for the second look at it, not for the page.
+    written_from: str = field(default="", repr=False)
 
 
 # ---------------------------------------------------------------------------
@@ -440,6 +459,11 @@ def _passage_numbers(value: Any) -> tuple[int, ...]:
     return tuple(dict.fromkeys(int(number) for number in re.findall(r"\d{1,6}", str(value or ""))))
 
 
+def _tool_results(messages: Iterable[dict[str, Any]]) -> list[str]:
+    """What the tools found, without anything that the model thought about it."""
+    return [str(m["content"]) for m in messages if m.get("role") == "tool" and m.get("content")]
+
+
 def _is_answerable(qa_pair: QuizPair) -> bool:
     if _UNANSWERABLE & set(qa_pair.metadata.get("issues") or ()):
         return False
@@ -450,6 +474,9 @@ def _is_answerable(qa_pair: QuizPair) -> bool:
 
 class QuestionPipeline:
     """One-shot orchestrator: instantiate per turn, call :meth:`run` once."""
+
+    #: What the tools found while the quiz was explored.
+    _looked_up: Sequence[str] = ()
 
     def __init__(
         self,
@@ -694,48 +721,74 @@ class QuestionPipeline:
 
         # ----- Phase 3: Quiz (per-question) -----
         qa_pairs: list[QuizPair] = []
+        written: list[QuizPair] = []
         skipped = 0
         notes = [self._knowledge.notice(self.language)] if self._knowledge else []
+        if plan.questions_in_paper > len(plan.templates) == num_questions:
+            # DeepSteam: a paper of twelve questions came back as ten without a word.
+            notes.append(
+                self._t("notices.paper_longer", count=plan.questions_in_paper, made=num_questions)
+            )
         notes = [note for note in (*notes, self._sources.notice()) if note]
+
+        async def show(number: int, qa_pair: QuizPair | None) -> None:
+            nonlocal skipped
+            if qa_pair is None or not _is_answerable(qa_pair):
+                # DeepSteam: it used to be shown as "[Generation failed]"
+                # with the answer "N/A", and marked against the learner.
+                skipped += 1
+                await stream.progress(
+                    self._t("notices.question_skipped", number=number),
+                    source=SOURCE,
+                    stage=STAGE_QUIZZING,
+                    metadata={"trace_kind": "warning", "code": "quiz_question_skipped"},
+                )
+                return
+            if not qa_pairs:
+                # With the first question and not before: words on screen
+                # end the quiet repetition of a call that failed.
+                await self._emit_notes(stream, notes)
+            await self._emit_quiz_question(
+                stream=stream,
+                qa_pair=qa_pair,
+                index=len(qa_pairs),
+                total=len(plan.templates),
+            )
+            qa_pairs.append(qa_pair)
+
         async with stream.stage(STAGE_QUIZZING, source=SOURCE):
-            for index, template in enumerate(plan.templates):
-                self._check_reading_source(context)
-                qa_pair = await self._quiz_one(
-                    user_message=user_message,
-                    template=template,
-                    question_number=index + 1,
-                    total_questions=len(plan.templates),
-                    exploration_trace=exploration_trace,
-                    plan=plan,
-                    previous_pairs=qa_pairs,
-                    image_attachments=image_attachments,
-                    context=context,
-                    stream=stream,
-                    client=client,
-                )
-                self._check_reading_source(context)
-                if not _is_answerable(qa_pair):
-                    # DeepSteam: it used to be shown as "[Generation failed]"
-                    # with the answer "N/A", and marked against the learner.
-                    skipped += 1
-                    await stream.progress(
-                        self._t("notices.question_skipped", number=index + 1),
-                        source=SOURCE,
-                        stage=STAGE_QUIZZING,
-                        metadata={"trace_kind": "warning", "code": "quiz_question_skipped"},
+            # Each question is read a second time while the next one is written.
+            async with InOrder() as checked:
+                for number, template in enumerate(plan.templates, 1):
+                    self._check_reading_source(context)
+                    qa_pair = await self._quiz_one(
+                        user_message=user_message,
+                        template=template,
+                        question_number=number,
+                        total_questions=len(plan.templates),
+                        exploration_trace=exploration_trace,
+                        plan=plan,
+                        previous_pairs=written,
+                        image_attachments=image_attachments,
+                        context=context,
+                        stream=stream,
+                        client=client,
                     )
-                    continue
-                if not qa_pairs:
-                    # With the first question and not before: words on screen
-                    # end the quiet repetition of a call that failed.
-                    await self._emit_notes(stream, notes)
-                await self._emit_quiz_question(
-                    stream=stream,
-                    qa_pair=qa_pair,
-                    index=len(qa_pairs),
-                    total=len(plan.templates),
-                )
-                qa_pairs.append(qa_pair)
+                    self._check_reading_source(context)
+                    checked.add(
+                        functools.partial(
+                            self._read_again,
+                            qa_pair,
+                            template=template,
+                            number=number,
+                            image_attachments=image_attachments,
+                            stream=stream,
+                            client=client,
+                        ),
+                        functools.partial(show, number),
+                    )
+                    if _is_answerable(qa_pair):
+                        written.append(qa_pair)
             if skipped and qa_pairs:
                 # DeepSteam: this was only in the result, which no page shows,
                 # so somebody who asked for five questions got four in silence.
@@ -851,6 +904,7 @@ class QuestionPipeline:
             for call in message.get("tool_calls") or ()
         }
         exploration_trace = self._render_exploration_trace(explored, finish_text=finish_text)
+        self._looked_up = [*([grounding.seed] if grounding else []), *_tool_results(explored)]
         if grounding:
             # Original source evidence must reach planning, writing and repair,
             # even when exploration does not request another read tool.
@@ -873,13 +927,17 @@ class QuestionPipeline:
         stream: StreamBus,
         client: Any,
     ) -> QuizPlan:
-        system_prompt = self._t("plan.system", num_questions=num_questions)
+        how_many = self._t(
+            "sources.imitate_how_many" if self._imitate else "plan.how_many",
+            num_questions=num_questions,
+        )
+        system_prompt = self._t("plan.system", how_many=how_many)
         system_prompt = append_language_directive(system_prompt, self.language, allow_user_override=True)
         user_prompt = self._t(
             "plan.user_template",
             user_message=user_message,
             exploration_trace=exploration_trace or self._t("empty.no_exploration_trace"),
-            num_questions=num_questions,
+            num_questions=how_many if self._imitate else num_questions,
             allowed_types=_format_allowed_types(allowed_types),
             per_type_counts=_format_per_type_counts(per_type_counts),
             difficulty=difficulty or "auto",
@@ -912,7 +970,8 @@ class QuestionPipeline:
         # DeepSteam: validate the whole contract and repair it at most twice.
         # A malformed JSON reply is not proof that the user chose a bad topic.
         original_messages = list(messages)
-        budget = int(self._budgets['planning']['max_tokens'])
+        # A paper of fifty questions needs a longer plan than five questions do.
+        budget = max(int(self._budgets['planning']['max_tokens']), 3_000 + 120 * num_questions)
         for attempt in range(3):
             step = await self._run_labeled_step(
                 client=client, messages=messages, tool_schemas=None, protocol=_PROTOCOL_PLAN,
@@ -1035,7 +1094,7 @@ class QuestionPipeline:
             )
             if len(templates) >= requested:
                 break
-        return QuizPlan(analysis=analysis, templates=templates)
+        return QuizPlan(analysis, templates, questions_in_paper(raw))
 
     # ------------------------------------------------------------------
     # Phase 3: Quiz (one question)
@@ -1151,7 +1210,104 @@ class QuestionPipeline:
                     stage=STAGE_QUIZZING,
                     metadata={"trace_kind": "warning"},
                 )
-        return self._payload_to_qa_pair(template, normalized, issues=issues)
+        written_from = [
+            *([material] if self._sources.short else []),
+            *self._looked_up,
+            *([] if self._sources.short else [material]),
+            *_tool_results(outcome.messages),
+        ]
+        return replace(
+            self._payload_to_qa_pair(template, normalized, issues=issues),
+            written_from="\n\n".join(filter(None, written_from)),
+        )
+
+    async def _read_again(
+        self,
+        qa_pair: QuizPair,
+        *,
+        template: QuizTemplate,
+        number: int,
+        image_attachments: list[Attachment],
+        stream: StreamBus,
+        client: Any,
+    ) -> QuizPair | None:
+        """The question after a second look at it; None when its answer stays in dispute.
+
+        DeepSteam (ADR 0095): what is wrong is corrected where it stands. When the
+        reader gets another answer than the writer, the question is written anew once.
+        """
+        if not _is_answerable(qa_pair):
+            return qa_pair
+        row = self._build_simple_trace_meta(
+            call_id_root=f"quiz-check-{template.question_id}",
+            label=self._t("labels.second_look", number=number),
+            stage=STAGE_QUIZZING,
+            trace_role=TRACE_ROLE_QUIZ_CHECK,
+            trace_group=TRACE_GROUP_QUIZ,
+            question_id=template.question_id,
+            question_index=number - 1,
+        )
+
+        async def ask(system_prompt: str, user_prompt: str) -> str:
+            async with asyncio.timeout(_SECOND_LOOK_S):
+                step = await self._run_labeled_step(
+                    client=client,
+                    messages=self._with_pictures(
+                        system_prompt, user_prompt, image_attachments, about=template.topic
+                    ),
+                    tool_schemas=None,
+                    protocol=_PROTOCOL_REPAIR,
+                    stream=stream,
+                    stage=STAGE_QUIZZING,
+                    iter_meta=row,
+                    max_tokens=self._budgets["quiz_finish"]["max_tokens"],
+                )
+            return step.text
+
+        payload: dict[str, Any] = {
+            name: value for name, value in asdict(qa_pair).items() if name in _PAYLOAD_FIELDS
+        }
+        corrected, rewritten = 0, False
+        while True:
+            look = await look_again(
+                payload, ask=ask, language=self.language, material=qa_pair.written_from
+            )
+            payload, corrected = look.question, corrected + look.corrected
+            if not look.open_points or rewritten:
+                break
+            rewritten = True
+            repaired = await self._repair_quiz_payload(
+                template=template,
+                payload=payload,
+                issues=list(look.open_points),
+                stream=stream,
+                client=client,
+                exploration_trace=qa_pair.written_from,
+            )
+            better = self._normalize_quiz_payload(template, repaired or {})
+            if self._collect_quiz_issues(template, better):
+                break
+            payload = better
+        if not look.read:
+            said = self._t("notices.second_look_failed")
+        elif rewritten:
+            said = self._t("notices.second_look_rewritten")
+        elif corrected:
+            said = self._t("notices.second_look_corrected", count=corrected)
+        else:
+            said = self._t("notices.second_look_fine")
+        # Never what was wrong: the learner has yet to answer.
+        await stream.thinking(
+            said,
+            source=SOURCE,
+            stage=STAGE_QUIZZING,
+            metadata=merge_trace_metadata(row, {"trace_kind": "llm_chunk"}),
+        )
+        if look.disputed:
+            return None
+        return self._payload_to_qa_pair(
+            template, payload, issues=list(qa_pair.metadata.get("issues", []))
+        )
 
     async def _repair_quiz_payload(
         self,
@@ -1302,7 +1458,9 @@ class QuestionPipeline:
                 model=self.model,
                 max_tokens=self.tool_summarizer_max_tokens,
                 binding=self.binding,
-                reasoning_effort=self.reasoning_effort,
+                # DeepSteam: with the learner's own level deepseek-flash spent
+                # the whole budget on thinking and wrote nothing.
+                reasoning_effort=SHORT_REPLY["reasoning_effort"],
             ),
         }
         kwargs["stream_options"] = {"include_usage": True}
@@ -1381,10 +1539,10 @@ class QuestionPipeline:
         """Serialize the explore loop's post-initial messages into a
         markdown blob consumed by the plan + quiz prompts.
 
-        Tool results in ``loop_messages`` have already been replaced by the
-        Tool Summarizer's output (the explore host substitutes them inside
-        ``dispatch_tools``), so this renderer never has to compress anything
-        — it just lays the buffer out in a readable form.
+        Tool results in ``loop_messages`` that did not fit have already been
+        replaced by the Tool Summarizer's output (the explore host substitutes
+        them inside ``dispatch_tools``), so this renderer never has to compress
+        anything — it just lays the buffer out in a readable form.
 
         The final FINISH assistant message is included as a labeled "final
         exploration preface" block so the planner can read the same closing
@@ -1455,7 +1613,7 @@ class QuestionPipeline:
                     "trace.iteration_tool_result",
                     n=iteration,
                     tool=name,
-                    default=f"Iteration {iteration} — Tool result (summarized): {name}",
+                    default=f"Iteration {iteration} — Tool result: {name}",
                 )
                 blocks.append(f"### {header}\n\n{content or '(empty)'}")
 
@@ -2405,16 +2563,16 @@ class _BaseLoopHost:
 class _ExploreLoopHost(_BaseLoopHost):
     """Drives the Explore phase. FINISH streams live to the chat bubble.
 
-    Layers a Tool Summarizer over the base ``dispatch_tools``: after the
-    parent dispatch returns, this host fires one main-model LLM call per
-    ``role=tool`` message to compress the raw result into a concise summary,
-    streams that summary to a "Reflecting..." trace node, and substitutes it
-    back into the loop's message buffer. Downstream phases see only the
-    summarized version via the exploration_trace.
+    Layers a Tool Summarizer over the base ``dispatch_tools``: once the results
+    together no longer fit (``WHOLE_RESULTS_CHARS``), this host fires one
+    main-model LLM call per further ``role=tool`` message to compress the raw
+    result into a concise summary, streams that summary to a "Reflecting..."
+    trace node, and substitutes it back into the loop's message buffer.
     """
 
     _stage = STAGE_EXPLORING
     _trace_id_prefix = "quiz-explore-iter"
+    _kept_whole = 0
 
     async def dispatch_tools(
         self,
@@ -2435,9 +2593,14 @@ class _ExploreLoopHost(_BaseLoopHost):
                 name_by_id[tc_id] = str(tc.get("name") or "tool")
 
         summarized: list[dict[str, Any]] = []
+        room = self._pipeline._sources.room(WHOLE_RESULTS_CHARS, 4)
         for message in outcome.tool_messages:
             new_message = dict(message)
             content = str(message.get("content") or "")
+            if self._kept_whole + len(content) <= room:
+                self._kept_whole += len(content)
+                summarized.append(new_message)
+                continue
             tc_id = str(message.get("tool_call_id") or "")
             tool_name = name_by_id.get(tc_id, "tool")
             summary = await self._pipeline._summarize_tool_result(

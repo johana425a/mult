@@ -1,8 +1,10 @@
-# DeepSteam r11.8（2026.12.23-r11.8）
+# DeepSteam r11.8.1（2026.12.23-r11.8.1）
 
 r11.7 の公開後に `main` へ入った変更をまとめた版です。実際の OpenAI と DeepSeek のモデルでアプリ全体を使い、見つけた不具合を直しました。変更の一覧は [RELEASE.md](https://github.com/johana425a/mult/blob/main/RELEASE.md#main-after-r11-7) にあります。
 
 **プレリリースです。** ビルド、新規インストール、旧版からの引き継ぎは、GitHub Actions の Windows 環境で自動確認しています。家庭のパソコンでの確認はこれからです。安定版は引き続き r11.6.8 です。
+
+**r11.8 は使わないでください。** 下書きだけの版で、公開していません。旧版からの引き継ぎが途中で止まると、その後に新しい版で書いた会話や授業が、次の起動で消えることがありました。この版で直しています。
 
 ## 主な変更
 
@@ -16,7 +18,7 @@ r11.7 の公開後に `main` へ入った変更をまとめた版です。実際
 
 ## インストール
 
-1. `DeepSteam-Setup-2026.12.23-r11.8-x64.exe` をダウンロードします。Windows 10/11 の 64 ビット版が対象です。
+1. `DeepSteam-Setup-2026.12.23-r11.8.1-x64.exe` をダウンロードします。Windows 10/11 の 64 ビット版が対象です。
 2. 下記の SHA-256 と一致することを確認してから実行します。
 3. コード署名がないため、Windows SmartScreen の警告が出ることがあります。「詳細情報」から「実行」を選んでください。
 4. 旧版を終了してから、新しい版を起動します。
@@ -26,19 +28,19 @@ r11.7 の公開後に `main` へ入った変更をまとめた版です。実際
 次のものは引き継がれません。平文で保存されていたためです。初回起動の後に入力し直してください。
 
 - DeepSeek の接続画面以外で入力した API キー（OpenAI、Claude、検索、音声、埋め込みなど）
-- ChatGPT アカウントのサインイン
 - MCP サーバーの設定に書いたトークン
 
-DeepSeek の接続画面で保存したキーは Windows のアカウントで暗号化されているため、そのまま引き継がれます。
+DeepSeek の接続画面で保存したキーは Windows のアカウントで暗号化されているため、そのまま引き継がれます。ChatGPT アカウントのサインインも引き継がれます。
 
 ## 確認した範囲
 
 - GitHub Actions の Windows 環境で、リポジトリのソースだけから全体をビルドし、新規インストール、起動、停止、アンインストールを確認
 - 公開中の r11.6.8 と r11.7 からの引き継ぎと、旧版が変わらないこと
+- r11.7 からの引き継ぎが途中で止まった場合に、新しい版で書いた記録が消えないこと
 - Linux 上のデスクトップ版で、実際の OpenAI と DeepSeek のモデルを使った会話、読書、授業、本、問題、調査レポート
 
 まだ確認していないこと：家庭の Windows パソコン、Claude のモデル、ChatGPT アカウントでの接続、音声と画像の生成サービス、コード署名。
 
 ## English summary
 
-Pre-release of DeepSteam r11.8 for Windows 10/11 x64. It brings over learning records, chats, workspaces and settings from r11.6 or r11.7 on first launch and leaves the older installation unchanged. It fixes faults found with real OpenAI and DeepSeek models, redraws two themes, and ships parts that r11.7 lacked. API keys that older versions stored as plain text (every provider but the DeepSeek connection) and the ChatGPT sign-in are not carried over; enter them again. Not yet checked on a home computer.
+Pre-release of DeepSteam r11.8.1 for Windows 10/11 x64. It brings over learning records, chats, workspaces and settings from r11.6 or r11.7 on first launch and leaves the older installation unchanged. It fixes faults found with real OpenAI and DeepSeek models, redraws two themes, and ships parts that r11.7 lacked. API keys that older versions stored as plain text (every provider but the DeepSeek connection) are not carried over; enter them again. Not yet checked on a home computer.

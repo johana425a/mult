@@ -112,6 +112,16 @@ class BesideATurn(unittest.TestCase):
         self.assertEqual([''] * 3, [hint['hint'] for hint in self.hints()])
         self.assertEqual([], self.asked)
 
+    def test_the_suggested_line_knows_how_a_long_answer_ends(self):
+        """With the beginning alone it asked for chapters that the answer had covered (ADR 0094)."""
+        question, answer = SESSION['messages']
+        self.session = {**SESSION, 'messages': [question, {**answer, 'content': '第一章讲水。' + '细节。' * 1000 + '第十二章讲复制。'}]}
+        self.hints()
+        self.assertEqual(3, len(self.asked))
+        for _, request in self.asked:
+            self.assertRegex(request['prompt'], r'(?s)第一章讲水.*\[… 1814 …\].*第十二章讲复制')
+            self.assertIn('[… 2300 …]', request['system_prompt'])
+
     # -- The judgement --------------------------------------------------------
 
     def judged(self, **request):

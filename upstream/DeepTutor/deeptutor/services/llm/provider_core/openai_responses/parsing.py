@@ -356,6 +356,34 @@ async def iter_sse(response: httpx.Response) -> AsyncGenerator[dict[str, Any], N
             yield event
 
 
+def _without_none(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {key: _without_none(item) for key, item in value.items() if item is not None}
+    if isinstance(value, list):
+        return [_without_none(item) for item in value]
+    return value
+
+
+def provider_fields(
+    items: list[dict[str, Any]], citations: list[dict[str, Any]] = ()
+) -> dict[str, Any]:
+    """What a response carries besides its text and tool calls, for the next request.
+
+    Message and function-call items only need verbatim replay when they
+    accompany provider-private reasoning state. Without it, an ordinary native
+    web search keeps the metadata it always had. A field the SDK filled with
+    ``None`` was not in the response, and OpenAI refuses some of them.
+    """
+    if not any(item.get("type") == "reasoning" for item in items):
+        items = [item for item in items if item.get("type") in _WEB_SEARCH_ITEM_TYPES]
+    if not items and not citations:
+        return {}
+    return {
+        "native_output_items": [_without_none(item) for item in items],
+        "citations": list(citations),
+    }
+
+
 async def consume_sse(
     response: httpx.Response,
     on_content_delta: Callable[[str], Awaitable[None]] | None = None,
@@ -413,12 +441,14 @@ async def consume_sse(
             )
         elif event_type == "response.output_item.done":
             item = event.get("item") or {}
+            item_id = str(item.get("id") or "")
             if item.get("type") in _WEB_SEARCH_ITEM_TYPES:
-                item_id = str(item.get("id") or "")
-                if item_id and item_id not in seen_web_search_items:
-                    seen_web_search_items.add(item_id)
-                    if on_provider_event:
-                        on_provider_event("output_item", dict(item))
+                if not item_id or item_id in seen_web_search_items:
+                    continue
+                seen_web_search_items.add(item_id)
+            if item.get("type") in _REPLAYABLE_OUTPUT_ITEM_TYPES and on_provider_event:
+                on_provider_event("output_item", dict(item))
+            if item.get("type") in _WEB_SEARCH_ITEM_TYPES:
                 continue
             if item.get("type") == "function_call":
                 call_id = item.get("call_id")
@@ -524,19 +554,7 @@ def parse_response_output(response: Any) -> LLMResponse:
         response.get("status"),
         _incomplete_reason(response),
     )
-    if not any(item.get("type") == "reasoning" for item in native_output_items):
-        # Preserve the established metadata contract for ordinary native web
-        # search responses. Message/function-call items only need verbatim
-        # replay when they accompany provider-private reasoning state.
-        native_output_items = [
-            item for item in native_output_items if item.get("type") in _WEB_SEARCH_ITEM_TYPES
-        ]
-    provider_specific_fields: dict[str, Any] = {}
-    if native_output_items or native_citations:
-        provider_specific_fields = {
-            "native_output_items": native_output_items,
-            "citations": native_citations,
-        }
+    provider_specific_fields = provider_fields(native_output_items, native_citations)
     return LLMResponse(
         content="".join(content_parts) or None,
         tool_calls=tool_calls,

@@ -37,7 +37,7 @@
 @container feature-page (min-width: 520px) {
   .dt-page-grid-2,
   .dt-page-grid-3,
-  .dt-page-grid-5 {
+  .dt-page-grid-4 {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
@@ -58,14 +58,14 @@
 
 @container feature-page (min-width: 800px) {
   .dt-page-grid-3,
-  .dt-page-grid-5,
   .dt-page-grid-board {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 
-@container feature-page (min-width: 1040px) {
-  .dt-page-grid-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+/* Four cards go two by two or all in one row, never three and one. */
+@container feature-page (min-width: 960px) {
+  .dt-page-grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 
 @layer base {
@@ -805,7 +805,7 @@
 
 /* ─── Blockquote ─── */
 .prose blockquote {
-  @apply border-l-[3px] pl-4 italic my-4;
+  @apply border-l-[3px] pl-4 my-4;
   border-color: var(--muted-foreground);
   color: var(--muted-foreground);
 }
@@ -1896,4 +1896,12 @@ div.animate-pulse:empty:not(.rounded-full)::after {
   > .md-renderer.prose
   > p:not(:has(br, .katex-display)) {
   white-space-collapse: preserve-breaks;
+}
+
+/* A formula wider than the answer is scrolled instead of cut off at the edge.
+   The padding, taken from KaTeX's margin, keeps the feet of fractions inside. */
+span.katex-display {
+  margin-block: 0.6em;
+  padding-block: 0.4em;
+  overflow: auto hidden;
 }

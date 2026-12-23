@@ -46,21 +46,28 @@ def _run_async_tests(names):
 
 
 class Model:
-    """Answers each call with the next reply: a text, or a list of tool calls."""
+    """Answers each call with the next reply: a text, or a list of tool calls.
+
+    The second look at a finished question (tests/test_second_look.py) finds nothing here.
+    """
 
     def __init__(self, *replies):
-        self.replies, self.requests = list(replies), []
+        self.replies, self.requests, self.looks = list(replies), [], []
         self.chat = NS(completions=NS(create=self.create))
 
     async def create(self, **request):
-        self.requests.append(request)
-        reply = self.replies.pop(0)
+        second_look = request['messages'][0]['content'].startswith('你是审题老师')
+        (self.looks if second_look else self.requests).append(request)
+        reply = '{"own_answer": "A", "mistakes": []}' if second_look else self.replies.pop(0)
         if callable(reply):
             reply = reply(request)
         if isinstance(reply, Exception):
             raise reply
+        thought, reply = reply if isinstance(reply, tuple) else ('', reply)
 
         async def chunks():
+            if thought:
+                yield NS(choices=[NS(delta=NS(content=None, reasoning_content=thought, tool_calls=None), finish_reason=None)], usage=None)
             if isinstance(reply, list):
                 yield NS(choices=[NS(delta=NS(content='``TOOL``\n', tool_calls=None), finish_reason=None)], usage=None)
                 yield NS(choices=[NS(delta=NS(content=None, tool_calls=[
@@ -188,18 +195,23 @@ async def test_all_questions_of_a_quiz_begin_alike(monkeypatch, tmp_path, readin
     assert '第 1 题：酶的本质是？' in model.user(-1)
 
 
-async def test_only_a_long_result_is_worth_a_summary(monkeypatch, tmp_path):
-    short, long = '酶是蛋白质。' * 100, '酶是蛋白质。' * 1000
-    model, _, _ = await make(monkeypatch, tmp_path, [('question_bank', {'action': 'overview'})], FOUND, PLAN, question(1), question(2),
-                             results={'question_bank': short})
-    assert len(model.requests) == 5 and short in model.requests[1]['messages'][-1]['content']
-    model, _, _ = await make(monkeypatch, tmp_path, [('question_bank', {'action': 'overview'})], '概括：酶是蛋白质。', FOUND, PLAN, question(1), question(2),
-                             results={'question_bank': long})
-    assert len(model.requests) == 6 and model.requests[2]['messages'][-1]['content'] == '概括：酶是蛋白质。'
+async def test_what_was_found_stays_whole_while_there_is_room(monkeypatch, tmp_path):
+    looks = [('question_bank', {'action': 'overview'}), ('read_memory', {})]
+    found = {'question_bank': '酶是蛋白质。' * 6_000, 'read_memory': '学过辅酶。' * 6_000}
+    model, _, _ = await make(monkeypatch, tmp_path, looks, '概括：学过辅酶。', FOUND, PLAN, question(1), question(2), results=found)
+    # The first one fits and reaches plan and questions word for word; the second is shortened, without thinking.
+    assert len(model.requests) == 6 and found['read_memory'] in model.user(1) and model.requests[1]['reasoning_effort'] == 'none'
+    assert [message['content'] for message in model.requests[2]['messages'][-2:]] == [found['question_bank'], '概括：学过辅酶。']
+    assert all(found['question_bank'] in model.user(number) for number in (3, 4, 5))
+    # A model with a small window has room for less; a short result is never worth the call.
+    model, _, _ = await make(monkeypatch, tmp_path, looks[:1], '概括：酶是蛋白质。', FOUND, PLAN, question(1), question(2), results=found, window=16_000)
+    assert model.requests[2]['messages'][-1]['content'] == '概括：酶是蛋白质。'
+    model, _, _ = await make(monkeypatch, tmp_path, looks[:1], FOUND, PLAN, question(1), question(2), results={'question_bank': '酶是蛋白质。' * 300}, window=4_000)
+    assert len(model.requests) == 5
 
 
 async def test_a_summary_that_fails_is_told_without_the_error(monkeypatch, tmp_path):
-    long = '酶是蛋白质。' * 1000
+    long = '酶是蛋白质。' * 12_000
     model, stream, _ = await make(monkeypatch, tmp_path, [('question_bank', {'action': 'overview'})], RuntimeError('Error code: 400 - secret detail'),
                                   FOUND, PLAN, question(1), question(2), results={'question_bank': long})
     assert long in model.requests[2]['messages'][-1]['content']
@@ -321,7 +333,25 @@ async def test_a_paper_is_followed_question_by_question(monkeypatch, tmp_path):
                                   sources={'at-1': paper}, count=10, imitate=True)
     assert result['summary']['completed'] == 2 and len(model.requests) == 3
     assert all(paper in model.user(number) for number in range(3))
-    assert '最多 10 个' in model.user(0) and '不要**照抄原题' in model.user(1)
+    assert '最多 10 个' in model.user(0) and '不要**照抄原题' in model.user(1) and '恰好输出' not in model.system(0) + model.user(0)
+
+
+async def test_the_row_of_the_plan_holds_the_plan(monkeypatch, tmp_path):
+    """It began with how the model works out the JSON that the program wants."""
+    reply = '第一行要用两个反引号包裹 PLAN。', plan(('仿第 1 题：酶的本质', {}))
+    _, stream, _ = await make(monkeypatch, tmp_path, reply, question(1), sources={'at-1': '1. 酶的本质是？'}, count=10, imitate=True)
+    said = [event.content for event in stream._history if event.type.value == 'thinking' and event.metadata.get('trace_role') == 'plan']
+    assert len(said) == 1 and '1. 仿第 1 题：酶的本质' in said[0]
+
+
+async def test_a_paper_with_more_questions_than_allowed_is_said_to_have_them(monkeypatch, tmp_path):
+    """A paper of twelve questions came back as ten, and nothing on the page said so."""
+    paper, one = '\n'.join(f'{number}. 酶的本质是？' for number in range(1, 13)), plan(('仿第 1 题：酶的本质', {}))
+    for in_paper, count, said in ((12, 1, True), (12, 10, False), (1, 1, False), ('"十二"', 1, False)):
+        reply = one.replace('{"analysis"', f'{{"in_paper": {in_paper}, "analysis"')
+        assert reply != one
+        _, stream, _ = await make(monkeypatch, tmp_path, reply, question(1), sources={'at-1': paper}, count=count, imitate=True)
+        assert ('试卷共有 12 道题，这次仿写了前 1 道' in shown(stream)) is said, (in_paper, count)
 
 
 async def test_photos_of_a_paper_are_followed_too(monkeypatch, tmp_path):

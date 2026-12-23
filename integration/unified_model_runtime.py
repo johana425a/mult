@@ -19,6 +19,8 @@ from typing import Any
 from fastapi import Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
+from integration.kept_thoughts import KeptThoughts
+
 
 @dataclass
 class ExecutionLease:
@@ -71,6 +73,7 @@ class UnifiedModelRuntime:
         self.user_loader = user_loader
         self.image_registry = image_registry
         self.leases: dict[str, ExecutionLease] = {}
+        self.thoughts = KeptThoughts()
 
     def resolve(self, selection=None, surface='chat'):
         from deeptutor.services.model_selection.runtime import resolve_model_selection
@@ -261,16 +264,18 @@ class UnifiedModelRuntime:
             messages = [{**item, 'role': 'system'} if item['role'] == 'developer' else item for item in body['messages']]
             from integration.model_failures import invoke_with_recovery
             async def request(content, reasoning):
-                return await provider.chat_stream_with_retry(
-                    messages=messages, tools=body.get('tools'), model=config.model,
-                    max_tokens=maximum, temperature=body.get('temperature', 0.7),
-                    reasoning_effort=config.reasoning_effort, tool_choice=body.get('tool_choice'),
-                    on_content_delta=content, on_reasoning_delta=reasoning,
-                    allow_image_fallback=False, retry_delays=(),
-                    # The Host summarizes a conversation that is too long. Cutting
-                    # its oldest messages here would lose them without a trace.
-                    allow_history_trim=lease.surface != 'workspace',
-                    **{field: body[field] for field in ('response_format', 'stop', 'parallel_tool_calls') if field in body})
+                async def send(history):
+                    return await provider.chat_stream_with_retry(
+                        messages=history, tools=body.get('tools'), model=config.model,
+                        max_tokens=maximum, temperature=body.get('temperature', 0.7),
+                        reasoning_effort=config.reasoning_effort, tool_choice=body.get('tool_choice'),
+                        on_content_delta=content, on_reasoning_delta=reasoning,
+                        allow_image_fallback=False, retry_delays=(),
+                        # The Host summarizes a conversation that is too long. Cutting
+                        # its oldest messages here would lose them without a trace.
+                        allow_history_trim=lease.surface != 'workspace',
+                        **{field: body[field] for field in ('response_format', 'stop', 'parallel_tool_calls') if field in body})
+                return await self.thoughts.ask((config.binding, config.base_url, config.model), messages, send)
             with provider_scope as provider:
                 return await invoke_with_recovery(request,on_content=on_content,on_reasoning=on_reasoning)
         finally:

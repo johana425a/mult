@@ -39,6 +39,7 @@ from deeptutor.services.model_selection.conversation import session_llm_selectio
 from deeptutor.services.prompt.language import is_chinese as _is_zh
 from deeptutor.services.prompt.language import language_label
 from deeptutor.services.singleflight_cache import AsyncSingleFlightTTLCache
+from deeptutor.utils.passages import both_ends
 from deeptutor.utils.plain_math import plain_math
 
 logger = logging.getLogger(__name__)
@@ -46,7 +47,9 @@ logger = logging.getLogger(__name__)
 _MAX_HINT_CHARS = {"zh": 44, "en": 110}
 _LLM_TIMEOUT = 12.0
 _HISTORY_TURNS = 4
-_MAX_MESSAGE_CHARS = 700
+#: Of a longer message its beginning and its end (``both_ends``): with the first
+#: 700 characters alone the line asked for chapters that the answer had covered.
+_MAX_MESSAGE_CHARS = 1_200
 _CACHE_LIMIT = 256
 _CACHE_TTL_SECONDS = 30 * 60
 
@@ -291,7 +294,7 @@ async def _collect(session_id: str, visible_leaf: str | None = None) -> _Materia
         # Line boundaries are meaningful for lists, code and formatting requests.
         content = str(message.get("content") or "").strip()
         if content:
-            tail.append((str(message.get("role")), content[:_MAX_MESSAGE_CHARS]))
+            tail.append((str(message.get("role")), both_ends(content, _MAX_MESSAGE_CHARS)))
     return _Material(transcript=tail, transcript_length=len(path),
                      scope=(owner, workspace, messages[-1]["id"]),
                      model=session_llm_selection(session))
@@ -310,6 +313,8 @@ resources already mentioned. Never guess a next filename or increment a sequence
 If the task is complete, consider asking to verify, explain or use the existing result.
 Continue from what the assistant already did. Never copy the answer, quote a result code,
 repeat a completed request, or speak as the assistant. Suggest a concrete next step.
+[… 2300 …] in a message stands for 2300 characters that are not shown to you. The user
+has read them, so never ask for a part that seems to be missing.
 Output just the proposed user line, without quotation marks, labels or commentary.
 Keep it short. If no useful continuation is apparent, output nothing."""
 

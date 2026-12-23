@@ -34,6 +34,11 @@ export function UnifiedModelControl({ value, onChange, surface, disabled = false
     void resolveModel(selection, surface).then(response => { if (alive) setResult({ key: requestKey, resolved: response.resolved_model, error: '' }) }).catch(() => { if (alive) setResult({ key: requestKey, resolved: null, error: 'The model is unavailable. Check the connection or select another model.' }) })
     return () => { alive = false }
   }, [selection, surface, models.options, requestKey])
+  // Only what is known: a missing number helps nobody choose a model.
+  const facts = resolved ? [
+    resolved.context_window ? `${t('Context')} ${(resolved.context_window / 1000).toLocaleString(interfaceLocale(), { maximumFractionDigits: 1 })}k` : '',
+    resolved.reasoning_effort ? `${t('Reasoning')} ${t(reasoningEffortLabel(resolved.reasoning_effort))}` : '',
+  ].filter(Boolean) : []
   return <div className="min-w-0 space-y-1.5" data-model-surface={surface}>
     {label && <p className="text-xs font-medium text-[var(--muted-foreground)]">{label}</p>}
     <ModelSelector options={models.options} activeDefault={models.activeDefault} value={value} loading={models.loading} error={models.error} disabled={disabled} allowSystemDefault pinned placement={placement} onChange={onChange} onRefresh={() => void models.refresh({ force: true })} />
@@ -41,6 +46,6 @@ export function UnifiedModelControl({ value, onChange, surface, disabled = false
       // First run: nothing is connected yet, which is a next step, not a fault.
       ? <p role="status" className="text-xs text-[var(--muted-foreground)]">{emptyHint ?? t("No model is connected yet. Open Connect model, pick a provider and add its key to get started.")}</p>
       : <p role="status" className="text-xs text-[var(--destructive)]">{t(error)}</p>)}
-    {resolved && <p className="text-[11px] text-[var(--muted-foreground)]">{resolved.context_window ? `${t('Context')} ${(resolved.context_window / 1000).toLocaleString(interfaceLocale(), { maximumFractionDigits: 1 })}k` : t('Context capacity not provided')}{resolved.reasoning_effort ? ` · ${t('Reasoning')} ${t(reasoningEffortLabel(resolved.reasoning_effort))}` : ''}</p>}
+    {facts.length > 0 && <p className="text-[11px] text-[var(--muted-foreground)]">{facts.join(' · ')}</p>}
   </div>
 }

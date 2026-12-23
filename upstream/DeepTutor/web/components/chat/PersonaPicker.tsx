@@ -5,7 +5,10 @@ import { Check, Loader2, Search, UserRound } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import PickerShell from "@/components/common/PickerShell";
 import PickerHeader from "@/components/common/PickerHeader";
-import { shownDescription } from "@/lib/builtin-descriptions";
+import {
+  shownDescription,
+  shownPersonaName,
+} from "@/lib/builtin-descriptions";
 import { listPersonas, type PersonaInfo } from "@/lib/personas-api";
 
 interface PersonaPickerProps {
@@ -63,7 +66,8 @@ export default function PersonaPicker({
         persona.description || "",
         t,
       ).toLowerCase();
-      return name.includes(keyword) || desc.includes(keyword);
+      const shown = shownPersonaName(persona.name, t).toLowerCase();
+      return name.includes(keyword) || shown.includes(keyword) || desc.includes(keyword);
     });
   }, [personas, query, t]);
 
@@ -164,7 +168,7 @@ export default function PersonaPicker({
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
                           <span className="truncate text-[14px] font-medium text-[var(--foreground)]">
-                            {persona.name}
+                            {shownPersonaName(persona.name, t)}
                           </span>
                           {persona.source === "admin" ? (
                             <span className="rounded-md bg-[var(--muted)] px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">

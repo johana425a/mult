@@ -31,7 +31,7 @@ _GREETS = re.compile(r'\W*(?:好的?|好呀|可以的?|没问题|当然|嗯|请�
 # A lookup that was tried and failed, as an honest answer reports it. "It failed
 # once, then I found it" reports a success.
 _THEN_WORKED = r'(?![^。！？!?\n]{0,20}(?:重新|再次|重试|最终|终于|后来)[^。！？!?\n]{0,12}(?:成功|到了|完成))'
-FAILED_CALL = (r'(?:工具|搜索|检索|读取|查询|联网|请求|调用|执行|运行|连接|网络|访问)[^，,。！？!?；;：:\n]{0,5}?(?:失败|报错|超时|出错|返回了?错误|没有?成功|未成功|不可用)(?!的|率)' + _THEN_WORKED + r'|'
+FAILED_CALL = (r'(?:工具|搜索|检索|读取|查询|联网|请求|调用|执行|运行|连接|网络|访问)[^，,。！？!?；;：:\n]{0,5}?(?:失败|报错|超时|出错|返回了?错误|没有?成功|[未没]能?成功|不可用|被拒绝?)(?!的|率)' + _THEN_WORKED + r'|'
                r'\b(?:tool|search|request|lookup|call|script|command|connection|it)\s+(?:failed|errored|crashed|timed out|returned an? error|'
                r'(?:is|was) unavailable|did(?: not|n\'t) work)\b')
 # The same, somewhere after the claim: "I searched, but it timed out".

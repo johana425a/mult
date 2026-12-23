@@ -9,14 +9,14 @@ import { CircleCheck, Route } from 'lucide-react'
 
 import type { MasteryTopic } from '@/lib/learning-api'
 
-import { topicDisplayName } from './format'
+import { topicDisplayName, topicGoalLine } from './format'
 import { LearningCardContent } from '@/components/learning/LearningCard'
 import { PermanentDeleteMenu } from '@/components/ui/PermanentDeleteMenu'
 import { deleteProgress } from '@/lib/learning-api'
 
 export function TopicMapCard({ topic, onDeleted }: { topic: MasteryTopic; onDeleted?: () => void }) {
   const { t } = useTranslation()
-  const { map, metadata } = topic
+  const { map } = topic
   const total = map.counts.total
   const mastered = map.counts.mastered
   const progress = total ? mastered / total : 0
@@ -37,7 +37,7 @@ export function TopicMapCard({ topic, onDeleted }: { topic: MasteryTopic; onDele
       <div className="flex items-center gap-3 p-4">
         <LearningCardContent
           title={displayName}
-          subtitle={metadata.description || metadata.goal}
+          subtitle={topicGoalLine(topic)}
           icon={map.complete ? <CircleCheck size={19} /> : <Route size={19} />}
           updatedAt={topic.updated_at}
           progress={progress}

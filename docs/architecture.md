@@ -27,7 +27,9 @@ flowchart TD
 | タスクの状態遷移とエラー情報の構造化 | [`execution_tasks.mjs`](../integration/harness/execution_tasks.mjs)、[`execution_errors.mjs`](../integration/harness/execution_errors.mjs) |
 | 学習支援ツールとの接続 | [`surface_tools.mjs`](../integration/harness/surface_tools.mjs) |
 | 許可のいらない計算 | [`calculator.mjs`](../integration/harness/calculator.mjs) |
+| 一覧にするだけの命令の見分け | [`listing_commands.mjs`](../integration/harness/listing_commands.mjs) |
 | 学習者の質問を最後に置く順番 | [`question_last.mjs`](../integration/harness/question_last.mjs) |
+| 道具の結果と一緒に返す、モデル自身の思考 | [`kept_thoughts.py`](../integration/kept_thoughts.py) |
 | OpenMAIC のイベント変換 | [`harness-agent.ts`](../upstream/OpenMAIC/lib/agent/runtime/harness-agent.ts) |
 | 作業画面と授業の進行管理 | [`runner.ts`](../upstream/OpenMAIC/lib/server/agent-runtime/runner.ts)、[`director-loop.ts`](../upstream/OpenMAIC/lib/chat/pi/director-loop.ts) |
 | Harness の再起動と状態ファイルの保護 | [`harness_recovery.py`](../integration/harness_recovery.py)、[`state_files.mjs`](../integration/harness/state_files.mjs) |
@@ -42,9 +44,14 @@ flowchart TD
 | 選んだ資料の読み取りと本文の保存 | [`whole_documents.py`](../upstream/DeepTutor/deeptutor/learning/whole_documents.py)、[`workspace_sources.py`](../upstream/DeepTutor/deeptutor/learning/workspace_sources.py) |
 | 授業に使う教材の段落の選択 | [`lesson_brief.py`](../upstream/DeepTutor/deeptutor/learning/lesson_brief.py)、[`corpus_index.py`](../upstream/DeepTutor/deeptutor/learning/corpus_index.py) |
 | OpenAI のモデルが受け付ける設定の判断 | [`openai_models.py`](../upstream/DeepTutor/deeptutor/services/llm/openai_models.py)、[`request_limits.py`](../upstream/DeepTutor/deeptutor/services/llm/request_limits.py) |
+| Claude と DeepSeek のモデルが受け付ける思考の強さの判断 | [`effort_levels.py`](../upstream/DeepTutor/deeptutor/services/llm/effort_levels.py)、[`reasoning.py`](../upstream/DeepTutor/deeptutor/services/model_selection/reasoning.py) |
+| アプリの決まりを各モデルの要求に入れる処理 | [`unified_model_runtime.py`](../integration/unified_model_runtime.py) |
+| 会話で頼んだ予約の保存と実行 | [`service.py`](../upstream/DeepTutor/deeptutor/services/cron/service.py)、[`executor.py`](../upstream/DeepTutor/deeptutor/services/cron/executor.py) |
+| 学習者の資料を調査レポートの出典にする処理 | [`file_sources.py`](../upstream/DeepTutor/deeptutor/agents/research/utils/file_sources.py) |
 | この環境で使える機能の判断 | [`capability_availability.py`](../upstream/DeepTutor/deeptutor/runtime/capability_availability.py) |
 | 再生成が終わるまでの元の回答の保管 | [`replaced_answer.py`](../upstream/DeepTutor/deeptutor/services/session/replaced_answer.py) |
 | サービスが返す文の翻訳 | [`service-message.ts`](../upstream/DeepTutor/web/lib/service-message.ts) |
+| テーマの色と風景 | [`globals.css`](../upstream/DeepTutor/web/app/globals.css)、[`scenic-themes.css`](../upstream/DeepTutor/web/app/scenic-themes.css) |
 | 操作に伴う動き | [`interaction-motion.ts`](../upstream/DeepTutor/web/shared/ui/interaction-motion.ts) |
 | 拡張機能と修復処理の管理 | [`extensions.mjs`](../integration/harness/extensions.mjs)、[`repairs.mjs`](../integration/harness/repairs.mjs)、[`repair_bundle.py`](../scripts/repair_bundle.py) |
 
@@ -201,9 +208,15 @@ Partner が回答を保存する際には、公開形式の結果辞書と正式
 | 0085 | [名前とタイトルの数式は普通の文字で書く](adr-0085-plain-names.md) |
 | 0086 | [DeepSeek の思考の強さは「なし、低、高、最高」で、画面には効く値だけを並べる](adr-0086-what-deepseek-models-accept.md) |
 | 0087 | [学習者の資料を、調査レポートの出典として扱う](adr-0087-lectures-are-sources.md) |
-| 0088 | [計算と知識ベースの検索に、コマンドの許可を求めない](adr-0088-arithmetic-without-permission.md) |
+| 0088 | [計算、知識ベースの検索、ファイルの一覧に、コマンドの許可を求めない](adr-0088-arithmetic-without-permission.md) |
 | 0089 | [出題と調査レポートは資料を一度通して読み、各手順には必要なページだけを渡す。添付のスキャンは会話の裏で読む](adr-0089-only-the-pages-a-step-needs.md) |
+| 0090 | [風景のある二つの明るいテーマ](adr-0090-scenic-themes.md) |
 | 0091 | [キーは Windows のアカウントで保護して保存する](adr-0091-keys-sealed-for-the-windows-account.md) |
 | 0092 | [資料の多い依頼では、一覧を名前で渡し、指示を途中で変えず、読んだ結果を短く返す](adr-0092-a-task-with-many-files.md) |
 | 0093 | [質問をよく読んでから答えさせる](adr-0093-a-question-is-read-before-it-is-answered.md) |
+| 0094 | [次の手順には、見つけた文をそのまま、余分を付けずに渡す](adr-0094-what-a-step-is-handed.md) |
+| 0095 | [参考答案と解説は、学習者に渡す前にもう一度読む](adr-0095-a-question-is-read-again.md) |
+| 0096 | [途中経過はすぐ届け、読んだ記録だけを既読にする](adr-0096-live-progress-and-read-marks.md) |
+| 0097 | [記憶のページと小さな表示を学習者の言葉にする](adr-0097-pages-in-the-learners-words.md) |
+| 0098 | [書き終えた回答をもう一度読み、間違いはその下で訂正する](adr-0098-an-answer-is-read-again.md) |
 | 0099 | [学習目標の大綱と本の章立ては、資料を最後のページまで読んだメモから決め、使うページを覚える](adr-0099-plans-from-whole-materials.md) |

@@ -32,6 +32,7 @@ from deeptutor.services.llm.provider_core.openai_responses import (
     convert_tool_choice,
     convert_tools,
     parse_response_output,
+    provider_fields,
 )
 
 _ENDPOINT_SUFFIXES = (
@@ -220,10 +221,12 @@ class AzureOpenAIProvider(LLMProvider):
 
         try:
             stream = await self._create(body)
+            events: dict[str, list[dict[str, Any]]] = {}
             content, tool_calls, finish_reason, usage, reasoning_content = await consume_sdk_stream(
                 until_silent(stream, is_delta_event),
                 on_content_delta,
                 on_reasoning_delta=on_reasoning_delta,
+                on_provider_event=lambda kind, value: events.setdefault(kind, []).append(value),
             )
             return LLMResponse(
                 content=content or None,
@@ -231,6 +234,9 @@ class AzureOpenAIProvider(LLMProvider):
                 finish_reason=finish_reason,
                 usage=usage,
                 reasoning_content=reasoning_content,
+                provider_specific_fields=provider_fields(
+                    events.get("output_item", []), events.get("citation", [])
+                ),
             )
         except asyncio.TimeoutError:
             return LLMResponse(

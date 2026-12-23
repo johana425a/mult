@@ -19,7 +19,7 @@ import uuid
 from pathlib import Path
 from fastapi import Request, HTTPException
 from integration.turn_images import fit_images
-from integration import evidence_guard, learner_requirements
+from integration import answer_check, evidence_guard, learner_requirements
 
 _contexts = {}
 _record_locks = {}
@@ -672,8 +672,10 @@ async def _dispatch_surface_tool(entry, name, args, call_id, *, verified_deliver
     dispatch = await pipeline._dispatch_tool_calls(tool_calls=[{'id': call_id, 'name': name,
         'arguments': json.dumps(args, ensure_ascii=False)}], context=context, stream=stream,
         iteration_index=len(entry['calls']), stage='executing')
+    shown = '\n'.join(str(m.get('content') or '') for m in dispatch.tool_messages or ())
     for used in getattr(dispatch, 'succeeded_tools', ()):
         entry.setdefault('evidence', set()).update(evidence_guard.evidence_of(used))
+        entry.setdefault('material', []).extend(answer_check.written_from(used, shown))
     for failed in getattr(dispatch, 'failed_tools', ()):
         entry.setdefault('evidence', set()).update(evidence_guard.tried_in_vain(failed))
     # Keep the structured grade result so an empty final model response can
@@ -703,8 +705,7 @@ async def _dispatch_surface_tool(entry, name, args, call_id, *, verified_deliver
         value.get('workspace_items') for value in dispatch.tool_metadata_by_id.values()
         if isinstance(value, dict)
     ):
-        detail = '\n'.join(str(m.get('content') or '') for m in dispatch.tool_messages)
-        raise RuntimeError('FILE_DELIVERY_FAILED: ' + detail[:1500])
+        raise RuntimeError('FILE_DELIVERY_FAILED: ' + shown[:1500])
     sources = []
     for reference in dispatch.sources or []:
         reference = dict(reference)
@@ -1188,6 +1189,8 @@ async def run_pipeline(pipeline, context, stream):
                       'read_surface_context with section=context has all of it ...]')
         runtime_context = '\n\n'.join(filter(None, [inline, runtime_context]))
     history = [{'role': m['role'], 'content': textual(m)} for m in conversation]
+    # The Host's session holds the model's own words, not what was added below them.
+    runtime_context = '\n\n'.join(filter(None, [runtime_context, answer_check.shown_below(history)]))
     current_messages = [{**m, 'content': textual(m, current=True)} for m in messages[-1:]]
     owner = get_current_user().id
     ref = uuid.uuid4().hex
@@ -1198,7 +1201,7 @@ async def run_pipeline(pipeline, context, stream):
         'poll_owner': asyncio.current_task(), 'surface_calls': {},
         'tool_result_pending': False, 'assistant_after_tool': False,
         'last_assistant_empty': False, 'last_tool_name': '', 'compaction_seen': False,
-        'evidence': set(), 'evidence_missing': '',
+        'evidence': set(), 'evidence_missing': '', 'material': [],
         'planning_seen': False, 'mastery_quiz_posted': False, 'mastery_explain_posted': False}
     # A card answer is graded by the executor before the tutor's first token.
     # That ruling never passes through _dispatch_tool_calls, so seed it here;
@@ -1597,10 +1600,13 @@ async def run_pipeline(pipeline, context, stream):
                 entry['last_assistant_empty'] = False
                 entry['last_tool_name'] = str(name or '')
                 state = 'error' if event.get('is_error') else 'complete'
-                entry['evidence'] |= (evidence_guard.evidence_of(name, event.get('text') or event.get('result'))
+                returned = event.get('text') or event.get('result')
+                entry['evidence'] |= (evidence_guard.evidence_of(name, returned)
                                       if state == 'complete' else evidence_guard.tried_in_vain(name))
+                if state == 'complete':
+                    entry['material'] += answer_check.written_from(name, returned)
                 if shown:
-                    await stream.tool_result(name, str(event.get('text') or event.get('result') or ''),
+                    await stream.tool_result(name, str(returned or ''),
                         source=pipeline.event_source, stage='executing',
                         metadata={**trace, 'trace_kind': 'tool_result', 'call_state': state})
                     await stream.progress('', source=pipeline.event_source, stage='executing',
@@ -1725,6 +1731,7 @@ async def run_pipeline(pipeline, context, stream):
     text = current_messages[-1].get('content') or context.user_message
     if not isinstance(text, str) or not text.strip():
         raise ValueError('HARNESS_INPUT_REQUIRED: Enter a question or attach a readable source.')
+    question = text
     turn_id = context.runtime.turn_id or ref
     branch = context.metadata.get('_harness_history_branch')
     if branch is not None:
@@ -1945,6 +1952,7 @@ async def run_pipeline(pipeline, context, stream):
         override = entry['terminal_override'] if 'terminal_override' in entry else pipeline._capability_final_text_override(context, final)
         if override is not None:
             final = override
+        written = final  # by the model; what follows are the server's own sentences
         if (planning_mode and not final.strip() and not visible
                 and entry.get('planning_seen') and not card_posted):
             final = (_planning_lead_in if entry.get('mastery_quiz_posted') else _planning_continue)(
@@ -1986,6 +1994,11 @@ async def run_pipeline(pipeline, context, stream):
                 metadata={'call_id': 'harness-final-' + task['id'], 'call_kind': 'llm_final_response',
                     'trace_role': 'response', 'trace_kind': 'llm_output', 'execution_engine': 'harness'})
         context.capability_output.answer_published = True
+        if not (planning_mode or buffer_answer or card_posted or read_incomplete or override is not None
+                or not getattr(pipeline, 'emit_result', True)):
+            context.runtime.second_reading = answer_check.second_reading(
+                question, written, config=pipeline.llm_config, language=getattr(context, 'language', 'en'),
+                earlier=[(m['role'], m['content']) for m in history], material=entry['material'])
         await stream.progress('', source=pipeline.event_source, stage='responding', metadata={
             'harness_task_id': task['id'], 'harness_session_id': task.get('session_id'),
             'execution_engine': 'harness', 'total_seconds': round(time.monotonic() - started, 3)})

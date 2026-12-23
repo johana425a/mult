@@ -41,7 +41,8 @@ export const DEFAULT_QUIZ_CONFIG: DeepQuestionFormConfig = {
   question_types: [],
   per_type_counts: {},
   paper_path: "",
-  max_questions: 10,
+  // Of an exam paper, all questions: ten of twelve is no paper like it.
+  max_questions: 50,
 };
 
 export interface QuizQuestion {

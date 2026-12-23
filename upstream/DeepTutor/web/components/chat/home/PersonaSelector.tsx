@@ -4,7 +4,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronDown, Search, Sparkles, UserRound } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useLingerExpand } from "@/hooks/use-linger-expand";
-import { shownDescription } from "@/lib/builtin-descriptions";
+import {
+  shownDescription,
+  shownPersonaName,
+} from "@/lib/builtin-descriptions";
 import { listPersonas, type PersonaInfo } from "@/lib/personas-api";
 
 /**
@@ -111,12 +114,13 @@ export default function PersonaSelector({
     return personas.filter(
       (p) =>
         p.name.toLowerCase().includes(q) ||
+        shownPersonaName(p.name, t).toLowerCase().includes(q) ||
         shownDescription(p.description, t).toLowerCase().includes(q),
     );
   }, [personas, query, t]);
 
   const defaultLabel = t("Default");
-  const label = value || defaultLabel;
+  const label = value ? shownPersonaName(value, t) : defaultLabel;
   const menuPlacementClass =
     placement === "bottom" ? "top-full mt-1.5" : "bottom-full mb-1.5";
 
@@ -261,7 +265,7 @@ export default function PersonaSelector({
                   <div className="min-w-0 flex-1">
                     <div className="flex min-w-0 items-center gap-1.5">
                       <span className="truncate text-[12.5px] font-medium leading-snug text-[var(--foreground)]">
-                        {persona.name}
+                        {shownPersonaName(persona.name, t)}
                       </span>
                       {persona.source === "admin" && (
                         <span className="shrink-0 rounded-full bg-[var(--muted)] px-1.5 py-px text-[9px] font-semibold uppercase tracking-wide text-[var(--muted-foreground)]">

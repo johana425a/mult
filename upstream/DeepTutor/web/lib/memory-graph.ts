@@ -551,7 +551,7 @@ export function buildGraph(
         layer: "L1",
         cluster: cluster.id,
         label: entity.label || entity.id,
-        preview: entity.content?.slice(0, 280) ?? "",
+        preview: entity.content?.slice(0, 600) ?? "",
         href: `/memory/l1?surface=${surf}&ref=${encodeURIComponent(
           `${surf}:${entity.id}`,
         )}`,
@@ -748,7 +748,7 @@ function placeNodesInSlice<T extends { x: number; y: number; r: number }>(
 export const SURFACE_LABEL: Record<Surface, string> = {
   chat: "Chat",
   notebook: "Notebook",
-  quiz: "Quiz",
+  quiz: "Question bank",
   kb: "Knowledge base",
   book: "Book",
   partner: "Partner",
@@ -756,7 +756,7 @@ export const SURFACE_LABEL: Record<Surface, string> = {
 };
 
 export const L3_LABEL: Record<L3Slot, string> = {
-  profile: "Profile",
-  recent: "Recent",
-  scope: "Scope",
+  profile: "User profile",
+  recent: "Recent summary",
+  scope: "Knowledge scope",
 };

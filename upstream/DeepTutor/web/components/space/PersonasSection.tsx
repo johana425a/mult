@@ -1,7 +1,10 @@
 "use client";
 
 import { askConfirm } from "@/lib/ask-confirm";
-import { shownDescription } from "@/lib/builtin-descriptions";
+import {
+  shownDescription,
+  shownPersonaName,
+} from "@/lib/builtin-descriptions";
 import { calmActionError } from "@/lib/learner-copy";
 import { pageGridClass } from '@/components/layout/FeaturePage'
 import Tooltip from "@/shared/ui/Tooltip";
@@ -305,7 +308,7 @@ export default function PersonasSection() {
                 <div
                   role="button"
                   tabIndex={0}
-                  aria-label={`${t("View persona")}: ${persona.name}`}
+                  aria-label={`${t("View persona")}: ${shownPersonaName(persona.name, t)}`}
                   onClick={() => void openView(persona)}
                   onKeyDown={(e) => {
                     if (e.target !== e.currentTarget) return;
@@ -324,7 +327,7 @@ export default function PersonasSection() {
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5">
                           <span className="truncate text-[14px] font-semibold tracking-tight text-[var(--foreground)]">
-                            {persona.name}
+                            {shownPersonaName(persona.name, t)}
                           </span>
                           {persona.source === "admin" ? (
                             <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-[var(--muted)] px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
