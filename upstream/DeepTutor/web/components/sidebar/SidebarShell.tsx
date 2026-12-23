@@ -219,7 +219,7 @@ export function SidebarShell({
   /* ---- Collapsed state ---- */
   if (collapsed) {
     return (
-      <aside className="ds-sidebar group/sb relative h-dvh w-[60px] shrink-0 bg-[var(--secondary)]">
+      <aside data-app-sidebar className="ds-sidebar group/sb relative h-dvh w-[60px] shrink-0 bg-[var(--secondary)]">
         <div className="h-full overflow-hidden">
           <div key="rail" data-toggled={toggled || undefined} className="ds-sidebar-pane flex h-full w-[60px] flex-col items-center py-3">
             {/* Header: logo + collapse toggle (toggle replaces logo on hover) */}
@@ -294,6 +294,7 @@ export function SidebarShell({
   /* ---- Expanded state ---- */
   return (
     <aside
+      data-app-sidebar
       style={{ "--sidebar-width": `${resize.width}px` } as CSSProperties}
       data-resizing={resize.resizing || undefined}
       className="ds-sidebar relative h-dvh w-[var(--sidebar-width)] max-w-[45vw] shrink-0 bg-[var(--secondary)] max-md:w-[220px] max-md:max-w-[85vw]"

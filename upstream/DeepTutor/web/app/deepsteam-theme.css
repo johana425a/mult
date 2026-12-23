@@ -1,23 +1,6 @@
-/* DeepSteam theme refresh: final (琥珀底色 + H&E 图标) */
-:root:not(.dark):not(.theme-snow){--background:#fcf9f4;--secondary:#f2ebe0;--card:#fffdf9;--popover:#fffdf9;--muted:#ece4d8;--accent:#e7ddcf;--border:#e0d5c5;--input:#e0d5c5;--foreground:#3d362f;--card-foreground:#3d362f;--popover-foreground:#3d362f;--secondary-foreground:#3d362f;--accent-foreground:#3d362f;--muted-foreground:#76695b;--primary:#b65a30;--ring:#c8693c;--surface-raised:#fffdf9;--ds-glow:#e0b26a;--ds-hair:rgba(80,50,20,0.10);--ds-accent2:#5d52b0}
-:root.dark:not(.theme-glass){--background:#1c1814;--secondary:#14110e;--card:#241f1a;--popover:#26211b;--muted:#2a241e;--accent:#332b23;--border:#3c3329;--input:#3c3329;--foreground:#efe5d8;--card-foreground:#efe5d8;--popover-foreground:#efe5d8;--secondary-foreground:#efe5d8;--accent-foreground:#efe5d8;--muted-foreground:#a6998a;--primary:#d97a48;--ring:#d97a48;--surface-raised:#2a241e;--ds-glow:#d9a050;--ds-hair:rgba(255,230,200,0.07);--ds-accent2:#a197ea}
-:root:not(.dark):not(.theme-snow) .bg-sky-500\/10{background-color:color-mix(in srgb,#5560b8 11%,transparent)!important;color:#5560b8!important}
-:root:not(.dark):not(.theme-snow) .bg-blue-500\/10{background-color:color-mix(in srgb,#5560b8 11%,transparent)!important;color:#5560b8!important}
-:root:not(.dark):not(.theme-snow) .bg-indigo-500\/10{background-color:color-mix(in srgb,#6355b5 11%,transparent)!important;color:#6355b5!important}
-:root:not(.dark):not(.theme-snow) .bg-violet-500\/10{background-color:color-mix(in srgb,#7d4fae 11%,transparent)!important;color:#7d4fae!important}
-:root:not(.dark):not(.theme-snow) .bg-purple-500\/10{background-color:color-mix(in srgb,#7d4fae 11%,transparent)!important;color:#7d4fae!important}
-:root:not(.dark):not(.theme-snow) .bg-emerald-500\/10{background-color:color-mix(in srgb,#3c8670 11%,transparent)!important;color:#3c8670!important}
-:root:not(.dark):not(.theme-snow) .bg-teal-500\/10{background-color:color-mix(in srgb,#3c8670 11%,transparent)!important;color:#3c8670!important}
-:root:not(.dark):not(.theme-snow) .bg-green-500\/10{background-color:color-mix(in srgb,#3c8670 11%,transparent)!important;color:#3c8670!important}
-:root:not(.dark):not(.theme-snow) .bg-amber-500\/10{background-color:color-mix(in srgb,#b0643e 11%,transparent)!important;color:#b0643e!important}
-:root:not(.dark):not(.theme-snow) .bg-orange-500\/10{background-color:color-mix(in srgb,#b0643e 11%,transparent)!important;color:#b0643e!important}
-:root:not(.dark):not(.theme-snow) .bg-yellow-500\/10{background-color:color-mix(in srgb,#b0643e 11%,transparent)!important;color:#b0643e!important}
-:root:not(.dark):not(.theme-snow) .bg-rose-500\/10{background-color:color-mix(in srgb,#b9496b 11%,transparent)!important;color:#b9496b!important}
-:root:not(.dark):not(.theme-snow) .bg-red-500\/10{background-color:color-mix(in srgb,#b9496b 11%,transparent)!important;color:#b9496b!important}
-:root:not(.dark):not(.theme-snow) .bg-pink-500\/10{background-color:color-mix(in srgb,#b9496b 11%,transparent)!important;color:#b9496b!important}
-:root:not(.dark):not(.theme-snow) .bg-cyan-500\/10{background-color:color-mix(in srgb,#5560b8 11%,transparent)!important;color:#5560b8!important}
-:root:not(.dark):not(.theme-snow) .bg-fuchsia-500\/10{background-color:color-mix(in srgb,#a84c86 11%,transparent)!important;color:#a84c86!important}
-:root:not(.dark):not(.theme-snow) .bg-lime-500\/10{background-color:color-mix(in srgb,#3c8670 11%,transparent)!important;color:#3c8670!important}
+/* DeepSteam theme refresh: final (琥珀底色 + H&E 图标). The two light themes are
+   in globals.css (tokens) and scenic-themes.css. */
+:root.dark:not(.theme-glass),.dark[data-theme-preview="dark"]{--background:#1c1814;--secondary:#14110e;--card:#241f1a;--popover:#26211b;--muted:#2a241e;--accent:#332b23;--border:#3c3329;--input:#3c3329;--foreground:#efe5d8;--card-foreground:#efe5d8;--popover-foreground:#efe5d8;--secondary-foreground:#efe5d8;--accent-foreground:#efe5d8;--muted-foreground:#a6998a;--primary:#d97a48;--ring:#d97a48;--surface-raised:#2a241e;--ds-glow:#d9a050;--ds-hair:rgba(255,230,200,0.07);--ds-accent2:#a197ea}
 :root.dark:not(.theme-glass) .bg-sky-500\/10{background-color:color-mix(in srgb,#8e9be6 14%,transparent)!important;color:#8e9be6!important}
 :root.dark:not(.theme-glass) .bg-blue-500\/10{background-color:color-mix(in srgb,#8e9be6 14%,transparent)!important;color:#8e9be6!important}
 :root.dark:not(.theme-glass) .bg-indigo-500\/10{background-color:color-mix(in srgb,#9d8fe6 14%,transparent)!important;color:#9d8fe6!important}
@@ -36,8 +19,9 @@
 :root.dark:not(.theme-glass) .bg-fuchsia-500\/10{background-color:color-mix(in srgb,#d886b6 14%,transparent)!important;color:#d886b6!important}
 :root.dark:not(.theme-glass) .bg-lime-500\/10{background-color:color-mix(in srgb,#76b9a2 14%,transparent)!important;color:#76b9a2!important}
 
-/* ---- type: Latin stays Geist/Lora; Chinese gets a real UI face instead of SimSun ---- */
-:root{--font-sans:"Geist","Geist Fallback","HarmonyOS Sans SC","MiSans","HONOR Sans CN","PingFang SC","Microsoft YaHei UI","Microsoft YaHei","Noto Sans SC",sans-serif;
+/* ---- type: Latin stays Geist/Lora; Chinese gets a real UI face instead of SimSun ----
+   html:root outranks the class next/font puts on <html>; their order in the bundle is not fixed. */
+html:root{--font-sans:"Geist","Geist Fallback","HarmonyOS Sans SC","MiSans","HONOR Sans CN","PingFang SC","Microsoft YaHei UI","Microsoft YaHei","Noto Sans SC",sans-serif;
 --font-serif:"Lora","Lora Fallback","Source Han Serif SC","Noto Serif SC","Songti SC","STSong","Microsoft YaHei UI",serif}
 body{font-feature-settings:"ss01","cv11";text-rendering:optimizeLegibility}
 main h1{letter-spacing:-0.015em}
