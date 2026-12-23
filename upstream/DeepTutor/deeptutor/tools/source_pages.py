@@ -1,7 +1,9 @@
 """Pages and passages of a long attached source, sized for one tool result.
 
 A 150,000-character document returned whole does not fit many context windows,
-and it stays in the history of every later request of the conversation.
+and it stays in the history of every later request of the conversation. A model
+with a large window gets more at once: seven calls for one lecture are seven
+occasions to stop before its end.
 """
 
 from __future__ import annotations
@@ -13,8 +15,11 @@ from typing import Any
 
 from deeptutor.learning.corpus_index import announced_place, units_of
 from deeptutor.learning.lesson_brief import place_label
+from deeptutor.utils.extracted_text import CUT
 
 SOURCE_PAGE_CHARS = 24_000
+#: What a model with a window of 750,000 tokens or more gets at once.
+MAX_PAGE_CHARS = 150_000
 _PASSAGE_CHARS = 600
 _LEAD_CHARS = _PASSAGE_CHARS // 3
 _MAX_PASSAGES = 12
@@ -57,17 +62,30 @@ def units_read(text: str, details: dict[str, Any]) -> list[tuple[tuple[str, ...]
     return [(place or place_at(start), "\n".join(lines).strip()) for place, lines in units]
 
 
-def source_page(text: str, offset: int) -> tuple[str, dict[str, Any]]:
+def page_size(window: int) -> int:
+    """How much of a source one result holds for a model with *window* tokens: a fifth of it."""
+    return max(SOURCE_PAGE_CHARS, min(MAX_PAGE_CHARS, window // 5))
+
+
+def source_page(
+    text: str, offset: int, size: int = SOURCE_PAGE_CHARS
+) -> tuple[str, dict[str, Any]]:
     """One page of ``text`` from ``offset``, ending at a line break where possible."""
     start = max(0, offset)
+    the_end = (
+        "The conversation keeps no more of this file. Open its `file` from the list with the "
+        "file tools to read on."
+        if CUT.search(text, max(0, len(text) - 2_000))
+        else "This is the end of the source."
+    )
     if start and start >= len(text):
         return (
-            f"This source ends at character {len(text)}; nothing is left to read.",
+            f"This source ends at character {len(text)}; nothing is left to read. {the_end}",
             {"char_count": 0, "total_chars": len(text), "offset": start, "next_offset": None},
         )
-    end = min(len(text), start + SOURCE_PAGE_CHARS)
+    end = min(len(text), start + size)
     if end < len(text):
-        line = text.rfind("\n", start + SOURCE_PAGE_CHARS * 3 // 4, end)
+        line = text.rfind("\n", start + size * 3 // 4, end)
         end = line + 1 if line > start else end
     body = text[start:end]
     if start > 0 or end < len(text):
@@ -75,7 +93,7 @@ def source_page(text: str, offset: int) -> tuple[str, dict[str, Any]]:
             f"This is not the whole source: call read_source with offset={end} to read on, "
             "or with query to find a passage."
             if end < len(text)
-            else "This is the end of the source."
+            else the_end
         )
         place = place_label(_place_at(text)(start))
         body = f"[Characters {start} to {end} of {len(text)}{place and f' (from {place})'}. {rest}]\n{body}"
@@ -145,4 +163,4 @@ def source_passages(text: str, query: str) -> tuple[str, dict[str, Any]]:
     }
 
 
-__all__ = ["SOURCE_PAGE_CHARS", "source_page", "source_passages", "units_read"]
+__all__ = ["SOURCE_PAGE_CHARS", "page_size", "source_page", "source_passages", "units_read"]

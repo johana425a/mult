@@ -49,7 +49,10 @@ def page(number: int, *, picture: bool = False) -> str:
     return f'--- Page {number} ---\n{SAID.get(number, "")}\n{words}{mark}'
 
 
-def handout(pages: int = 40, *, pictures: int = 0) -> str:
+PAGES = 40
+
+
+def handout(pages: int = PAGES, *, pictures: int = 0) -> str:
     return '\n\n'.join(page(number, picture=number <= pictures) for number in range(1, pages + 1))
 
 
@@ -74,6 +77,8 @@ class Model:
         self.chat = SimpleNamespace(completions=SimpleNamespace(create=self.create))
 
     def reply(self, system: str, user: str) -> tuple[str, str]:
+        if part := re.search(r'你读第 (\d+) 部分', system):
+            return 'part', f'``FINISH``\n第 {part[1]} 部分的要点'
         if '``OUTLINE``' in system and 'sub_topics' in system:
             rows = [{'title': title, 'overview': ''} for title in self.outline]
             return 'decompose', '``OUTLINE``\n' + json.dumps({'sub_topics': rows}, ensure_ascii=False)
@@ -320,8 +325,25 @@ class TheWholeReport(Reports):
         self.assertTrue(result.get('outline_preview'))
         (step,) = self.model.steps['decompose']
         self.assertIn('《讲义.pdf》', step['text'])
-        self.assertIn('第 1 页', step['text'])
-        self.assertLess(len(step['text']), 30_000)
+        # All of it: this step decides what the report is about.
+        for number in range(1, PAGES + 1):
+            self.assertIn(f'第 {number} 页\n', step['text'])
+
+    def test_a_model_with_a_small_window_reads_the_material_in_parts(self):
+        given = TurnSources(
+            [TurnSource('at-1', '讲义.pdf', handout())], request='写一份报告', language='zh', window=32_768,
+        )
+        result = self.report(given)
+        self.assertTrue(result.get('outline_preview'))
+        parts = self.model.steps['part']
+        self.assertGreater(len(parts), 1)
+        read = ''.join(step['text'] for step in parts)
+        for number in range(1, PAGES + 1):
+            self.assertIn(f'第 {number} 页\n', read)
+        (step,) = self.model.steps['decompose']
+        for part in range(1, len(parts) + 1):
+            self.assertIn(f'第 {part} 部分的要点', step['text'])
+        self.assertLess(len(step['text']), 5_000)
 
     def test_a_confirmed_outline_keeps_to_the_pages_that_were_asked_for(self):
         given = TurnSources([TurnSource('at-1', '讲义.pdf', handout())], request='根据第 3 页写一份报告', language='zh')

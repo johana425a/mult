@@ -24,6 +24,7 @@
 labels:
   explore: "Explore"
   plan: "Plan"
+  read_part: "Reading the material ({part}/{count})"
   quiz_step: "Question"
   reasoning: "Reasoning"
   tool_call: "Tool call"
@@ -277,6 +278,8 @@ sources:
     - Say in the preface which pages of which source the questions rest on, with the name and the page numbers.
   explore_look: |-
     Look something up with read_source, by id, only when the request needs content that is not listed. The ids are for looking up only; never write them in the preface.
+  explore_all: |-
+    The next step reads the material from beginning to end to plan the questions. Do **not** page through all of it here.
   plan: |-
     ## How to use the material above
     - When the request is about this material, test only what it says, and spread the questions over its parts unless the request asks for something else.

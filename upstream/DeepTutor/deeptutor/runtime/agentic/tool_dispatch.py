@@ -591,7 +591,7 @@ RESERVED_ARGUMENT_NAMES = frozenset({
     "_cron_in_context", "_cron_owner", "_db_path", "_end_turn_on_card", "_grade_recorded",
     "_harness_task", "_inspected_image_hashes", "_language", "_learner_message",
     "_mastery_path_id", "_mastery_session_mode", "_mastery_source_context",
-    "_note_document_id", "_note_read_state", "_partner_authoring_context",
+    "_note_document_id", "_note_read_state", "_page_chars", "_partner_authoring_context",
     "_partner_group_context", "_present_mastery_sources", "_profile_recorded",
     "_requested_visualizer", "_research_registry", "_revision_request_id",
     "_sandbox_code_workdir", "_sandbox_env", "_sandbox_internal_root", "_sandbox_mounts",

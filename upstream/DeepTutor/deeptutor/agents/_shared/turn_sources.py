@@ -3,8 +3,9 @@
 Both used to send the whole text of every attached file with every request. A
 report about sixty pages sent 530,000 characters, five questions about two
 hundred pages more than a million, and the end of a long file was missing
-without a word. The step that plans needs something from every part of a file;
-the step that writes a question about Km needs the two pages on Km.
+without a word. The step that decides what the work is about reads the files
+from the first page to the last, once; the step that writes a question about Km
+needs the two pages on Km.
 
 No model is asked here. Passages carry numbers, so that a plan can name the ones
 it has in mind, whatever language the file and the plan are written in.
@@ -41,7 +42,7 @@ from deeptutor.runtime.stream_bus import StreamBus
 from deeptutor.services.llm.context_window import resolve_effective_context_window
 from deeptutor.utils.document_extractor import embedded_image_mark
 from deeptutor.utils.document_images import find_markers
-from deeptutor.utils.extracted_text import own_text
+from deeptutor.utils.extracted_text import CUT, own_text
 from deeptutor.utils.passages import shares
 
 #: Hears how many of how many pages of the learner's files have been read.
@@ -51,13 +52,22 @@ Tell = Callable[[int | None, int | None], Awaitable[None]]
 #: Where a source comes from: this message, the course around it, or an earlier message.
 MESSAGE, COURSE, EARLIER = "message", "course", "earlier"
 
-#: What a step that plans gets to read, about twenty pages.
+#: The step that plans reads all of the sources, up to this length together. A
+#: longer collection, or one that is only looked at, comes as passages.
+WHOLE_CHARS = MAX_WHOLE_CHARS
+#: So many requests at most for a model that cannot hold them in one.
+MAX_PARTS = 8
+#: Passages from all over the sources, about twenty pages, and fewer for a step
+#: before the one that reads everything.
 PLAN_CHARS = 24_000
+LOOK_CHARS = 12_000
 #: Sources up to this length together go whole into every step.
 SHORT_CHARS = 12_000
 #: What one question starts from, and what one sub-topic of a report does.
 STEP_CHARS = 6_000
 TOPIC_CHARS = 9_000
+#: The pages that the outline names for a sub-topic are read whole up to this length.
+NAMED_CHARS = 24_000
 #: What the pictures out of files may weigh in one step: four pages of a scan, or
 #: all the figures of a handout. A picture that is not at hand counts as a page.
 PICTURE_BYTES = 2_000_000
@@ -70,6 +80,12 @@ _MAX_HEADINGS = 40
 _HEADING_CHARS = 60
 #: What is written around a passage.
 _AROUND = 40
+#: The share of the model's window for the text in one request, and what the
+#: instructions and the answer need of it at least.
+_WHOLE_SHARE = 0.75
+_ASIDE_TOKENS = 12_000
+#: A character of these is about one token; of other scripts three or four make one.
+_DENSE = re.compile(r"[\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uffef]")
 
 #: How long a quiz or a report waits for the text of a scan or of a long book.
 READ_SECONDS = 90.0
@@ -77,7 +93,7 @@ READ_SECONDS = 90.0
 _AT_HAND_SECONDS = 2.0
 _TELL_SECONDS = 1.0
 #: What the extractor writes below a text that it has cut.
-_CUT = re.compile(r"\.\.\. ?\(truncated, \d+ chars total(?:; \w+ quota hit)?\)\s*$")
+_CUT = re.compile(CUT.pattern + r"\s*$")
 #: Files of one name that begin alike as far as this are one file.
 _ALIKE_CHARS = 2_000
 
@@ -160,6 +176,7 @@ _SAY = {
         "no_scope": "请求指定了{scope}，但在资料里没有找到这个位置。{look}找不到就如实说明。",
         "headings": "目录：",
         "sample": "（节选）",
+        "notes": "这些资料太长，已经分成 {count} 部分从头到尾读完。下面是逐条笔记，按原文顺序。",
         "unread": "- 《{name}》没有读出文字：{note}。不要猜测其中的内容。",
         "gap": "只读出了一部分：{note}。",
         "earlier": "之前的对话里还附过下面这些，请求说的就是它们时才用：",
@@ -189,6 +206,7 @@ _SAY = {
         "no_scope": "The request names {scope}, which was not found in the material. {look}If it is not there, say so.",
         "headings": "Headings: ",
         "sample": " (shortened)",
+        "notes": "The material is long and was read from beginning to end in {count} parts. Below are the notes on it, in the order of the text.",
         "unread": "- No text could be read from “{name}”: {note}. Do not guess what it says.",
         "gap": "Only a part could be read: {note}.",
         "earlier": "Attached earlier in this conversation. Use these only when the request is about them:",
@@ -399,6 +417,68 @@ class TurnSources:
         """*limit*, or less for a model with a small window: a Chinese character is a token."""
         return max(1_000, min(limit, self._window // share)) if self._window else limit
 
+    # -- all of them, from the first page to the last ------------------------------
+
+    @cached_property
+    def _parts(self) -> list[list[Chunk]]:
+        """What the request is about, in as many requests as the model needs to read it all.
+
+        Nothing when that is more than one turn reads. The materials of a course
+        are searched for its objective instead.
+        """
+        if not self.main or self.main[0].origin == COURSE:
+            return []
+        chunks = [chunk for source in self.main for chunk in self._open(source)]
+        if sum(len(chunk.text) for chunk in chunks) > WHOLE_CHARS:
+            return []
+        window = self._window or 10**9
+        room = max(1_000, window // 4, min(int(window * _WHOLE_SHARE), window - _ASIDE_TOKENS))
+        needed = [_tokens(chunk.text) + _AROUND for chunk in chunks]
+        count = -(-sum(needed) // room)
+        if count > MAX_PARTS:
+            return []
+        parts: list[list[Chunk]] = [[] for _ in range(count)]
+        before = 0
+        for chunk, tokens in zip(chunks, needed, strict=True):
+            # Parts of one size, and none that is only the last page.
+            parts[before * count // sum(needed)].append(chunk)
+            before += tokens
+        return [part for part in parts if part]
+
+    @property
+    def read_whole(self) -> bool:
+        """Whether the step that plans reads all of it, at once or in parts."""
+        return not self.short and bool(self._parts)
+
+    @property
+    def too_long(self) -> bool:
+        """Whether the work goes by passages of what the learner attached, and not by all of it."""
+        attached = bool(self.main) and self.main[0].origin != COURSE
+        return attached and not self.short and not self._parts
+
+    def in_parts(self, *, numbered: bool = False) -> list[str]:
+        """The text of each request, when the model needs several to read all of it."""
+        if self.short or len(self._parts) < 2:
+            return []
+        texts = []
+        for chunks in self._parts:
+            rows, name = [], ""
+            for passage in (self._passages[chunk.chunk_id] for chunk in chunks):
+                if passage.source.name != name:
+                    name = passage.source.name
+                    rows.append(f"## {self._say['from'].format(name=name)}")
+                rows.append(self._row(passage, False, numbered))
+            texts.append("\n\n".join(rows))
+        return texts
+
+    def pages_in_parts(self) -> list[int]:
+        """How many pages stand in each of them, for a text that has pages."""
+        paged = {("page",), ("slide",)}
+        return [
+            len({(chunk.source_id, chunk.place) for chunk in chunks if chunk.place[:1] in paged})
+            for chunks in self._parts
+        ]
+
     # -- the pages or the chapter that was asked for -----------------------------
 
     def _inside(self, places: Sequence[_Named], sources: Sequence[TurnSource]) -> set[str]:
@@ -430,8 +510,14 @@ class TurnSources:
         about: str = "",
         lookup: bool = False,
         numbered: bool = False,
+        whole: bool = False,
+        notes: str = "",
     ) -> str:
-        """Something of everything, for the step that decides what the work is about.
+        """Something of everything, for a step that has to know what there is.
+
+        With *whole* it is everything as far as one request can hold it: for the
+        step that decides what the work is about. *notes* are what an earlier
+        step wrote down about each of :meth:`in_parts` when it cannot.
 
         *about* is the request as an earlier step has put it: "this page" has a
         number by then. *lookup* is for a step that can call ``read_source``,
@@ -448,14 +534,18 @@ class TurnSources:
                 look = self._say["look"] if lookup else ""
                 blocks.append(self._say["no_scope"].format(scope=self._absent, look=look))
             opened = [(source, chunks) for source in self.main if (chunks := self._open(source))]
-            given = shares(
-                [sum(len(chunk.text) + _AROUND for chunk in chunks) for _, chunks in opened],
-                self._room(limit, 4),
-            )
-            blocks += [
-                self._written(source, chunks, room, about, lookup, numbered)
-                for (source, chunks), room in zip(opened, given, strict=True)
-            ]
+            lengths = [sum(len(chunk.text) + _AROUND for chunk in chunks) for _, chunks in opened]
+            if notes:
+                heads = "".join(self._head(source, lookup) for source, _ in opened)
+                read = self._scope_line() + self._say["notes"].format(count=len(self._parts))
+                blocks += [heads + read, notes]
+            else:
+                all_of_it = whole and len(self._parts) == 1
+                given = shares(lengths, sum(lengths) if all_of_it else self._room(limit, 4))
+                blocks += [
+                    self._written(source, chunks, room, about, lookup, numbered)
+                    for (source, chunks), room in zip(opened, given, strict=True)
+                ]
         blocks += self._others(lookup)
         return "\n\n".join(blocks) if len(blocks) > 1 else ""
 
@@ -485,7 +575,8 @@ class TurnSources:
 
         The outline that the learner confirmed may name a file and its pages, also
         others than the request did. They are found by these too: a handout in
-        English and a title in Chinese have no word in common.
+        English and a title in Chinese have no word in common. Whoever wrote the
+        outline has read all of the file, so the pages it names are not cut short.
         """
         words = f"{title}\n{about}"
         room = self._room(limit, 8)
@@ -496,7 +587,10 @@ class TurnSources:
         sources = named or self.main
         everything = [chunk for source in sources for chunk in self._chunks[source.id]]
         chunks = [chunk for source in sources for chunk in self._open(source)] or everything
-        order = self._closest(chunks, title, words, room, everything)
+        named_pages = _at_places(words, everything)
+        length = sum(len(chunk.text) + _AROUND for chunk in named_pages)
+        room = max(room, min(length, self._room(NAMED_CHARS, 4)))
+        order = self._closest(chunks, title, words, room, named_pages)
         if not order and any(source.origin == MESSAGE for source in sources):
             order = _spread(chunks, (), room)
         return self._as_they_stand(_fitting(order, room))
@@ -507,16 +601,10 @@ class TurnSources:
         title: str,
         words: str,
         room: int,
-        everything: Sequence[Chunk] = (),
+        first: Sequence[Chunk],
     ) -> list[Chunk]:
-        """*chunks* on *title*: first those at the places that *words* name, then all others.
-
-        The places are looked for in *everything* when that is more than *chunks*.
-        """
-        order: list[Chunk] = []
-        if places := _places_in(words):
-            part = [chunk for place in places for chunk in place.among(everything or chunks)]
-            order += self._about(part, title, room) + _spread(part, (), room)
+        """*chunks* on *title*, after those at the places that *words* name: *first*."""
+        order = self._about(first, title, room) + _spread(first, (), room) if first else []
         return order + self._about(chunks, title, room) + self._about(chunks, words, room)
 
     def _about(self, chunks: Sequence[Chunk], words: str, room: int) -> list[Chunk]:
@@ -634,6 +722,8 @@ class TurnSources:
                 reason = _reason(gap, self.language)
                 key = "partly" if source.text.strip() else "unread"
                 said.append(_NOTICES[self.language][key].format(name=source.name, reason=reason))
+        if self.too_long:
+            said.append(_NOTICES[self.language]["long"])
         return ("" if self.language == "zh" else " ").join(said)
 
     def _written_whole(self) -> str:
@@ -646,6 +736,9 @@ class TurnSources:
         head = self._listed("source", source, lookup) + "\n"
         gap = self._gap(source)
         return head + (self._say["gap"].format(note=gap) + "\n" if gap else "")
+
+    def _scope_line(self) -> str:
+        return self._say["scope"].format(scope=self.scope) if self.scope else ""
 
     def _gap(self, source: TurnSource) -> str:
         """What is missing from *source* as far as this request needs it.
@@ -698,7 +791,7 @@ class TurnSources:
     ) -> str:
         """*chunks* of one source in about *room* characters."""
         head = self._head(source, lookup)
-        scope = self._say["scope"].format(scope=self.scope) if self.scope else ""
+        scope = self._scope_line()
         everything = sum(len(chunk.text) + _AROUND for chunk in chunks) <= room
         about: list[Chunk] = []
         samples: list[Chunk] = []
@@ -712,7 +805,8 @@ class TurnSources:
             only_about = bool(wanted) and (source.origin == COURSE or bool(self.scope))
             if wanted or request:
                 share = room if only_about else int(room * _ABOUT_SHARE)
-                about = _fitting(self._closest(chunks, wanted, request, share), share)
+                places = _at_places(request, chunks)
+                about = _fitting(self._closest(chunks, wanted, request, share, places), share)
             room -= sum(len(chunk.text) + _AROUND for chunk in about)
             if not (only_about and about):
                 samples = _spread(chunks, about, room, _SAMPLE_CHARS)
@@ -758,10 +852,15 @@ _NOTICES = {
     "zh": {
         "unread": "《{name}》没能读出来，这次没有用到：{reason}。",
         "partly": "《{name}》这次只读到一部分：{reason}。",
+        "long": "资料太长，一次读不完，这次看的是目录、从头到尾选取的段落和与要求最接近的段落。"
+        "在要求里写明第几章或第几页，就会把那一部分从头读到尾。",
     },
     "en": {
         "unread": "“{name}” could not be read, so it was not used: {reason}.",
         "partly": "Only a part of “{name}” was read: {reason}.",
+        "long": "The material is too long to be read at once. This time it was the headings, "
+        "passages from beginning to end, and those closest to your request. Name a chapter or "
+        "pages, and all of that part is read.",
     },
 }
 
@@ -1006,6 +1105,11 @@ def _places_in(request: str) -> list[_Named]:
     return found
 
 
+def _at_places(words: str, chunks: Sequence[Chunk]) -> list[Chunk]:
+    """Those of *chunks* that stand at the places that *words* name."""
+    return [chunk for place in _places_in(words) for chunk in place.among(chunks)]
+
+
 def last_page_in(request: str) -> int | None:
     """The last page that *request* names, if pages are all that it names."""
     places = [place for named in _places_in(request) for place in named.levels]
@@ -1078,6 +1182,12 @@ def _headings_of(unit: str, text: str) -> list[tuple[int, ...]]:
     ]
 
 
+def _tokens(text: str) -> int:
+    """About how many tokens *text* has for a model, rather too many than too few."""
+    dense = len(_DENSE.findall(text))
+    return dense + (len(text) - dense) // 3
+
+
 def _bare(name: str) -> str:
     """The name of a file as people write it, without its ending."""
     return re.sub(r"\.\w{1,5}$", "", name) or name
@@ -1120,10 +1230,12 @@ def _spread(
 __all__ = [
     "COURSE",
     "EARLIER",
+    "LOOK_CHARS",
     "MESSAGE",
     "PLAN_CHARS",
     "STEP_CHARS",
     "TOPIC_CHARS",
+    "WHOLE_CHARS",
     "Passage",
     "TurnSource",
     "TurnSources",

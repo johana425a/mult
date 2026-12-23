@@ -18,6 +18,8 @@ _NOTES_TO_THE_END = re.compile(rf"\s*^{_NOTES}$.*\Z", re.MULTILINE | re.DOTALL)
 _NEXT_PART = re.compile(rf"^(?=--- Page \d+ ---$|{_NOTES}$)", re.MULTILINE)
 _ABOUT_PICTURES = re.compile(r"\n\[本文件(?:还有|内嵌) \d+ 张图片[^\n]*\]")
 _NOT_LOOKED_AT = re.compile(r"\[Source image pending:[^\]\n]*\]")
+#: What stands where a text was cut, because the file or the message had more than fits.
+CUT = re.compile(r"\.\.\. ?\(truncated, (\d+) chars total(?:; \w+ quota hit)?\)")
 
 
 def own_text(text: str) -> str:

@@ -102,7 +102,7 @@ def a_model_that_calls_tools(monkeypatch):
 
 
 async def make(monkeypatch, tmp_path, *replies, reading=False, workspace=True, kbs=(), allowed=None, sources=None, results=None, count=2, imitate=False,
-               pictures=(), **more):
+               pictures=(), window=0, **more):
     model, stream = Model(*replies), StreamBus()
 
     async def client(_config):
@@ -122,7 +122,7 @@ async def make(monkeypatch, tmp_path, *replies, reading=False, workspace=True, k
     runtime = TurnRuntimeContext(workspace=WorkspaceRuntimeContext(root=str(tmp_path), output_dir=str(tmp_path / 'out')) if workspace else None)
     context = UnifiedContext(session_id='s', user_message='酶', language='zh', runtime=runtime, allowed_builtin_tools=allowed)
     sources = TurnSources([TurnSource(name, '讲义.pdf', text, note='' if text else 'could not be read: password') for name, text in (sources or {}).items()],
-                          request='酶', language='zh')
+                          request='酶', language='zh', window=window)
     result = await pipeline.run(context=context, stream=stream, user_message='酶', num_questions=count, sources=sources, imitate=imitate,
                                 attachments=list(pictures), **more)
     return model, stream, result
@@ -269,10 +269,10 @@ async def test_a_long_handout_is_not_sent_with_every_question(monkeypatch, tmp_p
         return plan(('酶的最适温度', {'passages': [seen['number']]}), ('酶7号在哪一步起作用', {}))
     model, _, result = await make(monkeypatch, tmp_path, FOUND, planned, question(1), question(2), sources={'at-1': HANDOUT})
     assert result['summary']['completed'] == 2 and len(HANDOUT) > 25_000
-    # The two steps that decide see something from the first page to the last.
-    for request in (0, 1):
-        assert '《讲义.pdf》' in model.user(request) and '第 1 页' in model.user(request) and '第 60 页' in model.user(request)
-        assert len(model.user(request)) < 32_000
+    # The first step looks around, from the first page to the last. The one that plans has read all of them.
+    assert '《讲义.pdf》' in model.user(0) and '第 1 页' in model.user(0) and '第 60 页' in model.user(0)
+    assert len(model.user(0)) < 32_000 and '从头到尾读完' in model.user(0)
+    assert all(f'第 {page} 种酶叫作酶{page}号' in model.user(1) and f'最适温度是 {page + 20} 度' in model.user(1) for page in range(1, 61))
     # A question gets the passage that the plan had in mind, or the ones that speak of its topic.
     assert '### 《讲义.pdf》第 41 页' in model.user(2) and '最适温度是 61 度' in model.user(2)
     assert '### 《讲义.pdf》第 7 页' in model.user(3) and '最适温度是 27 度' in model.user(3) and '最适温度是 61 度' not in model.user(3)
@@ -280,12 +280,36 @@ async def test_a_long_handout_is_not_sent_with_every_question(monkeypatch, tmp_p
     assert '写明依据出自哪份资料的哪一页' in model.user(2)
 
 
+async def test_a_model_with_a_small_window_reads_the_handout_in_parts(monkeypatch, tmp_path):
+    read = []
+
+    def notes(request):
+        read.append(request['messages'][1]['content'])
+        number = re.search(r'\[(\d+)\] 第 (\d+) 页', read[-1])
+        return f'``FINISH``\n[{number[1]}] 第 {number[2]} 页：第 {len(read)} 份笔记'
+
+    def planned(request):
+        text = request['messages'][1]['content']
+        number = int(re.search(r'\[(\d+)\] 第 \d+ 页：第 2 份笔记', text).group(1))
+        return plan(('最适温度', {'passages': [number]}), ('酶7号在哪一步起作用', {}))
+    model, stream, result = await make(monkeypatch, tmp_path, FOUND, notes, notes, planned, question(1), question(2),
+                                       sources={'at-1': HANDOUT}, window=32_000)
+    assert result['summary']['completed'] == 2 and len(read) == 2
+    assert all(any(f'第 {page} 种酶叫作酶{page}号' in part for part in read) for page in range(1, 61))
+    assert '第 1 份笔记' in model.user(3) and '第 2 份笔记' in model.user(3) and len(model.user(3)) < 6_000
+    second = re.search(r'\[\d+\] 第 (\d+) 页', read[1])[1]
+    assert f'### 《讲义.pdf》第 {second} 页' in model.user(4)
+    # The page shows what the time goes into, and then that it is over.
+    states = [event.metadata['call_state'] for event in stream._history if (event.metadata or {}).get('trace_kind') == 'materials_reading']
+    assert states[0] == 'running' and states[-1] == 'complete'
+
+
 async def test_a_short_handout_is_the_beginning_of_every_question(monkeypatch, tmp_path):
     text = '酶是蛋白质。' * 50
     model, _, _ = await make(monkeypatch, tmp_path, FOUND, PLAN, question(1), question(2), sources={'at-1': text})
     assert [model.user(number).count(text) for number in range(4)] == [1, 1, 1, 1]
     # Everything is there: nothing to look up, nothing to number.
-    assert 'read_source' not in model.tools(0) and '"passages"' not in model.user(1)
+    assert 'read_source' not in model.tools(0) and '"passages"' not in model.user(1) and '从头到尾读完' not in model.user(0)
     alike = next(at for at, (one, other) in enumerate(zip(model.user(2), model.user(3))) if one != other)
     assert model.user(2).index(text) + len(text) < alike
 

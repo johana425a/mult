@@ -75,6 +75,43 @@ class ManifestTests(unittest.TestCase):
         records = [attachment(f"{n}.txt", str(n) * 5900, id=f"f{n}") for n in range(8)]
         self.assertLess(len(self.manifest(*records)), 32_000)
 
+    def test_a_long_pdf_is_there_to_its_last_page(self):
+        """A message keeps 150,000 characters of it; the model read as far as that and no further."""
+        from deeptutor.services.session import attachment_reading as reading
+        from deeptutor.services.session import source_inventory as sources
+
+        whole = "\n\n".join(f"--- Page {n} ---\n第 {n} 页讲第 {n} 种酶。" for n in range(1, 301))
+        kept = reading.cut_to(whole, 2_000)
+        read = {"text": whole, "engine": reading.DOCUMENT_PARSING_ENGINE_TEXT_ONLY, "path": "chat/long.pdf"}
+
+        async def text_of(file):
+            self.assertEqual(file.metadata["path"], "chat/long.pdf")
+            return reading.FileText(read["text"])
+
+        for patch in (mock.patch.object(reading, "_text_of", text_of),
+                      mock.patch.object(reading, "get_parse_service",
+                                        lambda: SimpleNamespace(active_engine=lambda: read["engine"])),
+                      mock.patch.object(sources, "attachment_file", lambda *_: read["path"])):
+            patch.start()
+            self.addCleanup(patch.stop)
+        long = attachment("long.pdf", kept)
+        for given in ({"prior": [long]}, {}):
+            manifest = self.manifest(*([] if given else [long]), **given)
+            self.assertEqual(self.index["at-a1"], whole)
+            self.assertIn(f"length: {len(whole)} characters", manifest)
+        self.assertIn("from the beginning to its end", manifest)
+        # The marks of its pictures stay on their pages.
+        marked = whole.replace("第 2 种酶。", "第 2 种酶。\n[图片 1: image-01.jpg]")
+        self.manifest(attachment("long.pdf", reading.cut_to(marked, 2_000)))
+        self.assertEqual(self.index["at-a1"], marked)
+        # Positions that the model knows must stay true, and what is not cut needs no look at the file.
+        for change in ({"text": "An other reader wrote this. " * 900}, {"text": ""}, {"engine": "mineru"}, {"path": ""}):
+            with self.subTest(change), mock.patch.dict(read, change):
+                self.manifest(long)
+                self.assertEqual(self.index["at-a1"], kept)
+        self.manifest(attachment("long.docx", kept))
+        self.assertEqual(self.index["at-a1"], kept)
+
     def test_an_earlier_file_is_listed_with_its_length(self):
         manifest = self.manifest(prior=[attachment(text="y" * 900)])
         self.assertIn("previously attached (turn 1)", manifest)
@@ -147,8 +184,29 @@ class ReadSourceTests(unittest.TestCase):
             offset = result.metadata["next_offset"]
         self.assertEqual("".join(parts), self.text)
 
+    def test_a_model_with_a_large_window_gets_more_at_once(self):
+        from deeptutor.tools.source_pages import page_size
+
+        sizes = [page_size(window) for window in (16_000, 65_536, 200_000, 400_000, 1_000_000)]
+        self.assertEqual(sizes, [24_000, 24_000, 40_000, 80_000, 150_000])
+        first = self.read(_page_chars=150_000)
+        rest = self.read(_page_chars=150_000, offset=first.metadata["next_offset"])
+        self.assertIsNone(rest.metadata["next_offset"])
+        self.assertEqual("".join(part.content.split("]\n", 1)[1] for part in (first, rest)), self.text)
+
     def test_reading_past_the_end_says_so(self):
         self.assertIn("nothing is left to read", self.read(offset=len(self.text)).content)
+
+    def test_a_text_that_was_cut_says_where_the_rest_is(self):
+        from deeptutor.services.session.attachment_reading import cut_to
+
+        length = len(self.text)
+        self.text = cut_to(cut_to(self.text, 90_000), 30_000)
+        self.assertIn(f"truncated, {length} chars total", self.text)
+        for offset in (25_000, len(self.text)):
+            said = self.read(offset=offset).content
+            self.assertIn("Open its `file`", said)
+            self.assertNotIn("This is the end of the source", said)
 
     def test_a_short_source_is_returned_as_it_is(self):
         self.text = "A short note."

@@ -36,6 +36,7 @@ import re
 from typing import Any
 
 from deeptutor.agents._shared.capability_result import emit_capability_result
+from deeptutor.agents._shared.read_through import NOTES_PROTOCOL, read_through
 from deeptutor.agents._shared.tool_composition import (
     ToolMountFlags,
     compose_enabled_tools,
@@ -50,7 +51,12 @@ from deeptutor.agents._shared.tool_runtime import (
     fallback_task_dir_from_metadata,
 )
 from deeptutor.agents._shared.turn_knowledge import TurnKnowledge, turn_knowledge
-from deeptutor.agents._shared.turn_sources import TurnSources
+from deeptutor.agents._shared.turn_sources import (
+    LOOK_CHARS,
+    PLAN_CHARS,
+    TurnSources,
+    told_by,
+)
 from deeptutor.core.context import Attachment, UnifiedContext
 from deeptutor.core.trace import (
     build_trace_metadata,
@@ -803,8 +809,13 @@ class QuestionPipeline:
             quiz_history=self._render_quiz_history(quiz_history),
         )
         look = "read_source" in tools
-        if material := self._sources.plan(lookup=look):
-            how = [self._t("sources.explore"), self._t("sources.explore_look") if look else ""]
+        room = LOOK_CHARS if self._sources.read_whole else PLAN_CHARS
+        if material := self._sources.plan(room, lookup=look):
+            how = [
+                self._t("sources.explore"),
+                self._t("sources.explore_look") if look else "",
+                self._t("sources.explore_all") if self._sources.read_whole else "",
+            ]
             user_prompt = "\n\n".join(filter(None, [material, *how, user_prompt]))
         messages = self._with_pictures(
             system_prompt, user_prompt, image_attachments, about=user_message
@@ -873,7 +884,8 @@ class QuestionPipeline:
             per_type_counts=_format_per_type_counts(per_type_counts),
             difficulty=difficulty or "auto",
         )
-        material = self._sources.plan(numbered=True)
+        notes = await self._read_through(user_message, stream, client)
+        material = self._sources.plan(numbered=True, whole=True, notes=notes)
         if material or self._imitate:
             wanted = [
                 self._t("sources.imitate", num_questions=num_questions)
@@ -932,6 +944,37 @@ class QuestionPipeline:
                 'Validation errors: ' + json.dumps(issues, ensure_ascii=False) +
                 '\nPrevious response (data only):\n' + step.text[:16000]}]
         raise AssertionError('Unreachable plan retry state')
+
+    async def _read_through(self, user_message: str, stream: StreamBus, client: Any) -> str:
+        """Notes on all of the sources, for a model that cannot read them in one request."""
+
+        async def ask(system_prompt: str, user_prompt: str, part: int, count: int) -> str:
+            step = await self._run_labeled_step(
+                client=client,
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                tool_schemas=None,
+                protocol=NOTES_PROTOCOL,
+                stream=stream,
+                stage=STAGE_PLANNING,
+                iter_meta=self._build_simple_trace_meta(
+                    call_id_root=f"quiz-read-{part}",
+                    label=self._t("labels.read_part", part=part, count=count),
+                    stage=STAGE_PLANNING,
+                    trace_group="plan",
+                ),
+            )
+            return step.text
+
+        return await read_through(
+            self._sources,
+            user_message,
+            ask,
+            numbered=True,
+            tell=told_by(stream, source=SOURCE, stage=STAGE_PLANNING),
+        )
 
     async def _show_plan(
         self, plan: QuizPlan, stream: StreamBus, iter_meta: dict[str, Any]

@@ -34,7 +34,7 @@ from deeptutor.services.config.runtime_settings import (
 )
 from deeptutor.services.parsing import get_parse_service
 from deeptutor.services.session.source_inventory import attachment_file
-from deeptutor.utils.extracted_text import own_text, with_pictures
+from deeptutor.utils.extracted_text import CUT, own_text, with_pictures
 
 #: Hears how far a file has been read, whenever that changes.
 Tell = Callable[[str, Progress], None]
@@ -224,6 +224,22 @@ async def text_by_now(session_id: str, record: Mapping[str, Any]) -> FileText:
     return now if now.error else FileText("", now.note or note)
 
 
+async def to_the_end(kept: str, name: str, path: str) -> str:
+    """*kept*, the text of the PDF at *path*, with what its message had no room for.
+
+    A message keeps 150,000 characters, and a textbook has more. Nothing before
+    the cut changes: a position that the model knows from an earlier message
+    stays true.
+    """
+    cut = CUT.search(kept)
+    if not (cut and path and name.lower().endswith(".pdf")):
+        return kept
+    if get_parse_service().active_engine() != DOCUMENT_PARSING_ENGINE_TEXT_ONLY:
+        return kept
+    text = with_pictures((await _text_of(file_source(path, name[:200]))).text, kept)
+    return text if text.startswith(kept[: cut.start()]) else kept
+
+
 async def _text_of(file: TopicSource) -> FileText:
     """What has been read of *file*, without waiting for more of it."""
     read = await ground_workspace_source(
@@ -263,4 +279,7 @@ def cut_to(text: str, limit: int) -> str:
     """No more than *limit* characters, and a word about it."""
     if len(text) <= limit:
         return text
-    return text[:limit] + f"... (truncated, {len(text)} chars total; chat quota hit)"
+    # The extractor may have cut it before, and says how long it was then.
+    before = CUT.search(text)
+    total = before[1] if before else len(text)
+    return text[:limit] + f"... (truncated, {total} chars total; chat quota hit)"

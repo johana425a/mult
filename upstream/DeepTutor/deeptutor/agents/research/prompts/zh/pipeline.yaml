@@ -4,6 +4,7 @@
 labels:
   rephrase: "澄清主题"
   decompose: "分解子主题"
+  read_part: "通读资料（{part}/{count}）"
   research_step: "研究块"
   reasoning: "推理"
   tool_call: "工具调用"

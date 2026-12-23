@@ -41,6 +41,7 @@ import re
 from typing import Any
 
 from deeptutor.agents._shared.capability_result import emit_capability_result
+from deeptutor.agents._shared.read_through import NOTES_PROTOCOL, read_through
 from deeptutor.agents._shared.tool_composition import (
     ToolMountFlags,
     compose_enabled_tools,
@@ -53,7 +54,7 @@ from deeptutor.agents._shared.tool_runtime import (
     fallback_task_dir_from_metadata,
 )
 from deeptutor.agents._shared.turn_knowledge import VAULT_TOOLS, TurnKnowledge, turn_knowledge
-from deeptutor.agents._shared.turn_sources import TurnSources, asked
+from deeptutor.agents._shared.turn_sources import LOOK_CHARS, TurnSources, asked, told_by
 from deeptutor.agents._shared.workspace_prompt import workspace_lookup_note
 from deeptutor.agents.research.checkpoint import ResearchCheckpoint
 from deeptutor.agents.research.data_structures import (
@@ -265,8 +266,6 @@ def _is_citable_tool(name: str) -> bool:
 NOTE_RAW_INPUT_TRUNCATE_CHARS = 16000
 #: A result up to this length goes on as it is: a summary costs a call and the exact words.
 SHORT_TOOL_RESULT = 2000
-#: What the step that asks the learner back reads of the files.
-REPHRASE_SOURCE_CHARS = 12_000
 #: What the writer of one section reads, and how much of it may be conclusions.
 EVIDENCE_CHARS = 16_000
 FINDINGS_SHARE = 0.4
@@ -878,7 +877,7 @@ class ResearchPipeline:
             topic=topic,
         )
         user_prompt = self._t("rephrase.user_template", topic=topic)
-        material = self._sources.plan(REPHRASE_SOURCE_CHARS)
+        material = self._sources.plan(LOOK_CHARS)
         user_prompt = self._with_material(user_prompt, material, "sources.rephrase", background)
         messages = self._with_pictures(system_prompt, user_prompt, image_attachments, about=topic)
 
@@ -958,7 +957,8 @@ class ResearchPipeline:
             topic=topic,
             num_subtopics=self.initial_subtopics,
         )
-        material = self._sources.plan(about=topic)
+        notes = await self._read_through(topic, stream, client)
+        material = self._sources.plan(about=topic, whole=True, notes=notes)
         user_prompt = self._with_material(user_prompt, material, "sources.decompose", background)
         messages = self._with_pictures(system_prompt, user_prompt, image_attachments, about=topic)
         iter_meta = self._build_simple_trace_meta(
@@ -994,6 +994,33 @@ class ResearchPipeline:
             _attempt, is_usable=_outline_payload_is_usable, logger_instance=logger
         )
         return self._parse_outline(topic, data)
+
+    async def _read_through(self, topic: str, stream: StreamBus, client: Any) -> str:
+        """Notes on all of the sources, for a model that cannot read them in one request."""
+
+        async def ask(system_prompt: str, user_prompt: str, part: int, count: int) -> str:
+            step = await self._run_labeled_step(
+                client=client,
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                tool_schemas=None,
+                protocol=NOTES_PROTOCOL,
+                stream=stream,
+                stage="decomposing",
+                iter_meta=self._build_simple_trace_meta(
+                    call_id_root=f"research-read-{part}",
+                    label=self._t("labels.read_part", part=part, count=count),
+                    stage="decomposing",
+                    trace_group="plan",
+                ),
+            )
+            return step.text
+
+        return await read_through(
+            self._sources, topic, ask, tell=told_by(stream, source=SOURCE, stage="decomposing")
+        )
 
     def _with_material(self, request: str, material: str, how: str, background: str) -> str:
         """*request* below what it is about, and *how* that is to be used."""

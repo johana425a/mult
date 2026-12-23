@@ -14,6 +14,7 @@ for _path in (ROOT, ROOT / "upstream" / "DeepTutor"):
         sys.path.insert(0, str(_path))
 
 from deeptutor.agents._shared import turn_sources as module
+from deeptutor.agents._shared.read_through import read_through
 from deeptutor.agents._shared.turn_sources import (
     COURSE,
     EARLIER,
@@ -390,7 +391,12 @@ class WhatAStepReads(unittest.TestCase):
             with self.subTest(title):
                 found = pages_of(long.for_topic(title, about))
                 self.assertLessEqual(set(pages), set(found))
-                self.assertLess(sum(len(p.text) for p in long.for_topic(title, about)), module.TOPIC_CHARS * 1.1)
+        self.assertLess(sum(len(p.text) for p in long.for_topic("竞争性抑制")), module.TOPIC_CHARS * 1.1)
+        # Whoever wrote the outline has read everything: the pages it names are not cut short.
+        self.assertLessEqual(set(range(20, 41)), set(pages_of(long.for_topic("辅料", "《讲义》第 20–40 页"))))
+        whole = long.for_topic("综述", "《讲义》第 1–60 页")
+        self.assertLess(sum(len(p.text) for p in whole), module.NAMED_CHARS * 1.1)
+        self.assertGreater(max(pages_of(whole)), 55)
         # No word in common and no page: something from every part is better than nothing.
         spread = pages_of(long.for_topic("Allosteric regulation"))
         self.assertIn(1, spread)
@@ -412,6 +418,120 @@ class WhatAStepReads(unittest.TestCase):
         text = "--- Sheet: 酶活 ---\n" + "温度 37 活性 98\n" * 1200 + "--- Slide 4 ---\n" + SAID[30]
         found = sources("出题", text=text).for_step("别构酶")
         self.assertIn(("slide", "4"), [passage.place for passage in found])
+
+
+class AllOfItIsRead(unittest.TestCase):
+    """The step that plans reads what the learner attached from the first page to the last."""
+
+    def planned(self, request: str = "出 5 道题", window: int = 1_000_000, **given) -> str:
+        return sources(request, window=window, **given).plan(numbered=True, whole=True)
+
+    def test_sixty_pages_and_three_hundred(self):
+        for pages, chars in ((60, 850), (300, 1_000)):
+            text = "\n\n".join(page(number, chars) for number in range(1, pages + 1))
+            planned = self.planned(text=text)
+            self.assertIn("全文如下", planned)
+            for number in range(1, pages + 1):
+                self.assertIn(f"编号{number * 37}，", planned)
+
+    def test_a_chapter_is_read_whole_and_nothing_else(self):
+        planned = self.planned("根据第二章出 5 道题")
+        self.assertEqual(
+            [number for number in range(1, 61) if f"第{number}种辅料" in planned],
+            list(range(11, 25)),
+        )
+
+    def test_other_steps_go_by_passages(self):
+        self.assertLess(len(sources("出 5 道题", window=1_000_000).plan(lookup=True)), 26_000)
+
+    def test_a_model_with_a_small_window_reads_it_in_parts(self):
+        some = sources("出 5 道题", window=32_768)
+        self.assertNotIn("全文如下", some.plan(numbered=True, whole=True))
+        parts = some.in_parts(numbered=True)
+        self.assertGreater(len(parts), 1)
+        for number in range(1, 61):
+            self.assertIn(f"编号{number * 37}，", "".join(parts))
+        self.assertGreaterEqual(sum(some.pages_in_parts()), 60)
+        sizes = [module._tokens(part) for part in parts]
+        self.assertLess(max(sizes), 32_768 * 0.8)
+        self.assertGreater(min(sizes), max(sizes) * 0.8)
+
+    def test_an_english_text_takes_fewer_requests(self):
+        text = "\n\n".join(
+            f"--- Page {n} ---\n" + f"Page {n} explains how an enzyme binds its substrate. " * 40
+            for n in range(1, 61)
+        )
+        self.assertEqual(sources("quiz me", text=text, window=65_536).in_parts(), [])
+        self.assertGreater(len(sources("出题", text=handout(120), window=65_536).in_parts()), 1)
+
+    def test_a_library_goes_by_passages_and_the_learner_hears_it(self):
+        long = "\n\n".join(page(number, 2_000) for number in range(1, 260))
+        some = sources("出 5 道题", text=long, window=1_000_000)
+        self.assertTrue(some.too_long)
+        self.assertLess(len(some.plan(numbered=True, whole=True)), 26_000)
+        self.assertIn("第几章或第几页", some.notice())
+        chapter = sources("第二章出 5 道题", text=long, window=1_000_000)
+        self.assertFalse(chapter.too_long)
+        self.assertEqual(chapter.notice(), "")
+
+    def test_the_materials_of_a_course_are_searched_for_its_objective(self):
+        course = TurnSource("wf-1", "教材.pdf", handout(), COURSE, "material")
+        some = TurnSources([course], request="出 5 道题", focus="别构酶", language="zh", window=10**6)
+        self.assertFalse(some.too_long)
+        self.assertLess(len(some.plan(numbered=True, whole=True)), 26_000)
+
+
+class ReadInParts(unittest.TestCase):
+    def read(self, answer, **given):
+        asked, told = [], []
+
+        async def ask(system, user, part, count):
+            asked.append((system, user, part, count))
+            await asyncio.sleep(0)
+            return answer(part)
+
+        async def tell(read, count):
+            told.append((read, count))
+
+        some = sources("出 5 道酶的题", window=32_768)
+        notes = asyncio.run(read_through(some, "出 5 道酶的题", ask, tell=tell, **given))
+        return some, notes, asked, told
+
+    def test_every_part_is_read_once_and_the_notes_make_the_plan(self):
+        some, notes, asked, told = self.read(lambda part: f"[{part}] 第 {part} 页：要点 {part}", numbered=True)
+        self.assertGreater(len(asked), 1)
+        self.assertEqual({count for *_, count in asked}, {len(asked)})
+        everything = "".join(user for _, user, *_ in asked)
+        for number in range(1, 61):
+            self.assertIn(f"编号{number * 37}，", everything)
+        self.assertIn("出 5 道酶的题", asked[0][1])
+        self.assertIn("段落编号", asked[0][0])
+        planned = some.plan(numbered=True, whole=True, notes=notes)
+        for part in range(1, len(asked) + 1):
+            self.assertIn(f"要点 {part}", planned)
+        self.assertIn("从头到尾读完", planned)
+        self.assertNotIn("节选", planned)
+        self.assertEqual(told[-1], (None, None))
+        self.assertGreaterEqual(told[-2][0], 60)
+
+    def test_without_one_part_the_plan_goes_by_passages(self):
+        def one_fails(part):
+            if part == 2:
+                raise RuntimeError("the model is busy")
+            return "要点"
+
+        for answer in (one_fails, lambda part: "" if part == 1 else "要点"):
+            some, notes, _, told = self.read(answer)
+            self.assertEqual(notes, "")
+            self.assertEqual(told[-1], (None, None))
+            self.assertIn("没有列全", some.plan(whole=True, notes=notes))
+
+    def test_one_request_needs_no_notes(self):
+        async def ask(*_):
+            raise AssertionError("nothing to ask")
+
+        for some in (sources("出题", window=10**6), sources("出题", text="很短", window=8_000), TurnSources()):
+            self.assertEqual(asyncio.run(read_through(some, "出题", ask)), "")
 
 
 class WhichSourcesCount(unittest.TestCase):

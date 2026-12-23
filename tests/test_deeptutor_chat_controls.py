@@ -352,6 +352,11 @@ class ChatControlTests(unittest.IsolatedAsyncioTestCase):
         actual = augment(pipeline, "read_source", raw, context)
         self.assertEqual("topic", (await ReadSourceTool().execute(**actual)).content)
         self.assertFalse((await ReadSourceTool().execute(_source_index={}, source_index={"s": "fake"})).success)
+        # How much one call returns goes by the window of the model, and not by what it asks for.
+        forged = {**raw, "_page_chars": 10**9}
+        self.assertEqual(24_000, augment(pipeline, "read_source", forged, context)["_page_chars"])
+        pipeline.llm_config = NS(context_window=1_000_000, model="large")
+        self.assertEqual(150_000, augment(pipeline, "read_source", forged, context)["_page_chars"])
 
     async def test_server_bindings_are_filtered_before_alias_resolution(self):
         from deeptutor.core.context import UnifiedContext

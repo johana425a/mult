@@ -32,7 +32,7 @@ read the sources itself, how long each one is, and where the original file is.
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import hashlib
 import logging
 import os
@@ -205,7 +205,18 @@ async def build_inventory(
         leaf_message_id=leaf_message_id,
         language=language,
     )
+    await _add_the_ends(inv)
     return inv
+
+
+async def _add_the_ends(inv: SourceInventory) -> None:
+    """A long PDF is there to its last page, not only as far as its message had room."""
+    from deeptutor.services.session.attachment_reading import to_the_end
+
+    for at, entry in enumerate(inv.entries):
+        if entry.kind == "attachment" and entry.file:
+            text = await to_the_end(entry.full_text, entry.name, entry.file)
+            inv.entries[at] = replace(entry, full_text=text)
 
 
 def source_entries(inv: SourceInventory, turn: int) -> list[dict[str, Any]]:
@@ -281,6 +292,7 @@ def _render_for_reader(inv: SourceInventory) -> str:
         "identity. When the question is about text that is not shown here, read "
         "it before you say anything about it, with the teaching tool `read_source` "
         "(listed by surface_tools): `source_id` from this list, plus `query` to find a passage or `offset` to read on. "
+        "When the user asks about all of a source, such as for a summary, read it from the beginning to its end. "
         "`file` is the original in this workspace. Open it with the file tools "
         "for page numbers, figures, tables, calculations or changes. Refer to "
         "sources by name; never invent source ids."

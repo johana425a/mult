@@ -9,6 +9,7 @@
 labels:
   rephrase: "Clarify topic"
   decompose: "Outline sub-topics"
+  read_part: "Reading the material ({part}/{count})"
   research_step: "Research block"
   reasoning: "Reasoning"
   tool_call: "Tool call"
