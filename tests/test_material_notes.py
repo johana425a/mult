@@ -236,6 +236,20 @@ class OtherMaterials(NotesCase):
         self.assertEqual(sum('标记0001' in prompt for _, prompt, _ in self.model.asked), 1)
 
 
+    def test_a_page_that_was_recognized_later_is_not_covered_by_the_old_notes(self):
+        """Issue 64: the file is the same, byte for byte. Its last page had no text before."""
+        first = pdf(120).replace('标记0120', '')
+        self.notes({'b': first})
+        self.assertNotIn('标记0120', self.model.read)
+        asked = len(self.model.asked)
+        notes = self.notes({'b': pdf(120)})
+        self.assertIn('标记0120', ''.join(notes.lines()['b']))
+        # Only the part with this page is read once more, and either text keeps its own notes.
+        self.assertEqual(len(self.model.asked), asked + 1)
+        self.assertNotIn('标记0120', ''.join(self.notes({'b': first}).lines()['b']))
+        self.assertEqual(len(self.model.asked), asked + 1)
+
+
 class WhatAPlanGets(NotesCase):
     def test_the_lines_fit_and_the_ones_about_the_goal_stay_long(self):
         self.model.notes = lambda prompt, **_: '\n'.join(

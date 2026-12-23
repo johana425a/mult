@@ -9,11 +9,12 @@ import base64
 import hashlib
 import io
 import json
-import os
 from pathlib import Path
 import subprocess
 import time
 from typing import Any, Callable
+
+from integration import document_reader_call as reader_call
 
 ROOT = Path(__file__).resolve().parents[1]
 SUPPORTED_FORMATS = frozenset({'.pdf', '.docx', '.pptx', '.xlsx', '.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.tif', '.tiff'})
@@ -39,9 +40,7 @@ class SharedDocumentError(RuntimeError):
 
 
 def runtime_paths() -> tuple[Path, Path]:
-    portable = ROOT / 'runtime/python/python.exe'
-    development = ROOT / 'runtime/deeptutor-venv/Scripts/python.exe'
-    return (portable if portable.is_file() else development), ROOT / 'scripts/workspace_document_reader.py'
+    return reader_call.runtime_python(), ROOT / 'scripts/workspace_document_reader.py'
 
 
 def reader_signature() -> str:
@@ -63,45 +62,43 @@ def runtime_ready() -> bool:
 
 
 def _request(source: Path, payload: dict[str, Any], timeout: float, *, cancelled=None) -> dict[str, Any]:
-    python, helper = runtime_paths()
-    if not python.is_file() or not helper.is_file() or not runtime_ready():
-        raise SharedDocumentError('The local document reader is incomplete. Repair the installation; no parsing API is required.')
-    allowed = {'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'PATH', 'PATHEXT', 'TEMP', 'TMP'}
-    environment = {k: v for k, v in os.environ.items() if k.upper() in allowed}
-    environment.update(PYTHONUTF8='1', PYTHONDONTWRITEBYTECODE='1', PYTHONNOUSERSITE='1')
-    try:
-        deadline = time.monotonic() + timeout
-        request = {'root': str(source.parent), 'path': source.name, **payload}
-        arguments = [str(python), '-I', '-B', str(ROOT / 'scripts/document_job_worker.py')]
-        if os.environ.get('DEEPSTEAM_HARNESS_TEST_ROOT'):
-            arguments += ['--test-root', os.environ['DEEPSTEAM_HARNESS_TEST_ROOT']]
-        while True:
-            if cancelled and cancelled():
-                raise SharedDocumentError('Reading stopped. The original file is retained.')
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise SharedDocumentError('The document is still being prepared. The reading task is retained; read again to resume.')
+    python, _ = runtime_paths()
+    command = reader_call.command(python) if runtime_ready() else None
+    if command is None:
+        raise SharedDocumentError('The local document reader is incomplete. Repair the installation; no parsing API is required.',
+                                  'document_runtime_unavailable')
+    deadline = time.monotonic() + timeout
+    request = {'root': str(source.parent), 'path': source.name, **payload}
+    interruptions = 0
+    while True:
+        if cancelled and cancelled():
+            raise SharedDocumentError('Reading stopped. The original file is retained.', 'document_cancelled')
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise SharedDocumentError('The document is still being prepared. The reading task is retained; read again to resume.',
+                                      'document_timeout')
+        try:
             result = subprocess.run(
-                arguments,
-                input=json.dumps({**request, 'wait_seconds': min(20, remaining)}, ensure_ascii=False).encode('utf-8'),
-                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=environment,
-                timeout=min(35, remaining + 5), check=False,
-                **({'creationflags': 0x08000000} if os.name == 'nt' else {}),
+                command, input=reader_call.question(request, wait=min(reader_call.WAIT_SECONDS, remaining)),
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                timeout=min(reader_call.ANSWER_SECONDS, remaining + 5), check=False, **reader_call.options(),
             )
-            if result.returncode or len(result.stdout) > 24 * 1024 * 1024:
-                raise SharedDocumentError('Local document reading failed or exceeded its limit. Import is incomplete.')
-            value = json.loads(result.stdout)
-            if not isinstance(value, dict) or value.get('status') not in {'queued', 'running'}:
-                break
-            request['job_id'] = value['job_id']
-    except subprocess.TimeoutExpired as exc:
-        raise SharedDocumentError('The reading connection was interrupted. The task is retained; read again to resume.') from exc
-    except (OSError, ValueError) as exc:
-        raise SharedDocumentError('The local document reader returned no valid result. Import is incomplete.') from exc
-    if not isinstance(value, dict) or value.get('ok') is not True:
-        error = value.get('error', {}) if isinstance(value, dict) else {}
-        raise SharedDocumentError(str(error.get('message') or 'The document has not been read.'),
-                                  str(error.get('code') or ''))
+        except subprocess.TimeoutExpired:
+            interruptions += 1
+            if interruptions < reader_call.INTERRUPTIONS:
+                continue
+            value = reader_call.interrupted()
+        except OSError:
+            value = reader_call.answer(1, b'')
+        else:
+            interruptions = 0
+            value = reader_call.answer(result.returncode, result.stdout)
+        if not reader_call.under_way(value):
+            break
+        request['job_id'] = value['job_id']
+    if value.get('ok') is not True:
+        error = value.get('error') or {}
+        raise SharedDocumentError(str(error.get('message') or 'The document has not been read.'), str(error.get('code') or ''))
     return value
 
 

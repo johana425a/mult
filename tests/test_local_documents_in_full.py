@@ -31,6 +31,7 @@ from deeptutor.learning import (  # noqa: E402
     topic_generation, whole_documents, workspace_sources, workspace_visuals)  # noqa: F401
 from deeptutor.learning.document_pieces import overview, pieces_of, text_pieces  # noqa: E402
 from deeptutor.learning.models import TopicSource, TopicSourceKind  # noqa: E402
+from deeptutor.learning.topic_materials import file_note  # noqa: E402
 from integration.workspace_documents import joined_units, model_view, without_page_budget  # noqa: E402
 from scripts import workspace_document_reader as reader  # noqa: E402
 
@@ -391,6 +392,42 @@ class ReadOnceAndKept(Files):
         self.requests.clear()
         self.whole('0.md')
         self.assertEqual(self.requests, [])
+
+
+    def test_a_reading_that_waits_keeps_its_file_when_others_need_room(self):
+        """Issue 63: after a restart it would have begun at the first page."""
+        folder = self.root / '.state/document-text'
+        for name in ('waits.md', 'old.md'):
+            self.write(name, note(60).replace('要点', name))
+            self.whole(name)
+        waits = whole_documents._place({'path': 'waits.md', 'workspace_id': 'w1'})
+        old = whole_documents._place({'path': 'old.md', 'workspace_id': 'w1'})
+        os.utime(waits, (1, 1))
+        os.utime(old, (2, 2))
+        whole_documents._readings[waits] = whole_documents._Reading()
+        self.addCleanup(whole_documents._readings.clear)
+        with mock.patch.object(whole_documents, '_KEPT_BYTES', 1):
+            self.write('new.md', note(60))
+            asyncio.run(self.read_alone('new.md'))
+        self.assertEqual((waits.exists(), old.exists(), len(list(folder.glob('*.json')))), (True, False, 2))
+
+    async def read_alone(self, path):
+        metadata = {'path': path, 'workspace_id': 'w1'}
+        await whole_documents.text_of(*await workspace_sources.way_to_read(metadata), wait=30.0)
+        for thread in [one.thread for one in whole_documents._readings.values() if one.thread]:
+            await asyncio.to_thread(thread.join, 30)
+
+    def test_a_full_disk_costs_time_and_no_page(self):
+        """Issue 63: nothing could be kept, and the app was closed in the middle."""
+        self.pdf('book.pdf', 130)
+        with mock.patch.object(whole_documents, '_write', side_effect=OSError(28, 'No space left on device')):
+            with self.assertLogs('deeptutor.learning.whole_documents', 'WARNING'):
+                self.assertIn('topic130', self.whole('book.pdf').excerpt[-4_000:])
+        whole_documents.forget_all()
+        self.requests.clear()
+        pages = [unit['locator']['page'] for unit in self.whole('book.pdf').metadata['units']]
+        self.assertEqual((pages[0], pages[-1]), (1, 130))
+        self.assertTrue(self.requests)
 
 
 class TheSameBookInSeveralPlaces(Files):
@@ -840,6 +877,43 @@ class HowFarItIs(Files):
         drawings, nothing = self.after_reading('drawings.pdf'), self.after_reading('nothing.md')
         self.assertEqual((drawings.empty, drawings.pictures), (True, True))
         self.assertEqual((nothing.empty, nothing.pictures), (True, False))
+
+
+    def ends_early(self):
+        """What the model and the learner are told of a book of 130 pages that ended at page 40 or later."""
+        source = self.ground('book.pdf', max_chars=60_000, whole=True, library=True, wait=30.0)
+        read = len({unit['locator']['page'] for unit in source.metadata['units']})
+        self.assertLess(read, 130)
+        self.assertTrue(source.metadata['partial'])
+        self.assertEqual(file_note(source.metadata),
+                         f'partial excerpt; only the first {read} of 130 pages could be read so far')
+        shown = self.progress('book.pdf')
+        self.assertEqual((shown.state, shown.units_read, shown.unit_count), ('ready', read, 130))
+        whole_documents.forget_all()  # And after the app was closed.
+        self.assertEqual(self.progress('book.pdf').units_read, read)
+        # Nobody waits for more of it, and it is not asked for again and again.
+        self.requests.clear()
+        self.ground('book.pdf', max_chars=60_000, whole=True, library=True, wait=30.0)
+        self.assertEqual(self.requests, [])
+        return read
+
+    def test_a_reader_that_does_not_move_on_is_not_taken_for_the_end(self):
+        """Issue 62: 40 pages were there, and the screen said 130 of 130."""
+        self.pdf('book.pdf', 130)
+        ask = workspace_sources._read_document
+
+        async def stands_still(workspace_id, **request):
+            answer = await ask(workspace_id, **request)
+            if request.get('cursor'):
+                return {**answer, 'units': [], 'next_cursor': request['cursor'], 'truncated': True}
+            return answer
+        with mock.patch.object(workspace_sources, '_read_document', stands_still):
+            self.assertEqual(self.ends_early(), 40)
+
+    def test_a_document_longer_than_the_room_for_it_is_not_called_whole(self):
+        self.pdf('book.pdf', 130, words=360)
+        with mock.patch.object(whole_documents, 'MAX_LIBRARY_CHARS', 100_000):
+            self.ends_early()
 
 
 class ABookFromAScannedTextbook(Files):
