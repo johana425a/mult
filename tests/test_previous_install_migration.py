@@ -549,7 +549,7 @@ class PreviousInstallMigrationTests(unittest.TestCase):
         with self.refused("open.pdf", held=True):
             for _launch in range(pim.POSTPONED_AT_MOST):
                 journal = self.run_both_data()
-                self.assertEqual((journal["state"], journal["reason"]), ("profile_done", "previous_running"))
+                self.assertEqual((journal["state"], journal["reason"]), ("profile_done", "file_in_use"))
                 self.assertFalse((self.new / "data" / "deeptutor" / "notes").exists())
             journal = self.run_both_data()
         self.assertEqual(journal["state"], "partial")
@@ -563,7 +563,7 @@ class PreviousInstallMigrationTests(unittest.TestCase):
                     self.migration().run("profile", self.old)
                 with self.refused(name, held=True):
                     for _try in range(pim.RECORDS_POSTPONED_AT_MOST):
-                        self.assertEqual(self.run_both_data()["reason"], "previous_running")
+                        self.assertEqual(self.run_both_data()["reason"], "file_in_use")
                     journal = self.run_both_data()  # the app must open in the end
                 self.assertEqual(journal["state"], "partial")
                 self.assertEqual(pim.summary(journal)["failed"], [item])
@@ -604,7 +604,7 @@ class PreviousInstallMigrationTests(unittest.TestCase):
                 journal = self.run_both_data()
         finally:
             kernel32.CloseHandle(handle)
-        self.assertEqual((journal["state"], journal["reason"]), ("profile_done", "previous_running"))
+        self.assertEqual((journal["state"], journal["reason"]), ("profile_done", "file_in_use"))
         # A file that this account may not read is not held by anybody.
         forbidden = self.old / "data" / "deeptutor" / "notes" / "week1.md"
         account = f"{os.environ['USERDOMAIN']}\\{os.environ['USERNAME']}"
@@ -620,8 +620,117 @@ class PreviousInstallMigrationTests(unittest.TestCase):
         with redirect_stdout(io.StringIO()):
             self.migration().run("profile", self.old)
         with self.refused("learning.sqlite3", held=True):
-            self.assertEqual(self.run_both_data()["reason"], "previous_running")
+            self.assertEqual(self.run_both_data()["reason"], "file_in_use")
         self.assertEqual(self.run_both_data()["state"], "done")
+
+    @contextmanager
+    def held_copy(self, folder):
+        """A virus scanner has a file open in one of the copies, so Windows refuses to rename its folder."""
+        real_replace = os.replace
+
+        def refuses(source, target):
+            if "staging" in str(source) and Path(target).name == folder:
+                error = PermissionError(13, "Access is denied", str(source))
+                error.winerror = 5
+                raise error
+            return real_replace(source, target)
+
+        with patch.object(pim.os, "replace", refuses), patch.object(pim.time, "sleep", lambda _seconds: None):
+            yield
+
+    def test_a_copy_that_another_program_holds_comes_over_on_the_next_try(self):
+        held = sqlite3.OperationalError("disk I/O error")
+        held.sqlite_errorcode = sqlite3.SQLITE_IOERR_DELETE
+        real_adjust = pim.adjust_sqlite
+
+        def fails(database, *arguments):
+            if database.name == "chat_history.db":
+                raise held
+            return real_adjust(database, *arguments)
+
+        for name, holding in (("folder", lambda: self.held_copy("deeptutor")),
+                              ("database", lambda: patch.object(pim, "adjust_sqlite", fails))):
+            with self.subTest(name=name):
+                chats = self.new / "data" / "deeptutor" / ".deeptutor" / "data" / "user" / "chat_history.db"
+                with redirect_stdout(io.StringIO()):
+                    self.migration().run("profile", self.old)
+                with holding():
+                    journal = self.run_both_data()
+                self.assertEqual((journal["state"], journal["reason"]), ("profile_done", "file_in_use"))
+                self.assertEqual(pim.summary(journal)["failed"], [])
+                self.assertFalse(chats.exists())
+                self.assertTrue((self.new / "data" / "deeptutor").is_dir())  # the default folder is back
+                self.assertEqual(self.run_both_data()["state"], "done")
+                self.assertEqual(self.query(chats, "SELECT id FROM sessions"), [("s1",)])
+            self.tearDown()
+            self.setUp()
+
+    def test_a_copy_that_stays_held_does_not_keep_the_app_closed(self):
+        with redirect_stdout(io.StringIO()):
+            self.migration().run("profile", self.old)
+        with self.held_copy("deeptutor"):
+            for _try in range(pim.RECORDS_POSTPONED_AT_MOST):
+                self.assertEqual(self.run_both_data()["reason"], "file_in_use")
+            journal = self.run_both_data()
+        self.assertEqual((journal["state"], pim.summary(journal)["failed"]), ("partial", ["learning-content"]))
+        self.assertEqual(journal["items"]["learning-settings"]["state"], "done")
+
+    def test_the_records_are_placed_after_their_log(self):
+        # Seen without their log, or taken for what the learner wrote here, they would be lost.
+        real_adjust = pim.adjust_item
+
+        def keeps_the_log(item, staged, *arguments):
+            stats = real_adjust(item, staged, *arguments)
+            if item == "learning-records":
+                write(staged / "learning.sqlite3-wal", b"")
+            return stats
+
+        with redirect_stdout(io.StringIO()):
+            self.migration().run("profile", self.old)
+        with patch.object(pim, "adjust_item", keeps_the_log), self.held_copy("learning.sqlite3-wal"):
+            self.assertEqual(self.run_both_data()["reason"], "file_in_use")
+        self.assertFalse((self.new / "data" / "learning.sqlite3").exists())
+        self.assertEqual(self.run_both_data()["state"], "done")
+        self.assertEqual(self.query(self.new / "data" / "learning.sqlite3", "SELECT count(*) FROM attempts"), [(2,)])
+
+    def test_a_part_in_its_place_stays_there_when_the_journal_cannot_be_written(self):
+        real_write = pim.write_json
+
+        def refuses(path, journal):
+            if journal["items"].get("learning-records", {}).get("state") == "done":
+                raise PermissionError(13, "Permission denied")
+            real_write(path, journal)
+
+        with redirect_stdout(io.StringIO()):
+            self.migration().run("profile", self.old)
+        with patch.object(pim, "write_json", refuses), self.assertRaises(PermissionError):
+            self.run_both_data()  # the window runs the helper once more then
+        journal = self.run_both_data()
+        self.assertEqual(journal["state"], "done", journal)
+        self.assertEqual(self.query(self.new / "data" / "learning.sqlite3", "SELECT count(*) FROM attempts"), [(2,)])
+
+    @unittest.skipUnless(os.name == "nt", "Windows alone refuses to rename a folder with an open file")
+    def test_windows_brings_a_held_copy_over_on_the_next_try(self):
+        real_adjust, opened = pim.adjust_item, []
+
+        def scanned(item, staged, *arguments):
+            stats = real_adjust(item, staged, *arguments)
+            if item == "learning-content":
+                opened.append(open(staged / "notes" / "week1.md", "rb"))
+            return stats
+
+        with redirect_stdout(io.StringIO()):
+            self.migration().run("profile", self.old)
+        with patch.object(pim, "adjust_item", scanned), patch.object(pim.time, "sleep", lambda _seconds: None):
+            journal = self.run_both_data()
+            self.assertEqual((journal["state"], journal["reason"]), ("profile_done", "file_in_use"))
+            # It is still open, so the first copy cannot be removed either.
+            self.assertEqual(self.run_both_data()["reason"], "file_in_use")
+        for file in opened:
+            file.close()
+        self.assertEqual(self.run_both_data()["state"], "done")
+        self.assertTrue((self.new / "data" / "deeptutor" / "notes" / "week1.md").exists())
+        self.assertEqual(sorted(os.listdir(self.new / pim.WORK_FOLDER)), ["journal.json"])
 
     def test_a_reopened_older_version_does_not_cost_the_window_profile(self):
         with redirect_stdout(io.StringIO()):
