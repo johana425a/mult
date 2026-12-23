@@ -1,4 +1,4 @@
-"""Two things that every Python program of DeepSteam needs on an ordinary Windows computer.
+"""Three things that every Python program of DeepSteam needs on an ordinary Windows computer.
 
 **File paths of 260 characters and more.** Windows refuses such a path unless the program
 says that it can deal with it (python.exe does) and a switch in the registry of the computer
@@ -20,6 +20,13 @@ UnicodeEncodeError. On an English or a Japanese Windows, with the program in a f
 named in Chinese, the installation and every start ended that way, because the step that
 checks the folder prints its name. A missing character is now printed as ``\\u5b66``, which is
 also how JSON writes it.
+
+**Files that a virus scanner has open.** A scanner, a search index or a backup opens a file
+that was just written, for some hundredths of a second up to about a second. Windows refuses
+to move, replace or delete it during that time. Files are stored in about a hundred places,
+and the work ended there with "The process cannot access the file because it is being used by
+another process". These calls now try again. For our Node programs
+``patient_files.cjs`` does the same.
 
 Python loads this file by itself in each process of the packaged runtime: ``python313._pth``
 names this folder and imports ``site``. It must stay small and must never keep a program
@@ -61,7 +68,54 @@ def print_every_character() -> None:
         sys.stdout.reconfigure(errors="backslashreplace")
 
 
-for _prepare in (allow_long_paths, print_every_character):
+# How long to wait before each new try, 1.2 seconds in all.
+_PAUSES = (0.05, 0.1, 0.2, 0.35, 0.5)
+# A file that stays open longer belongs to a program that shows it. The others in its folder
+# are not waited for soon after, or deleting a folder with many of them would take minutes.
+_NOT_AGAIN_SECONDS = 10.0
+# Windows: a folder with an open file, or an open file that would be replaced; an open file.
+_IN_FOLDER, _IN_USE = 5, 32
+
+
+def wait_for_other_programs() -> None:
+    """Try again to move or delete what another program has open for a moment."""
+    if sys.platform != "win32":
+        return
+    import os
+    import time
+
+    given_up = {}
+
+    def patient(name, passing):
+        at_once = getattr(os, name)
+
+        def call(*where, **options):
+            for pause in (*_PAUSES, None):
+                try:
+                    return at_once(*where, **options)
+                except PermissionError as error:
+                    if error.winerror not in passing:
+                        raise
+                    folder = os.path.dirname(error.filename or "")
+                    if given_up.get(folder, 0) > time.monotonic():
+                        raise
+                    if pause is None:
+                        given_up[folder] = time.monotonic() + _NOT_AGAIN_SECONDS
+                        raise
+                time.sleep(pause)
+
+        call.__name__ = call.__qualname__ = name
+        call.__module__ = "os"
+        setattr(os, name, call)
+
+    # A folder that is not empty and a file marked read-only are refused at once, as before.
+    for name in ("unlink", "remove", "rmdir"):
+        patient(name, (_IN_USE,))
+    for name in ("replace", "rename"):
+        patient(name, (_IN_FOLDER, _IN_USE))
+
+
+for _prepare in (allow_long_paths, print_every_character, wait_for_other_programs):
     try:
         _prepare()
     except Exception:  # noqa: BLE001 - without it only what is described above fails, as before
