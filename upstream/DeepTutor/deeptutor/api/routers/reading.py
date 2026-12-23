@@ -53,6 +53,7 @@ from deeptutor.reading import (
     render_outline,
 )
 from deeptutor.reading.captions import caption_material_media, captions_enabled
+from deeptutor.reading.catalog_models import MaterialRecord
 from deeptutor.reading.ingestion import (
     MAX_TRANSCRIPT_BYTES,
     ReadingIngestionService,
@@ -461,25 +462,23 @@ async def list_library_materials(
     "where is this used, and what did I upload that is used nowhere" — a
     question the client cannot ask one material at a time.
     """
-    catalog = _catalog()
-    store = _store()
-    try:
+    from deeptutor.services.session import get_sqlite_session_store
+
+    def listed() -> tuple[ReadingCatalogStore, ReadingStore, list[MaterialRecord]]:
+        catalog, store = _catalog(), _store()
         for manifest in store.list_materials():
             if catalog.get_material(manifest.material_id) is None:
                 catalog.register_manifest(manifest)
-        rows = [
-            row
-            for row in catalog.list_materials(
-                search=search, status=status, library_filter=library_filter
-            )
-            if _material_allowed(row.material_id)
-        ]
-        membership = catalog.collections_for_materials([row.material_id for row in rows])
-        from deeptutor.services.session import get_sqlite_session_store
+        found = catalog.list_materials(search=search, status=status, library_filter=library_filter)
+        return catalog, store, [row for row in found if _material_allowed(row.material_id)]
 
-        reward_totals = await get_sqlite_session_store().reading_quiz_reward_totals(
-            [row.material_id for row in rows]
-        )
+    def described(
+        catalog: ReadingCatalogStore,
+        store: ReadingStore,
+        rows: list[MaterialRecord],
+        reward_totals: dict[str, int],
+    ) -> dict[str, Any]:
+        membership = catalog.collections_for_materials([row.material_id for row in rows])
         materials: list[dict[str, Any]] = []
         for row in rows:
             payload = row.to_dict()
@@ -496,6 +495,14 @@ async def list_library_materials(
             "materials": materials,
             "counts": catalog.library_counts(None if assigned is None else sorted(assigned)),
         }
+
+    # Every material has a file of its own: they are read beside the event loop.
+    try:
+        catalog, store, rows = await asyncio.to_thread(listed)
+        reward_totals = await get_sqlite_session_store().reading_quiz_reward_totals(
+            [row.material_id for row in rows]
+        )
+        return await asyncio.to_thread(described, catalog, store, rows, reward_totals)
     except Exception as exc:
         raise _http_error(exc) from exc
 
@@ -692,7 +699,7 @@ async def retry_import(material_id: str, background_tasks: BackgroundTasks) -> d
 
 
 @router.get("/workspaces")
-async def list_workspaces(
+def list_workspaces(
     search: str = Query(default="", max_length=200),
 ) -> dict[str, Any]:
     try:
@@ -703,7 +710,7 @@ async def list_workspaces(
 
 
 @router.get("/workspaces/index")
-async def list_workspace_index() -> dict[str, Any]:
+def list_workspace_index() -> dict[str, Any]:
     """Just enough to *name* a collection: id and title.
 
     The sidebar groups reading conversations under their collection and
@@ -1053,7 +1060,7 @@ async def supported_formats() -> SupportedFormats:
 
 
 @router.get("/materials", response_model=list[MaterialInfo])
-async def list_materials() -> list[MaterialInfo]:
+def list_materials() -> list[MaterialInfo]:
     store = _store()
     try:
         return [

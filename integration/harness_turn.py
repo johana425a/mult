@@ -283,6 +283,9 @@ def execution_available(kind='shell'):
         try:
             with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(url, timeout=1) as response:
                 okay = bool(json.load(response).get('healthy'))
+        except TimeoutError:
+            # It took the connection and has no time to answer: busy, not gone.
+            okay = True
         except Exception:
             okay = False
         _health = (time.monotonic(), okay, url)

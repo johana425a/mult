@@ -29,7 +29,7 @@ its events — older clients keep working.
 
 from __future__ import annotations
 
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import date as date_cls
 import json
 import logging
@@ -37,7 +37,7 @@ import re
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
 from deeptutor.services.memory import (
@@ -80,9 +80,12 @@ def _validate_surface(surface: str) -> Surface:
 
 # ── Overview / list ──────────────────────────────────────────────────────
 
+# The reading routes are plain functions: the server runs those beside the event
+# loop, and what they read grows with every conversation.
+
 
 @router.get("/overview")
-async def get_overview():
+def get_overview():
     store = get_memory_store()
     rows = [asdict(r) for r in store.overview()]
     backup_dir = paths.backup_root()
@@ -568,7 +571,7 @@ async def apply_doc_ops(layer: str, key: str, payload: ApplyOpsRequest):
 
 
 @router.get("/trace/{surface}")
-async def get_trace(surface: str, limit: int = 200, offset: int = 0):
+def get_trace(surface: str, limit: int = 200, offset: int = 0):
     surf = _validate_surface(surface)
     from deeptutor.services.memory.trace import iter_since
 
@@ -614,11 +617,17 @@ async def clear_trace_day(surface: str, day: str):
 
 # ── Snapshot (L1 workspace mirror) ───────────────────────────────────────
 
+# The list shows two lines of a record, the graph a few more. Whole conversations
+# would make this answer tens of megabytes, loaded again whenever the window comes
+# to the front.
+_RECORD_PREVIEW_CHARS = 1_000
+
 
 @router.get("/snapshot/{surface}")
-async def get_snapshot(surface: str):
+def get_snapshot(surface: str):
     """Return the current entity list for ``surface`` from workspace.
 
+    ``content`` holds the beginning of each record, enough for a preview.
     Snapshot is always derived live from workspace at call time. The response
     also includes ``pending_changes`` — the diff vs the last persisted state.
     Refresh commits these pending changes into ``changes.jsonl``.
@@ -629,12 +638,17 @@ async def get_snapshot(surface: str):
     entities = snap.read_snapshot(surf)
     pending = snap.pending_changes(surf, entities)
     state = snap.current_state(surf)
-    return {
-        "surface": surf,
-        "entities": [e.to_dict() for e in entities],
-        "last_refresh": state.get("last_refresh"),
-        "pending_changes": [c.to_dict() for c in pending],
-    }
+    # As a finished answer it is also written out here, beside the event loop.
+    return JSONResponse(
+        {
+            "surface": surf,
+            "entities": [
+                replace(e, content=e.content[:_RECORD_PREVIEW_CHARS]).to_dict() for e in entities
+            ],
+            "last_refresh": state.get("last_refresh"),
+            "pending_changes": [c.to_dict() for c in pending],
+        }
+    )
 
 
 @router.post("/snapshot/{surface}/refresh")
@@ -653,7 +667,7 @@ async def refresh_snapshot(surface: str):
 
 
 @router.get("/snapshot/{surface}/changes")
-async def get_changes(surface: str, limit: int = 200, offset: int = 0):
+def get_changes(surface: str, limit: int = 200, offset: int = 0):
     surf = _validate_surface(surface)
     from deeptutor.services.memory import snapshot as snap
 

@@ -881,19 +881,64 @@ def _module_available(name: str) -> bool:
         return False
 
 
+def _knowledge_entries(manager: Any, kb_names: list[str]) -> list[dict[str, Any]]:
+    from contextlib import nullcontext
+
+    from deeptutor.services.embedding.config import embedding_config_scope
+    from deeptutor.services.rag.embedding_binding import binding_status
+    from deeptutor.services.rag.preflight import engine_preflight
+
+    default_kb = manager.get_default()
+    knowledge_entries: list[dict[str, Any]] = []
+    for name in kb_names:
+        try:
+            info = manager.get_info(name, refresh_config=False, default_name=default_kb)
+            metadata = info.get("metadata") if isinstance(info.get("metadata"), dict) else {}
+            provider = str(metadata.get("rag_provider") or "")
+            try:
+                binding_state, embedding = binding_status(
+                    manager.config.get("knowledge_bases", {}).get(name, {})
+                )
+                with embedding_config_scope(embedding) if embedding else nullcontext():
+                    prerequisites_ready = binding_state not in {
+                        "missing",
+                        "changed",
+                        "unconfigured",
+                    } and bool(engine_preflight(provider).get("ok"))
+            except Exception:
+                prerequisites_ready = False
+            knowledge_entries.append(
+                {
+                    "label": name,
+                    "status": info.get("status"),
+                    "needs_reindex": bool(metadata.get("needs_reindex")),
+                    "prerequisites_ready": prerequisites_ready,
+                }
+            )
+        except Exception:
+            knowledge_entries.append(
+                {
+                    "label": name,
+                    "status": "error",
+                    "needs_reindex": False,
+                    "prerequisites_ready": False,
+                }
+            )
+    return knowledge_entries
+
+
 async def build_settings_readiness() -> dict[str, Any]:
     """Build the current admin-scoped readiness matrix."""
 
     from deeptutor.multi_user.knowledge_access import current_kb_manager
     from deeptutor.services.config import get_model_catalog_service, get_runtime_settings_service
     from deeptutor.services.parsing.engines.factory import get_parser, list_engines
-    from deeptutor.services.rag.preflight import engine_preflight
     from deeptutor.services.settings.interface_settings import get_enabled_optional_tools
     from deeptutor.video_learning import load_video_learning_settings
     from deeptutor.visualizers.registry import get_visualizer_registry
 
     manager = current_kb_manager()
-    kb_names = manager.list_knowledge_bases()
+    kb_names = await asyncio.to_thread(manager.list_knowledge_bases)
 
     rows: list[dict[str, Any]] = []
     # An embedding model is dead weight until something needs to be indexed,
@@ -946,48 +991,8 @@ async def build_settings_readiness() -> dict[str, Any]:
         )
     )
 
-    default_kb = manager.get_default()
-    knowledge_entries: list[dict[str, Any]] = []
-    for name in kb_names:
-        try:
-            info = manager.get_info(name, refresh_config=False, default_name=default_kb)
-            metadata = info.get("metadata") if isinstance(info.get("metadata"), dict) else {}
-            provider = str(metadata.get("rag_provider") or "")
-            try:
-                from contextlib import nullcontext
-
-                from deeptutor.services.embedding.config import embedding_config_scope
-                from deeptutor.services.rag.embedding_binding import binding_status
-
-                binding_state, embedding = binding_status(
-                    manager.config.get("knowledge_bases", {}).get(name, {})
-                )
-                with embedding_config_scope(embedding) if embedding else nullcontext():
-                    prerequisites_ready = binding_state not in {
-                        "missing",
-                        "changed",
-                        "unconfigured",
-                    } and bool(engine_preflight(provider).get("ok"))
-            except Exception:
-                prerequisites_ready = False
-            knowledge_entries.append(
-                {
-                    "label": name,
-                    "status": info.get("status"),
-                    "needs_reindex": bool(metadata.get("needs_reindex")),
-                    "prerequisites_ready": prerequisites_ready,
-                }
-            )
-        except Exception:
-            knowledge_entries.append(
-                {
-                    "label": name,
-                    "status": "error",
-                    "needs_reindex": False,
-                    "prerequisites_ready": False,
-                }
-            )
-    rows.extend(knowledge_base_rows(knowledge_entries))
+    # Several files of every base: read beside the event loop.
+    rows.extend(knowledge_base_rows(await asyncio.to_thread(_knowledge_entries, manager, kb_names)))
 
     visualizers = visualizer_rows(
         get_visualizer_registry().public_catalog(),

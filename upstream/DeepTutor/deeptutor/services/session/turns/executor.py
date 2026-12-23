@@ -1154,7 +1154,8 @@ class TurnExecutor:
 
             from deeptutor.services.skill.runtime import skill_manifest
 
-            skills_manifest = skill_manifest()
+            # Asks the Host whether there is a shell: a busy Host must not hold up the rest.
+            skills_manifest = await asyncio.to_thread(skill_manifest)
 
             # Chat capability uses the lightweight manifest + read_source
             # affordance (no upstream LLM call, no wholesale-dump into the

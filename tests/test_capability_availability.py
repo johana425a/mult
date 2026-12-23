@@ -65,7 +65,7 @@ class WhatIsOffered(unittest.TestCase):
         with patch(MANIM, return_value=manim), patch.dict(
             capability_availability._NEEDS, {"audio_overview": lambda: voice}
         ):
-            rows = asyncio.run(list_registered_capabilities())["capabilities"]
+            rows = list_registered_capabilities()["capabilities"]
         return {row["id"]: row for row in rows}
 
     def test_only_what_this_installation_can_do_is_available(self):

@@ -89,7 +89,7 @@ async def sync_backend(kind: str):
 
 
 @router.get("/connections")
-async def list_connections():
+def list_connections():
     """List the current user's connected subagents."""
     manager = account_kb_manager()
     connections = []

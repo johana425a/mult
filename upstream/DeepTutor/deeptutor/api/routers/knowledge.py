@@ -1894,7 +1894,7 @@ async def get_rag_model_options(kinds: str = "llm,embedding"):
 
 
 @router.get("/knowledge-bases/embedding-usage")
-async def get_embedding_usage():
+def get_embedding_usage():
     """References in this account's workspaces; no provider secrets or other users' KBs."""
     from deeptutor.multi_user.paths import get_account_path_service
     from deeptutor.services.config.knowledge_base_config import KnowledgeBaseConfigService

@@ -579,6 +579,16 @@ class SettleTests(JourneyCase):
 
 
 class SendingTests(JourneyCase):
+    async def test_a_busy_host_holds_up_only_the_question_that_starts(self):
+        # The list of skills asks the Host whether there is a shell, for up to a second.
+        asked = []
+        with patch("deeptutor.services.skill.runtime.skill_manifest",
+                   lambda: asked.append(threading.current_thread()) or ""):
+            turn = await self.app.send("你好")
+            await self.assertJourneyHealthy(turn["id"], status="completed")
+        self.assertTrue(asked)
+        self.assertNotIn(threading.main_thread(), asked)
+
     async def test_happy_path(self):
         self.cap.script(say("你好，", "这是回答。"))
         turn = await self.app.send("你好")

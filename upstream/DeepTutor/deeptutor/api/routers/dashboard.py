@@ -8,6 +8,7 @@ any single segment, so every literal path must be declared above it or it will
 never be reached.
 """
 
+import asyncio
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
@@ -91,7 +92,7 @@ async def get_learning_index():
         return (await list_topics())["topics"]
 
     async def reading():
-        return (await list_workspaces(search=""))["workspaces"]
+        return (await asyncio.to_thread(list_workspaces, search=""))["workspaces"]
 
     result = {}
     failed = []
@@ -123,7 +124,6 @@ async def get_today(timezone: str = "UTC"):
 
     Read-only (ADR 0020). One offline workspace is reported, not fatal.
     """
-    import asyncio
     import time
 
     from deeptutor.learning.today import build_today
@@ -228,7 +228,7 @@ async def get_learning_library(kind: str):
         if kind == "reading":
             from deeptutor.api.routers.reading import list_workspaces
 
-            return (await list_workspaces(search=""))["workspaces"]
+            return (await asyncio.to_thread(list_workspaces, search=""))["workspaces"]
         if kind == "materials":
             from deeptutor.api.routers.reading import list_library_materials
 

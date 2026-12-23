@@ -685,7 +685,7 @@ def test_the_list_of_users_of_a_model_names_only_the_learners_own_workspaces(tmp
             json.dumps({"knowledge_bases": {f"库 {name}": entry}}), encoding="utf-8"
         )
 
-    usage = asyncio.run(knowledge.get_embedding_usage())["knowledge_bases"]
+    usage = knowledge.get_embedding_usage()["knowledge_bases"]
     assert [(row["name"], row["workspace_name"]) for row in usage] == [("库 ws_g", ""), ("库 ws_1", "生化")]
 
 

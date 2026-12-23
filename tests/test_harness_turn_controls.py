@@ -15,6 +15,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
+import urllib.error
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -54,6 +55,16 @@ class ExecutionTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(turns.execution_available())
         self.assertEqual([c.args[0] for c in opener.open.call_args_list],
                          ['http://fixture-1/health', 'http://fixture-2/health'])
+
+    def test_a_host_that_is_too_busy_to_answer_is_still_there(self):
+        # Without its shell the model reads that it cannot run anything, in the middle of the learner's work.
+        for number, (refused, there) in enumerate((
+                (TimeoutError(), True), (urllib.error.URLError(TimeoutError()), False),
+                (urllib.error.URLError(ConnectionRefusedError()), False))):
+            opener = Mock(open=Mock(side_effect=refused))
+            with patch.dict(os.environ, DEEPSTEAM_HARNESS_CORE='1', DEEPSTEAM_HARNESS_ORIGIN=f'http://busy-{number}'), \
+                 patch('urllib.request.build_opener', return_value=opener):
+                self.assertIs(turns.execution_available(), there)
 
     async def test_retried_cursor_cannot_duplicate_usage_or_delivery(self):
         first = {'type': 'assistant/message', 'seq': 1}
