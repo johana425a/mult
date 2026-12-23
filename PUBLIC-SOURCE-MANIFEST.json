@@ -8266,15 +8266,15 @@
     },
     {
       "path": "tests/test_book_model_failures.py",
-      "bytes": 10863,
-      "sha256": "53ae4a5aa13612fc089203e5a72d5639ff31c10aae4271bbb04a6f6fc6d18dd4",
-      "git_blob_sha": "f75d746374bdb503bf2a0834bd13d0f2edfe9702"
+      "bytes": 11801,
+      "sha256": "067f79bf991a28331b8ad366af6ad627755e3561cb64f7fe61bbb5e8e7b3ec5a",
+      "git_blob_sha": "5c3c94c3315c8c6f381e1031cd0644fbc549b72a"
     },
     {
       "path": "tests/test_books_in_the_ledger.py",
-      "bytes": 12836,
-      "sha256": "aee68f1de096b8151c1d10e3dd7857cc527a2e788927edc5431561ce6cf6ff6e",
-      "git_blob_sha": "aff4bd966ff723411ff4c9fe0ce4595ad9d72bcd"
+      "bytes": 12857,
+      "sha256": "926acf96806592a5f0dbb0dd15f05fbafbd476d444e1af7d6c2a6b4df9ce76b6",
+      "git_blob_sha": "e2a24392c39dfe1d79579008a5d3392ccc0b3fff"
     },
     {
       "path": "tests/test_builtin_descriptions.py",
@@ -47977,9 +47977,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/book/engine.py",
-      "bytes": 111792,
-      "sha256": "82489288ac6ea8c7021217513cc56063a4441306b375605b0eaa2406e3f05c1a",
-      "git_blob_sha": "998bf8e0c1c82e992823154ca89a1e1dcf5a1437"
+      "bytes": 112561,
+      "sha256": "3ccf0b09575ba9cf78aa0be0c0a89b48bcc11287f5f6e7ba34f6087bf6356588",
+      "git_blob_sha": "e8b9ede208b845bc6cc5110bf49504644a263e5c"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/book/errors.py",

@@ -46,11 +46,12 @@ import asyncio
 from collections.abc import Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass, field
-from functools import partial
+from functools import partial, wraps
 import logging
 import time
 from typing import Any
 import uuid
+from weakref import WeakValueDictionary
 
 from deeptutor.agents._shared.turn_knowledge import library_name
 from deeptutor.runtime.stream_bus import StreamBus
@@ -361,8 +362,23 @@ class _BookRuntime:
 # ─────────────────────────────────────────────────────────────────────────────
 
 
+def _in_turn(function):
+    """Pausing a book and going on with it, one after another.
+
+    The page shows the pause before all of the work has ended. A reader who
+    presses *Continue* at that moment started a run that the rest of the pause
+    then stopped.
+    """
+
+    @wraps(function)
+    async def waiting(self, *args, book_id: str, **kwargs):
+        async with self._turns.setdefault(book_id, asyncio.Lock()):
+            return await function(self, *args, book_id=book_id, **kwargs)
+
+    return waiting
+
+
 def _with_book_sources(function):
-    from functools import wraps
     from inspect import signature
 
     @wraps(function)
@@ -446,6 +462,8 @@ class BookEngine:
         self._runtimes: dict[str, _BookRuntime] = {}
         self._global_lock = asyncio.Lock()
         self._pausing: set[asyncio.Task[None]] = set()
+        #: Pausing a book and going on with it, one after another.
+        self._turns: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 
     # ── Discovery / lifecycle ────────────────────────────────────────────
 
@@ -1285,6 +1303,7 @@ class BookEngine:
         await self._halt_compilation(book_id)
         await book_work.forget(book_id)
 
+    @_in_turn
     async def pause_book(
         self,
         *,
@@ -1332,6 +1351,7 @@ class BookEngine:
         )
         return self.storage.list_pages(book_id)
 
+    @_in_turn
     async def resume_book(
         self,
         *,
@@ -1936,14 +1956,17 @@ class BookEngine:
         if not lasting and runtime.consecutive_page_failures < CONSECUTIVE_PAGE_FAILURE_LIMIT:
             return False
         # Pausing ends the step that has found it out. The rest of it still has to happen.
-        pausing = asyncio.create_task(self._pause_compilation(runtime, book_id, error, reason))
+        pausing = asyncio.create_task(
+            self._pause_compilation(runtime, book_id=book_id, error=error, reason=reason)
+        )
         self._pausing.add(pausing)
         pausing.add_done_callback(self._pausing.discard)
         await asyncio.shield(pausing)
         return True
 
+    @_in_turn
     async def _pause_compilation(
-        self, runtime: _BookRuntime, book_id: str, error: str, reason: str
+        self, runtime: _BookRuntime, *, book_id: str, error: str, reason: str
     ) -> None:
         """Stop compiling this book and tell the reader why.
 
