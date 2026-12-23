@@ -24,14 +24,14 @@ sys.path[:0] = [r"{root}", r"{root}/scripts"]
 from scripts.storage_paths import follow_windows_proxy
 follow_windows_proxy()
 import urllib.request, httpx
-print(os.environ.get("HTTP_PROXY", "(not set)"), flush=True)
+print((os.environ.get("HTTP_PROXY") or "-"), flush=True)
 for line in sys.stdin:
     page = line.strip()
     try: a = httpx.get(page, timeout=5).status_code
     except Exception as error: a = type(error).__name__
     try: b = urllib.request.urlopen(page, timeout=5).status
     except Exception as error: b = type(error).__name__
-    print(os.environ.get("HTTP_PROXY", "(not set)"), a, b, flush=True)
+    print((os.environ.get("HTTP_PROXY") or "-"), a, b, flush=True)
 '''
 
 
@@ -93,7 +93,7 @@ def test_the_real_setting(provider, relay, setting, monkeypatch):  # noqa: F811
         return said
     try:
         print('child starts with:', child.stdout.readline().strip())
-        assert look().split()[1:] == ['ConnectError', 'URLError']
+        assert look() == '- ConnectError URLError'
         with pytest.raises(Exception):
             run(models_of_a_far_service())
         address = provider.url.removeprefix('http://')
@@ -108,7 +108,7 @@ def test_the_real_setting(provider, relay, setting, monkeypatch):  # noqa: F811
         setting('socks=127.0.0.1:1080')
         assert _proxy('https://models.example.test/v1') == 'socks5://127.0.0.1:1080'
         time.sleep(3)
-        assert look().split()[-2:] == ['ConnectError', 'URLError']
+        assert look() == '- ConnectError URLError'
         setting('')
         assert _proxy('https://models.example.test/v1') is None
         setting()
