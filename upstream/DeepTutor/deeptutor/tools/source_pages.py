@@ -167,18 +167,33 @@ def source_places(
     }
 
 
-def _terms(query: str, lowered: str) -> list[str]:
+def _written(term: str) -> re.Pattern[str]:
+    """*term* as a page may hold it: the lines of a PDF end in the middle of a phrase or a word."""
+    parts = []
+    for char, following in zip(term, f"{term[1:]} "):
+        parts.append(r"\s+" if char == " " else re.escape(char))
+        if _CJK.match(char) and _CJK.match(following):
+            parts.append(r"\s*")
+        elif char.isalpha() and following.isalpha():
+            parts.append(r"(?:-\n\s*)?")
+    return re.compile("".join(parts))
+
+
+def _terms(query: str, lowered: str) -> dict[str, re.Pattern[str]]:
     """What to look for: the phrase itself, else its words, rarest first."""
-    if query in lowered:
-        return [query]
-    terms: set[str] = set()
+    phrase = _written(query)
+    if phrase.search(lowered):
+        return {query: phrase}
+    words: set[str] = set()
     for word in _WORD.findall(query):
-        if len(word) > 1 and word in lowered:
-            terms.add(word)
+        if len(word) > 1 and _written(word).search(lowered):
+            words.add(word)
         elif _CJK.match(word):
             # Chinese and Japanese have no spaces between words.
-            terms.update(pair for pair in map("".join, zip(word, word[1:])) if pair in lowered)
-    return sorted(terms, key=lambda term: (lowered.count(term), term))[:_MAX_TERMS]
+            words.update(map("".join, zip(word, word[1:])))
+    found = {word: written for word in words if (written := _written(word)).search(lowered)}
+    rarest = sorted(found, key=lambda word: (lowered.count(word), word))[:_MAX_TERMS]
+    return {word: found[word] for word in rarest}
 
 
 def _passage(text: str, at: int) -> str:
@@ -189,13 +204,14 @@ def _passage(text: str, at: int) -> str:
 def source_passages(text: str, query: str) -> tuple[str, dict[str, Any]]:
     """The places in ``text`` that match ``query``, with offsets to read on from."""
     lowered = text.lower()
-    terms = _terms(" ".join(query.lower().split()), lowered)
+    phrase = " ".join(query.lower().split())
+    terms = _terms(phrase, lowered)
     windows: dict[int, int] = {}
-    for term in terms:
-        at, hits = lowered.find(term), 0
-        while at >= 0 and hits < _MAX_HITS_PER_TERM:
-            windows.setdefault(at // _PASSAGE_CHARS, at)
-            at, hits = lowered.find(term, at + _PASSAGE_CHARS // 2), hits + 1
+    for written in terms.values():
+        hit, hits = written.search(lowered), 0
+        while hit and hits < _MAX_HITS_PER_TERM:
+            windows.setdefault(hit.start() // _PASSAGE_CHARS, hit.start())
+            hit, hits = written.search(lowered, hit.start() + _PASSAGE_CHARS // 2), hits + 1
     if not windows:
         return (
             f"Nothing in this source matches {query!r} ({len(text)} characters searched). "
@@ -205,11 +221,18 @@ def source_passages(text: str, query: str) -> tuple[str, dict[str, Any]]:
 
     def score(at: int) -> int:
         nearby = lowered[max(0, at - _LEAD_CHARS) : at + _PASSAGE_CHARS - _LEAD_CHARS]
-        return sum(term in nearby for term in terms)
+        return sum(bool(written.search(nearby)) for written in terms.values())
 
     best = sorted(sorted(windows.values(), key=lambda at: (-score(at), at))[:_MAX_PASSAGES])
+    found = (
+        f"{len(best)} of {len(windows)} matching places for {query!r}"
+        if phrase in terms
+        # Places that share a word or two are not places that say it.
+        else f"{query!r} does not occur in this source as written. {len(best)} of {len(windows)} "
+        f"places with parts of it ({', '.join(terms)})"
+    )
     parts = [
-        f"[{len(best)} of {len(windows)} matching places for {query!r} in {len(text)} characters. "
+        f"[{found} in {len(text)} characters. "
         "Call read_source with an offset to read more around one.]"
     ]
     place_at = _place_at(text)
