@@ -12,7 +12,7 @@
     "PACKAGE-MANIFEST.json",
     "PUBLIC-SOURCE-MANIFEST.json"
   ],
-  "file_count": 13050,
+  "file_count": 13052,
   "files": [
     {
       "path": ".gitattributes",
@@ -706,9 +706,9 @@
     },
     {
       "path": "docs/adr-0034-deeptutor-upstream-fixes.md",
-      "bytes": 25581,
-      "sha256": "0998a37f83dc131cd30fc10128226d1361fd6f871fe9d48df0277fe70c5f938b",
-      "git_blob_sha": "efe2a3e3214386dc3ff3bd251de2715fc2aee5e2"
+      "bytes": 27864,
+      "sha256": "0b024a10d1fe7cfcb5fbd085e80425fc6877f6fbb975d6a624b22c31c2472ea7",
+      "git_blob_sha": "1a3786661ca4152ad4aa1caddfec001d169a68b0"
     },
     {
       "path": "docs/adr-0035-mastery-course-flow.md",
@@ -1366,9 +1366,9 @@
     },
     {
       "path": "installer/DeepSteamSetup.cs",
-      "bytes": 300872,
-      "sha256": "4a15dacebdf5ed1aac5425d62d86c5d05cd4dec05cbdde698542aa3645be69fe",
-      "git_blob_sha": "cf5475e1693a2cda4bad62329530c6909b921029"
+      "bytes": 299252,
+      "sha256": "04c223f7f003e49729eaf3673abbd62d95e2dbbc50660bf4513f944d7fb448a0",
+      "git_blob_sha": "f3b8970850b2b9e4ab30446c3aabc22a8692dae8"
     },
     {
       "path": "installer/INSTALLATION.txt",
@@ -6994,9 +6994,9 @@
     },
     {
       "path": "scripts/harness_runtime.py",
-      "bytes": 9484,
-      "sha256": "eab434fd62445230dacd0e021ad720513cfcfd2d7004b40fed8886eda16ddba0",
-      "git_blob_sha": "b692b314b6a0021379fd98a576051d544d68ed47"
+      "bytes": 10074,
+      "sha256": "d00397c8107d91c60f3f4efaae4245db5f7454dba2e785703a0e0e6f2652546b",
+      "git_blob_sha": "9c57abafe20a57586cadb60d7e708d83dcb111b6"
     },
     {
       "path": "scripts/initialize_deepsteam.py",
@@ -7132,9 +7132,9 @@
     },
     {
       "path": "scripts/sitecustomize.py",
-      "bytes": 2165,
-      "sha256": "f620fa680be2215165aef614f59a4c406f972a26d7d85775ce6ffb704b9bfc3d",
-      "git_blob_sha": "33749512a4d4904919dc351e76719a81c74f2ff2"
+      "bytes": 2893,
+      "sha256": "0ecc6d2ab34eaf24a1ae8ee948567723dea49bab448cc278ec2ffa7e20d98eb5",
+      "git_blob_sha": "294015a226985280befd8ad00932a9d459398f73"
     },
     {
       "path": "scripts/smoke_gate.ps1",
@@ -7894,9 +7894,9 @@
     },
     {
       "path": "tests/release/InstallerShortcutTests.cs",
-      "bytes": 2872,
-      "sha256": "677f57b22d8f4b717edbcdf5bd26ce9e3490b59844381ca671178f872ebfb83d",
-      "git_blob_sha": "711fb82a3c690d2aad7f9c76ea81673debf914a2"
+      "bytes": 3659,
+      "sha256": "933d1c7e2f8efd4596ef3696cc3c1f988196fde054865d58e36c096543fe4a23",
+      "git_blob_sha": "56123ab2768aa64a01607cc327ad6ba877fbe56c"
     },
     {
       "path": "tests/release/InstallerSignatureLayoutTests.cs",
@@ -8655,6 +8655,12 @@
       "git_blob_sha": "8db0b7ae69f52735e6ee67b7deedf4dbad3bd41f"
     },
     {
+      "path": "tests/test_folder_named_in_any_script.py",
+      "bytes": 2847,
+      "sha256": "6d9616a884215ef5f85dbad5e48cfbc6411618eb0922f68ce7a9085de2c0b26b",
+      "git_blob_sha": "5293c5c742c735d1a3417b9b9d0c664089bc0115"
+    },
+    {
       "path": "tests/test_followup_lifecycle.py",
       "bytes": 15582,
       "sha256": "343192fd9b230cc65a167bc1db5d45e2a7f6e7b1cf5aa6c06eb02288846865b8",
@@ -8701,6 +8707,12 @@
       "bytes": 8245,
       "sha256": "25d440074ea1e35ef274b48fd64e9c7a7afa934f4426bf59af8824408da50d47",
       "git_blob_sha": "6f54be38550570fa4c9c4b782441790d183eb547"
+    },
+    {
+      "path": "tests/test_harness_private_folder.py",
+      "bytes": 6021,
+      "sha256": "95c91ba9857468c953a41afc23d0818eea31cc3ef6fa6b870cdd9a8998bf66d0",
+      "git_blob_sha": "43b1feb9f6314eb4f472988e8e0b7ff0c513a9cb"
     },
     {
       "path": "tests/test_harness_reuse_connection.py",
