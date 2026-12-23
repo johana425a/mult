@@ -539,7 +539,10 @@ test('work that runs every day does not keep the files of every day', async () =
   defineWork(h.ledger, 'daily', { steps: ({ input }) => [{ key: 'day-' + input.day }], product: ({ input, result }) => result('day-' + input.day), run: async (one, { ask }) => (await ask('q', { one: one.key }, { connection: 'cloud' })).text });
   let id;
   for (let day = 1; day < 6; day++) { ({ id } = await h.ledger.request({ workspace: 'home', key: 'daily', kind: 'daily', input: { day }, occurrence: day, wanted_by: 'x' })); await until(() => h.state(id) === 'done' && h.ledger.get(id).round === day); await h.ledger.settled(id); }
-  assert.equal((await readdir(join(h.directory, id))).length, 3);
+  // Windows lists a removed file for as long as a virus scanner still has it open.
+  let names;
+  for (let n = 0; n < 100 && (names = (await readdir(join(h.directory, id))).sort()).length > 3; n++) await delay(50);
+  assert.deepEqual(names.map(name => name.split('-')[0]), ['answer', 'step', 'work.json']);
   assert.deepEqual(h.ledger.get(id).model_calls, { asked: 1, answered: 1 });
   await h.ledger.close();
 });

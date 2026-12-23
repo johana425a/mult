@@ -2278,9 +2278,9 @@
     },
     {
       "path": "integration/harness/test/background_work_rules.test.mjs",
-      "bytes": 34670,
-      "sha256": "81753aee0c0bb3e156a9bdee2f1984cfc1f2b170cbbb3188ff7b6e36ed1b2f2a",
-      "git_blob_sha": "631a5db09395d8e602bc845ab0579854e3b7b7ae"
+      "bytes": 34912,
+      "sha256": "37b08b244598c84df7d56f90c52947b43e29dc155314f638ca2492cfa643315c",
+      "git_blob_sha": "904312f6104a6a1bf55ecc0d2b4655a84eacd02d"
     },
     {
       "path": "integration/harness/test/calculator.test.mjs",
