@@ -227,5 +227,6 @@ Partner が回答を保存する際には、公開形式の結果辞書と正式
 | 0098 | [書き終えた回答をもう一度読み、間違いはその下で訂正する](adr-0098-an-answer-is-read-again.md) |
 | 0100 | [モデルの提供元には Harness Host が直接つなぐ](adr-0100-the-host-calls-the-model.md) |
 | 0101 | [失敗の名前と利用記録を一つにする](adr-0101-one-name-for-a-failure-and-one-record-of-use.md) |
+| 0102 | [モデルの設定と、モデルへの共通の決まりを一か所に置く](adr-0102-one-place-for-settings-and-rules.md) |
 | 0103 | [資料は一つの入口で一度だけ読み、全機能が同じ結果を使う](adr-0103-one-reading-of-a-document.md) |
 | 0104 | [裏で動く作業は、Harness の一つの台帳が順番と状態を管理する](adr-0104-one-scheduler-for-background-work.md) |
