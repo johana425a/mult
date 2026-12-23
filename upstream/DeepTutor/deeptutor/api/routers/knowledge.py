@@ -105,7 +105,7 @@ from deeptutor.services.rag.visual_assets import VisualAssetStore
 from deeptutor.services.web_source.scheduler import get_web_source_sync_scheduler
 from deeptutor.services.workspace.knowledge import workspace_id_for_kb_base_dir
 from deeptutor.utils.document_extractor import (
-    MAX_EXTRACTED_CHARS_PER_DOC,
+    MAX_PREVIEW_CHARS,
     DocumentExtractionError,
     extract_text_from_path,
     extract_text_from_path_isolated,
@@ -3234,7 +3234,7 @@ async def serve_kb_raw_file_text_preview(kb_name: str, filename: str):
     try:
         extraction_kwargs = {
             "max_bytes": DocumentValidator.MAX_FILE_SIZE,
-            "max_chars": MAX_EXTRACTED_CHARS_PER_DOC,
+            "max_chars": MAX_PREVIEW_CHARS,
         }
         if extract_text_from_path is _DEFAULT_EXTRACT_TEXT_FROM_PATH:
             text = await extract_text_from_path_isolated(target, **extraction_kwargs)

@@ -47,6 +47,8 @@ export interface FilePreviewSource {
   id?: string;
   /** The page or slide to open it at, where the preview has pages. */
   page?: number;
+  /** The heading to open it at, where the preview is its text. */
+  heading?: string;
 }
 
 // OOXML formats with a browser fallback (docx-preview / exceljs).

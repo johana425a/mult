@@ -388,6 +388,7 @@ const PreviewBody = memo(function PreviewBody({
         extractedText={source.extractedText}
         extractedTextUrl={extractedTextUrl}
         url={previewUrl}
+        heading={source.heading}
       />
     );
     if (previewUrl && kind === "office-text") {

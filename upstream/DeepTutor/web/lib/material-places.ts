@@ -6,18 +6,26 @@ import { bookRoute, questionBankRoute, readingCollectionRoute } from '@/lib/lear
 import { sessionRoute } from '@/lib/mastery-session'
 import { fileTrouble } from '@/lib/materials'
 import { saveReadingPosition } from '@/lib/reading-api'
-import { pageOf, unitOf, type PlaceInMaterial } from '@/lib/reading-place'
+import { headingOf, pageOf, unitOf, type PlaceInMaterial } from '@/lib/reading-place'
 import { openMaterialForReading } from '@/lib/reading-workspace-api'
 import { knowledgeBaseRoute, notebookRoute } from '@/lib/resource-routes'
 import type { SessionDetail } from '@/lib/session-api'
 import { activeWorkspaceId, scopedUrl } from '@/lib/workspace-scope'
 
-/** A page of the app, or a file to be shown beside the page the learner is on. */
-export type MaterialPlace =
-  | { route: string }
-  | { file: { filename: string; mimeType: string; url: string; size: number; page?: number } }
+/** A file to be shown beside the page the learner is on, and where to open it. */
+interface ShownFile {
+  filename: string
+  mimeType: string
+  url: string
+  size: number
+  page?: number
+  heading?: string
+}
 
-/** Where the learner can see a material of a goal. A file and a document of the library open at *there*. */
+/** A page of the app, or a file. */
+export type MaterialPlace = { route: string } | { file: ShownFile }
+
+/** Where the learner can see a material of a goal. A document opens at *there*, also one of a knowledge base. */
 export async function placeOfMaterial(
   pathId: string,
   source: Omit<TopicSource, 'excerpt'>,
@@ -26,15 +34,17 @@ export async function placeOfMaterial(
   const { kind, source_id: id, metadata } = source
   const workspaceId = String(metadata.content_workspace_id ?? activeWorkspaceId())
   const at = (route: string) => ({ route: scopedUrl(route, workspaceId) })
+  const file = (document?: string) =>
+    openOriginal(`/mastery-paths/topics/${encodeURIComponent(pathId)}`, source.id, there, document)
   switch (kind) {
     case 'book':
       return at(bookRoute(id, null, ''))
     case 'notebook':
       return at(notebookRoute(id))
     case 'knowledge_base':
-      return at(knowledgeBaseRoute(id))
+      return there ? file(there.name) : at(knowledgeBaseRoute(id))
     case 'file':
-      return at(knowledgeBaseRoute(String(metadata.kb_name ?? '')))
+      return file()
     case 'cowriter':
       return at(`/co-writer/${encodeURIComponent(id)}`)
     case 'question_bank':
@@ -48,7 +58,7 @@ export async function placeOfMaterial(
     default:
       return metadata.material_id
         ? at(await routeOfReading(String(metadata.material_id), source.label, workspaceId, there))
-        : await openOriginal(`/mastery-paths/topics/${encodeURIComponent(pathId)}`, source.id, there)
+        : file()
   }
 }
 
@@ -91,14 +101,19 @@ export function placeOfBookSource(
   return openOriginal(`/books/${encodeURIComponent(bookId)}`, sourceId, there)
 }
 
-/** Asks *owner*, a goal or a book, for the original of one of its materials. */
+/** Asks *owner*, a goal or a book, for the original of one of its materials, or of a *document* in it. */
 async function openOriginal(
   owner: string,
   sourceId: string,
-  there?: PlaceInMaterial
+  there?: PlaceInMaterial,
+  document?: string
 ): Promise<MaterialPlace> {
   const path = `/api${owner}/sources/${encodeURIComponent(sourceId)}/open`
-  const response = await apiFetch(apiUrl(path), { method: 'POST' })
+  const response = await apiFetch(apiUrl(path), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: document }),
+  })
   const answer = await response.json().catch(() => null)
   if (!response.ok) {
     const code = answer?.detail?.code
@@ -111,5 +126,6 @@ async function openOriginal(
     return { route: scopedUrl(route, workspace_id) }
   }
   const { filename, mime_type, url, size_bytes } = answer.item
-  return { file: { filename, mimeType: mime_type, url, size: size_bytes, page: there && pageOf(there) } }
+  const start = there && { page: pageOf(there), heading: headingOf(there) }
+  return { file: { filename, mimeType: mime_type, url, size: size_bytes, ...start } }
 }

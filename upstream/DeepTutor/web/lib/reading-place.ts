@@ -46,6 +46,11 @@ export function pageOf({ first }: PlaceInMaterial): number | undefined {
   return PAGED.includes(first[0]) ? Number(first[1]) : undefined;
 }
 
+/** The heading under which it begins, in a book or a text that has no pages. */
+export function headingOf({ first: [kind, name] }: PlaceInMaterial): string | undefined {
+  return kind === "section" ? name : undefined;
+}
+
 /** The number of its first unit in the reading library. A section has it beside its name. */
 export function unitOf({ first: [kind, name, number] }: PlaceInMaterial): number | undefined {
   const units: Record<string, string> = { page: name, slide: name, unit: name, section: number };
