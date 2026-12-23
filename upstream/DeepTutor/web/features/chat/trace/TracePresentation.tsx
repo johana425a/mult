@@ -1,9 +1,9 @@
 // Modified for DeepSteam on 2026-10-10: visible branding; upstream Apache-2.0 notices retained.
 "use client";
 import { planText } from "@/lib/plan-text";
+import { isInReadersLanguage } from "@/lib/readers-language";
 import { readPages } from "@/lib/page-list";
 import { unitPlaces } from "@/lib/reading-place";
-import { isInReadersLanguage } from "@/lib/readers-language";
 import { isWaitingForAnswer } from "@/lib/ask-user-state";
 import { PRODUCT_NAME } from "@/lib/product-brand";
 
