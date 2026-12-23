@@ -7,7 +7,7 @@ param(
     [Parameter(Mandatory = $true)][string]$NewSetup,
     [Parameter(Mandatory = $true)][string]$Work,
     [string]$OldRoot = 'D:\i\DeepSteam',
-    [string]$NewRoot = 'D:\i\DeepSteam-r11.7'
+    [string]$NewRoot = 'D:\i\DeepSteam-new'
 )
 $ErrorActionPreference = 'Stop'
 $results = [ordered]@{}

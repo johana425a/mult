@@ -1,11 +1,11 @@
 name: windows-installer
 
 # Builds a DeepSteam installer candidate from this checkout, then installs, starts, probes,
-# stops and uninstalls it on a second clean runner, and on a third installs r11.6.8 with
-# synthetic learner data, installs the candidate beside it and checks that the data moved. With a release tag (pushed tag r*, or the
-# release_tag input), an installer that passed the smoke test is attached to a DRAFT
-# pre-release for that tag. Nothing here makes a release public: a maintainer reviews the
-# draft and publishes it by hand.
+# stops and uninstalls it on a second clean runner. Two more runners each install a published
+# version (r11.6.8 and r11.7) with synthetic learner data, install the candidate beside it and
+# check that the data moved. With a release tag (pushed tag r*, or the release_tag input), an
+# installer that passed these tests is attached to a DRAFT pre-release for that tag. Nothing
+# here makes a release public: a maintainer reviews the draft and publishes it by hand.
 #
 # Code signing (docs/code-signing.md): with the ES_* secrets set, release builds (tag r* or
 # release_tag) and runs with `sign` are signed through SSL.com eSigner. Other builds stay
@@ -259,15 +259,32 @@ jobs:
           & .\.github\ci\windows_compare.ps1 -Before $before.FullName -After $after.FullName
 
   upgrade:
-    name: Upgrade from r11.6.8 keeps learner data
+    name: Upgrade from ${{ matrix.old }} keeps learner data
     needs: [package]
     if: ${{ always() && !inputs.compare_run && (needs.package.result == 'success' || inputs.reuse_run) }}
     runs-on: windows-latest
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - old: r11.6.8
+            tag: r11.6.8-settings
+            name: DeepSteam-Setup-2026.10.19-r11.6-settings-x64.exe
+            sha256: 962915fd6265d6642b3aaef7436e21a43e014242304e9735b28bcec8caea8955
+            old_root: D:\i\DeepSteam
+            new_root: D:\i\DeepSteam-new
+          # A learner's r11.7 often lies in the folder its installer named after itself.
+          - old: r11.7
+            tag: r11.7
+            name: DeepSteam-Setup-2026.12.21-r11.7-x64.exe
+            sha256: 5ea00157ecd57222acd2d87b1c3b98ba446e2b715d3c055d8527ba23878f48c5
+            old_root: D:\i\DeepSteam-r11.7
+            new_root: D:\i\DeepSteam
     env:
-      OLD_TAG: r11.6.8-settings
-      OLD_NAME: DeepSteam-Setup-2026.10.19-r11.6-settings-x64.exe
-      OLD_SHA256: 962915fd6265d6642b3aaef7436e21a43e014242304e9735b28bcec8caea8955
+      OLD_TAG: ${{ matrix.tag }}
+      OLD_NAME: ${{ matrix.name }}
+      OLD_SHA256: ${{ matrix.sha256 }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
@@ -277,7 +294,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python .github/ci/installer_artifact.py --run ${{ inputs.reuse_run || github.run_id }} --out D:\ci\setup
-      - name: Older installer from its public release (split into parts)
+      - name: Older installer from its public release (whole or split into parts)
         shell: pwsh
         run: |
           $ProgressPreference = 'SilentlyContinue'
@@ -286,14 +303,14 @@ jobs:
           $parts = @()
           foreach ($line in $assets) {
             $id, $name = $line -split "`t"
-            if ($name -like "$env:OLD_NAME.part*") {
+            if ($name -eq $env:OLD_NAME -or $name -like "$env:OLD_NAME.part*") {
               Invoke-WebRequest -Headers @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/octet-stream' } `
-                -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/assets/$id" -OutFile "D:\ci\old\$name"
-              $parts += "D:\ci\old\$name"
+                -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/assets/$id" -OutFile "D:\ci\old\$name.download"
+              $parts += "D:\ci\old\$name.download"
             }
           }
           $parts = $parts | Sort-Object
-          if ($parts.Count -ne 3) { throw "expected 3 parts, found $($parts.Count)" }
+          if (-not $parts) { throw "release $env:OLD_TAG has no $env:OLD_NAME" }
           $target = [System.IO.File]::Create("D:\ci\old\$env:OLD_NAME")
           foreach ($part in $parts) { $source = [System.IO.File]::OpenRead($part); $source.CopyTo($target); $source.Close(); Remove-Item $part }
           $target.Close()
@@ -303,12 +320,13 @@ jobs:
         shell: powershell
         run: |
           $setup = Get-ChildItem D:\ci\setup -Filter *.exe | Select-Object -First 1
-          & .\.github\ci\windows_upgrade.ps1 -OldSetup "D:\ci\old\$env:OLD_NAME" -NewSetup $setup.FullName -Work D:\ci\upgrade
+          & .\.github\ci\windows_upgrade.ps1 -OldSetup "D:\ci\old\$env:OLD_NAME" -NewSetup $setup.FullName -Work D:\ci\upgrade `
+            -OldRoot '${{ matrix.old_root }}' -NewRoot '${{ matrix.new_root }}'
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: upgrade-logs
+          name: upgrade-logs-${{ matrix.old }}
           path: D:\ci\upgrade
           retention-days: 7
 
