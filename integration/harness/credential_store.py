@@ -38,13 +38,15 @@ def crypt(data: bytes, decrypt: bool = False) -> bytes:
         kernel32.LocalFree(result.data)
 
 def main() -> None:
-    value = json.load(sys.stdin)
+    # The Host writes UTF-8 and reads it. As text, Python would take the code page of the
+    # computer, and a folder named in Chinese would be another folder or none at all.
+    value = json.load(sys.stdin.buffer)
     path = Path(value["path"])
     if not path.is_absolute() or path.name != "credentials.dpapi":
         raise ValueError("Invalid Harness credential path")
     if value["action"] == "read":
         result = json.loads(crypt(base64.b64decode(path.read_bytes()), True)) if path.exists() else {}
-        print(json.dumps(result, ensure_ascii=False))
+        print(json.dumps(result))
     elif value["action"] == "write":
         path.parent.mkdir(parents=True, exist_ok=True)
         encoded = base64.b64encode(crypt(json.dumps(value["value"], ensure_ascii=False).encode("utf-8")))

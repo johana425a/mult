@@ -179,6 +179,7 @@ Windows のプログラムどうしは、文字をコードページで受け渡
 
 - アカウント名にアクセント記号がある場合（例：José）、起動できませんでした。`whoami` はコンソールのコードページで書き、Python はパソコンのコードページで読みます。ヨーロッパの多くの Windows ではこの二つが違います。存在しない名前になり、Harness のフォルダーを本人だけのものにする `icacls` が失敗していました。アカウントを名前ではなく番号（SID）で指定します（`scripts/harness_runtime.py`）。
 - 英語や日本語の Windows で中国語の名前のフォルダーに入れると、インストールの最後の手順が失敗し、その後も起動できませんでした。アカウント名が中国語の場合も同じです。フォルダーを確かめる手順が、フォルダーの名前を表示しようとして `UnicodeEncodeError` で終わっていました。`scripts/sitecustomize.py` が、同梱の Python のすべての起動で、表示できない文字を `\u5b66` の形で書くようにします。
+- サインインの情報を保護する処理（`integration/harness/credential_store.py`）は、Host が UTF-8 で書いた依頼を、パソコンのコードページで読んでいました。中国語の Windows でも「张三」のフォルダーが「寮犱笁」という別のフォルダーになります。UTF-8 として読みます。
 - 同じフォルダーでは、スタートメニューのアンインストールの項目も作れませんでした。`WScript.Shell` は場所をコードページで扱います。ほかのショートカットと同じ `IShellLinkW` で書き、確認のときも同じ方法で読みます（`installer/DeepSteamSetup.cs`）。
 
 ## 取り込まなかった修正
@@ -204,7 +205,7 @@ Windows のプログラムどうしは、文字をコードページで受け渡
 
 `tests/test_long_windows_paths.py` が、長い場所の扱いを確認します。GitHub の Windows では、設定を無効にしてから、利用者のパソコンと同じ長さの場所で、変更前に失敗し、変更後に動くことを確かめます。
 
-`tests/test_harness_private_folder.py`、`tests/test_folder_named_in_any_script.py`、`tests/release/InstallerShortcutTests.cs` が、名前の扱いを確認します。GitHub の Windows では、アクセント記号のあるアカウントを実際に作って起動の処理を動かし、中国語の名前のフォルダーで起動の最初の手順を動かします。
+`tests/test_harness_private_folder.py`、`tests/test_harness_credential_store.py`、`tests/test_folder_named_in_any_script.py`、`tests/release/InstallerShortcutTests.cs` が、名前の扱いを確認します。GitHub の Windows では、アクセント記号のあるアカウントを実際に作って起動の処理を動かし、中国語の名前のフォルダーで起動の最初の手順を動かします。
 
 `tests/test_conversation_summary.py`、`tests/test_model_latex.py`、`tests/test_model_text_protocols.py`、`tests/test_question_sheet_import.py`、`tests/test_quiz_lookups.py`、`tests/test_mcp_replies.py`、`web/tests/mastery-study-start.spec.tsx`、`web/tests/goal-without-outline.spec.tsx` が、`dev` から取り込んだ上の修正を確認します。
 

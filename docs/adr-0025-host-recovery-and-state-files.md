@@ -34,8 +34,10 @@
 - 途中で切れた画像のような中身の破損は、画素を復号する Host にしか分かりません。Host はその画像を短い説明に置き換え、質問を続けます。
 - 回答サービス（8011）やポータルのプロセスが途中で終わると、画面は開いたままで、すべての質問が「未送信」になりました。サービスより長く動き、利用者の終了操作を知っているのはウィンドウだけなので、ウィンドウが 3 秒ごとに各ポートを確認し、接続が続けて二回拒否された場合だけ、足りないサービスを起動します。応答が遅いだけのサービスは止めません。
 - 再起動したあと 5 分以内にまた終わる場合や、起動に失敗した場合は、次の再起動まで 5 秒から最長 5 分まで間隔を広げます。起動画面が出ている間は確認を止め、終了操作は進行中の再起動が記録されるまで待ってから、すべてのサービスを停止します。ブラウザーだけで使う場合はウィンドウがないため、この確認は働きません。
+- 起動できなかった理由は、その起動の間に各サービスが書いたログから読み取り、起動画面に出します（`scripts/desktop_runtime.py`）。Hyper-V や WSL が自分用に取っておいたポートについて、Windows は「アクセス拒否」（10013、EACCES）と答えます。以前は「データフォルダーに書き込めない」と伝えていました。使用中のポートとして示し、パソコンの再起動を案内します。
+- 新しい版と旧版は別のフォルダーにあり、同じポートを使います。片方が開いたままのときは「python.exe が使用中」ではなく、前の DeepSteam がまだ動いていると伝えます。
 - Host 内で待ち手のない処理が失敗しても、プロセスは終了せず、コードだけを記録します。捕捉されない例外では従来どおり終了し、上の再起動に任せます。
 
 ## 確認
 
-`integration/harness` で `node --test test/state_files.test.mjs`、リポジトリのルートで `python -m pytest tests/test_host_recovery.py` を実行します。画像の変換は `tests/test_turn_pictures.py`、質問全体は `tests/test_user_journeys_backend.py`、破損した画像は `integration/harness/test/workspaces.test.mjs` で確認します。ウィンドウ側は `node --test desktop/service-watch.test.cjs desktop/startup.test.cjs` で確認し、Windows では `.github/ci/windows_upgrade.ps1` が実際のアプリでサービスを終了させて復帰を確かめます。実機の Windows、インストール済みのアプリ、実際のモデルでの確認は別途必要です。
+`integration/harness` で `node --test test/state_files.test.mjs`、リポジトリのルートで `python -m pytest tests/test_host_recovery.py` を実行します。画像の変換は `tests/test_turn_pictures.py`、質問全体は `tests/test_user_journeys_backend.py`、破損した画像は `integration/harness/test/workspaces.test.mjs` で確認します。ウィンドウ側は `node --test desktop/service-watch.test.cjs desktop/startup.test.cjs` で、起動できなかった理由は `desktop/test_startup_report.py` で確認し、Windows では `.github/ci/windows_upgrade.ps1` が実際のアプリでサービスを終了させて復帰を確かめます。実機の Windows、インストール済みのアプリ、実際のモデルでの確認は別途必要です。

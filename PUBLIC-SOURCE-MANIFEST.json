@@ -12,7 +12,7 @@
     "PACKAGE-MANIFEST.json",
     "PUBLIC-SOURCE-MANIFEST.json"
   ],
-  "file_count": 13052,
+  "file_count": 13053,
   "files": [
     {
       "path": ".gitattributes",
@@ -172,9 +172,9 @@
     },
     {
       "path": "PROJECT-LOG.md",
-      "bytes": 59011,
-      "sha256": "d4a5edfd75abb0e78adfe8b83de01ed6ef16cd8d5a0aa7f59882c8284dd743b4",
-      "git_blob_sha": "dc0bbf193b96e472419e8263c1c99e28aa06becf"
+      "bytes": 59358,
+      "sha256": "58466f90a1a828bec8f09cc600e21368754ab30d1afa4dcbab843ef19082c10a",
+      "git_blob_sha": "ee2843171cde5bffa1dd45543b951bc8be9cbd24"
     },
     {
       "path": "README.md",
@@ -190,9 +190,9 @@
     },
     {
       "path": "RELEASE.md",
-      "bytes": 66900,
-      "sha256": "d0d3d71734a945fddb790a3fd480ca0b086d04d95e524047b9a64f7c7423cab2",
-      "git_blob_sha": "587b784d79bb543f2a01f480f3d2cb2ec79fae82"
+      "bytes": 67785,
+      "sha256": "50c0cfb7dc3858cc7ab5c1063b858ef7484fd4065bfa5213d42d79092952d066",
+      "git_blob_sha": "4b8aff839346827a2e213a7a1d191dc950296ed2"
     },
     {
       "path": "Setup-DeepSteam-Portable.ps1",
@@ -394,15 +394,15 @@
     },
     {
       "path": "desktop/startup-copy.test.cjs",
-      "bytes": 21910,
-      "sha256": "9c83ae9199ac018346fb50e0d93b3757702dcd938dca5fef0ebaa0b4a21c7124",
-      "git_blob_sha": "c91e11fc3ca39ec57885344b4a4c00f81a0d4f4a"
+      "bytes": 22427,
+      "sha256": "a1886964594d49686c2f8472abcf10378903c2df7d579c74e75d6126395bf17e",
+      "git_blob_sha": "ed9a37fcfe2272c3bf067f196042cf4453312682"
     },
     {
       "path": "desktop/startup-locales.json",
-      "bytes": 127669,
-      "sha256": "322bdbe62abfc9d24140e88fd9590bb50b4f55e6c2631c650ae82b84572e6942",
-      "git_blob_sha": "e2f290fc5fe46241daa9931022954b77bda9092c"
+      "bytes": 127671,
+      "sha256": "504c6edf595565cf747a7b2558b25859721852e710b513f6447e58ddcdba38ef",
+      "git_blob_sha": "b2bca266ec3568be9ce2ef5003b2b0022b8fce51"
     },
     {
       "path": "desktop/startup-report.cjs",
@@ -442,9 +442,9 @@
     },
     {
       "path": "desktop/test_startup_report.py",
-      "bytes": 16243,
-      "sha256": "d302c04e17fe02968538e641200dbf0d40aa86b504c5cd470c72bded01ad8b44",
-      "git_blob_sha": "c615fe1fe1d9636e0f6e8588f39b6e88cd9bf87d"
+      "bytes": 18917,
+      "sha256": "8fe7ff060c62eaeb30c0b1f7734d8a145a5dcba3390aca8f04ae4c3470406bed",
+      "git_blob_sha": "78958cb120309887c7267bcaa9ac1b8250674d9b"
     },
     {
       "path": "desktop/transport-electron-fixture.cjs",
@@ -652,9 +652,9 @@
     },
     {
       "path": "docs/adr-0025-host-recovery-and-state-files.md",
-      "bytes": 8926,
-      "sha256": "962de98b5926259834b1ee5942f6e98117ce2b9781f3826205d9f253b3103dd3",
-      "git_blob_sha": "944df8542855c0a02bd98b62de3ac3657ae33103"
+      "bytes": 9726,
+      "sha256": "bef5ad567e2cb15c0092a9e92c8a13d260a6cc23f55534276b78b9c94af4a2ff",
+      "git_blob_sha": "0adc3270cceebf405f3560b073767b55e9c04c33"
     },
     {
       "path": "docs/adr-0026-sidebar-remount-and-motion.md",
@@ -706,9 +706,9 @@
     },
     {
       "path": "docs/adr-0034-deeptutor-upstream-fixes.md",
-      "bytes": 27864,
-      "sha256": "0b024a10d1fe7cfcb5fbd085e80425fc6877f6fbb975d6a624b22c31c2472ea7",
-      "git_blob_sha": "1a3786661ca4152ad4aa1caddfec001d169a68b0"
+      "bytes": 28260,
+      "sha256": "60eef3b20e381cc610cbd47d3ced02a4349c4b69685476ff4aba8e0d0e1a7bf0",
+      "git_blob_sha": "f9803baa574e4aba56180db6e12b44b433a6f3ef"
     },
     {
       "path": "docs/adr-0035-mastery-course-flow.md",
@@ -1300,9 +1300,9 @@
     },
     {
       "path": "docs/release-r11.9super.md",
-      "bytes": 11970,
-      "sha256": "c0c1024c685894fe056e7223afb11a372004e6cf3f4ba6a6ac4ebf53f5d0bd6c",
-      "git_blob_sha": "49bfe853fe87980c485f2bbf9d0e2e8ff3497347"
+      "bytes": 12392,
+      "sha256": "b8cd4affb702544091d7a915ea584eb05c55daa87a4e62cb430fb1ee11b41fe0",
+      "git_blob_sha": "6b1d07ed5f3803cbe55b3284ce1e93a274145e59"
     },
     {
       "path": "docs/release-workflow.md",
@@ -1342,9 +1342,9 @@
     },
     {
       "path": "docs/validation.md",
-      "bytes": 35072,
-      "sha256": "8bde2b78366897c3de02c596bb8b76eeede7ca22dc42abc2a088be338ec17f08",
-      "git_blob_sha": "18f34942d4bfe16a9b75cea851f8c5734267f97f"
+      "bytes": 36270,
+      "sha256": "795b92b2812af8ea79896933c24966611d42c144253adc22ba1ebf857b39f769",
+      "git_blob_sha": "ad630c15383bb96693dc6ae6078e988c7110392a"
     },
     {
       "path": "installer/DOCUMENT-RELEASE.md",
@@ -2044,9 +2044,9 @@
     },
     {
       "path": "integration/harness/credential_store.py",
-      "bytes": 2748,
-      "sha256": "f657024c28a0cd2e9b0b410367d34c5ae8b6048bbffc91f34d9a956f54f67dfb",
-      "git_blob_sha": "a27462cd9d248b7503697b8eef3c83e2c1099e8b"
+      "bytes": 2911,
+      "sha256": "cb75bbda2af6dcd1eb68e6d6ad8252e0ac3b5c22e928922ef9747a92933da8d8",
+      "git_blob_sha": "e54e57e8183e2c24c6e50de7d24ca4b7b3d39bb4"
     },
     {
       "path": "integration/harness/credentials.mjs",
@@ -6964,9 +6964,9 @@
     },
     {
       "path": "scripts/desktop_runtime.py",
-      "bytes": 22847,
-      "sha256": "a1162eac4c9ee9eb9c6fa23c1a3b807d798971a06e3755c6a76c143cf90bfb29",
-      "git_blob_sha": "ce37d66cad3db203b208a2c5880f655d14bb0c36"
+      "bytes": 23749,
+      "sha256": "84edb9c2596c4c953a19716831b555aa00491e2bb44ef0df0c477cdea3494ec6",
+      "git_blob_sha": "273cda3f384c90b2479af9d6df73a5d97db1e6e6"
     },
     {
       "path": "scripts/document_job_worker.py",
@@ -8703,6 +8703,12 @@
       "git_blob_sha": "c25a09327f443c856184098c3a0bd01c3188200a"
     },
     {
+      "path": "tests/test_harness_credential_store.py",
+      "bytes": 2546,
+      "sha256": "ddcf58242b827b7a64ed3e1b2e8d7b219b613c1c44502c53ce6e622cabf5f369",
+      "git_blob_sha": "c549ba18193f57c6f5fa048557eae6125ef3ed8b"
+    },
+    {
       "path": "tests/test_harness_long_delivery.py",
       "bytes": 8245,
       "sha256": "25d440074ea1e35ef274b48fd64e9c7a7afa934f4426bf59af8824408da50d47",
@@ -9454,9 +9460,9 @@
     },
     {
       "path": "tests/test_word_drafts.py",
-      "bytes": 12994,
-      "sha256": "9578be1192ad73fdbdd3178ab3569f8c32d56084501c2e6a63e74b9543a69ab2",
-      "git_blob_sha": "a3896d132ccc32a1f2868a25b5df5ba4dd48eaaa"
+      "bytes": 13271,
+      "sha256": "fbef1ef2c17e34bc2f61faca00330d9030e5d0e9e6d5d0bc738cf682b38870bd",
+      "git_blob_sha": "92ecf6efc46af9eaec525aeaf48a650e363e73ba"
     },
     {
       "path": "tests/test_word_export_formulas.py",

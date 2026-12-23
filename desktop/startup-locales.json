@@ -270,11 +270,11 @@
    "kept": "学习记录、工作区与模型设置都已保留。",
    "port_in_use": {
     "title": "有端口被其他程序占用",
-    "cause": "{services} 需要的端口 {ports} 正在被{holder}使用。",
+    "cause": "{services}需要的端口 {ports} 正在被{holder}使用。",
     "fix_deepsteam": "先在任务栏托盘中退出之前的 DeepSteam（或重启电脑），然后点“重试启动”。",
     "fix_other": "关闭{holder}，或重启电脑，然后点“重试启动”。"
    },
-   "holder_deepsteam": "之前未退出的 DeepSteam",
+   "holder_deepsteam": "之前未退出的 DeepSteam ",
    "holder_named": "“{name}”",
    "holder_unknown": "另一个程序",
    "service_exited": {
@@ -466,7 +466,7 @@
     "fix_deepsteam": "請從系統匣圖示結束先前的 DeepSteam（或重新啟動電腦），然後選擇「再試一次」。",
     "fix_other": "請關閉{holder}或重新啟動電腦，然後選擇「再試一次」。"
    },
-   "holder_deepsteam": "仍在執行的先前 DeepSteam",
+   "holder_deepsteam": "仍在執行的先前 DeepSteam ",
    "holder_named": "「{name}」",
    "holder_unknown": "另一個程式",
    "service_exited": {
@@ -658,7 +658,7 @@
     "fix_deepsteam": "タスクトレイから以前の DeepSteam を終了する（または PC を再起動する）と、「もう一度試す」で起動できます。",
     "fix_other": "{holder}を閉じるか PC を再起動してから、「もう一度試す」を選んでください。"
    },
-   "holder_deepsteam": "終了していない以前の DeepSteam",
+   "holder_deepsteam": "終了していない以前の DeepSteam ",
    "holder_named": "「{name}」",
    "holder_unknown": "別のプログラム",
    "service_exited": {

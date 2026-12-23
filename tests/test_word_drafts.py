@@ -266,6 +266,9 @@ def with_part(data: bytes, name: str, content: bytes) -> bytes:
         (word(run("text")), {"_DOCX_MAX_TEXT_BYTES": 9}, "{{title}} is too large to unpack here."),
         (word(run("text")), {"_DOCX_MAX_UNPACKED_BYTES": 9}, "{{title}} is too large to unpack here."),
     ],
+    # Without names pytest writes the whole file into the name of the test, which it keeps in an
+    # environment variable, and Windows allows 32,767 characters there.
+    ids=["text", "broken-zip", "old-doc", "empty", "broken-xml", "long-draft", "large-part", "large-file"],
 )
 def test_a_refused_file_gets_a_sentence_that_the_page_translates(
     data, limits, sentence, monkeypatch
