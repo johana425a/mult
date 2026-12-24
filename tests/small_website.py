@@ -17,11 +17,13 @@ class Website:
     def __init__(self) -> None:
         self.pages: dict[str, object] = {"/robots.txt": 404}
         self.asked: list[str] = []
+        self.headers: dict[str, dict[str, str]] = {}  # of the last request for a path
         site = self
 
         class Answer(BaseHTTPRequestHandler):
             def do_GET(self):
                 site.asked.append(self.path)
+                site.headers[self.path] = dict(self.headers)
                 headers, page = {}, site._next(self.path)
                 if isinstance(page, tuple):
                     headers, page = page

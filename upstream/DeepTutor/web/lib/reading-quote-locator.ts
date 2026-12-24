@@ -38,8 +38,8 @@ const SOFT_PUNCTUATION = /\p{P}/u;
  * DeepSteam: the model reads and quotes an exponent as one ("10⁻⁷"); the page
  * draws it as plain, smaller characters ("10", "−7").
  */
-const RAISED = "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁽⁾ⁿⁱˣʸ−–";
-const PLAIN = "0123456789+-()nixy--";
+const RAISED = "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁽⁾ⁿⁱˣʸ−–₀₁₂₃₄₅₆₇₈₉";
+const PLAIN = "0123456789+-()nixy--0123456789";
 
 function plainExponent(char: string): string {
   const at = RAISED.indexOf(char);

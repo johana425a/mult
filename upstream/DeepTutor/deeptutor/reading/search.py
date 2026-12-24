@@ -36,7 +36,11 @@ SNIPPET_RADIUS = 140
 # any whitespace run, and the punctuation families that get transliterated
 # (curly vs straight quotes, en/em dashes, CJK vs ASCII commas).
 _WS_RUN = re.compile(r"\s+")
-_SOFT_PUNCT = re.compile(r"[‘’“”–—\-_'\"`,\uff0c\u3001;\uff1b:\uff1a.\u3002!\uff01?\uff1f()\uff08\uff09\[\]\u3010\u3011]")
+_SOFT_PUNCT = re.compile(
+    r"[*\\~$|‘’“”–—\-_'\"`,\uff0c\u3001;\uff1b:\uff1a.\u3002!\uff01?\uff1f()\uff08\uff09\[\]\u3010\u3011]"
+)
+# A web page is kept as Markdown, and nobody quotes the addresses of its links.
+_LINK_TARGET = re.compile(r"\]\((?:https?:|/api/)[^()\s]*\)")
 # ``\w`` is Unicode-aware for str patterns, so this keeps CJK together too.
 _TERM_SPLIT = re.compile(r"\W+", re.UNICODE)
 # Terms this short carry no signal in the ranking fallback (English stop-ish
@@ -81,7 +85,8 @@ class SearchResult:
 
 def normalise(text: str) -> str:
     """Collapse whitespace and soften punctuation for tolerant comparison."""
-    return _WS_RUN.sub(" ", _SOFT_PUNCT.sub("", plain_exponents(text or ""))).strip().lower()
+    words = _LINK_TARGET.sub("]", plain_exponents(text or ""))
+    return _WS_RUN.sub(" ", _SOFT_PUNCT.sub("", words)).strip().lower()
 
 
 def terms_of(query: str) -> tuple[str, ...]:

@@ -348,6 +348,7 @@ class ReadingIngestionService:
         markdown, assets = await localize_snapshot_images(
             strip_leading_snapshot_provenance(outcome.markdown),
             record.material_id,
+            page_url=outcome.url or record.source_url,
             fetcher=self._image_fetcher,
         )
         # A long page takes a while to store, and nothing else would answer meanwhile.

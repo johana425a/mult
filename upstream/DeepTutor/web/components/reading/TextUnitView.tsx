@@ -37,6 +37,7 @@ import {
   type ReaderDisplayPreferences,
   type ReaderTheme,
 } from "@/lib/reading-display-preferences";
+import { markdownWords } from "@/lib/markdown-words";
 import {
   activeReaderHeading,
   extractReaderHeadings,
@@ -362,10 +363,12 @@ export function TextUnitView({
     text,
   ]);
 
-  const pageHeadings = useMemo(
-    () => extractReaderHeadings([text], locator),
-    [locator, text],
-  );
+  const pageHeadings = useMemo(() => {
+    const headings = extractReaderHeadings([text], locator);
+    return isWebMarkdown
+      ? headings.map((heading) => ({ ...heading, title: markdownWords(heading.title) }))
+      : headings;
+  }, [isWebMarkdown, locator, text]);
 
   useEffect(() => {
     if (!isWebMarkdown) return;

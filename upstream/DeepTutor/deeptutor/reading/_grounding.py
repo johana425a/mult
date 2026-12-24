@@ -11,7 +11,9 @@ if TYPE_CHECKING:
 
 MAX_GROUNDING_CONTEXT_CHARS = 6_000
 
-_PLAIN_EXPONENTS = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁽⁾ⁿⁱˣʸ−–", "0123456789+-()nixy--")
+_PLAIN_EXPONENTS = str.maketrans(
+    "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁽⁾ⁿⁱˣʸ−–₀₁₂₃₄₅₆₇₈₉", "0123456789+-()nixy--0123456789"
+)
 
 
 def plain_exponents(text: str) -> str:

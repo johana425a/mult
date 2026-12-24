@@ -10,6 +10,7 @@ from urllib.parse import urldefrag, urljoin, urlparse
 
 from lxml import etree
 
+from deeptutor.services.web_source.markdown import plain_heading
 from deeptutor.services.web_source.page_text import page_markdown, parse_page
 
 # ── Navigation extraction ────────────────────────────────────────────
@@ -182,10 +183,7 @@ def extract_headings(markdown: str) -> list[dict]:
         m = re.match(r"^(#{1,6})\s+(.+)$", line)
         if m:
             level = len(m.group(1))
-            text = m.group(2).strip()
-            # Remove trailing markdown (links, formatting)
-            clean = re.sub(r"\[([^]]*)\]\([^)]*\)", r"\1", text)
-            clean = re.sub(r"[*`_~]", "", clean).strip()
+            clean = plain_heading(m.group(2))
             slug = re.sub(r"[^a-z0-9\s-]", "", clean.lower())
             slug = re.sub(r"\s+", "-", slug).strip("-")
             headings.append({"level": level, "text": clean, "slug": slug})

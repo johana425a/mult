@@ -45,6 +45,7 @@ from deeptutor.reading.models import (
 )
 from deeptutor.reading.office_layout import OFFICE_EXTRACTOR, lay_out, reading_notes
 from deeptutor.reading.titles import own_title
+from deeptutor.services.web_source.markdown import plain_heading
 from deeptutor.utils.document_images import (
     EmbeddedImage,
     build_marker,
@@ -599,7 +600,7 @@ def split_markdown_by_headings(
         if not fence_marker:
             heading = _MD_HEADING.match(line.rstrip("\n"))
             if heading:
-                title = _clean_heading_title(heading.group("title"))
+                title = plain_heading(heading.group("title"))
                 if title:
                     boundaries.append((offset, len(heading.group("marks")), title))
         offset += len(line)
@@ -626,12 +627,6 @@ def split_markdown_by_headings(
             units.append(piece)
             outline.append(OutlineEntry(locator=len(units), title=title, level=level))
     return tuple(units), tuple(outline)
-
-
-def _clean_heading_title(title: str) -> str:
-    """Remove inline Markdown decoration from a heading used as a UI label."""
-    clean = re.sub(r"\[([^]]*)\]\([^)]*\)", r"\1", title)
-    return re.sub(r"[*`_~]", "", clean).strip()
 
 
 def _hard_split(block: str, limit: int) -> list[str]:

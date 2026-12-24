@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 from types import SimpleNamespace
 from unittest import mock
+from urllib.parse import quote
 
 import pytest
 
@@ -21,7 +22,10 @@ from deeptutor.reading.catalog_models import IngestionStatus, SourceKind  # noqa
 from deeptutor.reading.catalog_store import ReadingCatalogStore  # noqa: E402
 from deeptutor.reading.documents import ingest_document  # noqa: E402
 from deeptutor.reading.ingestion import ReadingIngestionService  # noqa: E402
+from deeptutor.reading.models import Annotation, TextPositionSelector, TextQuoteSelector  # noqa: E402
+from deeptutor.reading.service import verify_quote  # noqa: E402
 from deeptutor.reading.store import ReadingStore  # noqa: E402
+from deeptutor.services.web_source import snapshot_assets  # noqa: E402
 from deeptutor.tools import web_fetch  # noqa: E402
 from deeptutor.utils.document_validator import DocumentValidator  # noqa: E402
 from integration import shared_document_extraction as reader  # noqa: E402
@@ -91,6 +95,35 @@ class Library:
 @pytest.fixture
 def library(tmp_path):
     return Library(tmp_path / "reading")
+
+
+def test_the_pictures_of_a_page_stay_with_it(site, library, monkeypatch):
+    monkeypatch.setattr(snapshot_assets, "SNAPSHOT_IMAGES_S", 3.0)
+    figures = [f"/figure({number}).png" for number in range(40)]
+    site.pages |= {quote(name): ("image/png", b"\x89PNG\r\n\x1a\n" + name.encode()) for name in figures}
+    lost = '<p><img src="/lost.png" alt="结构式"></p><p><img src="/drawing.svg"></p>'
+    pictures = "".join(f'<p><img src="{name}" alt="图"></p>' for name in figures)
+    site.pages["/page"] = PAGE.replace("</article>", f"{pictures}{lost}</article>")
+    record = library.bring(site.address + "/page")
+    words = library.words(record)
+    assert words.count(f"![图](/api/reading/materials/{record.material_id}/assets/") == 40
+    # What could not be fetched is a link, and nothing is loaded from outside when the page is read.
+    assert f"[🖼 结构式]({site.address}/lost.png)" in words
+    assert f"[🖼 127.0.0.1]({site.address}/drawing.svg)" in words
+    assert "![图](http" not in words
+    # Some websites give a picture only to a page of their own.
+    assert site.headers["/figure%281%29.png"]["Referer"] == site.address + "/"
+
+
+def test_a_page_does_not_wait_for_a_picture_that_never_comes(site, library, monkeypatch):
+    monkeypatch.setattr(snapshot_assets, "SNAPSHOT_IMAGES_S", 0.2)
+
+    async def for_ever(_url):
+        await asyncio.sleep(3600)
+
+    library.service._image_fetcher = for_ever
+    site.pages["/page"] = PAGE.replace("</article>", '<img src="/slow.png" alt="图一"></article>')
+    assert f"[🖼 图一]({site.address}/slow.png)" in library.words(library.bring(site.address + "/page"))
 
 
 def test_a_page_is_read_as_a_page(site, library):
@@ -228,3 +261,24 @@ def test_only_what_can_be_read_is_called_a_duplicate(site, library, monkeypatch)
     addresses = [site.address + path for path in ("/page", "/lecture.pdf", "/missing")] + ["nothing"]
     told = asyncio.run(routes.duplicate_check(routes.DuplicateCheckRequest(urls=addresses)))
     assert [match["material"]["material_id"] for match in told["matches"]] == [page.material_id]
+
+
+def test_a_passage_of_a_web_page_can_be_marked(site, library):
+    """The page sends what the learner sees and where: a place in the page, not in its Markdown."""
+    site.pages["/page"] = PAGE.replace("反应速率", '<b>反应</b><a href="/rate">速率</a>')
+    record = library.bring(site.address + "/page")
+    seen = "米氏常数 Km 是反应速率达到最大速率一半"
+    assert seen not in library.words(record)
+    selectors = (TextQuoteSelector(exact=seen, prefix="酶动力学"), TextPositionSelector(start=4, end=4 + len(seen)))
+    saved = library.store.save_annotation(
+        record.material_id, Annotation(annotation_id="", locator=1, quote=seen, selectors=selectors)
+    )
+    assert (saved.quote, saved.selectors) == (seen, selectors)
+
+
+@pytest.mark.parametrize("quote", ["米氏常数 Km 是反应速率达到最大速率一半", "**反应**[速率]", "是反应速率达到"])
+def test_a_quotation_of_a_web_page_is_recognised_without_its_markdown(site, library, quote):
+    site.pages["/page"] = PAGE.replace("反应速率", '<b>反应</b><a href="/rate">速率</a>')
+    record = library.bring(site.address + "/page")
+    assert verify_quote(library.store, record.material_id, 1, quote).verified
+    assert not verify_quote(library.store, record.material_id, 1, "竞争性抑制剂使 Km 增大").verified

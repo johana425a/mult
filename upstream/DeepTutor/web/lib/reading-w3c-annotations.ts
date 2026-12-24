@@ -1,3 +1,4 @@
+import { markdownWords } from "@/lib/markdown-words";
 import type { AnnotationItem, ReadingTextSelector } from "@/lib/reading-api";
 
 export interface W3CTextAnnotation {
@@ -68,7 +69,11 @@ export function resolveTextSelectors(
     ];
   }
 
-  const candidates = occurrences(text, exact);
+  // A quotation of the assistant may bring the signs of the page's Markdown along.
+  const asWritten = occurrences(text, exact);
+  const candidates = asWritten.length
+    ? asWritten
+    : occurrences(text, exact.split("\n").map(markdownWords).join("\n"));
   const contextual = candidates.filter(({ start, end }) => {
     if (quoteSelector?.type !== "TextQuoteSelector") return true;
     const prefixMatches =

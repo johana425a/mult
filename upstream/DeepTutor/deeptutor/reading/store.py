@@ -1519,6 +1519,10 @@ class ReadingStore:
             raise ReadingError("annotations may contain at most one selector of each type")
         quote_selector = quote_selectors[0] if quote_selectors else None
         position_selector = position_selectors[0] if position_selectors else None
+        if manifest.content_format == "web_markdown":
+            # The selectors speak of the page as the reader sees it. The signs of its
+            # Markdown, which stand in the unit, are not there.
+            quote_selector = position_selector = None
         if annotation.selectors:
             unit_text = self.unit_text(material_id, annotation.locator)
         else:
