@@ -16,8 +16,12 @@ from scripts import workspace_document_reader as reader  # noqa: E402
 PLAIN = 'Helvetica'
 
 
-def a_page(*pieces, names: dict[str, str] | None = None, characters: dict[str, dict[int, str]] | None = None) -> bytes:
-    """A line made of pieces (font, text, raised); a font can name its glyphs, or say which characters they are."""
+def a_page(*pieces, names: dict[str, str] | None = None, characters: dict[str, dict[int, str]] | None = None,
+           inside: bool = False) -> bytes:
+    """A line made of pieces (font, text, raised); a font can name its glyphs, or say which characters they are.
+
+    ``inside`` writes the fonts into the page, instead of a pointer to them.
+    """
     names, characters = names or {}, characters or {}
     fonts = list(dict.fromkeys([PLAIN, *(font for font, *_ in pieces)]))
     show, x = '', 72.0
@@ -41,7 +45,7 @@ def a_page(*pieces, names: dict[str, str] | None = None, characters: dict[str, d
         # Every glyph is 0.6 of the size wide, so that the pieces stand side by side.
         objects.append(f'<</Type/Font/Subtype/Type1/BaseFont/{font}/FirstChar 0/LastChar 255/Widths[{"600 " * 256}]{extra}>>')
         places.append(len(objects))
-    resources = ' '.join(f'/F{index} {place} 0 R' for index, place in enumerate(places))
+    resources = ' '.join(f'/F{index} ' + (objects[place - 1] if inside else f'{place} 0 R') for index, place in enumerate(places))
     objects[2] = f'<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents 4 0 R/Resources<</Font<<{resources}>>>>>>'
     return ('%PDF-1.4\n' + ''.join(f'{number} 0 obj\n{content}\nendobj\n' for number, content in enumerate(objects, 1))
             + 'trailer<</Root 1 0 R>>').encode('latin-1')
@@ -111,6 +115,10 @@ class PdfSigns(unittest.TestCase):
     def test_letters_that_are_only_numbered(self) -> None:
         # The European Molecular Biology Organization's journal of 2000 says nothing about its letters.
         self.assertEqual(self.read(('AdvP6F00', '\x01\x02\x03'), names={'AdvP6F00': '1/C69/C117/C114'}), 'Eur')
+
+    def test_a_font_that_is_written_into_the_page_itself(self) -> None:
+        # Nobody can ask for the names of its glyphs, and the question made the whole document "damaged".
+        self.assertEqual(self.read(('Symbol', 'a'), (PLAIN, ' and 10 '), ('AdvP3F4C13', 'm'), (PLAIN, 'M'), inside=True), 'α and 10 μM')
 
     def test_a_font_without_a_proof_stays_as_it_is(self) -> None:
         self.assertEqual(self.read((PLAIN, '10 '), ('AdvUnknown', 'm'), (PLAIN, 'M')), '10 mM')

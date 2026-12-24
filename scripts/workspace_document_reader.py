@@ -693,14 +693,18 @@ def _glyph_names(page: Any, font: str) -> dict[str, str]:
     """The names of the glyphs of a font, by the characters that the text of the page gives for them."""
     names: dict[str, set[str]] = {}
     for xref, _, _, name, *_ in page.get_fonts(full=True):
-        # The library knows no more than 31 characters of the name of a font.
-        if name[:31].rsplit("+", 1)[-1] != font:
+        # A font that is written into the page itself has no number, so its names cannot be asked
+        # for. The library knows no more than 31 characters of the name of a font.
+        if not xref or name[:31].rsplit("+", 1)[-1] != font:
             continue
+        kind, listed = page.parent.xref_get_key(xref, "Encoding/Differences")
+        if kind == "xref":
+            listed = page.parent.xref_object(int(listed.split()[0]))
         code = 0
-        for glyph, number in re.findall(r"/([^\s/\[\]<>()]+)|(\d+)", page.parent.xref_get_key(xref, "Encoding/Differences")[1]):
+        for glyph, number in re.findall(r"/([^\s/\[\]<>()]+)|(\d{1,9})", listed):
             if number:
                 code = int(number)
-            else:
+            elif code < 0x100:
                 names.setdefault(chr(code), set()).add(glyph)
                 code += 1
     return {character: glyphs.pop() for character, glyphs in names.items() if len(glyphs) == 1}
