@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from integration.workspace_document_inventory import InventoryStore, _iterators
+from integration.workspace_document_inventory import InventoryStore, KEPT_LISTS, _iterators
 
 
 class InventoryTests(unittest.TestCase):
@@ -51,15 +51,36 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(len({row['path'] for row in rows}), 723)
         self.assertEqual(end['total_discovered'], 723)
 
-    def test_refresh_versions_and_old_snapshot(self):
-        (self.workspace / 'a.md').write_text('one')
-        rows, old = self.all_pages()
+    def test_a_folder_is_listed_as_it_is_now(self):
+        for name in ('a.md', 'old.md'):
+            (self.workspace / name).write_text('one')
+        first, old = self.all_pages()
+        self.assertEqual([row['path'] for row in sorted(first, key=lambda row: row['path'])], ['a.md', 'old.md'])
         (self.workspace / 'b.pdf').write_bytes(b'pdf')
-        unchanged, _ = self.all_pages()
-        self.assertEqual(len(unchanged), 1)
-        current, new = self.all_pages(refresh=True)
-        self.assertEqual(len(current), 2)
-        self.assertNotEqual(old['inventory_id'], new['inventory_id'])
+        (self.workspace / 'a.md').write_text('longer now')
+        (self.workspace / 'old.md').unlink()
+        # Also after a restart, when the first list is still in the database.
+        for store in (self.store, InventoryStore(self.state)):
+            rows, new = self.all_pages(store)
+            self.assertEqual({row['path']: row['bytes'] for row in rows}, {'a.md': 10, 'b.pdf': 3})
+            self.assertNotEqual(old['inventory_id'], new['inventory_id'])
+
+    def test_a_list_under_way_goes_on_beside_newer_ones(self):
+        for n in range(300):
+            (self.workspace / ('%d.txt' % n)).write_text('x')
+        cursor = self.store.page(self.workspace, {})['next_cursor']
+        for _ in range(KEPT_LISTS - 1):
+            self.all_pages()
+        rows, _ = self.all_pages(cursor=cursor)
+        self.assertEqual(len(rows), 200)
+        with self.store.connect() as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM inventories').fetchone()[0], KEPT_LISTS)
+        # Older ones leave with everything that belongs to them.
+        self.all_pages()
+        self.assertFalse(self.store.page(self.workspace, {'cursor': cursor})['ok'])
+        with self.store.connect() as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM entries').fetchone()[0], 300 * KEPT_LISTS)
+            self.assertEqual(db.execute('SELECT count(*) FROM directories').fetchone()[0], KEPT_LISTS)
 
     def test_scope_tamper_traversal_and_private_directory(self):
         (self.workspace / '.ssh').mkdir()

@@ -26,6 +26,7 @@ ROOT = Path(__file__).resolve().parents[1]
 EXCLUDED_DIRS = frozenset({'.git', 'node_modules', '.deeptutor', '__pycache__',
                            '.dsh', '.codex', '.ssh'})
 SCAN_BATCH = 250
+KEPT_LISTS = 5
 _iterators = {}
 _lock = threading.RLock()
 
@@ -114,6 +115,17 @@ class InventoryStore:
         except (ValueError, KeyError, TypeError, UnicodeError):
             raise ValueError('The document catalog cursor is invalid. Scan again.') from None
 
+    @staticmethod
+    def _forget_older(db, scope):
+        """Keep the last few lists of a folder: another conversation may be going through one."""
+        for (inventory,) in db.execute('''SELECT id FROM inventories WHERE scope=?
+                                          ORDER BY created DESC,rowid DESC LIMIT -1 OFFSET ?''', (scope, KEPT_LISTS)).fetchall():
+            db.execute('DELETE FROM entries WHERE inventory=?', (inventory,))
+            db.execute('DELETE FROM directories WHERE inventory=?', (inventory,))
+            db.execute('DELETE FROM inventories WHERE id=?', (inventory,))
+            for key in [key for key in _iterators if key[1] == inventory]:
+                _iterators.pop(key)[1].close()
+
     def _scan(self, db, inventory, root):
         """Advance at most 250 directory entries, never load a full tree."""
         remaining = SCAN_BATCH
@@ -194,13 +206,13 @@ class InventoryStore:
                     if row is None:
                         raise ValueError('The document catalog is unavailable. Scan again.')
                 else:
+                    # Look at the folder itself. An earlier list hides what the
+                    # learner has put there, changed or deleted since.
                     offset = 0
-                    row = None if payload.get('refresh') else db.execute(
-                        'SELECT id FROM inventories WHERE scope=? ORDER BY created DESC LIMIT 1', (scope,)).fetchone()
-                    inventory = row['id'] if row else 'inventory_' + uuid.uuid4().hex
-                    if row is None:
-                        db.execute('INSERT INTO inventories(id,scope,created) VALUES (?,?,?)', (inventory, scope, time.time()))
-                        db.execute('INSERT INTO directories(inventory,path) VALUES (?,?)', (inventory, relative))
+                    inventory = 'inventory_' + uuid.uuid4().hex
+                    db.execute('INSERT INTO inventories(id,scope,created) VALUES (?,?,?)', (inventory, scope, time.time()))
+                    db.execute('INSERT INTO directories(inventory,path) VALUES (?,?)', (inventory, relative))
+                    self._forget_older(db, scope)
                 self._scan(db, inventory, root)
                 rows = db.execute('SELECT * FROM entries WHERE inventory=? AND id>? ORDER BY id LIMIT ?',
                                   (inventory, offset, limit)).fetchall()

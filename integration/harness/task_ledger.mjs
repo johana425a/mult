@@ -13,7 +13,7 @@ const betterPlace = (known, other) => known === undefined || other !== undefined
 /** The first read takes over what was listed or noted of a file. A version that was read stays available under its own key. */
 function supersede(ledger, priorKey, key) {
   const prior = ledger.sources[priorKey], source = ledger.sources[key], read = hasBeenRead(prior);
-  const kept = ['supported','bytes','mtime_ns', ...(read ? [] : ['source_summary','output_references','notes_provenance'])];
+  const kept = ['supported','bytes','mtime_ns','listed', ...(read ? [] : ['source_summary','output_references','notes_provenance'])];
   for (const field of kept) if (prior[field] !== undefined) source[field] ??= prior[field];
   source.location = betterPlace(source.location, prior.location);
   for (const alias of Object.keys(ledger.aliases ?? {})) if (ledger.aliases[alias] === priorKey) ledger.aliases[alias] = key;
@@ -139,11 +139,12 @@ export async function createTaskLedger(profile, options = {}) {
       ...(!source.complete && source.pending_units?.length ? { pending_units: ranges(source.pending_units) } : {}),
       ...(source.native_delivered_locators?.length ? { pages_returned: ranges(source.native_delivered_locators) } : {}),
       ...(source.coverage?.visual_review_required ? { visual_review_required: true } : {}),
+      ...(source.gone ? { no_longer_in_folder: true } : {}),
       ...(source.source_summary ? { has_saved_summary: true } : {}),
       ...(source.output_references?.length ? { output_reference_count: source.output_references.length } : {}) };
   }
   const byName = new Intl.Collator(undefined, { numeric: true }).compare;
-  const isLeft = source => !source.complete && source.supported !== false;
+  const isLeft = source => !source.complete && source.supported !== false && !source.gone;
   /** The files by name. The order does not change while they are read, or a reader that goes page by page skips some. */
   function listed(ledger, folder) {
     const inside = folder && normalized(folder).replace(/\/+$/, '').toLowerCase();
@@ -157,7 +158,7 @@ export async function createTaskLedger(profile, options = {}) {
   }
   const nextLeft = sources => sources.filter(isLeft).slice(0, 5).map(placeOf);
   function state(ledger) {
-    const sources = Object.values(ledger.sources).filter(source => !source.archived);
+    const sources = Object.values(ledger.sources).filter(source => !source.archived && !source.gone);
     const completed = sources.filter(source => source.complete).length;
     const unsupported = sources.filter(source => source.supported === false).length;
     return { manifest_complete: ledger.manifest_complete,
@@ -178,6 +179,19 @@ export async function createTaskLedger(profile, options = {}) {
   const fresh = (key, prior) => ({ path: key, ...(prior?.location ? { location: prior.location } : {}),
     ...(prior?.source_identity ? { source_identity: prior.source_identity } : {}), units: [], complete: false, status: 'pending' });
   const knownPlaces = ledger => listed(ledger).slice(0, 12).map(placeOf);
+  /** A folder is named as the tools take it. The opened folder itself is ''. */
+  async function folderPlace(id, folder) {
+    const binding = folder ? await Promise.resolve(options.resolveSource?.(id, folder, {})).catch(() => null) : null;
+    return binding?.location ?? folder;
+  }
+  /** A file that the whole list of its folder no longer holds was moved or deleted. What was read of it stays. */
+  function leaveOutGone(ledger, folder, list) {
+    const outside = !folder || folder === '.' ? placeRank : () => 0;
+    for (const source of listed(ledger, folder)) {
+      if (!source.listed || source.listed === list || outside(placeOf(source))) continue;
+      if (hasBeenRead(source)) source.gone = true; else delete ledger.sources[source.path];
+    }
+  }
   const api = {
     async recordTeaching(id, references) {
       const ledger = await load(id), keys = new Set();
@@ -205,6 +219,7 @@ export async function createTaskLedger(profile, options = {}) {
       const digest = result.document?.sha256;
       let source = ledger.sources[key];
       if (!source || digest && source.sha256 && digest !== source.sha256) source = fresh(key, source);
+      delete source.gone;
       source.sha256 = digest ?? source.sha256;
       source.unit_count = result.document?.unit_count ?? source.unit_count;
       source.delivered_units ??= {};
@@ -244,7 +259,7 @@ export async function createTaskLedger(profile, options = {}) {
       source.engine = result.engine ?? result.parser?.engine ?? source.engine;
       ledger.sources[key] = source; await save(id, ledger);
     },
-    async manifest(id, entries, complete, cursor = null, metadata = {}) {
+    async manifest(id, entries, complete, cursor = null, metadata = {}, folder = undefined) {
       const ledger = await load(id);
       for (const entry of entries) {
         if (!entry.path || entry.kind === 'directory' || entry.type === 'directory') continue;
@@ -255,9 +270,12 @@ export async function createTaskLedger(profile, options = {}) {
         if (hasBeenRead(source) && source.mtime_ns != null && entry.mtime_ns != null &&
           (source.mtime_ns !== entry.mtime_ns || source.bytes !== entry.bytes))
           Object.assign(source, { complete: false, status: 'changed_since_read' });
-        Object.assign(source, { supported: entry.supported, bytes: entry.bytes, mtime_ns: entry.mtime_ns });
+        Object.assign(source, { supported: entry.supported, bytes: entry.bytes, mtime_ns: entry.mtime_ns, listed: metadata.inventory_id });
+        delete source.gone;
         if (entry.supported === false) source.status = 'unsupported';
       }
+      if (complete && metadata.inventory_id && !metadata.unavailable_entries)
+        leaveOutGone(ledger, await folderPlace(id, folder), metadata.inventory_id);
       ledger.manifest_complete = complete; ledger.manifest_cursor = cursor;
       for (const key of ['skipped_entries', 'excluded_entries', 'unavailable_entries']) {
         if (Number.isInteger(metadata[key]) && metadata[key] >= 0) ledger[key] = metadata[key];
@@ -290,10 +308,9 @@ export async function createTaskLedger(profile, options = {}) {
       return { saved: true, ...(input.source_path ? { source_path: placeOf(ledger.sources[input.source_path]) } : {}), ...state(ledger),
         next_unread: nextLeft(listed(ledger)) };
     },
-    /** The sources, or those in one folder. A folder is named as the tools take it. */
+    /** The sources, or those in one folder. */
     async read(id, offset = 0, limit = 30, folder = undefined) {
-      const binding = folder ? await Promise.resolve(options.resolveSource?.(id, folder, {})).catch(() => null) : null;
-      return summary(await load(id), offset, Math.min(100, Math.max(1, limit)), binding?.location ?? folder);
+      return summary(await load(id), offset, Math.min(100, Math.max(1, limit)), await folderPlace(id, folder));
     },
     async source(id, path, offset = 0, limit = 30) {
       const ledger = await load(id);

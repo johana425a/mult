@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHost } from '../host.mjs';
@@ -54,7 +54,7 @@ async function conversation() {
     const sent = requests.slice(from), answers = sent.at(-1).filter(message => message.role === 'tool').slice(-script.length).map(textOf);
     return { sent, answers };
   }
-  return { say, host, beside, async close() { await host.ctx.fiber.dispose(); await new Promise(resolve => server.close(resolve)); } };
+  return { say, host, folder, beside, async close() { await host.ctx.fiber.dispose(); await new Promise(resolve => server.close(resolve)); } };
 }
 const instructionsIn = messages => messages.map(textOf).filter(text => text.includes('Task starting directory:'));
 
@@ -88,5 +88,20 @@ test('files of a folder outside the opened one are listed by paths that can be r
     assert.deepEqual(listed.sources.map(source => source.path), [slides]);
     assert.equal(read.path, slides); assert.match(read.units[0].text, /activation energy/);
     assert.deepEqual([after.sources.length, after.sources[0].path, after.sources[0].complete], [1, slides, true]);
+  } finally { await chat.close(); }
+});
+
+test('a folder is listed as it is now, not as it was the first time', { skip, timeout: 180000 }, async () => {
+  const chat = await conversation(), list = ['catalog_workspace', { path: '.' }];
+  try {
+    const first = await chat.say('What is in this folder?', list, ['read_document', { path: 'notes/section 1.md' }]);
+    assert.equal(JSON.parse(first.answers[0]).total_discovered, NOTES);
+    await writeFile(join(chat.folder, 'lecture 3.md'), '# Lecture 3\n\nAdded later.\n');
+    for (const name of ['section 1.md', 'section 2.md']) await rm(join(chat.folder, 'notes', name));
+    const { answers } = await chat.say('I have put lecture 3 there. What is in it now?', list);
+    const now = JSON.parse(answers[0]), left = now.sources.filter(source => !source.no_longer_in_folder).map(source => source.path);
+    assert.deepEqual(left, ['lecture 3.md', ...[3, 4, 5, 6].map(number => `notes/section ${number}.md`)]);
+    assert.deepEqual([now.total_discovered, now.coverage.source_count, now.next_unread[0]], [NOTES - 1, NOTES - 1, 'lecture 3.md']);
+    assert.deepEqual(now.sources.filter(source => source.no_longer_in_folder).map(source => source.path), ['notes/section 1.md']);
   } finally { await chat.close(); }
 });
