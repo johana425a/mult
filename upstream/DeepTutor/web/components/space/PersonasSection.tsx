@@ -8,7 +8,7 @@ import {
 import { calmActionError } from "@/lib/learner-copy";
 import { pageGridClass } from '@/components/layout/FeaturePage'
 import Tooltip from "@/shared/ui/Tooltip";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { useTranslation } from "react-i18next";
 import {
@@ -25,6 +25,7 @@ import {
 import SpaceSectionHeader from "@/components/space/SpaceSectionHeader";
 import { isValidSkillName, slugifySkillName } from "@/lib/skill-slug";
 import GivenNameField from "@/components/space/GivenNameField";
+import SpaceDialog from "@/components/space/SpaceDialog";
 import {
   createPersona,
   deletePersona,
@@ -42,7 +43,13 @@ interface PersonaEditorState {
   content: string;
   saving: boolean;
   error: string | null;
+  /** What is stored, to see whether closing would lose something. */
+  stored: string;
 }
+
+type PersonaText = Pick<PersonaEditorState, "name" | "description" | "content">;
+const textOf = ({ name, description, content }: PersonaText) =>
+  JSON.stringify([name, description, content]);
 
 interface PersonaViewerState {
   name: string;
@@ -74,6 +81,9 @@ export default function PersonasSection() {
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [editor, setEditor] = useState<PersonaEditorState | null>(null);
+  const [opening, setOpening] = useState<string | null>(null);
+  // What was chosen last is shown; the text of an earlier choice comes too late.
+  const choice = useRef(0);
   const [viewer, setViewer] = useState<PersonaViewerState | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
 
@@ -97,53 +107,71 @@ export default function PersonasSection() {
   // ── editor handlers ───────────────────────────────────────────────
 
   const openCreate = useCallback(() => {
-    setEditor({
-      mode: "create",
-      originalName: null,
+    choice.current += 1;
+    setOpening(null);
+    const blank = {
       name: "",
       description: "",
       content:
         "# My Persona\n\nDescribe the tone, attitude, and communication style the assistant should adopt.\n",
+    };
+    setEditor({
+      ...blank,
+      mode: "create",
+      originalName: null,
+      stored: textOf(blank),
       saving: false,
       error: null,
     });
   }, []);
 
+  // The window opens once the text is there. An empty one in its place could be
+  // saved and would wipe the file.
   const openEdit = useCallback(async (name: string) => {
-    setEditor({
-      mode: "edit",
-      originalName: name,
-      name,
-      description: "",
-      content: "",
-      saving: true,
-      error: null,
-    });
+    const chosen = ++choice.current;
+    setErrorMsg(null);
+    setOpening(name);
     try {
       const detail = await getPersona(name);
-      setEditor({
-        mode: "edit",
-        originalName: name,
+      if (choice.current !== chosen) return;
+      const stored = {
         name: detail.name,
         description: detail.description,
         content: detail.content,
+      };
+      setEditor({
+        ...stored,
+        mode: "edit",
+        originalName: name,
+        stored: textOf(stored),
         saving: false,
         error: null,
       });
     } catch (err) {
-      setEditor((prev) =>
-        prev
-          ? {
-              ...prev,
-              saving: false,
-              error: calmActionError(err, "action"),
-            }
-          : prev,
-      );
+      if (choice.current === chosen) setErrorMsg(calmActionError(err, "action"));
+    } finally {
+      if (choice.current === chosen) setOpening(null);
     }
   }, []);
 
+  const closeEditor = async () => {
+    if (!editor || editor.saving) return;
+    if (
+      textOf(editor) !== editor.stored &&
+      !(await askConfirm(t("Discard your changes?"), t("Discard")))
+    )
+      return;
+    setEditor(null);
+  };
+
+  const closeViewer = () => {
+    choice.current += 1;
+    setViewer(null);
+  };
+
   const openView = useCallback(async (persona: PersonaInfo) => {
+    const chosen = ++choice.current;
+    setOpening(null);
     setViewer({
       name: persona.name,
       source: persona.source,
@@ -155,6 +183,7 @@ export default function PersonasSection() {
     });
     try {
       const detail = await getPersona(persona.name);
+      if (choice.current !== chosen) return;
       setViewer({
         name: detail.name,
         source: detail.source ?? persona.source,
@@ -165,6 +194,7 @@ export default function PersonasSection() {
         error: null,
       });
     } catch (err) {
+      if (choice.current !== chosen) return;
       setViewer((prev) =>
         prev
           ? {
@@ -264,7 +294,7 @@ export default function PersonasSection() {
       />
 
       {errorMsg && (
-        <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[12px] text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300">
+        <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[12px] text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300">
           {errorMsg}
         </div>
       )}
@@ -357,7 +387,11 @@ export default function PersonasSection() {
                             className="rounded-md p-1.5 text-[var(--muted-foreground)] transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
                             aria-label={t("Edit")}
                           >
-                            <Pencil size={13} />
+                            {opening === persona.name ? (
+                              <Loader2 size={13} className="animate-spin" />
+                            ) : (
+                              <Pencil size={13} />
+                            )}
                           </button>
                         </Tooltip>
                         <Tooltip label={t("Delete")} side="top">
@@ -389,178 +423,166 @@ export default function PersonasSection() {
 
       {/* Viewer modal — read-only content view, available for every persona */}
       {viewer && (
-        <div
-          data-anim="overlay"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--overlay)] p-4"
-          role="dialog"
-          aria-modal="true"
-          onClick={() => setViewer(null)}
-        >
-          <div
-            className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--background)] shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between gap-3 border-b border-[var(--border)] px-5 py-3">
-              <div className="flex min-w-0 items-center gap-2">
-                <UserRound
-                  size={14}
-                  className="shrink-0 text-[var(--muted-foreground)]"
-                />
-                <h3 className="truncate text-[14px] font-semibold text-[var(--foreground)]">
-                  {viewer.name}
-                </h3>
-                {viewer.readOnly ? (
-                  <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-[var(--muted)] px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
-                    <Lock size={9} />
-                    {t("Preset")}
-                  </span>
-                ) : null}
-              </div>
-              <div className="flex shrink-0 items-center gap-1">
-                {viewer.readOnly ? null : (
-                  <button
-                    onClick={() => {
-                      const name = viewer.name;
-                      setViewer(null);
-                      void openEdit(name);
-                    }}
-                    className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[12px] text-[var(--muted-foreground)] transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
-
-                  >
-                    <Pencil size={12} />
-                    {t("Edit")}
-                  </button>
-                )}
-                <button
-                  onClick={() => setViewer(null)}
-                  className="rounded-md p-1.5 text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
-                >
-                  <X size={14} />
-                </button>
-              </div>
-            </div>
-
-            <div className="flex-1 overflow-y-auto px-5 py-4">
-              {viewer.description ? (
-                <p className="mb-3 text-[13px] leading-relaxed text-[var(--muted-foreground)]">
-                  {shownDescription(viewer.description, t)}
-                </p>
+        <SpaceDialog label={viewer.name} onClose={closeViewer} closeOnBackdrop>
+          <div className="flex items-center justify-between gap-3 border-b border-[var(--border)] px-5 py-3">
+            <div className="flex min-w-0 items-center gap-2">
+              <UserRound
+                size={14}
+                className="shrink-0 text-[var(--muted-foreground)]"
+              />
+              <h3 className="truncate text-[14px] font-semibold text-[var(--foreground)]">
+                {viewer.name}
+              </h3>
+              {viewer.readOnly ? (
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-[var(--muted)] px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
+                  <Lock size={9} />
+                  {t("Preset")}
+                </span>
               ) : null}
-              {viewer.loading ? (
-                <div className="flex items-center justify-center py-10 text-[var(--muted-foreground)]">
-                  <Loader2 size={18} className="animate-spin" />
-                </div>
-              ) : viewer.error ? (
-                <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[12.5px] text-red-700 dark:border-red-900/40 dark:bg-red-950/20 dark:text-red-300">
-                  {viewer.error}
-                </div>
-              ) : (
-                <div className="prose-skill text-[13.5px] leading-relaxed text-[var(--foreground)]">
-                  <PersonaMarkdown content={stripFrontmatter(viewer.content)} />
-                </div>
-              )}
             </div>
-          </div>
-        </div>
-      )}
+            <div className="flex shrink-0 items-center gap-1">
+              {viewer.readOnly ? null : (
+                <button
+                  onClick={() => {
+                    const name = viewer.name;
+                    setViewer(null);
+                    void openEdit(name);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[12px] text-[var(--muted-foreground)] transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
 
-      {/* Editor modal */}
-      {editor && (
-        <div
-          data-anim="overlay"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--overlay)] p-4"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--background)] shadow-2xl">
-            <div className="flex items-center justify-between border-b border-[var(--border)] px-5 py-3">
-              <div className="flex items-center gap-2">
-                <UserRound
-                  size={14}
-                  className="text-[var(--muted-foreground)]"
-                />
-                <h3 className="text-[14px] font-semibold text-[var(--foreground)]">
-                  {editor.mode === "create"
-                    ? t("New persona")
-                    : t("Edit persona")}
-                </h3>
-              </div>
+                >
+                  <Pencil size={12} />
+                  {t("Edit")}
+                </button>
+              )}
               <button
-                onClick={() => setEditor(null)}
+                onClick={closeViewer}
+                aria-label={t("Close")}
                 className="rounded-md p-1.5 text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
               >
                 <X size={14} />
               </button>
             </div>
-
-            <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
-              <GivenNameField
-                value={editor.name}
-                onChange={(name) => setEditor({ ...editor, name })}
-                placeholder={t("e.g. patient-tutor")}
-              />
-
-              <div>
-                <label className="mb-1 block text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
-                  {t("Description")}
-                </label>
-                <input
-                  value={editor.description}
-                  onChange={(e) =>
-                    setEditor({ ...editor, description: e.target.value })
-                  }
-                  placeholder={t("Short summary shown in the picker")}
-                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-[13px] outline-none transition-colors focus:border-[var(--foreground)]/25"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
-                  {t("Markdown body")}
-                </label>
-                <textarea
-                  value={editor.content}
-                  onChange={(e) =>
-                    setEditor({ ...editor, content: e.target.value })
-                  }
-                  rows={14}
-                  spellCheck={false}
-                  className="w-full resize-y rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 font-mono text-[12px] leading-relaxed outline-none transition-colors focus:border-[var(--foreground)]/25"
-                />
-                <p className="mt-1 text-[11px] text-[var(--muted-foreground)]/70">
-                  {t(
-                    "YAML frontmatter is optional and is auto-managed for name and description.",
-                  )}
-                </p>
-              </div>
-
-              {editor.error && (
-                <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[12px] text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300">
-                  {editor.error}
-                </div>
-              )}
-            </div>
-
-            <div className="flex items-center justify-end gap-2 border-t border-[var(--border)] px-5 py-3">
-              <button
-                onClick={() => setEditor(null)}
-                className="rounded-md px-3 py-1.5 text-[12px] font-medium text-[var(--muted-foreground)] transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
-              >
-                {t("Cancel")}
-              </button>
-              <button
-                onClick={() => void handleSave()}
-                disabled={editor.saving}
-                className="inline-flex items-center gap-1.5 rounded-md bg-[var(--foreground)] px-3.5 py-1.5 text-[12px] font-medium text-[var(--background)] transition-opacity hover:opacity-90 disabled:opacity-50"
-              >
-                {editor.saving && (
-                  <Loader2 size={12} className="animate-spin" />
-                )}
-                {t("Save")}
-              </button>
-            </div>
           </div>
-        </div>
+
+          <div className="flex-1 overflow-y-auto px-5 py-4">
+            {viewer.description ? (
+              <p className="mb-3 text-[13px] leading-relaxed text-[var(--muted-foreground)]">
+                {shownDescription(viewer.description, t)}
+              </p>
+            ) : null}
+            {viewer.loading ? (
+              <div className="flex items-center justify-center py-10 text-[var(--muted-foreground)]">
+                <Loader2 size={18} className="animate-spin" />
+              </div>
+            ) : viewer.error ? (
+              <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[12.5px] text-red-700 dark:border-red-900/40 dark:bg-red-950/20 dark:text-red-300">
+                {viewer.error}
+              </div>
+            ) : (
+              <div className="prose-skill text-[13.5px] leading-relaxed text-[var(--foreground)]">
+                <PersonaMarkdown content={stripFrontmatter(viewer.content)} />
+              </div>
+            )}
+          </div>
+        </SpaceDialog>
+      )}
+
+      {/* Editor modal */}
+      {editor && (
+        <SpaceDialog
+          label={editor.mode === "create" ? t("New persona") : t("Edit persona")}
+          onClose={() => void closeEditor()}
+        >
+          <div className="flex items-center justify-between border-b border-[var(--border)] px-5 py-3">
+            <div className="flex items-center gap-2">
+              <UserRound
+                size={14}
+                className="text-[var(--muted-foreground)]"
+              />
+              <h3 className="text-[14px] font-semibold text-[var(--foreground)]">
+                {editor.mode === "create"
+                  ? t("New persona")
+                  : t("Edit persona")}
+              </h3>
+            </div>
+            <button
+              onClick={() => void closeEditor()}
+              aria-label={t("Close")}
+              className="rounded-md p-1.5 text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
+            >
+              <X size={14} />
+            </button>
+          </div>
+
+          <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
+            <GivenNameField
+              value={editor.name}
+              onChange={(name) => setEditor({ ...editor, name })}
+              placeholder={t("e.g. patient-tutor")}
+            />
+
+            <div>
+              <label className="mb-1 block text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
+                {t("Description")}
+              </label>
+              <input
+                value={editor.description}
+                onChange={(e) =>
+                  setEditor({ ...editor, description: e.target.value })
+                }
+                placeholder={t("Short summary shown in the picker")}
+                className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-[13px] outline-none transition-colors focus:border-[var(--foreground)]/25"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
+                {t("Markdown body")}
+              </label>
+              <textarea
+                value={editor.content}
+                onChange={(e) =>
+                  setEditor({ ...editor, content: e.target.value })
+                }
+                rows={14}
+                spellCheck={false}
+                className="w-full resize-y rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 font-mono text-[12px] leading-relaxed outline-none transition-colors focus:border-[var(--foreground)]/25"
+              />
+              <p className="mt-1 text-[11px] text-[var(--muted-foreground)]/70">
+                {t(
+                  "YAML frontmatter is optional and is auto-managed for name and description.",
+                )}
+              </p>
+            </div>
+
+            {editor.error && (
+              <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[12px] text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300">
+                {editor.error}
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center justify-end gap-2 border-t border-[var(--border)] px-5 py-3">
+            <button
+              onClick={() => void closeEditor()}
+              disabled={editor.saving}
+              className="rounded-md px-3 py-1.5 text-[12px] font-medium text-[var(--muted-foreground)] transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
+            >
+              {t("Cancel")}
+            </button>
+            <button
+              onClick={() => void handleSave()}
+              disabled={editor.saving}
+              className="inline-flex items-center gap-1.5 rounded-md bg-[var(--foreground)] px-3.5 py-1.5 text-[12px] font-medium text-[var(--background)] transition-opacity hover:opacity-90 disabled:opacity-50"
+            >
+              {editor.saving && (
+                <Loader2 size={12} className="animate-spin" />
+              )}
+              {t("Save")}
+            </button>
+          </div>
+        </SpaceDialog>
       )}
     </div>
   );
