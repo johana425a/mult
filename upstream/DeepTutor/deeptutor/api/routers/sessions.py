@@ -30,7 +30,7 @@ from deeptutor.services.session.organization import (
 from deeptutor.services.session.provider_response_state import (
     redact_private_message_metadata as _redact_provider_state_metadata,
 )
-from deeptutor.services.session.search import MAX_SEARCH_QUERY_CHARS
+from deeptutor.services.session.search import MAX_SEARCH_PAGE, MAX_SEARCH_QUERY_CHARS
 from deeptutor.services.storage.attachment_store import get_attachment_store
 
 logger = logging.getLogger(__name__)
@@ -373,7 +373,7 @@ async def _normalize_legacy_watching_session(
 
 @router.get("")
 async def list_sessions(
-    limit: int = Query(default=50, ge=1, le=200),
+    limit: int = Query(default=50, ge=1, le=1000),
     offset: int = Query(default=0, ge=0),
     workspace_id: str | None = Query(default=None),
     all_workspaces: bool = False,
@@ -394,7 +394,7 @@ async def list_sessions(
 @router.get("/search")
 async def search_sessions(
     q: str = Query(..., min_length=1, max_length=MAX_SEARCH_QUERY_CHARS),
-    limit: int = Query(default=50, ge=1, le=100),
+    limit: int = Query(default=50, ge=1, le=MAX_SEARCH_PAGE),
     offset: int = Query(default=0, ge=0),
     all_workspaces: bool = False,
 ):

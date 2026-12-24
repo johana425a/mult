@@ -264,7 +264,8 @@ export async function listAllSessions(options?: {
   force?: boolean;
   allWorkspaces?: boolean;
 }): Promise<SessionSummary[]> {
-  const pageSize = 200;
+  // The server reads every page from the newest conversation on.
+  const pageSize = 1000;
   const sessions: SessionSummary[] = [];
   const seen = new Set<string>();
   for (let offset = 0; ; offset += pageSize) {
@@ -306,7 +307,7 @@ export async function searchAllSessions(
   signal?: AbortSignal,
   options?: { allWorkspaces?: boolean },
 ): Promise<SessionSearchResult[]> {
-  const pageSize = 100;
+  const pageSize = 1000;
   const sessions: SessionSearchResult[] = [];
   const seen = new Set<string>();
   for (let offset = 0; ; offset += pageSize) {

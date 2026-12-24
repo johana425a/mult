@@ -33,7 +33,7 @@ from .ask_user_trace import filter_card_events
 from .event_preview import MAX_TRACE_PREVIEW_EVENTS, compact_trace_preview, stored_trace_page
 from .provider_response_state import redact_private_message_metadata
 from .scope import StoreScope
-from .search import bounded_search_excerpt, normalize_search_query
+from .search import MAX_SEARCH_PAGE, bounded_search_excerpt, normalize_search_query
 from .workspace_preferences import upgrade_workspace_preferences
 
 logger = logging.getLogger(__name__)
@@ -631,7 +631,7 @@ class PocketBaseSessionStore:
         if not normalized:
             return {"sessions": [], "total": 0}
         uid = _current_user_id()
-        bounded_limit = max(1, min(int(limit), 100))
+        bounded_limit = max(1, min(int(limit), MAX_SEARCH_PAGE))
         bounded_offset = max(0, int(offset))
 
         def _search() -> dict[str, Any]:

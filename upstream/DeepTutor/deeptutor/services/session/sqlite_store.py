@@ -66,7 +66,7 @@ from .event_preview import (
     stored_trace_page,
 )
 from .provider_response_state import redact_private_message_metadata
-from .search import bounded_search_excerpt, normalize_search_query
+from .search import MAX_SEARCH_PAGE, bounded_search_excerpt, normalize_search_query
 from .workspace_preferences import upgrade_workspace_preferences
 
 
@@ -3405,20 +3405,11 @@ class SQLiteSessionStore:
             ) ELSE '' END AS first_message
     """
 
-    # Imported conversations live in the same tables as native chats (so the
-    # chat loop can re-open and continue them) but carry an ``imported_`` id
-    # prefix. That prefix is the discriminator — it travels with the primary
-    # key, so we filter on it instead of adding a column + migration.
-    _SESSION_SUMMARY_SQL = """
-        SELECT
-            s.id,
-            s.title,
-            s.created_at,
-            s.updated_at,
-            s.compressed_summary,
-            s.summary_up_to_msg_id,
-            s.preferences_json,
-            COUNT(CASE WHEN m.role != 'system' THEN 1 END) AS message_count,
+    # 4,000 characters of the last answer: as much as a learning goal takes over
+    # from a conversation. Lists show a line of it.
+    _SUMMARY_COLUMNS_SQL = """
+            (SELECT COUNT(*) FROM messages m
+             WHERE m.session_id = s.id AND m.role != 'system') AS message_count,
             COALESCE(
                 (SELECT t.status FROM turns t
                  WHERE t.rowid = (SELECT MAX(newest.rowid) FROM turns newest
@@ -3438,19 +3429,39 @@ class SQLiteSessionStore:
                 ''
             ) AS capability,
             COALESCE(
-                (SELECT m2.content FROM messages m2
+                (SELECT SUBSTR(LTRIM(m2.content, char(9, 10, 13, 32)), 1, 4000) FROM messages m2
                  WHERE m2.session_id = s.id AND m2.role != 'system'
                    AND TRIM(COALESCE(m2.content, '')) != ''
                  ORDER BY m2.id DESC LIMIT 1),
                 ''
-            ) AS last_message,
-    """ + _FIRST_MESSAGE_SQL + """
-        FROM sessions s
-        LEFT JOIN messages m ON m.session_id = s.id
-        {where}
-        GROUP BY s.id
+            ) AS last_message
+    """
+
+    # Imported conversations live in the same tables as native chats (so the
+    # chat loop can re-open and continue them) but carry an ``imported_`` id
+    # prefix. That prefix is the discriminator — it travels with the primary
+    # key, so we filter on it instead of adding a column + migration.
+    #
+    # The rows of the page are chosen first. With the messages joined to every
+    # conversation, a page of 100 cost as much as all of them, and the list is
+    # read after every answer.
+    _SESSION_SUMMARY_SQL = """
+        SELECT
+            s.id,
+            s.title,
+            s.created_at,
+            s.updated_at,
+            s.compressed_summary,
+            s.summary_up_to_msg_id,
+            s.preferences_json,
+    """ + _SUMMARY_COLUMNS_SQL + ", " + _FIRST_MESSAGE_SQL + """
+        FROM (
+            SELECT s.* FROM sessions s
+            {where}
+            ORDER BY s.updated_at DESC, s.id ASC
+            LIMIT ? OFFSET ?
+        ) s
         ORDER BY s.updated_at DESC, s.id ASC
-        LIMIT ? OFFSET ?
     """
 
     # ``ESCAPE '\'`` makes the underscore in ``imported_`` literal rather than
@@ -3553,107 +3564,62 @@ class SQLiteSessionStore:
         if not normalized:
             return {"sessions": [], "total": 0}
 
-        match_condition = r"""
-            s.id NOT LIKE 'imported\_%' ESCAPE '\'
-            AND s.deleted_at IS NULL
-            AND (
-                INSTR(LOWER(COALESCE(s.title, '')), LOWER(?)) > 0
-                OR EXISTS (
-                    SELECT 1 FROM messages candidate
-                    WHERE candidate.session_id = s.id
-                      AND candidate.role IN ('user', 'assistant')
-                      AND INSTR(LOWER(COALESCE(candidate.content, '')), LOWER(?)) > 0
-                )
-            )
-        """
         with self._connect() as conn:
-            total = int(
-                conn.execute(
-                    f"SELECT COUNT(*) FROM sessions s WHERE {match_condition}",  # nosec B608
-                    (normalized, normalized),
-                ).fetchone()[0]
-            )
+            # Reads all the text there is, so it is done once: for the number of
+            # matches and for the page.
+            matches = [row["id"] for row in conn.execute(
+                r"""
+                SELECT s.id FROM sessions s
+                WHERE s.id NOT LIKE 'imported\_%' ESCAPE '\'
+                    AND s.deleted_at IS NULL
+                    AND (
+                        INSTR(LOWER(COALESCE(s.title, '')), LOWER(?)) > 0
+                        OR EXISTS (
+                            SELECT 1 FROM messages candidate
+                            WHERE candidate.session_id = s.id
+                              AND candidate.role IN ('user', 'assistant')
+                              AND INSTR(LOWER(COALESCE(candidate.content, '')), LOWER(?)) > 0
+                        )
+                    )
+                ORDER BY s.updated_at DESC, s.id ASC
+                """,
+                (normalized, normalized),
+            )]
+            start = max(0, int(offset))
+            page = matches[start : start + max(1, min(int(limit), MAX_SEARCH_PAGE))]
             rows = conn.execute(
                 f"""
                 WITH matched_sessions AS (
-                    SELECT s.*
+                    SELECT s.*, (
+                        SELECT newest.id FROM messages newest
+                        WHERE newest.session_id = s.id
+                          AND newest.role IN ('user', 'assistant')
+                          AND INSTR(LOWER(COALESCE(newest.content, '')), LOWER(?)) > 0
+                        ORDER BY newest.created_at DESC, newest.id DESC
+                        LIMIT 1
+                    ) AS match_id
                     FROM sessions s
-                    WHERE {match_condition}
-                    ORDER BY s.updated_at DESC, s.id ASC
-                    LIMIT ? OFFSET ?
-                ),
-                best_messages AS (
-                    SELECT m.session_id, m.id, m.role, m.created_at,
-                           SUBSTR(
-                               m.content,
-                               MAX(1, INSTR(LOWER(m.content), LOWER(?)) - 160),
-                               520
-                           ) AS content
-                    FROM messages m
-                    JOIN matched_sessions s ON s.id = m.session_id
-                    WHERE m.role IN ('user', 'assistant')
-                      AND INSTR(LOWER(COALESCE(m.content, '')), LOWER(?)) > 0
-                      AND m.id = (
-                          SELECT newest.id FROM messages newest
-                          WHERE newest.session_id = m.session_id
-                            AND newest.role IN ('user', 'assistant')
-                            AND INSTR(
-                                LOWER(COALESCE(newest.content, '')), LOWER(?)
-                            ) > 0
-                          ORDER BY newest.created_at DESC, newest.id DESC
-                          LIMIT 1
-                      )
+                    WHERE s.id IN (SELECT value FROM json_each(?))
                 )
                 SELECT
                     s.id, s.title, s.created_at, s.updated_at,
                     s.compressed_summary, s.summary_up_to_msg_id,
                     s.preferences_json,
-                    COUNT(CASE WHEN m.role != 'system' THEN 1 END) AS message_count,
-                    COALESCE(
-                        (SELECT t.status FROM turns t
-                         WHERE t.rowid = (SELECT MAX(newest.rowid) FROM turns newest
-                                          WHERE newest.session_id = s.id)),
-                        'idle'
-                    ) AS status,
-                    COALESCE(
-                        (SELECT t.id FROM turns t WHERE t.session_id = s.id
-                         AND t.status IN ('queued', 'running', 'waiting_input')
-                         ORDER BY t.updated_at DESC LIMIT 1),
-                        ''
-                    ) AS active_turn_id,
-                    COALESCE(
-                        (SELECT t.capability FROM turns t
-                         WHERE t.rowid = (SELECT MAX(newest.rowid) FROM turns newest
-                                          WHERE newest.session_id = s.id)),
-                        ''
-                    ) AS capability,
-                    COALESCE(
-                        (SELECT latest.content FROM messages latest
-                         WHERE latest.session_id = s.id AND latest.role != 'system'
-                           AND TRIM(COALESCE(latest.content, '')) != ''
-                         ORDER BY latest.id DESC LIMIT 1),
-                        ''
-                    ) AS last_message,
+                    {self._SUMMARY_COLUMNS_SQL},
                     {self._FIRST_MESSAGE_SQL},
                     bm.id AS match_message_id,
                     bm.role AS match_role,
                     bm.created_at AS match_created_at,
-                    COALESCE(bm.content, s.title, '') AS match_content
+                    COALESCE(
+                        SUBSTR(bm.content, MAX(1, INSTR(LOWER(bm.content), LOWER(?)) - 160), 520),
+                        s.title,
+                        ''
+                    ) AS match_content
                 FROM matched_sessions s
-                LEFT JOIN messages m ON m.session_id = s.id
-                LEFT JOIN best_messages bm ON bm.session_id = s.id
-                GROUP BY s.id
+                LEFT JOIN messages bm ON bm.id = s.match_id
                 ORDER BY s.updated_at DESC, s.id ASC
-                """,  # nosec B608 - match_condition is a module-owned SQL literal
-                (
-                    normalized,
-                    normalized,
-                    max(1, min(int(limit), 100)),
-                    max(0, int(offset)),
-                    normalized,
-                    normalized,
-                    normalized,
-                ),
+                """,  # nosec B608 - the inserted columns are module-owned SQL literals
+                (normalized, json.dumps(page), normalized),
             ).fetchall()
 
         sessions: list[dict[str, Any]] = []
@@ -3662,7 +3628,7 @@ class SQLiteSessionStore:
             content = str(payload.pop("match_content", "") or "")
             payload["match_excerpt"] = bounded_search_excerpt(content, normalized)
             sessions.append(payload)
-        return {"sessions": sessions, "total": total}
+        return {"sessions": sessions, "total": len(matches)}
 
     async def search_sessions(
         self,

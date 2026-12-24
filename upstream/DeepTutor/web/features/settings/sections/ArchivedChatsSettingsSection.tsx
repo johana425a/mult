@@ -22,6 +22,7 @@ import {
 import {
   deleteSession,
   listAllSessions,
+  searchAllSessions,
   updateSessionOrganization,
   type SessionSummary,
 } from "@/lib/session-api";
@@ -34,6 +35,9 @@ import {
 import { notifySessionsChanged } from "@/lib/session-events";
 import { sessionRoute } from "@/lib/mastery-session";
 
+const keyOf = (session: SessionSummary) =>
+  `${sessionWorkspaceId(session)}:${session.session_id}`;
+
 export default function ArchivedChatsSettingsSection() {
   const { t } = useTranslation();
   const router = useRouter();
@@ -45,6 +49,8 @@ export default function ArchivedChatsSettingsSection() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [query, setQuery] = useState("");
+  const [found, setFound] = useState<ReadonlySet<string>>(new Set());
+  const [searchFailed, setSearchFailed] = useState(false);
   const [kind, setKind] = useState<ArchiveKind | "all">("all");
 
   const load = useCallback(async () => {
@@ -74,6 +80,29 @@ export default function ArchivedChatsSettingsSection() {
     void refresh();
   }, [refresh]);
 
+  // The list knows the title and the first line of the last answer. The rest
+  // of a conversation is searched where it is stored.
+  useEffect(() => {
+    const term = query.trim();
+    setFound(new Set());
+    setSearchFailed(false);
+    if (!term) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      searchAllSessions(term, controller.signal, { allWorkspaces: true })
+        .then((hits) => {
+          if (!controller.signal.aborted) setFound(new Set(hits.map(keyOf)));
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setSearchFailed(true);
+        });
+    }, 300);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [query]);
+
   const buckets = useMemo(
     () =>
       collectArchivedConversations({
@@ -88,16 +117,18 @@ export default function ArchivedChatsSettingsSection() {
     const result: ArchiveBuckets = { chat: [], mastery: [], reading: [] };
     for (const key of ["chat", "mastery", "reading"] as const) {
       if (kind !== "all" && kind !== key) continue;
-      result[key] = buckets[key].filter(({ session, container }) =>
-        [session.title, session.last_message, container]
-          .filter(Boolean)
-          .join(" ")
-          .toLocaleLowerCase()
-          .includes(needle),
+      result[key] = buckets[key].filter(
+        ({ session, container }) =>
+          found.has(keyOf(session)) ||
+          [session.title, session.last_message, container]
+            .filter(Boolean)
+            .join(" ")
+            .toLocaleLowerCase()
+            .includes(needle),
       );
     }
     return result;
-  }, [buckets, query, kind]);
+  }, [buckets, query, kind, found]);
   const count = archiveCount(buckets);
 
   const mutate = async (id: string, operation: () => Promise<void>) => {
@@ -203,9 +234,9 @@ export default function ArchivedChatsSettingsSection() {
           </button>
         </Tooltip>
       </div>
-      {error && (
+      {(error || searchFailed) && (
         <p role="alert" className="mb-4 text-sm text-red-600 dark:text-red-400">
-          {error}
+          {error || t("Could not search chat history. Try again.")}
         </p>
       )}
       {loading ? (

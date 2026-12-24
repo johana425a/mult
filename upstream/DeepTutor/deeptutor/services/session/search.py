@@ -6,6 +6,7 @@ import re
 
 MAX_SEARCH_QUERY_CHARS = 200
 MAX_SEARCH_EXCERPT_CHARS = 320
+MAX_SEARCH_PAGE = 1000
 
 
 def normalize_search_query(value: str) -> str:
