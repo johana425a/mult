@@ -7,8 +7,10 @@ import {
   selectAttachmentFiles,
 } from "../features/chat/controllers/pending-attachments";
 
-function file(name: string, size: number, type: string): File {
-  return { name, size, type } as File;
+const MB = 1024 ** 2;
+
+function file(name: string, megabytes: number, type: string): File {
+  return { name, size: megabytes * MB, type } as File;
 }
 
 test("attachment selection applies type, per-file, and total limits once", () => {
@@ -18,26 +20,27 @@ test("attachment selection applies type, per-file, and total limits once", () =>
       file("script.exe", 1, "application/x-msdownload"),
       file("large.pdf", 11, "application/pdf"),
       file("more.txt", 4, "text/plain"),
+      file("small.txt", 2, "text/plain"),
     ],
-    3,
-    { maxFileBytes: 10, maxTotalBytes: 10 },
+    3 * MB,
+    { maxFileBytes: 10 * MB, maxTotalBytes: 10 * MB },
   );
 
   assert.deepEqual(
     result.accepted.map((item) => item.name),
-    ["notes.txt"],
+    ["notes.txt", "small.txt"],
   );
   assert.deepEqual(result.rejected, [
     { name: "script.exe", type: "application/x-msdownload", reason: "unsupported" },
-    { name: "large.pdf", type: "application/pdf", reason: "too_large" },
-    { name: "more.txt", type: "text/plain", reason: "quota" },
+    { name: "large.pdf", type: "application/pdf", reason: "too_large", limit: "10 MB" },
+    { name: "more.txt", type: "text/plain", reason: "quota", limit: "10 MB" },
   ]);
 });
 
 test("an iPhone photo is refused with a way out, whatever Windows calls its type", () => {
   const t = (key: string, values?: Record<string, string>) =>
     key.replace("{{name}}", values?.name ?? "");
-  const limits = { maxFileBytes: 10, maxTotalBytes: 100 };
+  const limits = { maxFileBytes: 10 * MB, maxTotalBytes: 100 * MB };
   for (const type of ["image/heic", "image/heif", ""]) {
     const { accepted, rejected } = selectAttachmentFiles(
       [file("IMG_1.HEIC", 4, type), file("scan.tiff", 4, "image/tiff")],
@@ -63,11 +66,11 @@ test("one file that cannot be read takes none of the others with it", async () =
 
 test("the refused files are named together, at most three for each reason", () => {
   const t = (key: string, values?: Record<string, string>) =>
-    key === "source list separator" ? ", " : key.replace("{{name}}", values?.name ?? "");
-  const refused = (name: string, reason: "too_large" | "unreadable") => ({ name, type: "text/plain", reason });
-  assert.equal(
+    key === "source list separator" ? ", " : key.replace("{{name}}", values?.name ?? "").replace("{{limit}}", values?.limit ?? "");
+  const refused = (name: string, reason: "too_large" | "unreadable") => ({ name, type: "text/plain", reason, limit: "20 MB" });
+  assert.match(
     attachmentRejectionText([refused("a.pdf", "too_large"), refused("b.pdf", "too_large")], t),
-    "File too large: a.pdf, b.pdf",
+    /^Too large to attach: a\.pdf, b\.pdf\. .* at most 20 MB\. .*Immersive reading/,
   );
   const many = attachmentRejectionText(
     [
@@ -76,5 +79,5 @@ test("the refused files are named together, at most three for each reason", () =
     ],
     t,
   );
-  assert.match(many, /^File too large: 1\.pdf, 2\.pdf, 3\.pdf… gone\.pdf could not be read/);
+  assert.match(many, /^Too large to attach: 1\.pdf, 2\.pdf, 3\.pdf…\. .* gone\.pdf could not be read/);
 });

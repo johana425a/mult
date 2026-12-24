@@ -45,7 +45,7 @@ from deeptutor.services.config.runtime_settings import (
     CHAT_ATTACHMENT_CHARS_RANGE,
     CHAT_ATTACHMENT_MAX_FILE_MB_RANGE,
     CHAT_ATTACHMENT_MAX_TOTAL_MB_RANGE,
-    compute_ws_max_size,
+    get_ws_max_size,
 )
 from deeptutor.services.config.settings_draft import (
     get_settings_draft_service,
@@ -1073,7 +1073,6 @@ def _chat_attachments_payload() -> dict[str, Any]:
     service = get_runtime_settings_service()
     stored = service.load_system(include_process_overrides=False)
     effective = service.load_system(include_process_overrides=True)
-    max_total_bytes = int(effective["chat_attachment_max_total_mb"]) * 1024 * 1024
     return {
         "settings": {
             "max_file_mb": stored["chat_attachment_max_file_mb"],
@@ -1083,20 +1082,16 @@ def _chat_attachments_payload() -> dict[str, Any]:
         },
         "effective": {
             "max_file_bytes": int(effective["chat_attachment_max_file_mb"]) * 1024 * 1024,
-            "max_total_bytes": max_total_bytes,
+            "max_total_bytes": int(effective["chat_attachment_max_total_mb"]) * 1024 * 1024,
             "max_chars_per_doc": effective["chat_attachment_max_chars_per_doc"],
             "max_chars_total": effective["chat_attachment_max_chars_total"],
-            "ws_max_size": compute_ws_max_size(max_total_bytes),
+            "ws_max_size": get_ws_max_size(),
         },
         "bounds": {
             "max_file_mb": list(CHAT_ATTACHMENT_MAX_FILE_MB_RANGE),
             "max_total_mb": list(CHAT_ATTACHMENT_MAX_TOTAL_MB_RANGE),
             "chars": list(CHAT_ATTACHMENT_CHARS_RANGE),
         },
-        # Size caps and char budgets are re-read on every message, but the WS
-        # frame ceiling is fixed at process start — uploads bigger than the
-        # old ceiling need a backend restart to actually go through.
-        "restart_required_for_larger_uploads": True,
     }
 
 
