@@ -1,6 +1,6 @@
 # ソースの由来とビルド範囲
 
-公開版 `2026.12.21-r11.7` は、`main` で進めていた習熟度学習の強化と、デスクトップ版の修正を統合したソース一式です。公開中のインストーラーは[リリース](https://github.com/johana425a/mult/releases/tag/r11.7)に記載したコミットからビルドしました。`main` には、その後に統合した変更も含まれます。`main` の版番号は `2026.12.24-r11.9.1super` で、識別情報は [`RELEASE-IDENTITY.json`](../RELEASE-IDENTITY.json) に記載しています。
+公開版 `2026.12.24-r11.9.1super`（[r11.9.1 Super](https://github.com/johana425a/mult/releases/tag/r11.9.1super)）のインストーラーは、コミット `65176cf9` からビルドしました。その前の公開版 `2026.12.21-r11.7` は、`main` で進めていた習熟度学習の強化と、デスクトップ版の修正を統合したソース一式です。インストーラーは[リリース](https://github.com/johana425a/mult/releases/tag/r11.7)に記載したコミットからビルドしました。`main` の版番号は `2026.12.24-r11.9.1super` で、識別情報は [`RELEASE-IDENTITY.json`](../RELEASE-IDENTITY.json) に記載しています。
 
 統合前のデスクトップ版 `2026.12.21-r11.6` は、[DeepSteam の公開リポジトリ](https://github.com/johana425a/mult)にある [`aef2c257`](https://github.com/johana425a/mult/commit/aef2c257f523c12860e93092483e822e2dcc753f) を基に、デスクトップ版の修正を取り込んだソース一式です。基準となるコミットの完全な識別子は `aef2c257f523c12860e93092483e822e2dcc753f` です。
 
