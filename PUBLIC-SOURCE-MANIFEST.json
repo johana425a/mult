@@ -160,9 +160,9 @@
     },
     {
       "path": "GUIDE.md",
-      "bytes": 33642,
-      "sha256": "3d0c7b9100c1914d177a399951c62c63cc51cfc16cf3eb4a63d25ce96bccae14",
-      "git_blob_sha": "01bc938e5a70db4346c5f3dcdf82a5c4b99e3d67"
+      "bytes": 33405,
+      "sha256": "85c3ee2b34d27214d35f3b69f89a03098c408e88a768d8d10b0107b63923f543",
+      "git_blob_sha": "dd3cbb44abad13ceb611dbdff3ac8a5147d9ce05"
     },
     {
       "path": "HANDOFF.md",
@@ -178,15 +178,15 @@
     },
     {
       "path": "PROJECT-LOG.md",
-      "bytes": 62224,
-      "sha256": "fbd5394d57b4747a4d12a159a48f6da76e556f215d13609d51cd6955a3b64a7d",
-      "git_blob_sha": "0324b61a2ebf93521ebf6e1cc6176d7bf045916e"
+      "bytes": 62831,
+      "sha256": "53dc86db897f9377a57bc55168cd7ab67bc864d64d702957c20e1b4a4b5ad9b3",
+      "git_blob_sha": "54b5af13f470c31d4c85c3152f51d7a5b54ccfbc"
     },
     {
       "path": "README.md",
-      "bytes": 9639,
-      "sha256": "9ba89f8fab56685f2405f2f037f13d9e79f8f286577db38e58503c1245674e73",
-      "git_blob_sha": "8a1cfd0cce35f2d8e0139a1a35cb811e9435670a"
+      "bytes": 10240,
+      "sha256": "068f45b05ac6e629c07fadb2e060035e8d091c062f42fdd6a9bcd295e7b18bdd",
+      "git_blob_sha": "e2e57ed112173ad73395d4bb13a52e65aff2d54e"
     },
     {
       "path": "RELEASE-IDENTITY.json",
@@ -196,9 +196,9 @@
     },
     {
       "path": "RELEASE.md",
-      "bytes": 76810,
-      "sha256": "26be035fda32608754d460b4005710c71e556b7992922e87d5ce4e864bad0395",
-      "git_blob_sha": "9d01870d7c78d9ad16a1bb0a7d3e91f71f1d1c3f"
+      "bytes": 77571,
+      "sha256": "b3305ca914126ff690f4904ef45b07b7f6b947ae25c892fbd06e5997dcb68a17",
+      "git_blob_sha": "756887d262d85d291160708859ee65b00ca6c954"
     },
     {
       "path": "Setup-DeepSteam-Portable.ps1",
@@ -1294,9 +1294,9 @@
     },
     {
       "path": "docs/project-status.md",
-      "bytes": 23248,
-      "sha256": "f84b7a4716f78c8c601334fcaa94f5df71abc43d1badc4689170a6cd326580ee",
-      "git_blob_sha": "dc4d064a74c26edd3951966fc55e707ec6bbbe42"
+      "bytes": 23212,
+      "sha256": "03aae9c53f7a778a78ce467112e2de5b68c0bbc183bd1e179b34fc3a29df896e",
+      "git_blob_sha": "67daa0c63a5fa86b7a8e39a8a1fac016d9b48179"
     },
     {
       "path": "docs/release-gate.md",
@@ -1360,9 +1360,9 @@
     },
     {
       "path": "docs/source-provenance.md",
-      "bytes": 8751,
-      "sha256": "de43b51870ee5c26970a3cc658c58e2d31d5203add3c9bfdd013360ad9c1a3d1",
-      "git_blob_sha": "c1c7b95bc62b8ec6f145d3c02764e733c64840ee"
+      "bytes": 8941,
+      "sha256": "efa345c1bf8acdc44ef21d90c9be3255492d8d02153d62508e1968ccc8aff770",
+      "git_blob_sha": "a4f5afdcb718b3c82013f0c8193ba02a1401f01b"
     },
     {
       "path": "docs/standalone-localization.md",
@@ -1372,9 +1372,9 @@
     },
     {
       "path": "docs/validation.md",
-      "bytes": 40362,
-      "sha256": "a75d1dd43f924032b72bb3b66e9bd5b8df122712c9f93ae253cb9ecf759fbdff",
-      "git_blob_sha": "9461628f359ce87746b85d7589095b60cc84f771"
+      "bytes": 41853,
+      "sha256": "bf23c3517d4d1b86645ed9912c823def013967e67ae5fab917da462405aab39d",
+      "git_blob_sha": "d6177ee8be5da95d4477491fedb066506a9d2462"
     },
     {
       "path": "installer/DOCUMENT-RELEASE.md",
@@ -2320,9 +2320,9 @@
     },
     {
       "path": "integration/harness/repeated_steps.mjs",
-      "bytes": 3960,
-      "sha256": "2e4b45b7dd8599f32806bd479a0ebb2bcb6a8751c41138c0530b4ff2305baa36",
-      "git_blob_sha": "5092999cafd9c72f06139e7d5a887b8cae7b3be8"
+      "bytes": 4212,
+      "sha256": "545bc75306db53f70337042de8507877d9c8e87e14ee75c4e32e96b1d22ef407",
+      "git_blob_sha": "c66913709c67d0bddb28b6061628e0a273206544"
     },
     {
       "path": "integration/harness/session_folders.mjs",
@@ -2530,9 +2530,9 @@
     },
     {
       "path": "integration/harness/test/repeated_steps.test.mjs",
-      "bytes": 3800,
-      "sha256": "aa0d6c39faa473d8b648d4587025bba19a56f664907037ff342c8608c4a28070",
-      "git_blob_sha": "197b69a9c07c9239da3122b77dea2e16a936b5fe"
+      "bytes": 4613,
+      "sha256": "0395a8d41c59460ae7af795cb657aa348b631ca941431b84c3f92788351f898e",
+      "git_blob_sha": "65f67c99aeb127454a701239853aede4a69f9174"
     },
     {
       "path": "integration/harness/test/review_durability.test.mjs",
@@ -62041,9 +62041,9 @@
     },
     {
       "path": "upstream/DeepTutor/web/lib/trace-tools.ts",
-      "bytes": 11207,
-      "sha256": "7e6b815f3d8adbd3332d45014a8fe4ebb033183d5120fed4229fdf83ea2af2a5",
-      "git_blob_sha": "f4990c5d6f2e3e2a782ebc3b6d051e938d3d3f0b"
+      "bytes": 13351,
+      "sha256": "25a684ce3a23c75f58f3a2df3b121d2a0576e65fdeb61eb53432f13d304aa89b",
+      "git_blob_sha": "5f9c3618af066445c30e63a12d42f3907d6e5e86"
     },
     {
       "path": "upstream/DeepTutor/web/lib/transcript-follow-dom.cjs",
@@ -62221,9 +62221,9 @@
     },
     {
       "path": "upstream/DeepTutor/web/locales/en/app.json",
-      "bytes": 482438,
-      "sha256": "fcc51c101678c5ab3e26da0301e2084e2e53ff0272d3ced98b18aa2ddfe00a5d",
-      "git_blob_sha": "eca7651c316d5de79e5577882e5536c074ea54f2"
+      "bytes": 483114,
+      "sha256": "061e69a0492e4a585776e0702b0c06068cdfc280db8a5669cafa85411c5454d5",
+      "git_blob_sha": "b6c5c09f90fcdc21a855b634c474b8a88118e491"
     },
     {
       "path": "upstream/DeepTutor/web/locales/en/common.json",
@@ -62239,9 +62239,9 @@
     },
     {
       "path": "upstream/DeepTutor/web/locales/zh/app.json",
-      "bytes": 473071,
-      "sha256": "6d6670cca3d5742da8c69012410e7ff5b747c18fedec4011c27cd4049b611bda",
-      "git_blob_sha": "b5788d2770cd315d6fe58bb5bbdf371a64c51372"
+      "bytes": 473668,
+      "sha256": "562d2a68f1abcd889e371d119585de439c4a01636f54f35ca484ed72e4eaa662",
+      "git_blob_sha": "95ac258c5fee1ad1e939510940b6f605aa55c35f"
     },
     {
       "path": "upstream/DeepTutor/web/locales/zh/common.json",
@@ -66187,9 +66187,9 @@
     },
     {
       "path": "upstream/DeepTutor/web/tests/trace-tools.test.ts",
-      "bytes": 8232,
-      "sha256": "5eb71f7501cc087fa11a8c794fc3ab42d61c5340d1b0d1e68ce1ada120d4b692",
-      "git_blob_sha": "89d16d7b29cd8c0c63287f00dd1bad3af269d403"
+      "bytes": 9070,
+      "sha256": "4705b9a7b95df30315df3cf47d14990777d74eb37547700ec5874bd156c7dd5f",
+      "git_blob_sha": "5be4dd9a4a79cb652b82163db2d9b41c945f11ba"
     },
     {
       "path": "upstream/DeepTutor/web/tests/transcript-follow.test.ts",
