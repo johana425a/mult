@@ -4,7 +4,7 @@
 
 ## 中文
 
-r11.9.2 是 r11.9.1 Super 之后的修正版。没有新功能，只修“问着问着报错、卡住不动、答到一半没有下文”这类问题。每一个问题都先重现，再修好。
+r11.9.2 是 r11.9.1 Super 之后的修正版。没有新功能，只修“问着问着报错、卡住不动、答到一半没有下文”这类问题，再加上让 AI 操作电脑时会卡死的问题。每一个问题都先重现，再修好。
 
 **这是预发布版。** 还没有在家用电脑上装过，模型服务都是用模拟的程序测试的。
 
@@ -44,6 +44,13 @@ r11.9.2 是 r11.9.1 Super 之后的修正版。没有新功能，只修“问着
 - 对话记录、课程进度或者设置的文件坏了，软件照样能打开，把能读的内容救回来，坏掉的文件留在旁边。
 - 杀毒软件或备份程序正好占着文件时，会等一下，不再误报“没有可用的模型”。
 
+**让 AI 操作电脑**（访问范围选“整个电脑”，每个问题都会先问你允不允许）
+
+- AI 点了一个会弹出对话框的按钮后，以前会一直卡住，那个程序的窗口也读不了、点不了。现在几秒内就知道弹出了对话框，可以看图后继续回答它。
+- 窗口卡死、被关掉，或者要打开的程序不存在时，AI 会马上知道原因，换别的办法或告诉你。一个卡死的窗口最多等 45 秒。
+- 点“停止”会立刻停下，不等那个窗口；下一个问题可以再次使用。
+- 每次提问附带的操作说明少了一大半，小一点的模型也装得下。不再提供录屏、安装程序、强行结束程序和接管你的浏览器这几样，因为询问你的时候没有写明。
+
 **资料和工具**
 
 - 自己做的回答风格和技能可以用中文起名了，技能的标签也可以。以前输入的中文会直接消失，也没有说明；名字是中文的技能文件加不进来。
@@ -51,6 +58,9 @@ r11.9.2 是 r11.9.1 Super 之后的修正版。没有新功能，只修“问着
 - 记忆页和伙伴的性格也一样：没读出来就不能编辑和保存。以前切换记忆时，上一份的内容可能留在页面上，一保存就覆盖了另一份。视频学习和学习者信息的设置也这样改了。
 - 聊天旁边的笔记，点“打开智能写作”接着写以后，再回到聊天里改一笔，会把在智能写作里写的内容全部盖掉；反过来也一样。现在两边总是显示最新的内容；真的在两边都改了，就存成两份，哪份都不丢。
 - 在智能写作里写完马上离开页面，最后一两秒写的字也会保存。
+- “今天”页待复习的题目里，公式会正常显示，不再是 `$V_{\max}$` 这样的代码。
+- 鼠标停在互动课堂上时，不再冒出一个黑色的小提示挡住内容。
+- 已经结束的后台任务，它的旧答案偶尔会被重新写回磁盘。现在不会了。
 - 自己在记忆页里手写的话，以前 AI 下一次往记忆里记东西时就会消失。现在会一直留着，整理记忆时也不会被改掉或删掉。
 - 正在改记忆的时候，AI 又记下了新内容，保存时两边都留着；撤销一次整理，也不会丢掉整理之后自己写的话。
 - 设置里存了草稿、过几天才点“应用”时，以前会把这期间换过的模型、新加的服务一起改回去。现在只应用自己在草稿里改过的地方。
@@ -86,6 +96,7 @@ r11.9.2 是 r11.9.1 Super 之后的修正版。没有新功能，只修“问着
 
 - 家用的 Windows 电脑、笔记本合上再打开以后的情况、真实的杀毒软件和学校网络
 - 真实的模型服务。本机的 Ollama 用真实的程序试过，模型是一个很小的
+- 让 AI 操作电脑：在 GitHub 的 Windows 上用真实的窗口和记事本试过找窗口、填中文、存盘、另存为、答对话框、停止，但模型是按剧本回答的。真实的模型、你自己的电脑、Word 和浏览器都没有试过；用普通权限打开程序这一步，那台电脑上也试不了
 
 ## 日本語
 
@@ -97,10 +108,11 @@ r11.9.1 Super の後の修正版です。新しい機能はありません。質
 - **長い回答と、長く考えるモデル**　長さの上限に達した回答は、自分で続きを書きます。短い作業も、モデルが書いている間は待ちます（[ADR 0057](https://github.com/johana425a/mult/blob/main/docs/adr-0057-what-openai-models-accept.md)）。
 - **パソコンの中で動くモデル**　Ollama が黙って捨てる前に、実際の大きさを調べて会話を縮めます（[ADR 0036](https://github.com/johana425a/mult/blob/main/docs/adr-0036-long-conversations-and-turn-continuity.md)）。
 - **ファイルと作業フォルダー**　ディスクがいっぱい、フォルダーの移動、壊れたデータベース、ほかのプログラムが開いているファイルに対応しました（[ADR 0025](https://github.com/johana425a/mult/blob/main/docs/adr-0025-host-recovery-and-state-files.md)）。
+- **パソコンの操作**　質問のウィンドウを出すボタンを押しても止まりません。固まったウィンドウ、閉じたウィンドウ、ないプログラムは、理由を伝えます。「停止」はウィンドウを待ちません。本物のウィンドウで確認しましたが、実際のモデル、Word、ブラウザーでは確認していません（[ADR 0017](https://github.com/johana425a/mult/blob/main/docs/adr-0017-host-permission-owner.md)）。
 - **互動授業**　回数の制限、切れた接続、スリープで授業を捨てません。失敗した後は、書けたページを使って続きから作ります（[ADR 0059](https://github.com/johana425a/mult/blob/main/docs/adr-0059-lessons-made-to-be-learned-from.md)）。
 
 残っている問題と、確認していないことは、上の中国語の節にあります。変更の一覧は [PR 94](https://github.com/johana425a/mult/pull/94) です。
 
 ## English summary
 
-A repair release after r11.9.1 Super, without new features. It fixes questions that failed, stood still or ended halfway: busy services, limits per minute, dead proxies, wrong addresses, long answers, models that think long, small windows in Ollama, full disks, moved workspace folders, damaged databases, and files that another program holds open. Each fault was reproduced first. It was tested with stand-ins for the model services, not on a home computer. The whole list is in [PR 94](https://github.com/johana425a/mult/pull/94).
+A repair release after r11.9.1 Super, without new features. It fixes questions that failed, stood still or ended halfway: busy services, limits per minute, dead proxies, wrong addresses, long answers, models that think long, small windows in Ollama, full disks, moved workspace folders, damaged databases, files that another program holds open, and computer control that stood still when a program showed a dialog. Each fault was reproduced first. It was tested with stand-ins for the model services, not on a home computer. The whole list is in [PR 94](https://github.com/johana425a/mult/pull/94).
