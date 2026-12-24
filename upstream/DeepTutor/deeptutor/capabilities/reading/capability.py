@@ -45,6 +45,7 @@ from deeptutor.capabilities.reading.tools import (
     WORKSPACE_KWARG,
 )
 from deeptutor.core.context import UnifiedContext
+from deeptutor.reading._grounding import selection_range, shown_passage
 from deeptutor.reading.page_words import without_pictures
 from deeptutor.runtime.stream_bus import StreamBus
 
@@ -330,6 +331,21 @@ class ReadingCapability:
         except Exception:
             return False
 
+    @staticmethod
+    def _shown_on_page(material_id: str, locator: int, selection: str) -> str:
+        """The marked passage as the page shows it: many papers give a browser "mg" for "μg"."""
+        try:
+            from deeptutor.reading import ReadingStore
+            from deeptutor.reading.pdf_on_demand import EXTRACTOR, page_text_layer
+
+            store = ReadingStore()
+            if store.manifest(material_id).extractor != EXTRACTOR:
+                return selection
+            return shown_passage(page_text_layer(store, material_id, locator), selection)
+        except Exception:
+            logger.info("the marked passage stays as it was copied", exc_info=True)
+            return selection
+
     # -- tool kwargs ------------------------------------------------------
 
     def augment_kwargs(
@@ -417,6 +433,7 @@ class ReadingCapability:
         if time_seconds >= 0 and "time_seconds" in viewport:
             parts.append(f"Current media time: {_timestamp(time_seconds)} ({time_seconds:.1f}s).")
         if selection:
+            selection = self._shown_on_page(material_id, locator, selection)
             # A small model took "这段" to mean its own last answer.
             parts.append(
                 "The learner has marked a passage in the document. Words like \"this passage\", "
@@ -530,9 +547,8 @@ class ReadingCapability:
             return ""
         start = 0
         selection = str(viewport.get("selection") or "").strip()
-        if len(text) > PAGE_TEXT_CHARS and selection:
-            start = max(0, min(text.find(selection) - PAGE_TEXT_CHARS // 3,
-                               len(text) - PAGE_TEXT_CHARS))
+        if len(text) > PAGE_TEXT_CHARS and (place := selection_range(text, selection)):
+            start = max(0, min(place[0] - PAGE_TEXT_CHARS // 3, len(text) - PAGE_TEXT_CHARS))
         shown = text[start : start + PAGE_TEXT_CHARS]
         rest = str(own.get("page_cut") or "") if len(shown) < len(text) else ""
         return "\n".join(filter(None, [

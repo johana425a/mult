@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import os
 from pathlib import Path
 import sys
@@ -186,6 +187,73 @@ class PagesReadTogether(Library):
         with self.assertRaises(shared_document_extraction.SharedDocumentError):
             self.read(material_id, '4-6')
         self.assertIn('enzyme4', self.stores[''].unit_text(material_id, 4))
+
+    def as_an_earlier_version_kept_it(self, material_id: str, page: int, text: str) -> Path:
+        """The columns of the page were mixed, and nothing said how it had been read."""
+        store = self.stores['']
+        directory = store._dir(material_id)
+        store.unit_text(material_id, page)
+        evidence = pdf_on_demand._evidence_file(directory, page)
+        evidence.write_text(json.dumps({key: value for key, value in json.loads(evidence.read_text('utf-8')).items()
+                                        if key != 'reading'}), encoding='utf-8')
+        kept = store._unit_file(directory, page)
+        kept.write_text(text, encoding='utf-8')
+        self.requests.clear()
+        return kept
+
+    def test_a_paper_that_an_earlier_version_read_is_read_again_page_by_page(self):
+        import pymupdf
+
+        document = pymupdf.open()
+        for number in range(1, 4):
+            page = document.new_page()
+            for row in range(6):  # Two columns.
+                page.insert_text((40, 60 + 14 * row), f'left line {row} of page {number} goes on')
+            for row in range(6):
+                page.insert_text((320, 60 + 14 * row), f'right line {row} of page {number} goes on')
+        file = self.root / 'paper.pdf'
+        document.save(file)
+        document.close()
+        library = self.stores['']
+        material_id = library.ingest(file).material_id
+        mixed = {number: f'left line 0 of page {number} goes on right line 0 of page {number} goes on' for number in range(1, 4)}
+        kept = {number: self.as_an_earlier_version_kept_it(material_id, number, text) for number, text in mixed.items()}
+
+        # A search and the page on the screen take the words of the PDF, and start nothing.
+        passage = 'left line 0 of page 2 goes on left line 1 of page 2 goes on'
+        self.assertEqual([hit.locator for hit in search_material(library, material_id, passage).hits], [2])
+        self.assertIn(passage, ' '.join(pdf_on_demand.page_text_layer(library, material_id, 2).split()))
+        self.assertEqual(self.requests, [])
+        self.assertEqual({number: path.read_text('utf-8') for number, path in kept.items()}, mixed)
+
+        # Only the page that is wanted is read again, and only once.
+        for _ in range(2):
+            self.assertIn(passage, ' '.join(library.unit_text(material_id, 2).split()))
+        self.assertEqual(self.requests, ['read'])
+        self.assertEqual({number: kept[number].read_text('utf-8') for number in (1, 3)}, {number: mixed[number] for number in (1, 3)})
+
+    def test_its_earlier_text_stays_when_it_cannot_be_read_again(self):
+        library, material_id = self.stores[''], self.pdf(pages=2)
+        kept = self.as_an_earlier_version_kept_it(material_id, 1, 'what was read before')
+        self.damaged = lambda source: True
+        with self.assertLogs('deeptutor.reading.pdf_on_demand', 'WARNING'):
+            self.assertEqual(library.unit_text(material_id, 1), 'what was read before')
+        with self.assertRaises(shared_document_extraction.SharedDocumentError):
+            library.unit_text(material_id, 2)  # There is nothing of this one.
+        self.damaged = lambda source: False
+        self.assertIn('enzyme1', library.unit_text(material_id, 1))
+        self.assertIn('enzyme1', kept.read_text('utf-8'))
+
+    def test_a_scan_of_an_earlier_version_is_not_recognized_again(self):
+        library, material_id = self.stores[''], self.scan(1)
+        words = library.unit_text(material_id, 1)
+        self.assertEqual(self.looked_at, 1)
+        self.as_an_earlier_version_kept_it(material_id, 1, words)
+        # The PDF has no words of it, so the kept ones are shown and found.
+        self.assertEqual(pdf_on_demand.page_text_layer(library, material_id, 1), words)
+        self.assertEqual(self.requests, [])
+        self.assertEqual(library.unit_text(material_id, 1), words)
+        self.assertEqual((self.requests.count('read'), self.looked_at), (1, 1))
 
     def test_nothing_more_is_read_after_the_learner_has_stopped_the_turn(self):
         material_id = self.scan(12)

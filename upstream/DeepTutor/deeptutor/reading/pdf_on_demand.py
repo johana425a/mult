@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 import shutil
@@ -14,8 +15,15 @@ import threading
 import traceback
 import uuid
 
+logger = logging.getLogger(__name__)
+
 EXTRACTOR = 'pdf-on-demand'
 INDEX_NAME = 'pdf-index.json'
+#: How a page is read. A page that an earlier version read is read again when somebody
+#: wants it, and only then. 2: one column after the other, and the signs of the page (ADR 0103).
+READING = 2
+#: A page with fewer letters than this may be a picture of a page.
+_TYPED_LETTERS = 120
 
 
 def _page_copies(place: int) -> tuple[str, str]:
@@ -62,14 +70,14 @@ def search_text_rows(store, material_id: str):
     """
     import pymupdf
     from integration.document_reader_call import recognized_text
+    from scripts.workspace_document_reader import words_of_page
     directory = store._dir(material_id)
     scanned = recognized_text(_digest(directory))
     with pymupdf.open(store.raw_path(material_id)) as document:
         for index in range(document.page_count):
             locator = index + 1
-            cached = store._unit_file(directory, locator)
             # Already extracted scans may contribute their verified text too.
-            text = cached.read_text('utf-8') if cached.is_file() else document[index].get_text('text')
+            text = _kept_or_typed(store, directory, locator, lambda: words_of_page(document[index]))
             if not text.strip():  # A scan that was read for a course or a message.
                 text = scanned(locator)
             yield locator, text
@@ -77,13 +85,27 @@ def search_text_rows(store, material_id: str):
 
 def page_text_layer(store, material_id: str, locator: int) -> str:
     """The words of one page at once: extracted before, or as typed in the PDF."""
-    cached = store._unit_file(store._dir(material_id), locator)
-    if cached.is_file():
-        return cached.read_text('utf-8')
     import pymupdf
     from scripts.workspace_document_reader import page_text
-    with pymupdf.open(store.raw_path(material_id)) as document:
-        return page_text(document[locator - 1], sort=False) if 1 <= locator <= document.page_count else ''
+
+    def typed() -> str:
+        with pymupdf.open(store.raw_path(material_id)) as document:
+            return page_text(document[locator - 1], sort=False) if 1 <= locator <= document.page_count else ''
+
+    return _kept_or_typed(store, store._dir(material_id), locator, typed)
+
+
+def _kept_or_typed(store, directory: Path, locator: int, typed) -> str:
+    """The text that is kept of a page, or the words that ``typed`` finds in the PDF.
+
+    What an earlier version kept can have its columns mixed, so the PDF is better;
+    but not for a scan, whose words are only in the kept text.
+    """
+    kept = store._unit_file(directory, locator)
+    if _is_read(store, directory, locator):
+        return kept.read_text('utf-8')
+    text = typed()
+    return kept.read_text('utf-8') if len(text.strip()) < _TYPED_LETTERS and kept.is_file() else text
 
 
 def browser_pdf(store, material_id: str) -> Path:
@@ -213,8 +235,6 @@ def ingest_pdf(store, source: Path, filename: str | None = None):
 #: What the reader gets at once. It takes a second to start, and seconds for a scanned
 #: page: whoever waits for one page must not wait for many of those.
 TYPED_TOGETHER, SCANS_TOGETHER, PICTURES_TOGETHER = 24, 4, 100
-#: A page with fewer letters than this may be a picture of a page.
-_TYPED_LETTERS = 120
 
 
 def read_page(store, material_id: str, locator: int, following=()) -> str:
@@ -233,16 +253,23 @@ def read_page(store, material_id: str, locator: int, following=()) -> str:
         directory = store._dir(material_id)
         text_path = store._unit_file(directory, locator)
         if not _is_read(store, directory, locator):
-            with pymupdf.open(store.raw_path(material_id)) as document:
-                pages = _together(document, [locator, *(
-                    page for page in following
-                    if 1 <= page <= manifest.unit_count and page != locator and not _is_read(store, directory, page))])
-                try:
-                    _read_pages(store, material_id, document, pages)
-                except Exception:
-                    if len(pages) == 1:
-                        raise
-                    _read_pages(store, material_id, document, pages[:1])  # Another one may be to blame.
+            try:
+                with pymupdf.open(store.raw_path(material_id)) as document:
+                    pages = _together(document, [locator, *(
+                        page for page in following
+                        if 1 <= page <= manifest.unit_count and page != locator and not _is_read(store, directory, page))])
+                    try:
+                        _read_pages(store, material_id, document, pages)
+                    except Exception:
+                        if len(pages) == 1:
+                            raise
+                        _read_pages(store, material_id, document, pages[:1])  # Another one may be to blame.
+            except Exception:
+                if not text_path.is_file():
+                    raise
+                # What an earlier version read of the page is better than nothing.
+                logger.warning('Page %d of %s could not be read again; its earlier text stays.',
+                               locator, material_id, exc_info=True)
         return text_path.read_text('utf-8')
 
 
@@ -251,7 +278,13 @@ def _evidence_file(directory: Path, locator: int) -> Path:
 
 
 def _is_read(store, directory: Path, locator: int) -> bool:
-    return _evidence_file(directory, locator).is_file() and store._unit_file(directory, locator).is_file()
+    """Whether the page was read, and in the way of this version."""
+    try:
+        evidence = json.loads(_evidence_file(directory, locator).read_text('utf-8'))
+    except (OSError, ValueError):
+        return False
+    return (isinstance(evidence, dict) and evidence.get('reading') == READING
+            and store._unit_file(directory, locator).is_file())
 
 
 def _together(document, pages: list[int]) -> list[int]:
@@ -323,7 +356,7 @@ def _read_pages(store, material_id: str, document, pages: list[int]) -> None:
                 'bytes':(media_dir / picture_name).stat().st_size})
         _atomic_write(directory / MEDIA_INDEX_NAME, json.dumps(media, ensure_ascii=False))
         _atomic_write(store._unit_file(directory, locator), text)
-        _atomic_write(_evidence_file(directory, locator), json.dumps({'original_page':locator,'selected_document_page':place,
+        _atomic_write(_evidence_file(directory, locator), json.dumps({'reading':READING, 'original_page':locator,'selected_document_page':place,
             'coverage':row.get('coverage') if len(pages) > 1 else result.get('coverage'), 'warnings':result.get('warnings'),
             'original_image':picture_name, 'visual_status':'pending'},ensure_ascii=False))
 
