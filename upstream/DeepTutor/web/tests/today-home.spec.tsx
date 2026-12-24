@@ -121,6 +121,18 @@ it("shows due reviews first, then the next concept and recent mistakes", async (
   expect(order).toEqual(["today-reviews", "today-learn", "today-mistakes"]);
 });
 
+it("draws the formula in the line of the due questions", async () => {
+  const base = plan();
+  vi.mocked(today.getToday).mockResolvedValue(
+    plan({ reviews: base.reviews.map((item) => (item.kind === "questions" ? { ...item, preview: String.raw`What does $V_{\max}$ mean?` } : item)) }),
+  );
+  render(<TodayPage />);
+  const line = (await screen.findByText("3 practice questions are due")).nextElementSibling as HTMLElement;
+  await waitFor(() => expect(line.querySelector(".katex")).not.toBeNull());
+  expect(line.textContent).not.toContain("$");
+  expect(line).toHaveTextContent(/^What does .* mean\? · /);
+});
+
 it("starts one review per press in the workspace that owns the path", async () => {
   render(<TodayPage />);
   const reviews = await screen.findByRole("region", { name: "Review first" });

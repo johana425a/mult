@@ -22,6 +22,20 @@ from typing import Any
 RECENT_MISTAKE_WINDOW = 48 * 3600
 MAX_RECENT_MISTAKES = 20
 _MISTAKE_RESULTS = ("incorrect", "partial")
+_PREVIEW_CHARS = 200
+
+
+def _preview(question: str) -> str:
+    """The beginning of a question for one line. A formula is whole or left out."""
+    head = question[:_PREVIEW_CHARS]
+    if len(head) == len(question):
+        return head
+    for opening, closing in (("$$", "$$"), ("$", "$"), ("\\(", "\\)"), ("\\[", "\\]")):
+        shown = head.replace("\\$", "  ")
+        begun, ended = shown.count(opening), shown.count(closing)
+        if begun % 2 if opening == closing else begun > ended:
+            head = head[: shown.rfind(opening)]
+    return head.rstrip() + "…"
 
 
 def _path_items(progress, now: float) -> tuple[list[dict], dict | None]:
@@ -169,7 +183,7 @@ def build_today(
                 "due_at": min(entry["due_at"] for entry in loose),
                 "forgetting_risk": 0.0,
                 "mistakes": sum(bool(entry["is_mistake"]) for entry in loose),
-                "preview": str(loose[0]["question"] or "")[:200],
+                "preview": _preview(str(loose[0]["question"] or "")),
             }
         )
     # Highest forgetting risk first, then the longest overdue.
