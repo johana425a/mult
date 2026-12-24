@@ -26,7 +26,9 @@ const ON_SCREEN = /^(?:cua_driver_native__|mcp__playwright-mcp__)/;
 
 /** Every failure has a number of its own, and many results the time of day. */
 const lasting = text => text.replace(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi, 'id').replace(/\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:\.\d+)?/g, 'time');
-const fingerprint = (exec, content) => createHash('sha256').update(lasting(JSON.stringify([exec.name, exec.arguments ?? null, content]))).digest('base64');
+/** Each reading of a window has a number of its own (s0000000a), which also names its controls. */
+const unnumbered = (name, text) => name.startsWith('cua_driver_native__') ? text.replace(/\bs[0-9a-f]{8}\b/g, 'reading') : text;
+const fingerprint = (exec, content) => createHash('sha256').update(unnumbered(exec.name, lasting(JSON.stringify([exec.name, exec.arguments ?? null, content])))).digest('base64');
 
 const withNote = content => {
   const last = content.at(-1);

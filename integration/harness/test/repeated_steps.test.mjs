@@ -46,6 +46,17 @@ test('calls that take turns, or fail in ever other words, are a circle too', asy
   await assert.rejects(other.step(), ends);
 });
 
+test('a window that is looked at again and again without a change is a circle', async () => {
+  const run = loop(), id = i => 's' + i.toString(16).padStart(8, '0');
+  const look = (i, note = '') => ['cua_driver_native__get_window_state', { pid: 7, window_id: 9 }, `pid=7 snapshot_id=${id(i)}\n- [0] Edit "Note" [value="${note}"]\nInvalidated snapshots ${id(i - 1)}`];
+  const click = i => ['cua_driver_native__click', { pid: 7, window_id: 9, element_token: id(i) + ':0' }, 'Sent, effect not verified'];
+  // A window that changes is work.
+  for (let i = 1; i < 200; i++) await run.step(look(i, 'line ' + i));
+  await run.step(look(200)); await run.step(click(200));
+  for (let i = 0; i < END_TRIES_AFTER; i++) await run.step(i % 2 ? click(200 + i) : look(201 + i));
+  await assert.rejects(run.step(), ends);
+});
+
 test('a call that broke off before it had a result counts as well', async () => {
   const run = loop();
   for (let i = 0; i <= END_AFTER; i++) await run.step(['read', { file_path: 'a.md' }]);
