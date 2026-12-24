@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import logging
 import re
 from typing import Any, AsyncIterator
@@ -642,6 +643,7 @@ class ChatOrchestrator:
         the full diagnostic stays in the server log.
         """
         from deeptutor.services.llm import turn_recovery as recovery
+        from deeptutor.services.llm.patience import show_wait, tell_model_waits
 
         budget = recovery.RecoveryBudget(attempts=1)
         partial_seen = False
@@ -660,7 +662,8 @@ class ChatOrchestrator:
                     from deeptutor.services.llm.spending_limit import check_spending_for_turn
 
                     await asyncio.to_thread(check_spending_for_turn)
-                await capability.run(context, bus)
+                with tell_model_waits(functools.partial(show_wait, bus)):
+                    await capability.run(context, bus)
             except asyncio.CancelledError:
                 bus.end_attempt()
                 raise
@@ -738,6 +741,7 @@ class ChatOrchestrator:
                 host_code = ""
             # The answer is only longer than one message of the model.
             cut = cause == recovery.OUTPUT_LIMIT
+            limited = recovery.is_rate_limited(text=diagnostic, code=failure_code)
             plan = (
                 None
                 if recovery.cause_blocks_retry(cause, failure_code)
@@ -750,7 +754,8 @@ class ChatOrchestrator:
                     visible_output=visible,
                     side_effects=bus.attempt_side_effects or _mastery_side_effects(context),
                     resumable=resumable,
-                    rate_limited=recovery.is_rate_limited(text=diagnostic, code=failure_code),
+                    rate_limited=limited,
+                    asked=recovery.asked_wait(failure, diagnostic),
                     goes_on=cut and (visible or bus.attempt_side_effects),
                 )
             )
@@ -785,6 +790,7 @@ class ChatOrchestrator:
                     changes = _repair_context_for_retry(context, diagnostic)
                     logger.info("Repaired request for %s retry: %s", cap_name, changes or "none")
                 recovery.consume(budget, plan)
+                await show_wait(bus, plan.delay, limited=limited)
                 await asyncio.sleep(plan.delay)
                 continue
 

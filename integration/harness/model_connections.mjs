@@ -89,6 +89,8 @@ export class ModelConnections {
   #noFormat = new Set(); #noNamedTool = new Set(); #noStatus = new Set(); #noPictures = new Set(); #responses = new Map();
   /** Whether a model's service marks the end of its answers. */
   #marksEnd = new Map();
+  /** What a question waits for before it is asked again, by the id of its plan. */
+  #waits = new Map();
 
   /** `readCalls` asks the backend, the one place that reads and repairs tool calls. */
   constructor({ readCalls, post = postJson, limits, retry, seats = modelSeats() } = {}) { Object.assign(this, { readCalls, post, times: limits, retry, seats }); }
@@ -109,13 +111,17 @@ export class ModelConnections {
     return item && expected.length && given.length === expected.length && timingSafeEqual(given, expected) ? item.plan : null;
   }
 
+  /** `{ code, until }` while a question of this plan waits for its next attempt. */
+  waiting(id) { const wait = this.#waits.get(id); return wait?.until > Date.now() ? wait : undefined; }
+
   /** One answer: `{ calls, finish, usage }`. Text and thoughts go to `onContent` and `onReasoning`. */
   async ask(plan, body, { signal, onContent = () => {}, onReasoning = () => {} } = {}) {
     const reader = new AnswerReader(body.tools, { content: onContent, reasoning: onReasoning });
     const answer = await withRecovery(delivered => this.#withThoughts(plan, body, signal, {
       content: text => { delivered.any = true; reader.feed(text); },
       reasoning: text => { delivered.any = true; onReasoning(text); },
-    }), { signal, ...this.retry });
+    }), { signal, onWait: (ms, code) => this.#waits.set(body.model, { code, until: Date.now() + ms }), ...this.retry })
+      .finally(() => this.#waits.delete(body.model));
     const text = reader.finish();
     if (!text && !answer.calls.length) return answer;
     const read = await this.#read(text, body.tools, answer.calls, signal);

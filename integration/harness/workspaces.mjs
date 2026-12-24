@@ -432,6 +432,8 @@ export async function createWorkspaceAdapter(ctx, options) {
       return check(await checkedRoot(workspace), requested || join(cwd, 'outputs'), protectedPaths);
     } });
   const busy = new Set(); const customRoutes = new Map(); const liveResponses = new Map();
+  /** The model that a live response comes from, under the name that the Host's connections know. */
+  const askedOf = new WeakMap();
   const modelCalls = options.recordModelCalls ? new ModelCalls(options.recordModelCalls) : null;
   const deliveries = await createImmutableDeliveries(options.profile,(paths,signal)=>surfaces.validateFiles(paths,signal));
   const receipts = await createOperationReceipts(options.profile);
@@ -489,6 +491,7 @@ export async function createWorkspaceAdapter(ctx, options) {
     const call = route && modelCalls?.begin({ call_id: live?.id ?? randomUUID(), owner: task?.owner ?? null,
       execution_id: String(route.model).startsWith('dsexec_') ? route.model : null, provider, model,
       session_id: task?.conversation_id ?? '', source: 'deepsteam-' + (payload.purpose ?? task?.source ?? 'workspace') }, payload.messages);
+    if (live) askedOf.set(live, route.model);
     if (live) liveResponses.set(payload.sessionId, [...(liveResponses.get(payload.sessionId) ?? []).slice(-49), live]);
     try {
       while (true) {
@@ -1357,6 +1360,9 @@ export async function createWorkspaceAdapter(ctx, options) {
         ...(data.usage ? { usage: data.usage, ...(modelCalls ? { usage_recorded: true } : {}) } : {}),
         stream_id: liveResponses.get(sessionId)?.findLast(item => item.start_seq <= event.seq)?.id };
     }
+    // The step is asked again after so long (step_retry.mjs). The learner hears about it.
+    if (event.type === 'llm/retry') return { ...base,
+      wait: { code: data.failure?.code, until: new Date(event.time).getTime() + data.delayMs } };
     // A model attempt that failed and was retried (step retry). Its streamed
     // text was never committed; the bridge retracts that live stream so the
     // learner sees only the retried answer, once.
@@ -1538,9 +1544,10 @@ export async function createWorkspaceAdapter(ctx, options) {
       // Session UI requests receive job state even with no new transcript
       // events. Internal model polling uses a separate, run-filtered view.
       const activity = input.include_jobs ? workspaceJobs.list({ session_id: sessionId }) : null;
+      const wait = live && !live.finished && options.modelWait?.(askedOf.get(live));
       return { session: sessionWire(agent, workspace), events, next_seq: agent.session.seq - 1,
         ...(activity ? { jobs: activity.jobs, active_job_count: activity.active_count } : {}),
-        live_response: live ? { ...live, text: visibleAssistantText(projection.liveText(live.text), liveSummary) } : null,
+        live_response: live ? { ...live, text: visibleAssistantText(projection.liveText(live.text), liveSummary), ...(wait ? { wait } : {}) } : null,
         active_child_count: descendantAgents(sessionId).filter(child => child.status !== 'idle').length,
         pending_approvals: [...pending.values()].map(item => item.card).filter(item => item.session_id === sessionId) };
     },

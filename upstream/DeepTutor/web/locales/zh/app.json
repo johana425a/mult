@@ -5895,6 +5895,8 @@
   "Historical account": "历史脉络",
   "Your scheduled task “{{name}}” has started in “{{title}}”.": "定时任务“{{name}}”已经在对话“{{title}}”里开始了。",
   "Your scheduled task “{{name}}” is due. It starts once you have answered the question in “{{title}}”.": "定时任务“{{name}}”到时间了。等你回答完对话“{{title}}”里的问题，它就会开始。",
+  "The model service is limiting requests. Continuing in {{seconds}} seconds…": "模型服务正在限制请求频率，{{seconds}} 秒后自动继续…",
+  "The model service did not answer. Trying again in {{seconds}} seconds…": "模型服务没有回应，{{seconds}} 秒后自动重试…",
   "The model is slower than usual. Still waiting for it…": "模型这次回得比平时慢，还在等它…",
   "Learning preferences": "学习偏好",
   "{{count}} tool calls_one": "{{count}} 次工具调用",

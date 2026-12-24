@@ -4,9 +4,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 import asyncio
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
-from contextlib import contextmanager
-from contextvars import ContextVar
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 import inspect
 import json
@@ -16,25 +14,7 @@ from typing import Any
 
 from loguru import logger
 
-from deeptutor.services.llm.patience import sign_of_life
-
-_waiting: ContextVar[Callable[[dict[str, Any]], None] | None] = ContextVar(
-    "model_waiting", default=None
-)
-
-
-@contextmanager
-def tell_model_waits(tell: Callable[[dict[str, Any]], None]) -> Iterator[None]:
-    """DeepSteam: call *tell* before every wait for another attempt made inside this block.
-
-    It gets the failure under its shared name (ADR 0101) with ``wait_seconds``,
-    ``attempt`` and ``attempts``, so a page can say what it is waiting for.
-    """
-    token = _waiting.set(tell)
-    try:
-        yield
-    finally:
-        _waiting.reset(token)
+from deeptutor.services.llm.patience import say_wait, sign_of_life
 
 
 @dataclass
@@ -634,16 +614,7 @@ class LLMProvider(ABC):
                 delay,
                 (response.content or "")[:120].lower(),
             )
-            if tell := _waiting.get():
-                try:
-                    tell({
-                        **failure,
-                        "wait_seconds": delay,
-                        "attempt": attempt,
-                        "attempts": len(delays) + 1,
-                    })
-                except Exception:
-                    logger.exception("A page could not be told about the wait for a model")
+            await say_wait(delay, limited=failure["code"] == "model_rate_or_quota_limit")
             await asyncio.sleep(delay)
 
     async def chat_with_retry(

@@ -70,6 +70,7 @@ const host = await createHost({ seats, profile, sessions: join(profile, 'session
       search_route: selected.search_route,
       runWithCredentials: callback => requestCredential.run({ apiKey: selected.api_key || 'no-key', searchRoute: selected.search_route }, callback) };
   },
+  modelWait: id => connections.waiting(id),
   async resolveWorkspaceMetadata(path) {
     const result = await rpc('/api/harness/internal/workspace-metadata', { path });
     return result.workspace ?? null;

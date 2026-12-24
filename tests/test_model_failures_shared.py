@@ -139,17 +139,16 @@ def test_a_feature_keeps_the_reason_of_its_failure(monkeypatch):
 
 
 def test_a_page_hears_what_a_feature_waits_for(monkeypatch):
-    from deeptutor.services.llm.provider_core.base import tell_model_waits
+    from deeptutor.services.llm.patience import tell_model_waits
     told = []
 
-    def tell(wait):
-        told.append(wait)
+    async def tell(seconds, *, limited):
+        told.append((seconds, limited))
         raise RuntimeError('the page has gone')
     with tell_model_waits(tell):
         answer, waits, _ = _features_ask(monkeypatch, [(429, 'Rate limit reached. Please try again in 12s.'), (503, 'busy'), (200, 'done')])
     assert answer.content == 'done' and waits == [12, 10]
-    assert [(item['code'], item['wait_seconds'], item['attempt'], item['attempts']) for item in told] == [
-        ('model_rate_or_quota_limit', 12, 1, 4), ('model_overloaded', 10, 2, 4)]
+    assert told == [(12, True), (10, False)]
     _features_ask(monkeypatch, [(503, 'busy'), (200, 'done')])
     assert len(told) == 2
 

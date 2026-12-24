@@ -53,6 +53,24 @@ test('a silent model is waited for before its first word, and given up in the mi
     && error.details.partial_output && error.details.again === 'soon');
 });
 
+test('while a limited question waits for its next attempt, everybody can see until when', async t => {
+  let times = 0;
+  const provider = await serve(t, (_, res) => {
+    if (times += 1, times > 1) { stream(res, piece({ content: 'whole' }), piece({}, 'stop')); return res.end(); }
+    res.writeHead(429, { 'Content-Type': 'application/json', 'Retry-After': '1' }); res.end('{"error":{"message":"Rate limit reached"}}');
+  });
+  const connections = new ModelConnections(), started = Date.now();
+  const answer = connections.ask(plan(provider.url), { ...QUESTION, model: 'dsexec_1' });
+  while (!connections.waiting('dsexec_1') && Date.now() - started < 5000) await new Promise(resolve => setTimeout(resolve, 10));
+  const { code, until } = connections.waiting('dsexec_1');
+  assert.equal(code, 'model_rate_or_quota_limit');
+  assert.ok(until - started >= 1000 && until - Date.now() <= 1000);
+  assert.equal(connections.waiting('dsexec_2'), undefined);
+  assert.equal((await answer).finish, 'stop');
+  assert.ok(Date.now() >= until);
+  assert.equal(connections.waiting('dsexec_1'), undefined);
+});
+
 test('a stream that closes without a word about the end is an answer that broke off', async t => {
   let parts;
   const provider = await serve(t, (_, res) => { stream(res, ...parts); res.end(); });

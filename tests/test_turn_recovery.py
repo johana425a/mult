@@ -878,6 +878,39 @@ class OrchestratorRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(done.metadata["retryable"])
         self.assertNotIn("sk-", json.dumps([e.to_dict() for e in events], default=str))
 
+    async def test_the_learner_hears_how_long_a_wait_takes(self):
+        def waits(events):
+            return [(e.metadata["seconds"], e.metadata["limited"]) for e in self._of(events, "progress")
+                    if e.metadata.get("trace_kind") == "service_wait"]
+
+        slept = []
+
+        async def sleep(seconds, *_):
+            slept.append(seconds)
+
+        async def a_tool_that_waits(context, bus):
+            from deeptutor.services.llm.patience import say_wait
+            await say_wait(12, limited=True)
+            await say_wait(0.6, limited=False)  # Over before anybody has read it.
+            await _say("Hello")(context, bus)
+
+        limit = "The model service is busy. Try again in 45s."
+        with patch("deeptutor.runtime.orchestrator.asyncio.sleep", sleep):
+            # In a header, in the words of the Host, and none at all.
+            refused = _HTTPError("HTTP 429", 429)
+            refused.retry_after = "31"
+            capability = _Capability(_raise(refused), _host_failure(limit), _raise(ConnectionError("connection reset")), _say("Hello"))
+            _, events = await self._run(capability)
+            self.assertEqual((capability.calls, slept), (4, [31.0, 45.0, 0.0]))
+            self.assertEqual(waits(events), [(31.0, True), (45.0, True)])
+            # Longer than a turn waits: the learner hears it at once.
+            slept.clear()
+            capability = _Capability(_host_failure("The model service is busy. Try again in 600s."), _say("never"))
+            _, events = await self._run(capability)
+            self.assertEqual((capability.calls, slept, waits(events)), (1, [], []))
+            _, events = await self._run(_Capability(a_tool_that_waits))
+            self.assertEqual(waits(events), [(12, True)])
+
     async def test_retry_deadline_stops_further_attempts(self):
         async def slow_failure(context, bus):
             await asyncio.sleep(0.08)

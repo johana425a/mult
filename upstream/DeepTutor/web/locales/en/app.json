@@ -5895,6 +5895,8 @@
   "Historical account": "Historical account",
   "Your scheduled task “{{name}}” has started in “{{title}}”.": "Your scheduled task “{{name}}” has started in “{{title}}”.",
   "Your scheduled task “{{name}}” is due. It starts once you have answered the question in “{{title}}”.": "Your scheduled task “{{name}}” is due. It starts once you have answered the question in “{{title}}”.",
+  "The model service is limiting requests. Continuing in {{seconds}} seconds…": "The model service is limiting requests. Continuing in {{seconds}} seconds…",
+  "The model service did not answer. Trying again in {{seconds}} seconds…": "The model service did not answer. Trying again in {{seconds}} seconds…",
   "The model is slower than usual. Still waiting for it…": "The model is slower than usual. Still waiting for it…",
   "Learning preferences": "Learning preferences",
   "{{count}} tool calls_one": "{{count}} tool call",

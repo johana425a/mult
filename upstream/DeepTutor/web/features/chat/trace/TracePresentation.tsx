@@ -1588,6 +1588,27 @@ function getQuietPhaseStatusLabel(
   return null;
 }
 
+/** Until when the model is not asked again, in seconds; the server says it before every longer wait (ADR 0101). */
+function waitsUntil(event: StreamEvent) {
+  const { trace_kind: kind, seconds } = getTraceMeta(event);
+  return kind === "service_wait" ? event.timestamp + Number(seconds) : 0;
+}
+
+function getServiceWaitLabel(
+  events: StreamEvent[],
+  t: (key: string, opts?: Record<string, unknown>) => string,
+  isStreaming: boolean,
+  nowSeconds: number,
+) {
+  const last = events.at(-1);
+  if (!isStreaming || !last) return null;
+  const seconds = Math.ceil(waitsUntil(last) - nowSeconds);
+  if (seconds <= 0) return null;
+  return getTraceMeta(last).limited
+    ? t("The model service is limiting requests. Continuing in {{seconds}} seconds…", { seconds })
+    : t("The model service did not answer. Trying again in {{seconds}} seconds…", { seconds });
+}
+
 /** Whether a tool is still at work. A call is followed by its own notes, and by
  * the results of others that were called together with it. */
 function isToolWorking(events: StreamEvent[]) {
@@ -1619,7 +1640,7 @@ function getSlowModelStatusLabel(
   const last = events.at(-1);
   if (!isStreaming || !last || !(last.timestamp > 0)) return null;
   if (["content", "thinking"].includes(last.type) || isToolWorking(events)) return null;
-  return nowSeconds - last.timestamp >= SLOW_MODEL_SECONDS
+  return nowSeconds - Math.max(last.timestamp, waitsUntil(last)) >= SLOW_MODEL_SECONDS
     ? t("The model is slower than usual. Still waiting for it…")
     : null;
 }
@@ -1730,6 +1751,7 @@ export function StreamingStatus({
   const label =
     terminalLabel ??
     (waiting ? t("Waiting for your answer") : null) ??
+    getServiceWaitLabel(events, t, Boolean(isStreaming), nowSeconds) ??
     getExploreContextStatusLabel(events, t, Boolean(isStreaming)) ??
     getDeepResearchStatusLabel(events, t, Boolean(isStreaming)) ??
     getQuietPhaseStatusLabel(events, t, Boolean(isStreaming)) ??

@@ -163,6 +163,28 @@ describe("chat activity status", () => {
     }
   });
 
+  it("counts down while a service makes the answer wait", () => {
+    const waited = (secondsAgo: number, limited: boolean) => ({
+      type: "progress", source: "chat", stage: "responding", content: "",
+      metadata: { trace_kind: "service_wait", seconds: 30, limited },
+      timestamp: Date.now() / 1000 - secondsAgo,
+    });
+    const show = (...events: unknown[]) =>
+      <StreamingStatus events={events as StreamEvent[]} isStreaming content="" />;
+    const { rerender } = render(show(waited(10, true)));
+    const status = screen.getByRole("status");
+    expect(status).toHaveTextContent(/limiting requests\. Continuing in (19|20|21) seconds/);
+    rerender(show(waited(10, false)));
+    expect(status).toHaveTextContent(/did not answer\. Trying again in (19|20|21) seconds/);
+    // The wait is no slowness of the model, which was asked again only after it.
+    rerender(show(waited(50, true)));
+    expect(status).not.toHaveTextContent(/limiting|slower/);
+    rerender(show(waited(80, true)));
+    expect(status).toHaveTextContent("The model is slower than usual");
+    rerender(show(waited(10, true), { ...waited(1, true), type: "content", content: "Hello", metadata: {} }));
+    expect(status).not.toHaveTextContent("limiting requests");
+  });
+
   it("does not call the model slow while one of its tools is at work", () => {
     const at = (type: string, secondsAgo: number, call_id: string, metadata = {}) => ({
       type, source: "chat", stage: "executing", content: "",

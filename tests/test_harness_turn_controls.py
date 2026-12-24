@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -469,6 +470,22 @@ class NativeTurnTests(unittest.IsolatedAsyncioTestCase):
             return {**DONE, 'result': 'done\ndone'}
         result = await self.run_fixture(execute)
         self.assertEqual(self.shown(), result['response'])
+
+    async def test_the_learner_hears_until_when_the_host_waits(self):
+        now = time.time() * 1000
+
+        async def execute(**kwargs):
+            await kwargs['on_event']({'type': 'llm/retry', 'seq': 1, 'wait': {'code': 'SERVER', 'until': now + 8000}})
+            limited = {'id': 'a', 'text': '', 'wait': {'code': 'model_rate_or_quota_limit', 'until': now + 20000}}
+            for _ in range(3):  # Every poll sees the same wait.
+                await kwargs['on_live'](limited)
+            # An old one, read again after the backend came back.
+            await kwargs['on_event']({'type': 'llm/retry', 'seq': 2, 'wait': {'code': 'RATE_LIMIT', 'until': now - 60000}})
+            await kwargs['on_live']({'id': 'a', 'text': 'done'})
+            return {**DONE, 'result': 'done'}
+        await self.run_fixture(execute)
+        told = [e.metadata for e in self.stream._history if e.metadata.get('trace_kind') == 'service_wait']
+        self.assertEqual([(round(item['seconds']), item['limited']) for item in told], [(8, False), (20, True)])
 
     async def test_partial_compaction_echo_and_missing_answer_tail_stay_out_of_history(self):
         async def execute(**kwargs):

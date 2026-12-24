@@ -482,6 +482,7 @@ def plan_recovery(
     side_effects: bool,
     resumable: bool,
     rate_limited: bool = False,
+    asked: float = 0.0,
     goes_on: bool = False,
 ) -> RecoveryPlan | None:
     """Decide whether one failed attempt is retried inside the same turn.
@@ -491,6 +492,9 @@ def plan_recovery(
     stays in its own run). Anything else is only retried when the learner has
     seen nothing yet and no tool/card side effect happened, so a retry can
     neither duplicate visible text nor repeat an action.
+
+    ``asked`` is the wait in seconds that the provider itself named. To ask
+    sooner only earns the next refusal.
 
     ``goes_on`` means the attempt did not fail: its last message only reached
     the longest length of the model, and the Host writes the rest.
@@ -506,7 +510,7 @@ def plan_recovery(
         return None
     if kind == TRANSIENT and budget.transient_retries < MAX_TRANSIENT_RETRIES:
         delay = backoff_delay(budget.transient_retries, rate_limited=rate_limited)
-        return RecoveryPlan(delay=delay, reason="transient")
+        return RecoveryPlan(delay=max(delay, asked), reason="transient")
     if kind == REJECTED and budget.repair_retries < MAX_REPAIR_RETRIES:
         return RecoveryPlan(delay=0.3, repair=True, reason="rejected")
     if kind == OTHER and resumable and budget.other_retries < 1:
@@ -518,6 +522,17 @@ def plan_recovery(
 MAX_RETRY_AFTER_SECONDS = 60.0
 
 
+def asked_wait(exc: BaseException | None, text: str = "") -> float:
+    """Seconds that a provider asks to wait, in a header or in its words; 0 when it names none."""
+    from deeptutor.services.llm.error_mapping import retry_after_seconds
+
+    named = next(
+        (value for item in exception_chain(exc) if (value := retry_after_seconds(item)) is not None),
+        None,
+    )
+    return (named if named is not None else stated_wait((text or failure_text(exc)).lower())) or 0.0
+
+
 async def wait_to_repeat_call(exc: Exception, budget: RecoveryBudget) -> bool:
     """Wait after a failed model call that showed nothing; say if it may be repeated.
 
@@ -525,11 +540,12 @@ async def wait_to_repeat_call(exc: Exception, budget: RecoveryBudget) -> bool:
     turn again for one refused call costs all the calls before it. A failure that
     outlasts the waits carries ``retries_spent``, so that nobody waits again.
     """
-    from deeptutor.services.llm.error_mapping import retry_after_seconds
+    from deeptutor.services.llm.patience import say_wait
 
     kind = classify_failure(exc)
     if kind != TRANSIENT:
         return False
+    asked = asked_wait(exc)
     limited = is_rate_limited(text=failure_text(exc)) or status_code_of(exc) == 429
     plan = plan_recovery(
         kind,
@@ -538,13 +554,14 @@ async def wait_to_repeat_call(exc: Exception, budget: RecoveryBudget) -> bool:
         side_effects=False,
         resumable=False,
         rate_limited=limited,
+        asked=asked,
     )
-    asked = retry_after_seconds(exc) or 0.0
     if plan is None or asked > MAX_RETRY_AFTER_SECONDS:
         exc.retries_spent = True  # type: ignore[attr-defined]
         return False
     consume(budget, plan)
-    await asyncio.sleep(max(plan.delay, asked))
+    await say_wait(plan.delay, limited=limited)
+    await asyncio.sleep(plan.delay)
     return True
 
 

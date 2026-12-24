@@ -212,8 +212,9 @@ export function failureDetails(error) {
       'The model TLS certificate could not be verified. Check the system clock and trusted network or proxy certificate.');
   if (empty || [402, 429].includes(status) || words.includes('rate limit')) {
     // A plain rate limit clears by itself; an exhausted quota does not.
-    const passing = status !== 402 && !usedUp(words);
-    return details('model_rate_or_quota_limit', 'provider', 429, passing ? 'The model service is busy. Wait a moment and try again.'
+    const passing = status !== 402 && !usedUp(words), asked = wait ?? statedWait(words);
+    // Only the sentence reaches the turn, which waits as long as it says (asked_wait in turn_recovery.py).
+    return details('model_rate_or_quota_limit', 'provider', 429, passing ? `The model service is busy. ${asked >= 1 ? `Try again in ${Math.ceil(asked)}s.` : 'Wait a moment and try again.'}`
       : 'The selected provider reports a usage limit for this account. Check that account quota.', passing);
   }
   if (isDeclined(words)) return details('model_declined', 'request', 400, DECLINED);
@@ -265,8 +266,9 @@ const LONGEST_WAIT_S = 20;
 /** After a failure that took longer the learner has already waited: the turn decides. */
 const RETRY_WINDOW_MS = 120_000;
 
-/** Repeat `call(delivered)` after a failure that passes, but never once a part of the answer has arrived. */
-export async function withRecovery(call, { signal, delays = [600, 1400], sleep = pause, now = Date.now } = {}) {
+/** Repeat `call(delivered)` after a failure that passes, but never once a part of the answer has arrived.
+ * `onWait` hears before every wait how many milliseconds it takes, and the name of the failure. */
+export async function withRecovery(call, { signal, delays = [600, 1400], sleep = pause, now = Date.now, onWait } = {}) {
   const started = now(), delivered = { any: false };
   for (let attempt = 0; ; attempt += 1) {
     try { return await call(delivered); }
@@ -275,7 +277,9 @@ export async function withRecovery(call, { signal, delays = [600, 1400], sleep =
       const details = { ...failureDetails(error), attempts: attempt + 1, partial_output: delivered.any };
       const asked = (details.retry_after_ms ?? 0) / 1000;
       if (details.retryable && !delivered.any && attempt < delays.length && now() - started <= RETRY_WINDOW_MS && asked <= LONGEST_WAIT_S) {
-        await sleep(Math.max(delays[attempt], asked * 1000), signal);
+        const wait = Math.max(delays[attempt], asked * 1000);
+        onWait?.(wait, details.code);
+        await sleep(wait, signal);
         continue;
       }
       // No request text, address, key or provider answer goes into the log.

@@ -10,6 +10,9 @@ export interface TraceMetadata {
   trace_kind?: string;
   /** Of the learner's files, while they are being read. */
   units_read?: number;
+  /** How long a model waits to be asked again, and whether its service limits the questions. */
+  seconds?: number;
+  limited?: boolean;
   unit_count?: number;
   /** Their pages are scans, and the text is still being recognized. */
   recognizing?: boolean;
