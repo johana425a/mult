@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import time
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -19,6 +20,14 @@ from integration.local_qwen_defaults import is_local_provider
 
 class OpenMAICError(RuntimeError):
     """Safe bridge error; never includes request headers or credentials."""
+
+
+class OpenMAICNotStarted(OpenMAICError):
+    """Nothing listens on the port, so the service has received nothing."""
+
+
+# The desktop starts a stopped service again (desktop/service-watch.cjs); that takes some 10 to 40 seconds.
+START_WAIT_S = 60
 
 
 class OpenMAICBridge:
@@ -92,13 +101,26 @@ class OpenMAICBridge:
         except HTTPError as exc:
             # Upstream errors can contain provider detail. Expose only HTTP code.
             raise OpenMAICError("OpenMAIC request failed (HTTP %s)" % exc.code) from None
-        except (URLError, TimeoutError, OSError, ValueError):
-            raise OpenMAICError("OpenMAIC is unavailable or returned an invalid response") from None
+        except (URLError, TimeoutError, OSError, ValueError) as exc:
+            refused = isinstance(getattr(exc, "reason", exc), ConnectionRefusedError)
+            raise (OpenMAICNotStarted if refused else OpenMAICError)(
+                "OpenMAIC is unavailable or returned an invalid response") from None
         if not isinstance(result, dict):
             raise OpenMAICError("Invalid OpenMAIC response")
         if result.get("success") is False:
             raise OpenMAICError("OpenMAIC rejected the request; check local service status")
         return result.get("data", result)
+
+    async def _submit(self, body: dict, provider: dict[str, Any] | None) -> dict:
+        """Hand over a lesson. Only a refused connection is tried again: any other failure may have started the work."""
+        headers, give_up = self._headers(provider), time.monotonic() + START_WAIT_S
+        while True:
+            try:
+                return await asyncio.to_thread(self._request, "POST", "/api/generate-classroom", body, headers, 60)
+            except OpenMAICNotStarted:
+                if time.monotonic() >= give_up:
+                    raise
+            await asyncio.sleep(2)
 
     async def health(self) -> dict:
         try:
@@ -139,8 +161,7 @@ class OpenMAICBridge:
             body['pdfContent']['image_sources'] = image_sources
         if job_id:
             body['jobId'] = self._id(job_id)
-        return await asyncio.to_thread(self._request, "POST", "/api/generate-classroom",
-                                       body, self._headers(config if config else None), 60)
+        return await self._submit(body, config if config else None)
 
     async def poll(self, job_id: str) -> dict:
         data = await asyncio.to_thread(self._request, "GET", "/api/generate-classroom/" + self._id(job_id))
@@ -155,11 +176,8 @@ class OpenMAICBridge:
         The attempt fence makes repeated/late requests attach to the same retry,
         rather than creating another billable attempt. Credentials stay in headers.
         """
-        return await asyncio.to_thread(
-            self._request, 'POST', '/api/generate-classroom',
-            {'jobId': self._id(job_id), 'retry': True,
-             'retryFromAttempt': self._id(attempt_id)}, self._headers(provider), 60,
-        )
+        return await self._submit({'jobId': self._id(job_id), 'retry': True,
+                                   'retryFromAttempt': self._id(attempt_id)}, provider)
 
     async def classroom(self, classroom_id: str) -> dict:
         data = await asyncio.to_thread(self._request, "GET", "/api/classroom?id=" + self._id(classroom_id))

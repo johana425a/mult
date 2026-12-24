@@ -1,9 +1,12 @@
 """Offline restart/retry contracts. Providers and job service are in-memory fakes."""
 import asyncio
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
 from pathlib import Path
+import socket
 import tempfile
+import threading
 import unittest
 from unittest.mock import AsyncMock, patch
 
@@ -13,7 +16,7 @@ _TEMP.mkdir(parents=True, exist_ok=True)
 os.environ.setdefault('EDUAGENT_DATA', str(_TEMP / 'recovery-module'))
 from portal import app as api
 from portal.storage import Store
-from integration.openmaic_bridge import OpenMAICBridge
+from integration.openmaic_bridge import OpenMAICBridge, OpenMAICError
 
 
 class RecoveryContracts(unittest.IsolatedAsyncioTestCase):
@@ -114,6 +117,45 @@ class RecoveryContracts(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(args[2], {'jobId': 'job_fixture', 'retry': True, 'retryFromAttempt': 'attempt_old'})
         self.assertNotIn('fake-secret', json.dumps(args[2]))
         self.assertNotIn('x-api-key', args[3])
+
+    async def test_a_lesson_waits_for_a_classroom_service_that_is_being_started(self):
+        with socket.socket() as free:
+            free.bind(('127.0.0.1', 0))
+            port = free.getsockname()[1]
+        received = []
+
+        class Classroom(BaseHTTPRequestHandler):
+            def do_POST(self):
+                received.append(json.loads(self.rfile.read(int(self.headers['Content-Length']))))
+                self.send_response(503 if len(received) > 1 else 200)
+                self.end_headers()
+                self.wfile.write(b'{"jobId": "job_fixture"}')
+
+            def log_message(self, *_args):
+                pass
+
+        servers, pauses = [], []
+
+        async def pause(seconds):
+            pauses.append(seconds)
+            if len(pauses) == 3:
+                servers.append(HTTPServer(('127.0.0.1', port), Classroom))
+                threading.Thread(target=servers[0].serve_forever, daemon=True).start()
+
+        bridge = OpenMAICBridge(f'http://127.0.0.1:{port}')
+        try:
+            with patch('integration.openmaic_bridge.asyncio.sleep', pause):
+                self.assertEqual(await bridge.generate('Explain osmosis', job_id='job_fixture'), {'jobId': 'job_fixture'})
+                # A service that answered may have begun: the second lesson is not sent twice.
+                with self.assertRaises(OpenMAICError):
+                    await bridge.generate('Explain diffusion')
+        finally:
+            for server in servers:
+                server.shutdown()
+                server.server_close()
+        self.assertEqual((len(pauses), [body['requirement'] for body in received]), (3, ['Explain osmosis', 'Explain diffusion']))
+        with patch('integration.openmaic_bridge.START_WAIT_S', 0), self.assertRaises(OpenMAICError):
+            await bridge.retry('job_fixture', 'attempt_old', {'model': 'mock-only'})
 
     async def test_every_header_of_a_lesson_is_read_by_the_classroom(self):
         # An update of the classroom once lost the header that names the chosen
