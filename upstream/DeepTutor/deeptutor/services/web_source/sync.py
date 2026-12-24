@@ -4,7 +4,8 @@
 1. Crawl the site from the configured base URL.
 2. Compare page hashes with those stored in metadata.
 3. Write new/changed pages to the KB ``raw/`` directory as ``.md`` files.
-4. Remove pages that were present before but are no longer on the site.
+4. Remove pages that were present before but are no longer on the site. A page
+   that could not be read today is not gone (ADR 0046).
 5. Feed changed files through ``add_documents()`` for indexing.
 6. Persist updated page hashes + sync status to ``metadata.json``.
 """
@@ -216,10 +217,16 @@ async def sync_now(
         kb_name=kb_name,
         source_id=source["id"],
         page_hashes=diff.page_hashes,
+        page_urls=diff.page_urls,
         page_count=diff.page_count,
         last_synced_at=_utcnow_iso(),
         last_sync_status="success",
-        last_sync_error=None,
+        last_sync_error=(
+            f"Pages that could not be read this time: {len(diff.pages_kept)}."
+            " What was read of them before stays."
+            if diff.pages_kept
+            else None
+        ),
         navigation=diff.navigation,
         bilingual_pairings=diff.pairings,
     )

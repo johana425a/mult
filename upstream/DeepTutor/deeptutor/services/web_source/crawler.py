@@ -5,39 +5,48 @@ and follows links BFS up to a configurable depth / page count.  Designed
 for documentation sites (Docusaurus, MkDocs, GitBook, readthedocs, …)
 where the content is in the server-rendered HTML.
 
-Security: reuses the SSRF host-validation logic from ``web_fetch.py`` so
-a malicious base URL can't be used to scan an internal network.
+Security: every page comes through ``web_fetch.py``, which checks each
+address, so a malicious base URL can't be used to scan an internal network.
 
 Output is a list of :class:`CrawledPage` objects — one per discovered
 page with ``url``, ``title``, ``markdown``, and ``content_hash``.
+
+An update takes a page away only when the website itself says that it is gone
+(ADR 0046): the network can fail in the middle, or ask for a sign-in first.
 """
 
 from __future__ import annotations
 
 import asyncio
 from collections import deque
+from collections.abc import Iterable
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 import hashlib
 import logging
 from pathlib import Path
 import re
 from typing import Any
-from urllib.parse import quote, unquote, urldefrag, urljoin, urlparse
+from urllib.parse import quote, unquote, urlparse
 
 import httpx
 
+from deeptutor.services.web_source.html_extractor import (
+    extract_headings,
+    extract_links,
+    extract_navigation,
+    extract_page_language_and_alternates,
+)
 from deeptutor.services.web_source.markdown import strip_leading_snapshot_provenance
 from deeptutor.services.web_source.robots import CrawlAccess
+from deeptutor.tools.web_answers import NotAPage, refuse_a_page_without_text
 
 # Reuse the SSRF guard and HTML extraction from web_fetch
 from deeptutor.tools.web_fetch import (
-    DEFAULT_MAX_CHARS,
     DEFAULT_TIMEOUT_S,
     DEFAULT_USER_AGENT,
-    MAX_RESPONSE_BYTES,
-    _bounded_read,
     _extract_readable,
-    _is_disallowed_host,
+    page_behind,
 )
 
 logger = logging.getLogger(__name__)
@@ -46,8 +55,33 @@ DEFAULT_MAX_DEPTH = 3
 DEFAULT_MAX_PAGES = 200
 MAX_CRAWL_DEPTH = 5
 MAX_CRAWL_PAGES = DEFAULT_MAX_PAGES
+MAX_PAGE_CHARS = 500_000
 DEFAULT_CONCURRENCY = 8
-MAX_REDIRECTS = 5
+#: Before a page that failed is asked for again, and again.
+_PAUSES_S = (0.5, 1.0)
+#: So many failures in a row mean that the website or the network is away.
+_AWAY_AFTER = 16
+#: A link to one of these costs a request and never leads to a page.
+_A_FILE = re.compile(
+    r"\.(?:7z|apk|avi|bmp|css|csv|dmg|docx?|epub|exe|flv|gif|gz|ico|iso|jpe?g|js|json|m4[av]|mov"
+    r"|mp[34]|mpe?g|msi|og[gv]|pdf|png|pptx?|rar|rss|svg|tar|tgz|ttf|wav|web[mp]|wmv|woff2?|xlsx?"
+    r"|xml|zip)$",
+    re.IGNORECASE,
+)
+
+#: Why no page of a website could be read, for the learner.
+_WHY_NOTHING = {
+    "gone": "There is no page at this address any more, or it was mistyped.",
+    "file": "This address leads to a file, not to a website.",
+    "empty": "This website shows its text only in a browser, so no page could be read.",
+    "refused": "The website does not let programs read its pages.",
+    "busy": "The website is having trouble right now. Try again later.",
+    "unreachable": (
+        "The website could not be reached. Check the address and your network, then try again."
+    ),
+    "private": "Only public web pages can be read, not addresses in your own network.",
+    "elsewhere": "This address leads to another website now. Your pages were left as they are.",
+}
 
 
 @dataclass(frozen=True)
@@ -73,46 +107,12 @@ class CrawlResult:
     navigation_links: list[dict] = field(default_factory=list)
     # How navigation was obtained: "original", "inferred", or "" (none).
     navigation_kind: str = ""
+    # Addresses that gave no page, although the website did not say that there is none.
+    unread: set[str] = field(default_factory=set)
 
     @property
     def ok(self) -> bool:
         return len(self.pages) > 0
-
-
-# ── link extraction ──────────────────────────────────────────────────
-
-_HREF_RE = re.compile(
-    r'<a\s+[^>]*href=["\']([^"\']+)["\']',
-    re.IGNORECASE,
-)
-
-
-def _extract_links(html: str) -> list[str]:
-    """Extract all href values from ``<a>`` tags in *html*."""
-    return _HREF_RE.findall(html)
-
-
-def _normalise_link(base: str, href: str) -> str | None:
-    """Resolve *href* against *base*, return absolute URL or ``None``.
-
-    Returns ``None`` for non-http schemes, ``javascript:``, ``mailto:``,
-    and other non-page links.
-    """
-    href = href.strip()
-    if not href or href.startswith("#"):
-        return None
-    lower = href.lower()
-    if lower.startswith(("javascript:", "mailto:", "tel:", "data:", "blob:")):
-        return None
-    # Defragment
-    href, _frag = urldefrag(href)
-    if not href:
-        return None
-    absolute = urljoin(base, href)
-    parsed = urlparse(absolute)
-    if parsed.scheme.lower() not in ("http", "https"):
-        return None
-    return absolute
 
 
 def _is_internal(url: str, base_host: str, base_path_prefix: str) -> bool:
@@ -185,163 +185,77 @@ def _contained_path(root: Path, relative: str) -> Path | None:
     return candidate
 
 
-# Status codes worth retrying (transient server/infrastructure issues).
-_RETRY_STATUS = {429, 500, 502, 503, 504}
-_MAX_RETRIES = 2
+@dataclass
+class _Outcome:
+    """What one address gave: a page, unless only a browser shows its text, and its links."""
 
-
-async def _fetch_page(
-    url: str,
-    *,
-    client: httpx.AsyncClient,
-    access: CrawlAccess | None = None,
-) -> tuple[str, str] | None:
-    """Fetch *url*, return ``(html, final_url)`` or ``None`` on failure.
-
-    Retries up to ``_MAX_RETRIES`` times on transient status codes (429,
-    5xx) and network errors, with exponential backoff.
-    """
-    current_url = url
-    redirects = 0
-    attempt = 0
-    while True:
-        parsed = urlparse(current_url)
-        host = (parsed.hostname or "").strip()
-        if parsed.scheme.lower() not in ("http", "https") or not host:
-            logger.warning("Crawl: redirect to invalid URL %s blocked", current_url)
-            return None
-        # Validate every redirect hop before sending its request. Automatic
-        # redirects followed by a final-host check have already contacted a
-        # private target by the time they can be rejected.
-        if await asyncio.to_thread(_is_disallowed_host, host):
-            logger.warning("Crawl: request to disallowed host %s blocked", host)
-            return None
-        if access is not None and not await access.permits_request(current_url):
-            logger.warning("Crawl: robots.txt blocks %s", current_url)
-            return None
-        try:
-            async with client.stream(
-                "GET",
-                current_url,
-                headers={
-                    "User-Agent": DEFAULT_USER_AGENT,
-                    "Accept": "text/html,application/xhtml+xml,*/*;q=0.5",
-                },
-                follow_redirects=False,
-            ) as response:
-                if response.status_code in {301, 302, 303, 307, 308}:
-                    location = response.headers.get("location", "").strip()
-                    if not location or redirects >= MAX_REDIRECTS:
-                        logger.warning("Crawl: invalid or excessive redirects for %s", url)
-                        return None
-                    current_url = urljoin(current_url, location)
-                    redirects += 1
-                    attempt = 0
-                    continue
-
-                final_url = str(response.url)
-                final_host = (urlparse(final_url).hostname or "").strip()
-                if not final_host or await asyncio.to_thread(_is_disallowed_host, final_host):
-                    logger.warning("Crawl: response from disallowed host %s blocked", final_host)
-                    return None
-
-                if response.status_code in _RETRY_STATUS and attempt < _MAX_RETRIES:
-                    backoff = 0.5 * (2**attempt)
-                    logger.debug(
-                        "Crawl: HTTP %d for %s, retrying in %.1fs",
-                        response.status_code,
-                        current_url,
-                        backoff,
-                    )
-                    await asyncio.sleep(backoff)
-                    attempt += 1
-                    continue
-
-                if response.status_code >= 400:
-                    logger.debug("Crawl: HTTP %d for %s", response.status_code, current_url)
-                    return None
-
-                html = await _bounded_read(response, MAX_RESPONSE_BYTES)
-                return html, final_url
-
-        except httpx.HTTPError as exc:
-            if attempt < _MAX_RETRIES:
-                backoff = 0.5 * (2**attempt)
-                logger.debug(
-                    "Crawl: network error for %s: %s, retrying in %.1fs",
-                    current_url,
-                    exc,
-                    backoff,
-                )
-                await asyncio.sleep(backoff)
-                attempt += 1
-                continue
-            logger.debug("Crawl: network error for %s: %s (giving up)", current_url, exc)
-            return None
+    page: CrawledPage | None
+    final_url: str
+    links: list[str]
+    nav: list[dict]
 
 
 async def _process_page(
     url: str,
-    depth: int,
     client: httpx.AsyncClient,
     sem: asyncio.Semaphore,
-    *,
-    base_host: str,
-    base_path_prefix: str,
-    max_depth: int,
     access: CrawlAccess,
-) -> dict | None:
-    """Fetch and process a single page for concurrent crawling.
+) -> _Outcome:
+    """Fetch and read one page. A busy website or a lost connection is tried again.
 
-    Returns a dict with ``page``, ``links``, ``nav``, ``depth``, ``final_url``
-    or ``None`` on fetch failure.
+    Raises :class:`NotAPage`, whose ``reason`` says what came instead.
     """
     async with sem:
-        fetched = await _fetch_page(url, client=client, access=access)
-    if fetched is None:
-        return None
-    html, final_url = fetched
+        for pause in (*_PAUSES_S, None):
+            try:
+                source, final_url, plain = await page_behind(
+                    url,
+                    client_factory=lambda **_: nullcontext(client),
+                    permits=access.permits_request,
+                )
+                break
+            except NotAPage as exc:
+                if pause is None or exc.reason not in {"busy", "unreachable"}:
+                    raise
+                logger.debug("Crawl: %s Trying again in %.1fs", exc, pause)
+                await asyncio.sleep(pause)
+    return await asyncio.to_thread(_read, source, final_url, plain)
 
-    from deeptutor.services.web_source.html_extractor import (
-        extract_article_markdown,
-        extract_headings,
-        extract_navigation,
-        extract_page_language_and_alternates,
-    )
 
-    try:
-        title, body = extract_article_markdown(html, base_url=final_url or url)
-    except Exception:
-        title, body = _extract_readable(html)
-    content_hash = hashlib.sha256(body.encode("utf-8")).hexdigest()
-
-    # Extract sidebar navigation from shallow pages (cheap, most complete there).
-    nav = extract_navigation(html, final_url) if depth <= 1 else []
-
-    page_headings = extract_headings(body)
-    lang, alternates = extract_page_language_and_alternates(html, final_url or url)
-
-    if len(body) > DEFAULT_MAX_CHARS:
-        body = body[:DEFAULT_MAX_CHARS].rstrip() + "\n…[truncated]"
-
-    page = CrawledPage(
-        url=final_url,
+def _read(source: str, url: str, plain: bool) -> _Outcome:
+    title, body = _extract_readable(source, url, plain=plain)
+    language, alternates = extract_page_language_and_alternates("" if plain else source, url)
+    page: CrawledPage | None = CrawledPage(
+        url=url,
         title=title,
-        markdown=body,
-        content_hash=content_hash,
-        headings=page_headings,
-        language=lang,
+        markdown=body[:MAX_PAGE_CHARS],
+        content_hash=hashlib.sha256(body.encode("utf-8")).hexdigest(),
+        headings=extract_headings(body),
+        language=language,
         alternate_links=alternates,
     )
+    try:
+        refuse_a_page_without_text(title, body, url)
+    except NotAPage:
+        page = None
+    return _Outcome(
+        page=page,
+        final_url=url,
+        links=[] if plain else extract_links(source, url),
+        nav=[] if plain else extract_navigation(source, url),
+    )
 
-    links: list[str] = []
-    if depth < max_depth:
-        for href in _extract_links(html):
-            link = _normalise_link(url, href)
-            if link and _is_internal(link, base_host, base_path_prefix):
-                links.append(link)
 
-    return {"page": page, "links": links, "nav": nav, "depth": depth, "final_url": final_url}
+def _directory(address: str) -> tuple[str, str]:
+    """The host of an address and the part of it that the address stands for.
+
+    /intro/home stands for /intro/*, a root URL for the whole host. Pure URL-path rules (not
+    pathlib): Path("/intro/").parent is "/", which would silently widen a section to the
+    entire host, and WindowsPath writes its separators as a backslash.
+    """
+    parsed = urlparse(address)
+    path = parsed.path or "/"
+    return parsed.hostname or "", path if path.endswith("/") else path.rsplit("/", 1)[0] or "/"
 
 
 async def crawl_docs_site(
@@ -351,12 +265,14 @@ async def crawl_docs_site(
     max_pages: int = DEFAULT_MAX_PAGES,
     timeout_s: float = DEFAULT_TIMEOUT_S,
     client_factory: Any = None,
+    known: Iterable[str] = (),
 ) -> CrawlResult:
     """Crawl a documentation site starting from *base_url*.
 
     BFS traversal: fetch *base_url*, extract internal links under the same
     path prefix, follow them up to *max_depth* levels deep and *max_pages*
-    total pages.
+    total pages. *known* are the pages of the last time. Those that no link
+    led to are asked for by their own address at the end.
 
     Returns a :class:`CrawlResult` with all successfully fetched pages.
     """
@@ -379,25 +295,14 @@ async def crawl_docs_site(
     if parsed.scheme.lower() not in ("http", "https"):
         result.errors.append(f"Invalid scheme: {parsed.scheme}")
         return result
-    base_host = parsed.hostname or ""
-    if not base_host:
+    if not parsed.hostname:
         result.errors.append("Missing host in base URL")
         return result
-    if await asyncio.to_thread(_is_disallowed_host, base_host):
-        result.errors.append(f"Disallowed host: {base_host}")
-        return result
 
-    # Scope the crawl to the seed's directory so sibling pages count as
-    # internal: /intro/home seeds /intro/*, a root URL seeds the whole host.
-    # Pure URL-path rules (not pathlib) — Path("/intro/").parent is "/", which
-    # would silently widen a section seed to the entire host, and WindowsPath
-    # renders separators as "\", breaking the prefix entirely.
-    raw_path = parsed.path or "/"
-    if raw_path.endswith("/"):
-        # Directory index (or root): the directory itself is the scope.
-        base_path_prefix = raw_path
-    else:
-        base_path_prefix = raw_path.rsplit("/", 1)[0] or "/"
+    # The hosts and directories whose pages belong to this website.
+    scopes = [_directory(base_url)]
+    known = remaining = list(known)
+    hosts = {_directory(url)[0] for url in known}
 
     factory = client_factory or (
         lambda: httpx.AsyncClient(
@@ -411,65 +316,86 @@ async def crawl_docs_site(
     queue: deque[tuple[str, int]] = deque([(base_url, 0)])
     concurrency = min(DEFAULT_CONCURRENCY, max_pages)
     sem = asyncio.Semaphore(concurrency)
+    failures = 0  # in a row
 
     async with factory() as client:
         access = CrawlAccess(client)
-        policy = await access.policy_for(base_url)
-        if not policy.available:
-            result.errors.append("robots.txt unavailable; crawl blocked")
-            return result
-        if not policy.permits(base_url):
-            result.errors.append("robots.txt disallows the configured URL")
-            return result
-        while queue and len(visited) < max_pages:
+        # Broken links cost no place among the pages, but they have an end too.
+        while failures < _AWAY_AFTER and len(visited) < 5 * max_pages:
             # Dequeue a batch of URLs to process concurrently.
+            room = max_pages - len(result.pages) - len(result.unread)
             batch: list[tuple[str, int]] = []
-            while queue and len(batch) < concurrency and len(visited) < max_pages:
+            while (queue or remaining and not batch) and len(batch) < min(concurrency, room):
+                if not queue:
+                    # No link leads to these, but only their own address can say that they are gone.
+                    queue.extend((url, max_depth) for url in remaining)
+                    remaining = []
                 url, depth = queue.popleft()
                 if url not in visited:
                     visited.add(url)
                     batch.append((url, depth))
-
             if not batch:
-                continue
+                break
 
             # Fetch and process all pages in the batch concurrently.
-            tasks = [
-                _process_page(
-                    url,
-                    depth,
-                    client,
-                    sem,
-                    base_host=base_host,
-                    base_path_prefix=base_path_prefix,
-                    max_depth=max_depth,
-                    access=access,
-                )
-                for url, depth in batch
-            ]
-            outcomes = await asyncio.gather(*tasks, return_exceptions=True)
+            outcomes = await asyncio.gather(
+                *(_process_page(url, client, sem, access) for url, _ in batch),
+                return_exceptions=True,
+            )
 
-            for outcome in outcomes:
-                if isinstance(outcome, BaseException) or outcome is None:
+            for (url, depth), outcome in zip(batch, outcomes, strict=True):
+                if isinstance(outcome, BaseException):
+                    expected = isinstance(outcome, NotAPage)
+                    logger.log(
+                        logging.INFO if expected else logging.WARNING,
+                        "Crawl: %s was not read: %s",
+                        url,
+                        outcome,
+                        exc_info=None if expected else outcome,
+                    )
+                    reason = outcome.reason if isinstance(outcome, NotAPage) else ""
+                    if url == base_url:
+                        result.errors.append(_WHY_NOTHING.get(reason, str(outcome)))
+                        return result
+                    failures = failures + 1 if reason in {"busy", "unreachable"} else 0
+                    if reason not in {"gone", "file"}:
+                        result.unread.add(url)
                     continue
+                failures = 0
 
                 # Track redirect target in visited set.
-                final_url = outcome["final_url"]
-                if final_url:
-                    visited.add(final_url)
+                final_url = outcome.final_url
+                visited.add(final_url)
+                if url == base_url:
+                    host, directory = _directory(final_url)
+                    if hosts and host not in hosts:
+                        # A network that asks for a sign-in first answers for every website.
+                        result.errors.append(_WHY_NOTHING["elsewhere"])
+                        return result
+                    # The page above a section does not stand for the section.
+                    if directory == scopes[0][1] or not scopes[0][1].startswith(directory):
+                        scopes.append((host, directory))
+                if outcome.page is None or url != base_url and not _belongs(final_url, scopes):
+                    result.unread.add(url)
+                elif all(page.url != final_url for page in result.pages):
+                    result.pages.append(outcome.page)
 
-                result.pages.append(outcome["page"])
-
-                # Update navigation (keep the result with the most links).
-                nav = outcome.get("nav", [])
-                if nav and len(nav) > len(result.navigation_links):
-                    result.navigation_links = nav
+                # Update navigation (keep the result with the most links). It is
+                # most complete on shallow pages.
+                if depth <= 1 and len(outcome.nav) > len(result.navigation_links):
+                    result.navigation_links = outcome.nav
                     result.navigation_kind = "original"
 
                 # Enqueue discovered links.
-                for link in outcome["links"]:
-                    if link not in visited:
-                        queue.append((link, outcome["depth"] + 1))
+                for link in outcome.links if depth < max_depth else ():
+                    if link not in visited and _belongs(link, scopes):
+                        queue.append((link, depth + 1))
+
+    if not result.pages:
+        result.errors.append(_WHY_NOTHING["empty"])
+    if result.unread:
+        # The crawl may have ended before it came to these.
+        result.unread.update(url for url in known if url not in visited)
 
     # If no sidebar navigation was found, infer a simple hierarchy from
     # the URL paths of all crawled pages.
@@ -478,14 +404,21 @@ async def crawl_docs_site(
         result.navigation_kind = "inferred" if result.navigation_links else ""
 
     logger.info(
-        "Crawled %s: %d pages (%d errors), nav=%s (%d links)",
+        "Crawled %s: %d pages (%d not read), nav=%s (%d links)",
         base_url,
         len(result.pages),
-        len(result.errors),
+        len(result.unread),
         result.navigation_kind,
         len(result.navigation_links),
     )
     return result
+
+
+def _belongs(url: str, scopes: list[tuple[str, str]]) -> bool:
+    """Whether an address can be a page of this website."""
+    return not _A_FILE.search(urlparse(url).path) and any(
+        _is_internal(url, host, directory) for host, directory in scopes
+    )
 
 
 def _infer_navigation(pages: list[CrawledPage], base_url: str) -> list[dict]:
@@ -547,6 +480,8 @@ class CrawlDiff:
     pages_updated: list[str] = field(default_factory=list)
     pages_unchanged: list[str] = field(default_factory=list)
     pages_removed: list[str] = field(default_factory=list)
+    # Could not be read this time. What was read of them before stays.
+    pages_kept: list[str] = field(default_factory=list)
     changed_paths: list[str] = field(default_factory=list)
     navigation: dict = field(default_factory=dict)
     pairings: list[dict] = field(default_factory=list)
@@ -573,33 +508,40 @@ async def crawl_and_diff(
 
     1. Crawl the site.
     2. Build ``{filename: content_hash}`` for every page.
-    3. Compare with ``source["page_hashes"]`` to compute added/updated/removed.
+    3. Compare with ``source["page_hashes"]`` to compute added/updated/kept/removed.
     4. Write new/changed pages to ``raw_dir``.
     5. Report deleted pages for the caller to remove from raw storage and index.
     6. Build a navigation manifest.
 
     The caller is responsible for indexing and metadata persistence.
     """
-    from deeptutor.services.web_source.navigation import build_navigation_manifest
-
     url = source["url"]
     depth = max_depth if max_depth is not None else source.get("max_depth", DEFAULT_MAX_DEPTH)
     pages = max_pages if max_pages is not None else source.get("max_pages", DEFAULT_MAX_PAGES)
-    old_hashes: dict[str, str] = source.get("page_hashes", {})
-    base_path_prefix = urlparse(url).path or "/"
 
     # 1. Crawl
     try:
-        result = await crawl_docs_site(url, max_depth=depth, max_pages=pages)
+        result = await crawl_docs_site(
+            url, max_depth=depth, max_pages=pages, known=(source.get("page_urls") or {}).values()
+        )
     except Exception as exc:
         logger.exception("Crawl failed for %s", url)
         return CrawlDiff(ok=False, error=str(exc), url=url)
 
     if not result.ok:
-        msg = f"Crawl returned no pages from {url}"
-        if result.errors:
-            msg += ": " + "; ".join(result.errors)
-        return CrawlDiff(ok=False, error=msg, url=url)
+        return CrawlDiff(ok=False, error=result.errors[0], url=url)
+    return await asyncio.to_thread(_compare_and_write, source, result, raw_dir)
+
+
+def _compare_and_write(source: dict, result: CrawlResult, raw_dir: Path) -> CrawlDiff:
+    """Steps 2 to 6 of :func:`crawl_and_diff`."""
+    from deeptutor.services.web_source.navigation import build_navigation_manifest
+
+    url = source["url"]
+    base_path_prefix = urlparse(url).path or "/"
+    old_hashes: dict[str, str] = source.get("page_hashes", {})
+    # Earlier versions did not remember the addresses.
+    old_urls: dict[str, str] = source.get("page_urls") or {}
 
     # 2. Build current page set
     current: dict[str, str] = {}
@@ -619,6 +561,8 @@ async def crawl_and_diff(
     updated: list[str] = []
     unchanged: list[str] = []
     removed: list[str] = []
+    kept: list[str] = []
+    unread = {_source_filename(source, address, base_path_prefix) for address in result.unread}
 
     for fname, chash in current.items():
         old = old_hashes.get(fname)
@@ -636,8 +580,16 @@ async def crawl_and_diff(
                 updated.append(fname)
 
     for fname in old_hashes:
-        if fname not in current:
+        if fname in current:
+            continue
+        target = _contained_path(raw_dir, fname)
+        nobody_knows = fname in unread or bool(unread) and fname not in old_urls
+        if nobody_knows and target is not None and target.is_file():
+            kept.append(fname)
+        else:
             removed.append(fname)
+    current |= {fname: old_hashes[fname] for fname in kept}
+    page_urls |= {fname: old_urls[fname] for fname in kept if fname in old_urls}
 
     # 4. Write new/changed pages
     changed_paths: list[str] = []
@@ -658,23 +610,30 @@ async def crawl_and_diff(
         result.navigation_kind,
         page_urls,
     )
+    if kept and source.get("navigation"):
+        # The one that was made from all pages.
+        nav_manifest = source["navigation"]
 
     # 6. Detect bilingual page pairings across discovered pages
     from deeptutor.services.web_source.bilingual import detect_bilingual_pairings
 
     page_file_map = {page.url: fname for page, fname in zip(result.pages, page_files)}
     pairings = detect_bilingual_pairings(result.pages, page_file_map)
+    if kept:
+        earlier = source.get("bilingual_pairings") or []
+        pairings += [pairing for pairing in earlier if pairing not in pairings]
 
     return CrawlDiff(
         ok=True,
         url=url,
         page_hashes=current,
-        page_files=page_files,
+        page_files=page_files + kept,
         page_urls=page_urls,
         pages_added=added,
         pages_updated=updated,
         pages_unchanged=unchanged,
         pages_removed=removed,
+        pages_kept=kept,
         changed_paths=changed_paths,
         navigation=nav_manifest,
         pairings=pairings,

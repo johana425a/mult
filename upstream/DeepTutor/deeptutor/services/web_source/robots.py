@@ -12,6 +12,7 @@ from urllib.parse import quote, urljoin, urlsplit
 
 import httpx
 
+from deeptutor.tools.web_answers import NotAPage
 from deeptutor.tools.web_fetch import (
     DEFAULT_USER_AGENT,
     MAX_RESPONSE_BYTES,
@@ -171,11 +172,17 @@ class CrawlAccess:
         origin = f"{parsed.scheme}://{parsed.netloc}"
         async with self._policy_locks.setdefault(origin, asyncio.Lock()):
             if origin not in self._policies:
-                self._policies[origin] = await self._fetch_policy(origin + "/robots.txt")
+                policy = await self._fetch_policy(origin + "/robots.txt")
+                if not policy.available:
+                    # Only for now: the next attempt asks again.
+                    return policy
+                self._policies[origin] = policy
         return self._policies[origin]
 
     async def permits_request(self, url: str) -> bool:
         policy = await self.policy_for(url)
+        if not policy.available:
+            raise NotAPage("busy", f"The robots.txt for {url} cannot be read now.", url=url)
         if not policy.permits(url):
             return False
         await self._pace(url, policy.crawl_delay_s)
