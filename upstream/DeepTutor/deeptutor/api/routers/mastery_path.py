@@ -1016,7 +1016,13 @@ async def set_session_mode(path_id: str, session_id: str, body: SetSessionModeRe
     bound = await asyncio.to_thread(store.path_id_for_session, session_id)
     expected = bound or (session.get("preferences") or {}).get("mastery_path_id")
     if expected and expected != path_id:
-        raise HTTPException(status_code=409, detail="This conversation moved to another topic. Reopen it to change modes.")
+        from deeptutor.learning.navigation import can_resume_pending_session
+
+        if not await asyncio.to_thread(
+            can_resume_pending_session, store, path_id, session_id, bound,
+            str((session.get("preferences") or {}).get("mastery_path_id") or ""),
+        ):
+            raise HTTPException(status_code=409, detail="This conversation moved to another topic. Reopen it to change modes.")
     progress = await asyncio.to_thread(store.load, path_id)
     has_outline = progress is not None and any(
         module.knowledge_points for module in progress.modules

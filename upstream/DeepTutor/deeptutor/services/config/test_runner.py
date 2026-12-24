@@ -153,6 +153,11 @@ class TestRun:
         with self.lock:
             return self.events[start:]
 
+    def fail(self, exc: Exception, **details: Any) -> None:
+        # The page says what to check. Keep the provider's text in the test details.
+        self.status = "failed"
+        self.emit("failed", str(exc), code=connection_failure_code(exc), **details)
+
 
 class ConfigTestRunner:
     _instance: "ConfigTestRunner | None" = None
@@ -233,10 +238,7 @@ class ConfigTestRunner:
                 }.get(service, f"{service.upper()} test completed successfully.")
                 run.emit("completed", message)
         except Exception as exc:
-            run.status = "failed"
-            # The page says what to do in plain words; the text of the provider
-            # stays in the details of the test.
-            run.emit("failed", str(exc), code=connection_failure_code(exc))
+            run.fail(exc)
 
     def _persist_embedding_dimension(
         self,
@@ -359,6 +361,8 @@ class ConfigTestRunner:
             raise ValueError("LLM returned an empty response.")
         run.emit("info", "Basic LLM completion succeeded.")
         await self._check_what_a_question_needs(run, llm_config)
+        if run.status == "failed":
+            return
 
         run.emit("info", "Detecting model context window.")
         detection = await detect_context_window(
@@ -388,7 +392,13 @@ class ConfigTestRunner:
 
         from deeptutor.services.llm import get_token_limit_kwargs
         from deeptutor.services.llm.factory import complete_with_config
-        from deeptutor.services.llm.turn_recovery import calls_no_tools, failure_text
+        from deeptutor.services.llm.turn_recovery import (
+            calls_no_tools,
+            failure_text,
+            is_access_blocked,
+            status_code_of,
+            status_from_text,
+        )
 
         window = await loaded_ollama_window(llm_config)
         if window and window < SMALL_WINDOW:
@@ -406,7 +416,12 @@ class ConfigTestRunner:
                 **get_token_limit_kwargs(llm_config.model, max_tokens=64),
             )
         except Exception as exc:
-            if calls_no_tools(failure_text(exc)):
+            text = failure_text(exc)
+            status = status_code_of(exc) or status_from_text(text)
+            if status == 403 or is_access_blocked(status, text):
+                run.fail(exc, probe="tools")
+                return
+            if calls_no_tools(text):
                 raise
             # A limit per minute, for example. The connection itself has just answered.
             run.emit("info", f"The request with a tool brought no answer: {exc}")

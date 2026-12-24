@@ -25,6 +25,7 @@ from deeptutor.co_writer.docx_converter import (
 from deeptutor.co_writer.storage import (
     CoWriterDocument,
     CoWriterDocumentSummary,
+    DocumentConflict,
     get_co_writer_storage,
 )
 from deeptutor.core.stream import StreamEvent, StreamEventType
@@ -681,6 +682,8 @@ class CreateDocumentRequest(BaseModel):
 class UpdateDocumentRequest(BaseModel):
     title: str | None = None
     content: str | None = None
+    expected_revision: str | None = None
+    conflict_title: str | None = None
 
 
 class DocumentResponse(BaseModel):
@@ -689,6 +692,7 @@ class DocumentResponse(BaseModel):
     content: str
     created_at: float
     updated_at: float
+    revision: str
 
     @classmethod
     def from_model(cls, doc: CoWriterDocument) -> "DocumentResponse":
@@ -698,6 +702,7 @@ class DocumentResponse(BaseModel):
             content=doc.content,
             created_at=doc.created_at,
             updated_at=doc.updated_at,
+            revision=doc.revision,
         )
 
 
@@ -856,15 +861,22 @@ async def get_document(doc_id: str) -> DocumentResponse:
 
 @router.put("/documents/{doc_id}", response_model=DocumentResponse)
 async def update_document(doc_id: str, request: UpdateDocumentRequest) -> DocumentResponse:
-    """Update a Co-Writer document (title and/or content)."""
+    """Return the saved document, including its new id when saved as a conflict copy."""
     try:
         storage = get_co_writer_storage()
-        document = storage.update_document(
-            _validate_doc_id(doc_id), title=request.title, content=request.content
+        document = await asyncio.to_thread(
+            storage.update_document,
+            _validate_doc_id(doc_id),
+            title=request.title,
+            content=request.content,
+            expected_revision=request.expected_revision,
+            conflict_title=request.conflict_title,
         )
         if document is None:
             raise HTTPException(status_code=404, detail="Document not found")
         return DocumentResponse.from_model(document)
+    except DocumentConflict as exc:
+        raise HTTPException(status_code=409, detail="Document has changed") from exc
     except HTTPException:
         raise
     except Exception as e:
@@ -880,7 +892,7 @@ async def delete_document(doc_id: str) -> dict[str, bool]:
         _validate_doc_id(doc_id)
         if not storage.doc_exists(doc_id):
             raise HTTPException(status_code=404, detail="Document not found")
-        success = storage.delete_document(doc_id)
+        success = await asyncio.to_thread(storage.delete_document, doc_id)
         return {"deleted": success}
     except HTTPException:
         raise

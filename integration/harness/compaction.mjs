@@ -39,7 +39,7 @@ import { toolPairingBalancedBefore } from '@deepseek-ai/dsh-compaction';
 import { PRUNE_MARKER } from '@deepseek-ai/dsh-compaction-tool-result-pruner';
 import { CONTEXT_WINDOW_EXCEEDED_CODE, freezeMessage } from '@deepseek-ai/dsh-llm';
 import { SEED, shorterSeed } from './conversation_seed.mjs';
-import { BEFORE_QUESTION, shareSent, withoutSuperseded } from './superseded_context.mjs';
+import { BEFORE_QUESTION, shareSent, withoutRepeatedTasks, withoutSuperseded } from './superseded_context.mjs';
 import { denseTokens } from './token_estimate.mjs';
 
 const THRESHOLD_RATIO = 0.8;
@@ -409,7 +409,7 @@ export function sessionCompaction({ routeFor, outputTokens, userText, seedShorte
       const state = this.work.get(agent);
       const route = state?.route ?? await routeFor(agent, signal);
       const { question } = state ?? {};
-      input = { ...input, messages: withoutSuperseded(input.messages) };
+      input = { ...input, messages: withoutRepeatedTasks(withoutSuperseded(input.messages)) };
       // A replacement must be smaller than what it replaces.
       const space = Math.floor((state?.chars ?? Infinity) / 4);
       // The question that is being answered stays in the history itself.
@@ -434,8 +434,10 @@ export function sessionCompaction({ routeFor, outputTokens, userText, seedShorte
 
     /** What the user wrote up to one position, from the complete session record. */
     userTexts(agent, end = Infinity) {
-      return agent.session.snapshotEvents().filter(event => event.type === 'user/message' && event.seq <= end
-        && event.data.source?.kind === 'user').map(event => userText(agent, event) ?? '');
+      const events = agent.session.snapshotEvents().filter(event => event.type === 'user/message' && event.seq <= end
+        && event.data.source?.kind === 'user');
+      const sent = withoutRepeatedTasks(events.map(event => event.data));
+      return events.map((event, index) => userText(agent, { ...event, data: sent[index] }) ?? '');
     }
 
     /** Size of the next request (`total`), of what every request repeats

@@ -24,6 +24,7 @@ import {
   describeProviderTool,
   type ToolProvider,
 } from "@/lib/trace-tools";
+import type { ReplyRecovery } from "@/features/chat/ChatStateAdapter";
 import type { StreamEvent } from "@/features/chat/model/protocol";
 import {
   ActivityDetailGrid,
@@ -1648,6 +1649,7 @@ function getSlowModelStatusLabel(
 export function StreamingStatus({
   events,
   isStreaming,
+  replyRecovery,
   content,
   className = "",
   expandable = false,
@@ -1661,6 +1663,7 @@ export function StreamingStatus({
 }: {
   events: StreamEvent[];
   isStreaming?: boolean;
+  replyRecovery?: ReplyRecovery;
   content?: string;
   /** The turn is over, but the learner can still answer its question. */
   questionOpen?: boolean;
@@ -1751,6 +1754,8 @@ export function StreamingStatus({
   const label =
     terminalLabel ??
     (waiting ? t("Waiting for your answer") : null) ??
+    (isStreaming && replyRecovery === "reconnecting" ? t("Chat connection lost. Reconnecting…") : null) ??
+    (isStreaming && replyRecovery === "resuming" ? t("Reconnected. Waiting for reply updates…") : null) ??
     getServiceWaitLabel(events, t, Boolean(isStreaming), nowSeconds) ??
     getExploreContextStatusLabel(events, t, Boolean(isStreaming)) ??
     getDeepResearchStatusLabel(events, t, Boolean(isStreaming)) ??
@@ -1929,6 +1934,7 @@ export function AssistantActivity({
   events,
   traceEvents,
   isStreaming,
+  replyRecovery,
   content,
   className = "",
   agentName,
@@ -1952,6 +1958,7 @@ export function AssistantActivity({
    */
   traceEvents?: StreamEvent[];
   isStreaming?: boolean;
+  replyRecovery?: ReplyRecovery;
   content?: string;
   className?: string;
   /** Forwarded to StreamingStatus — names the thinker in the status row. */
@@ -2035,6 +2042,7 @@ export function AssistantActivity({
       <StreamingStatus
         events={events}
         isStreaming={isStreaming}
+        replyRecovery={replyRecovery}
         content={content}
         expandable={expandable}
         expanded={open}

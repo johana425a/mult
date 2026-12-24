@@ -1184,11 +1184,14 @@ export function Roundtable({
         {toolbar}
       </div>
       {/* ── Interaction area — three-column layout ── */}
-      <div className="flex-1 flex items-stretch min-h-0">
+      {/* The two sidebars can leave this row much narrower than the viewport.
+          The full layout needs 90 + 140 + 24 + 50 + 300 = 604 px. */}
+      <div className="@container/roundtable flex-1 flex items-stretch min-h-0">
         {/* Left: Teacher identity */}
         <div
           className={cn(
             'w-[90px] shrink-0 flex flex-col border-r border-gray-100/50 dark:border-gray-700/50 bg-white/40 dark:bg-gray-900/40 overflow-visible relative transition-opacity duration-300',
+            isInputOpen && '@max-[604px]/roundtable:hidden',
             isPresenting && !controlsVisible && 'opacity-0 pointer-events-none',
           )}
         >
@@ -1313,7 +1316,7 @@ export function Roundtable({
         </div>
 
         {/* Center: Interaction stage */}
-        <div className="flex-1 relative mx-3 mb-2">
+        <div className="flex-1 min-w-0 relative mx-3 mb-2">
           {/* End flash banner (Issue 3) */}
           <AnimatePresence>
             {endFlashVisible && (
@@ -1368,13 +1371,13 @@ export function Roundtable({
                   animate={{ opacity: 1, scale: 1, y: 0, filter: 'blur(0px)' }}
                   exit={{ opacity: 0, scale: 0.95, y: 15, filter: 'blur(4px)' }}
                   onClick={(e) => e.stopPropagation()}
-                  className="absolute inset-x-6 bottom-4 z-20 flex items-center justify-end"
+                  className="absolute inset-x-6 @max-[480px]/roundtable:inset-x-3 bottom-4 z-20 flex items-center justify-end"
                 >
                   <div
                     data-testid="roundtable-non-presentation-input-panel"
-                    className="relative w-fit max-w-[85%] sm:max-w-[65%] min-w-[200px] sm:min-w-[300px] bg-white/90 dark:bg-gray-800/90 backdrop-blur-md p-2 pr-2 rounded-2xl rounded-br-none shadow-2xl border border-purple-200 dark:border-purple-700 flex items-end gap-2 ring-1 ring-purple-100/50 dark:ring-purple-800/50"
+                    className="relative w-fit max-w-[65%] min-w-[min(300px,100%)] bg-white/90 dark:bg-gray-800/90 backdrop-blur-md p-2 pr-2 rounded-2xl rounded-br-none shadow-2xl border border-purple-200 dark:border-purple-700 flex items-end gap-2 ring-1 ring-purple-100/50 dark:ring-purple-800/50"
                   >
-                    <div className="pl-4 flex-1 py-1 min-w-0">
+                    <div className="pl-4 @max-[480px]/roundtable:pl-1 flex-1 py-1 min-w-0">
                       <textarea
                         ref={nonPresentationInputRef}
                         value={inputValue}
@@ -1893,6 +1896,7 @@ export function Roundtable({
         <div
           className={cn(
             'w-[140px] shrink-0 flex flex-col py-3 border-l border-gray-100/50 dark:border-gray-700/50 bg-gray-50/30 dark:bg-gray-900/30 overflow-visible transition-opacity duration-300',
+            isInputOpen && '@max-[480px]/roundtable:w-14',
             isPresenting && !controlsVisible && 'opacity-0 pointer-events-none',
           )}
         >
@@ -2158,7 +2162,10 @@ export function Roundtable({
 
             {/* User avatar (big, clickable to open input) */}
             <div
-              className="relative group cursor-pointer shrink-0"
+              className={cn(
+                'relative group cursor-pointer shrink-0',
+                isInputOpen && '@max-[480px]/roundtable:hidden',
+              )}
               onClick={(e) => {
                 e.stopPropagation();
                 handleToggleInput();

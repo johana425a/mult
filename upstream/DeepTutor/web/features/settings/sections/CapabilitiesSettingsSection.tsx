@@ -563,8 +563,9 @@ function NumberRow({
     <SettingRow
       title={label}
       description={help}
-      control={
+      control={(labels) => (
         <input
+          {...labels}
           type="number"
           value={value}
           min={min}
@@ -578,7 +579,7 @@ function NumberRow({
           }}
           className="w-28 rounded-md border border-[var(--border)] bg-[var(--background)] px-2 py-1 text-right text-[12px] outline-none focus:border-[var(--primary)]"
         />
-      }
+      )}
     />
   );
 }
@@ -595,8 +596,9 @@ function ToggleRow({ label, help, value, onChange }: ToggleRowProps) {
     <SettingRow
       title={label}
       description={help}
-      control={
+      control={(labels) => (
         <button
+          {...labels}
           type="button"
           role="switch"
           aria-checked={value}
@@ -613,7 +615,7 @@ function ToggleRow({ label, help, value, onChange }: ToggleRowProps) {
             }
           />
         </button>
-      }
+      )}
     />
   );
 }

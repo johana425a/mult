@@ -35,6 +35,8 @@ _ORDINARY_EVENT_TYPES = frozenset({"tool_call", "tool_result"})
 CARD_METADATA_KEYS = (
     "ask_user",
     "mastery_question",
+    "mastery_grade",
+    "mastery_graded_question",
     "mastery_explain",
     "setup_credential",
     "setup_applied",

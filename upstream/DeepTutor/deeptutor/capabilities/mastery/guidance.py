@@ -83,6 +83,14 @@ def next_action(control: Any, *, objective_id: str = "", objective_name: str = "
     if kp_id == objective_id and objective_name:
         name = objective_name
     if LEARNER_STOPS in (getattr(control, "blockers", ()) or ()):
+        if getattr(control, "state_id", "") == "micro_drill":
+            return (
+                "Pause this drill. In the learner's language, acknowledge the pause and "
+                "explain that the remaining correction steps are saved and a formal quiz "
+                "is not available at this step. They may resume later, defer this objective "
+                "or switch goals. Do not change the goal or defer it without their request. "
+                "Ask nothing and pose no card this turn."
+            )
         return _STOPPING
     target = f" 「{name}」 (knowledge_point_id={kp_id})" if name and kp_id else " this objective"
     if getattr(control, "state_id", "") == "outline":

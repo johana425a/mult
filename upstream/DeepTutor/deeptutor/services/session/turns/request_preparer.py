@@ -88,6 +88,43 @@ _REPLAY_SNAPSHOT_FIELDS: dict[str, str] = {
 }
 
 
+def _require_open_card(
+    path_id: str, session_id: str, question_id: str, answer: str, retry_turn_id: str
+) -> None:
+    """Check the durable card before a new conversation branch can exist (ADR 0126)."""
+    from deeptutor.learning.models import InteractionStatus
+    from deeptutor.learning.storage import LearningStore
+    from deeptutor.services.session.turn_rejection import StaleMasteryAnswer
+
+    if not path_id:
+        raise StaleMasteryAnswer()
+    store = LearningStore()
+    card = store.get_interaction(path_id, question_id)
+    if card is None:
+        # Old courses may have only a pending snapshot and no interaction row.
+        progress = store.load(path_id)
+        pending = progress.pending_question if progress else None
+        if pending and pending.question_id == question_id and not store.get_active_interaction(path_id):
+            return
+        raise StaleMasteryAnswer()
+    if card.status in {InteractionStatus.REGISTERED, InteractionStatus.AWAITING_INPUT}:
+        return
+    if (
+        retry_turn_id and retry_turn_id == card.turn_id
+        and session_id == card.session_id and answer == card.user_answer
+    ):
+        # A failed receipt is allowed to resume the original answer (ADR 0015).
+        if card.status in {InteractionStatus.ANSWERED, InteractionStatus.GRADED}:
+            return
+    if card.status == InteractionStatus.ANSWERED and card.question.question_type == "choice":
+        from deeptutor.learning.pending import is_readable_choice_answer
+
+        options = card.question.choice_map
+        if not is_readable_choice_answer(card.user_answer, options) and is_readable_choice_answer(answer, options):
+            return  # Keep the recovery for an unreadable choice (#1004).
+    raise StaleMasteryAnswer()
+
+
 async def _write_admission(store, coordinator, lease, creation):
     """Keep the SQLite receipt and release only our own turn on cancellation (#3162)."""
     row_write = asyncio.create_task(creation)
@@ -158,6 +195,7 @@ class TurnRequestPreparer:
             turn_id: str,
             question_id: str,
             answer: str,
+            retry_turn_id: str = "",
         ) -> None: ...
 
         async def _acquire_mastery_path_lease(
@@ -167,6 +205,7 @@ class TurnRequestPreparer:
             session_id: str,
             turn_id: str,
             owns_path: bool,
+            reserve_answer: bool = False,
         ) -> None: ...
 
         async def _publish_live_event(
@@ -826,8 +865,52 @@ class TurnRequestPreparer:
                 # The turn may be this very message, sent again after a lost
                 # connection: the caller then answers with that turn.
                 raise ActiveTurnConflict("Session already has an active or recovering turn")
+        answer_reservation = ""
+        retry_turn = ""
         try:
             submission_kwargs = {}
+            card_answer = payload.get("mastery_answer") or {}
+            if isinstance(card_answer, dict) and card_answer.get("question_id"):
+                # Same-submission replay is handled in TurnApplicationService.
+                # Check again after waiting for a finishing turn's coordinator
+                # lease. A stale tab must not reach begin_turn or the model.
+                prior = None
+                lookup = getattr(self.store, "submission_turn", None)
+                # Resend carries a fresh submission id. Only the superseded
+                # turn identifies the failed attempt whose answer we own.
+                if payload.get("regenerate") and payload.get("superseded_turn_id"):
+                    prior = await self.store.get_turn(payload["superseded_turn_id"])
+                elif payload.get("client_submission_id") and callable(lookup):
+                    prior = await lookup(payload["client_submission_id"])
+                if (
+                    prior
+                    and prior.get("session_id") == session["id"]
+                    and prior.get("status") in {"failed", "cancelled"}
+                ):
+                    retry_turn = prior["id"]
+                replay = (
+                    prior and prior.get("session_id") == session["id"]
+                    and prior.get("status") not in {"failed", "cancelled"}
+                    and payload.get("client_submission_id")
+                    and payload.get("persist_user_message", True)
+                    and not payload.get("regenerate")
+                )
+                if replay:
+                    if lease is not None and self.coordinator is not None:
+                        await self.coordinator.release_turn(lease)
+                    return session, prior
+                card_identity = (
+                    mastery_binding.path_id if mastery_binding and mastery_lease_managed else "",
+                    session["id"],
+                    str(card_answer["question_id"]),
+                    str(card_answer.get("text") or ""),
+                    retry_turn,
+                )
+                await asyncio.to_thread(_require_open_card, *card_identity)
+                answer_reservation = (
+                    lease.turn_id if lease is not None
+                    else f"turn_{int(time.time() * 1000)}_{uuid.uuid4().hex[:10]}"
+                )
             if (
                 payload.get("client_submission_id")
                 and payload.get("persist_user_message", True)
@@ -835,7 +918,29 @@ class TurnRequestPreparer:
                 and callable(getattr(self.store, "reserve_submission", None))
             ):
                 submission_kwargs["submission_id"] = payload["client_submission_id"]
-            if lease is None:
+            if answer_reservation:
+                async def admit_answer():
+                    # Reserve without binding, then check under the path lock.
+                    # _write_admission shields this entire sequence, including
+                    # the period where no conversation turn exists yet.
+                    await self._acquire_mastery_path_lease(
+                        path_id=card_identity[0], session_id=session["id"],
+                        turn_id=answer_reservation, owns_path=False, reserve_answer=True,
+                    )
+                    await asyncio.to_thread(_require_open_card, *card_identity)
+                    await self._validate_mastery_session_topic(
+                        session_id=session["id"], requested_path_id=card_identity[0],
+                        remembered_path_id=_mastery_path_id(preferences.get("mastery_path_id")),
+                    )
+                    return await self.store.begin_turn(
+                        session["id"], capability=capability, turn_id=answer_reservation,
+                        owner_id=lease.owner_id if lease is not None else "",
+                        fencing_token=lease.fencing_token if lease is not None else 0,
+                        **submission_kwargs,
+                    )
+
+                creation = admit_answer()
+            elif lease is None:
                 creation = self.store.create_turn(
                     session["id"], capability=capability, **submission_kwargs
                 )
@@ -853,7 +958,17 @@ class TurnRequestPreparer:
                 with contextlib.suppress(Exception):
                     await self.coordinator.release_turn(lease)
             raise
-        turn = await _write_admission(self.store, self.coordinator, lease, creation)
+        turn = None
+        try:
+            turn = await _write_admission(self.store, self.coordinator, lease, creation)
+        finally:
+            if answer_reservation and (turn is None or turn.get(SUBMISSION_REPLAY_FIELD)):
+                from deeptutor.learning.storage import LearningStore
+
+                await asyncio.shield(asyncio.to_thread(
+                    LearningStore().release_path_lease, card_identity[0],
+                    turn_id=answer_reservation,
+                ))
         if turn.pop(SUBMISSION_REPLAY_FIELD, False):
             if lease is not None and self.coordinator is not None:
                 await self.coordinator.release_turn(lease)
@@ -885,22 +1000,14 @@ class TurnRequestPreparer:
         # The same cleanup must run for rejected admissions, cancellation,
         # and failures to publish the initial event. A replayed submission
         # returned above must never overwrite the current session settings.
-        mastery_lease_acquired = False
+        mastery_lease_acquired = bool(answer_reservation)
         try:
             async with self._lock:
                 if self._turns_blocked_for_update_locked():
                     raise RuntimeError(f"{PRODUCT_NAME} is preparing an update; try again after it reconnects")
                 self._executions[turn["id"]] = execution
             if mastery_binding is not None and mastery_lease_managed:
-                await self._acquire_mastery_path_lease(
-                    path_id=mastery_binding.path_id,
-                    session_id=session["id"],
-                    turn_id=turn["id"],
-                    owns_path=mastery_binding.owned_by_session,
-                )
-                mastery_lease_acquired = True
-                card_answer = payload.get("mastery_answer") or {}
-                if isinstance(card_answer, dict) and card_answer.get("question_id"):
+                if answer_reservation:
                     # Commit before the loop starts so the tutor's first
                     # mastery_status already reports this answer.
                     await self._commit_mastery_card_answer(
@@ -909,7 +1016,15 @@ class TurnRequestPreparer:
                         turn_id=turn["id"],
                         question_id=str(card_answer.get("question_id") or ""),
                         answer=str(card_answer.get("text") or ""),
+                        retry_turn_id=retry_turn,
                     )
+                await self._acquire_mastery_path_lease(
+                    path_id=mastery_binding.path_id,
+                    session_id=session["id"],
+                    turn_id=turn["id"],
+                    owns_path=mastery_binding.owned_by_session,
+                )
+                mastery_lease_acquired = True
                 persisted_turn = await self.store.get_turn(turn["id"])
                 if persisted_turn is None or persisted_turn.get("status") != "running":
                     raise RuntimeError("Mastery turn was cancelled while starting")

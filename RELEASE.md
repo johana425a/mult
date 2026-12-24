@@ -1,4 +1,6 @@
-# DeepSteam デスクトップ版の更新内容（r11.9.1 Super）
+# DeepSteam デスクトップ版の更新内容
+
+**r11.9.5 Super**（`2026.12.24-r11.9.5super`）は、r11.9.2 Super を基にした Windows 用のローカル候補です。[変更点と利用できる機能の範囲](docs/release-r11.9.5super.md)を参照してください。
 
 r11.9.1 Super（`2026.12.24-r11.9.1super`）は 2026年12月24日に[プレリリース](https://github.com/johana425a/mult/releases/tag/r11.9.1super)として公開しました。安定版は引き続き [r11.6.8](https://github.com/johana425a/mult/releases/tag/r11.6.8-settings) です。
 

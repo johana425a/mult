@@ -35,6 +35,12 @@ class TurnInputRequired(RuntimeError):
         super().__init__(f"{INPUT_REQUIRED_ERROR}: the message has no text or attachment")
 
 
+class StaleMasteryAnswer(RuntimeError):
+    """A different submission has already closed or replaced the card."""
+
+    retryable = False
+
+
 class TurnModelRequired(RuntimeError):
     """No usable model: none was chosen, or the chosen one is gone or not allowed."""
 
@@ -43,6 +49,11 @@ class TurnModelRequired(RuntimeError):
 
 
 _REASON_MESSAGES: dict[str, dict[str, str]] = {
+    "mastery_answer_stale": {
+        "en": "This question is already answered or no longer open. Your new answer was not submitted. Check the latest course record.",
+        "zh": "这道题已作答或不再待答。没有重复提交，请查看最新的课程记录。",
+        "ja": "この問題は回答済みか、すでに終了しています。新しい回答は送信していません。最新の学習記録をご確認ください。",
+    },
     "not_sent": {
         "en": "This message was not sent. Please send it again.",
         "zh": "这条消息没有发出，请再发送一次。",
@@ -76,7 +87,7 @@ _REASON_MESSAGES: dict[str, dict[str, str]] = {
     "workspace_folder_missing": {
         "en": "The folder of this workspace was not found, so the message was not sent. Connect its drive or put the folder back, then send the message again. If the folder has a new place, choose “Add workspace” and open it there; its conversations come along.",
         "zh": "找不到这个工作区的文件夹，消息没有发出。请接上它所在的磁盘，或把文件夹放回原处，再发送一次。如果文件夹改了名或换了位置，请用“添加工作区”打开它，里面的对话会一起回来。",
-        "ja": "このワークスペースのフォルダーが見つからないため、メッセージは送信されませんでした。ドライブを接続するか、フォルダーを元の場所に戻してから、もう一度送信してください。フォルダーの場所が変わった場合は、「添加工作区」（ワークスペースの追加）で新しい場所を開くと、会話も一緒に戻ります。",
+        "ja": "このワークスペースのフォルダーが見つからないため、メッセージは送信されませんでした。ドライブを接続するか、フォルダーを元の場所に戻してから、もう一度送信してください。フォルダーを移動したり名前を変えたりした場合は、「ワークスペースの追加」からそのフォルダーを開くと、元の会話も戻ります。",
     },
     "workspace_folder_read_only": {
         "en": "Nothing can be saved in the folder of this workspace, so the message was not sent. Check that the drive is not write-protected and that no security software blocks DeepSteam, then send the message again.",
@@ -96,6 +107,7 @@ _REASON_MESSAGES: dict[str, dict[str, str]] = {
 }
 
 _REASON_RETRYABLE = {
+    "mastery_answer_stale": False,
     "not_sent": True,
     "not_regenerated": True,
     "turn_in_progress": True,
@@ -129,6 +141,9 @@ def is_rejection_safe(text: Any) -> bool:
 
 def _reason_of(exc: BaseException, action: str) -> str:
     from deeptutor.services.session.protocol import ActiveTurnConflict
+
+    if isinstance(exc, StaleMasteryAnswer):
+        return "mastery_answer_stale"
 
     try:
         from pydantic import ValidationError

@@ -929,14 +929,13 @@ class PartnerRunner:
             return []
 
     def _language(self) -> str:
-        lang = str(getattr(self.config, "language", "") or "").strip().lower()
-        if not lang:
-            # DeepSteam: a partner without a language of its own answers in the
-            # language chosen for the app, not always in English.
-            from deeptutor.services.settings.interface_settings import get_response_language
+        from deeptutor.services.settings.interface_settings import (
+            _normalize_response_language,
+            get_response_language,
+        )
 
-            lang = get_response_language(default="en").lower()
-        return "zh" if lang.startswith("zh") else "en"
+        lang = str(getattr(self.config, "language", "") or "").strip()
+        return _normalize_response_language(lang) if lang else get_response_language(default="en")
 
     def _channel_delivery_flag(self, channel_name: str, name: str, *, default: bool) -> bool:
         channels = getattr(self.config, "channels", None) or {}
@@ -1173,7 +1172,8 @@ class PartnerRunner:
         are targeted, so a channel that would leave the notice behind is
         unaffected.
         """
-        notice = _THINKING_NOTICES[self._language()]
+        language = self._language()
+        notice = _THINKING_NOTICES.get("zh" if language == "zh-tw" else language, _THINKING_NOTICES["en"])
         await self.bus.publish_outbound(
             OutboundMessage(
                 channel=msg.channel,

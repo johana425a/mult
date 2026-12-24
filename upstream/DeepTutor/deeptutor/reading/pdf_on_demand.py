@@ -21,7 +21,8 @@ EXTRACTOR = 'pdf-on-demand'
 INDEX_NAME = 'pdf-index.json'
 #: How a page is read. A page that an earlier version read is read again when somebody
 #: wants it, and only then. 2: one column after the other, and the signs of the page (ADR 0103).
-READING = 2
+#: 3: use the visual column order and the rows of rotated tables (ADR 0130).
+READING = 3
 #: A page with fewer letters than this may be a picture of a page.
 _TYPED_LETTERS = 120
 
@@ -90,7 +91,7 @@ def page_text_layer(store, material_id: str, locator: int) -> str:
 
     def typed() -> str:
         with pymupdf.open(store.raw_path(material_id)) as document:
-            return page_text(document[locator - 1], sort=False) if 1 <= locator <= document.page_count else ''
+            return page_text(document[locator - 1]) if 1 <= locator <= document.page_count else ''
 
     return _kept_or_typed(store, store._dir(material_id), locator, typed)
 
@@ -104,7 +105,14 @@ def _kept_or_typed(store, directory: Path, locator: int, typed) -> str:
     kept = store._unit_file(directory, locator)
     if _is_read(store, directory, locator):
         return kept.read_text('utf-8')
-    text = typed()
+    try:
+        text = typed()
+    except Exception:
+        # A cached page is still usable if the retained PDF cannot be opened.
+        # Do not stamp it as current: a later request can try the original again.
+        if not kept.is_file():
+            raise
+        return kept.read_text('utf-8')
     return kept.read_text('utf-8') if len(text.strip()) < _TYPED_LETTERS and kept.is_file() else text
 
 

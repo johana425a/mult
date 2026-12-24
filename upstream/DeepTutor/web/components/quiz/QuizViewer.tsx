@@ -176,12 +176,21 @@ function verdictOf(question: QuizQuestion, answer: AnswerState): QuizVerdict {
   return needsJudging(question) ? (answer.verdict ?? own) : own;
 }
 
-export default function QuizViewer({
+export default function QuizViewer(props: QuizViewerProps) {
+  const workspaceId = activeWorkspaceId();
+  // Question ids start again on each branch. Never carry answers or a retry
+  // across a change of workspace, conversation or generating turn.
+  const key = JSON.stringify([workspaceId, props.sessionId, props.turnId]);
+  return <TurnQuiz key={key} {...props} workspaceId={workspaceId} />;
+}
+
+function TurnQuiz({
   questions,
   sessionId,
   turnId,
+  workspaceId,
   language = "en",
-}: QuizViewerProps) {
+}: QuizViewerProps & { workspaceId: string }) {
   const { t } = useTranslation();
   const followupController = useQuizFollowupController();
   // Read all follow-up threads so we can light up the "N messages" badge
@@ -191,7 +200,6 @@ export default function QuizViewer({
   const [idx, setIdx] = useState(0);
   const [answers, setAnswers] = useState<Record<number, AnswerState>>({});
   const lastReportedSignatureRef = useRef("");
-  const workspaceId = activeWorkspaceId();
   const [saveStates, setSaveStates] = useState<Record<string, SaveState>>({});
   const [draftsReady, setDraftsReady] = useState(!sessionId || !turnId);
   const savingRef = useRef(new Set<string>());
@@ -204,8 +212,11 @@ export default function QuizViewer({
   const draftTextsRef = useRef(new Map<string, string>());
   const [reportFailed, setReportFailed] = useState(false);
   const [reportRetry, setReportRetry] = useState(0);
-  const getDraftStore = useCallback((key: string) => {
-    const path = `/quiz-pending/${encodeURIComponent(sessionId || "")}/${encodeURIComponent(turnId || "")}/${encodeURIComponent(key)}`;
+  const getDraftStore = useCallback((key: string | null) => {
+    const scope = `${encodeURIComponent(sessionId || "")}/${encodeURIComponent(turnId || "")}`;
+    const path = key === null
+      ? `/quiz-report-pending/${scope}`
+      : `/quiz-pending/${scope}/${encodeURIComponent(key)}`;
     const identity = `${workspaceId}:${path}`;
     let store = draftStoresRef.current.get(identity);
     if (!store) {
@@ -476,9 +487,10 @@ export default function QuizViewer({
     // Reporting requires a turn identity: an empty ``turn_id`` write lands
     // in the shared legacy namespace, where the next quiz's identically
     // numbered questions would pick it up as their own answers (#677).
-    if (!sessionId || !turnId || total === 0 || completedCount !== total)
+    if (!sessionId || !turnId || !draftsReady || total === 0 || completedCount !== total)
       return;
-    if (Object.values(saveStates).some((state) => state !== "saved")) return;
+    const saves = Object.values(saveStates);
+    if (saves.some((state) => state !== "saved")) return;
     // A verdict that comes later is saved with its question. It must not add
     // the whole quiz to the conversation once more.
     const signature = JSON.stringify(
@@ -487,21 +499,28 @@ export default function QuizViewer({
     if (!signature || signature === lastReportedSignatureRef.current) return;
     lastReportedSignatureRef.current = signature;
     setReportFailed(false);
-    void recordQuizResults(sessionId, submittedResults, turnId)
-      .then(() => {
-        questions.forEach((question, i) => {
-          void refreshEntryId(getQuestionKey(question, i), sessionId);
-        });
-      })
-      .catch((error) => {
-        console.error("Failed to record quiz results:", error);
-        setReportFailed(true);
-        if (lastReportedSignatureRef.current === signature) {
-          lastReportedSignatureRef.current = "";
-        }
+    void (async () => {
+      // Hydrating a completed quiz is a read. Only an interrupted report
+      // needs sending again. The account-scoped draft holds no answer text.
+      const pending = await getDraftStore(null);
+      if (!saves.length && !(await pending.read())) return;
+      if (lastReportedSignatureRef.current !== signature) return;
+      const revision = randomUuid();
+      await pending.save({ text: revision, attachments: [] });
+      if (activeWorkspaceId() !== workspaceId) return;
+      await recordQuizResults(sessionId, submittedResults, turnId);
+      await pending.clearIf(revision);
+      questions.forEach((question, i) => {
+        void refreshEntryId(getQuestionKey(question, i), sessionId);
       });
+    })().catch((error) => {
+      console.error("Failed to record quiz results:", error);
+      if (lastReportedSignatureRef.current === signature) setReportFailed(true);
+    });
   }, [
     completedCount,
+    draftsReady,
+    getDraftStore,
     questions,
     refreshEntryId,
     sessionId,
@@ -510,6 +529,7 @@ export default function QuizViewer({
     turnId,
     saveStates,
     reportRetry,
+    workspaceId,
   ]);
 
   const upsertSingleQuestion = useCallback(
@@ -1295,7 +1315,10 @@ export default function QuizViewer({
         {reportFailed && (
           <div role="alert" className="mt-2 text-sm">
             {t("Answers are saved, but the learning record needs to be retried.")}
-            <button className="ml-2 underline" onClick={() => setReportRetry((value) => value + 1)}>{t("Retry recording")}</button>
+            <button className="ml-2 underline" onClick={() => {
+              lastReportedSignatureRef.current = "";
+              setReportRetry((value) => value + 1);
+            }}>{t("Retry recording")}</button>
           </div>
         )}
         <div className="mt-3 flex flex-wrap items-center gap-2">

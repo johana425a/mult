@@ -982,8 +982,12 @@ def _torn(run: list[PageRow], other: list[PageRow]) -> bool:
 
 def _by_place(runs: list[list[PageRow]]) -> list[PageRow]:
     """The rows of several runs together, as they stand on the page."""
+    return _visual_rows([cell for run in runs for row in run for cell in row.cells])
+
+
+def _visual_rows(cells: list[PageLine]) -> list[PageRow]:
     rows: list[list[PageLine]] = []
-    for line in sorted((cell for run in runs for row in run for cell in row.cells), key=lambda cell: cell.top + cell.bottom):
+    for line in sorted(cells, key=lambda cell: cell.top + cell.bottom):
         for row in reversed(rows[-3:]):
             if _at_one_height(row[0], line) and all(line.left >= cell.right - 1 or line.right <= cell.left + 1 for cell in row):
                 row.append(line)
@@ -991,6 +995,74 @@ def _by_place(runs: list[list[PageRow]]) -> list[PageRow]:
         else:
             rows.append([line])
     return [_page_row(sorted(row, key=lambda cell: cell.left)) for row in rows]
+
+
+def _visual_parts(runs: list[list[PageRow]], turn: int) -> list[list[list[PageRow]]] | None:
+    """Recover the layout when the order of PDF drawing commands is unreliable."""
+    cells = [cell for run in runs for row in run for cell in row.cells]
+    if not cells or any(cell.turn != turn for cell in cells):
+        return None
+    # Run boundaries cut through the first and last column of some sideways
+    # tables. Require repeated, aligned cells before joining across those cuts.
+    if turn:
+        rows = _visual_rows(cells)
+        grid = [row for row in rows if len(row.phrases) >= 3 and not row.says_something]
+        if len(grid) >= 3 and len(grid) * 2 >= len(rows):
+            return [[rows]]
+
+    # Two sustained left margins of prose on opposite sides of a clear gutter.
+    # Short numeric cells, line numbers and equation labels cannot start a column.
+    prose = [cell for cell in cells if cell.right - cell.left >= 7 * cell.size
+             and _page_row([cell]).says_something]
+    if len(prose) < 6:
+        return None
+    # A short label and two long cells look like two columns of prose.
+    # Leave repeated bands of multi-line cells to the table reader.
+    if _cells_over_lines(runs):
+        return None
+    em = statistics.median(cell.size for cell in prose)
+    margins: list[list[PageLine]] = []
+    for cell in sorted(prose, key=lambda c: c.left):
+        if not margins or cell.left - margins[-1][0].left > 1.5 * em:
+            margins.append([])
+        margins[-1].append(cell)
+    columns = [[c for c in group if c.size <= 1.35 * em] for group in margins]
+    columns = [group for group in columns if len(group) >= 3]
+    if len(columns) != 2:
+        return None
+    left, right = columns
+    start = min(c.left for c in right)
+    left = [c for c in left if c.right < start - 0.5 * em]
+    if len(left) < 3 or start - min(c.left for c in left) < 9 * em:
+        return None
+    top = max(min(c.top for c in group) for group in (left, right))
+    bottom = min(max(c.bottom for c in group) for group in (left, right))
+    if any(sum(c.bottom >= top and c.top <= bottom for c in group) < 3 for group in (left, right)):
+        return None
+    gutter = (max(c.right for c in left) + start) / 2
+    # Include a heading and short final lines. Keep full-width material above
+    # and below the body (abstract, table, footnotes) in its own visual rows.
+    first = min(c.top for c in left + right if c.bottom >= top - 2 * em) - 2 * em
+    last = max(c.bottom for c in left + right if c.top <= bottom + 2 * em) + 2 * em
+    regions: list[list[PageLine]] = [[], [], [], []]
+    for cell in cells:
+        middle = (cell.top + cell.bottom) / 2
+        if middle < first:
+            region = 0
+        elif middle > last:
+            region = 3
+        elif cell.right <= gutter:
+            region = 1
+        elif cell.left >= gutter:
+            region = 2
+        else:
+            return None
+        regions[region].append(cell)
+    body = [_visual_rows(region) for region in regions[1:3]]
+    if any(sum(len(row.phrases) >= 2 and not _LIST_NUMBER.fullmatch(row.phrases[0])
+               for row in side) >= 3 for side in body):
+        return None
+    return [[part] for part in (_visual_rows(regions[0]), *body, _visual_rows(regions[3])) if part]
 
 
 def _laid_out(rows: list[PageRow]) -> str:
@@ -1036,8 +1108,8 @@ def page_text(page: Any, *, sort: bool = True) -> str:
 
     The plain text layer says "106" for 10⁶ and gives the letters of the font
     Symbol as private characters. ``sort`` asks for the page row by row, so that
-    a table keeps its rows. Where that would mix the lines of two columns, or
-    tear a line at its formula, the page is read as it was written instead.
+    a table keeps its rows. Where the page has two clear text columns, read
+    down each one. Retain the written order as a fallback for ambiguous layouts.
     """
     import pymupdf
 
@@ -1052,8 +1124,9 @@ def page_text(page: Any, *, sort: bool = True) -> str:
             "".join(span["text"] for span in line["spans"]) + "\n" for block in blocks for line in block.get("lines", ()))
     else:
         runs, turn = page_runs(blocks)
-        parts = page_parts(runs)
-        apart = in_one_font or turn or any(
+        visual = _visual_parts(runs, turn)
+        parts = visual or page_parts(runs)
+        apart = visual is not None or in_one_font or turn or any(
             _torn(run, other) for part in parts for beside in parts if beside is not part
             for run in part if any(row.says_something for row in run) for other in beside)
         if not apart:

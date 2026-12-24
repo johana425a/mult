@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -37,6 +37,33 @@ interface MemorySettingsDTO {
   };
 }
 
+type MemoryEdits = {
+  [K in keyof MemorySettingsDTO]?: Partial<MemorySettingsDTO[K]>;
+};
+
+function memoryEdits(before: MemorySettingsDTO, after: MemorySettingsDTO): MemoryEdits {
+  const edits: MemoryEdits = {};
+  for (const group of Object.keys(before) as (keyof MemorySettingsDTO)[]) {
+    const previous: Record<string, unknown> = before[group];
+    const changed = Object.entries(after[group]).filter(
+      ([name, value]) => value !== previous[name],
+    );
+    if (changed.length) edits[group] = Object.fromEntries(changed);
+  }
+  return edits;
+}
+
+function withEdits(live: MemorySettingsDTO, edits?: MemoryEdits): MemorySettingsDTO {
+  if (!edits) return live;
+  const groups = Object.keys(live) as (keyof MemorySettingsDTO)[];
+  return groups.reduce(
+    (result, group) => edits[group]
+      ? { ...result, [group]: { ...live[group], ...edits[group] } }
+      : result,
+    live,
+  );
+}
+
 export default function MemorySettingsPage() {
   const { t } = useTranslation();
   const { registerExtension, pendingExtensionPayload, draftRevision } =
@@ -57,9 +84,8 @@ export default function MemorySettingsPage() {
         if (cancelled) return;
         // A pending edit outlives the page it was made on; the server value is
         // the baseline dirtiness is measured against either way.
-        const pending = pendingExtensionPayload("memory") as
-          MemorySettingsDTO | undefined;
-        setSettings(pending ?? data);
+        const pending = pendingExtensionPayload("memory") as MemoryEdits | undefined;
+        setSettings(withEdits(data, pending));
         setServerSnapshot(data);
         setError(null);
       })
@@ -72,35 +98,33 @@ export default function MemorySettingsPage() {
     };
   }, [draftRevision, pendingExtensionPayload]);
 
-  const dirty =
-    !!settings &&
-    !!serverSnapshot &&
-    JSON.stringify(settings) !== JSON.stringify(serverSnapshot);
+  // Apply uses this same payload even when the user has left the memory page.
+  const payload = useMemo(
+    () => settings && serverSnapshot ? memoryEdits(serverSnapshot, settings) : null,
+    [serverSnapshot, settings],
+  );
+  const dirty = !!payload && Object.keys(payload).length > 0;
 
-  // Latest-save ref so the closure handed to registerExtension always
-  // reflects the current settings without re-registering on each render.
-  const settingsRef = useRef<MemorySettingsDTO | null>(null);
-  useEffect(() => {
-    settingsRef.current = settings;
-  }, [settings]);
   const save = useCallback(async () => {
-    const current = settingsRef.current;
-    if (!current) return;
+    if (!settings || !dirty) return;
     const res = await apiFetch(apiUrl(EXTENSION_ENDPOINTS.memory), {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(current),
+      body: JSON.stringify(payload),
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = (await res.json()) as MemorySettingsDTO;
-    setSettings(data);
+    // Edits made after Apply was clicked belong to the next draft.
+    setSettings((latest) =>
+      latest && latest !== settings ? withEdits(data, memoryEdits(settings, latest)) : data,
+    );
     setServerSnapshot(data);
-  }, []);
+  }, [dirty, payload, settings]);
 
   useEffect(() => {
-    registerExtension("memory", { dirty, save, payload: settings });
+    registerExtension("memory", { dirty, save, payload });
     return () => registerExtension("memory", null);
-  }, [dirty, save, settings, registerExtension]);
+  }, [dirty, save, payload, registerExtension]);
 
   function patch<K extends keyof MemorySettingsDTO>(
     key: K,
@@ -308,8 +332,9 @@ function NumberRow({
     <SettingRow
       title={label}
       description={help}
-      control={
+      control={(labels) => (
         <input
+          {...labels}
           type="number"
           value={value}
           min={min}
@@ -323,7 +348,7 @@ function NumberRow({
           }}
           className="w-24 rounded-md border border-[var(--border)] bg-[var(--background)] px-2 py-1 text-right text-[12px] outline-none focus:border-[var(--primary)]"
         />
-      }
+      )}
     />
   );
 }
@@ -340,8 +365,9 @@ function ToggleRow({ label, help, value, onChange }: ToggleRowProps) {
     <SettingRow
       title={label}
       description={help}
-      control={
+      control={(labels) => (
         <button
+          {...labels}
           type="button"
           role="switch"
           aria-checked={value}
@@ -358,7 +384,7 @@ function ToggleRow({ label, help, value, onChange }: ToggleRowProps) {
             }
           />
         </button>
-      }
+      )}
     />
   );
 }

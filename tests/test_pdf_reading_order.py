@@ -66,6 +66,9 @@ class PdfReadingOrder(unittest.TestCase):
                 self.assertNotIn(' '.join(LEFT), plain(page.get_text('text', sort=True)))
                 # The sentence that goes on in the next column stays whole, too.
                 self.assertEqual(plain(reader.page_text(page)), ' '.join(LEFT + RIGHT))
+                # PDFs can store the right column first, even with staggered baselines.
+                reversed_page = self.page(*self.column(310, 100 + shift, RIGHT), *self.column(50, 100, LEFT))
+                self.assertEqual(plain(reader.page_text(reversed_page)), ' '.join(LEFT + RIGHT))
 
     def test_a_sentence_goes_on_in_the_next_column_without_a_gap(self) -> None:
         text = reader.page_text(self.page(*self.column(50, 100, LEFT), *self.column(310, 100, RIGHT)))
@@ -123,6 +126,20 @@ class PdfReadingOrder(unittest.TestCase):
         text = reader.page_text(page)
         for line in rows:
             self.assertRegex(text, r' {2,}'.join(line))
+
+        # A title and two outside identifiers must not detach from the six data cells.
+        records = [(f'S{n:03}', 'Pier', str(n + 150), '12.1', '17.5', 'SW', '41', f'K{n:03}')
+                   for n in range(1, 15)]
+        for angle, rotation in ((90, 0), (270, 0), (90, 90)):
+            with self.subTest(angle=angle, rotation=rotation):
+                def point(x, y):
+                    return (y, 790 - x) if angle == 90 else (595 - y, 50 + x)
+                pieces = [(*point(0, 60), 'Water stations on the coast', angle)]
+                pieces.extend((*point(88 * j, 100 + 22 * i), row[j], angle)
+                              for j in range(8) for i, row in enumerate(records))
+                lines = reader.page_text(self.page(*pieces, rotate=rotation)).splitlines()
+                self.assertEqual([line.split() for line in lines if line.lstrip().startswith('S0')],
+                                 [list(row) for row in records])
 
     def test_a_turned_page_is_read_like_the_upright_one(self) -> None:
         pieces = [*self.column(50, 100, LEFT), *self.column(310, 100, RIGHT)]

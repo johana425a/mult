@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 
 import { apiFetch, apiUrl } from "@/lib/api";
 import {
@@ -37,46 +37,81 @@ interface EffectiveLimits {
 }
 
 // Several composers (home chat, book panel, quiz follow-up, partners) mount
-// at once; share one fetch and keep the resolved value for the session.
+// at once; share one fetch and listen for changes while any are open.
 let cached: AttachmentLimits | null = null;
-let inflight: Promise<void> | null = null;
+let inflight: AbortController | null = null;
+let channel: BroadcastChannel | null = null;
 const readers = new Set<() => void>();
 
-/** Use these limits from now on, in every composer: the settings page has just saved them. */
-export function keepAttachmentLimits(effective?: EffectiveLimits | null): void {
+function openChannel(): BroadcastChannel | null {
+  try {
+    return new window.BroadcastChannel("deepsteam:attachment-limits");
+  } catch {
+    // Restricted contexts can still revalidate on focus.
+    return null;
+  }
+}
+
+function updateLimits(effective?: EffectiveLimits | null): void {
   const fileBytes = Number(effective?.max_file_bytes);
   const totalBytes = Number(effective?.max_total_bytes);
   if (!Number.isFinite(fileBytes) || fileBytes <= 0) return;
-  cached = {
-    maxFileBytes: fileBytes,
-    maxTotalBytes:
-      Number.isFinite(totalBytes) && totalBytes >= fileBytes
-        ? totalBytes
-        : fileBytes,
-  };
+  const total = Number.isFinite(totalBytes) && totalBytes >= fileBytes ? totalBytes : fileBytes;
+  if (cached?.maxFileBytes === fileBytes && cached.maxTotalBytes === total) return;
+  cached = { maxFileBytes: fileBytes, maxTotalBytes: total };
   readers.forEach((changed) => changed());
 }
 
-function loadAttachmentLimits(): void {
-  if (cached || inflight) return;
-  inflight = apiFetch(apiUrl("/api/settings/chat-attachments"))
-    .then(async (response) => {
-      if (!response.ok) return;
-      const data = (await response.json().catch(() => null)) as {
-        effective?: EffectiveLimits;
-      } | null;
-      if (!cached) keepAttachmentLimits(data?.effective);
-    })
-    .catch(() => undefined)
-    .finally(() => {
-      inflight = null;
+/** Only a successful settings write notifies other tabs. They read their own policy. */
+export function keepAttachmentLimits(effective?: EffectiveLimits | null): void {
+  inflight?.abort();
+  inflight = null;
+  updateLimits(effective);
+  const sender = channel ?? openChannel();
+  sender?.postMessage(null);
+  if (sender !== channel) sender?.close();
+}
+
+async function refreshLimits(): Promise<void> {
+  inflight?.abort();
+  const request = new AbortController();
+  inflight = request;
+  try {
+    const response = await apiFetch(apiUrl("/api/settings/chat-attachments"), {
+      cache: "no-store",
+      signal: request.signal,
     });
+    if (!response.ok) return;
+    const data = await response.json();
+    if (inflight === request) updateLimits(data?.effective);
+  } catch {
+    // Keep the last known limits if the service is unavailable.
+  } finally {
+    if (inflight === request) inflight = null;
+  }
+}
+
+function checkLimits(): void {
+  if (!inflight) void refreshLimits();
 }
 
 function subscribe(changed: () => void): () => void {
   readers.add(changed);
+  if (readers.size === 1) {
+    channel = openChannel();
+    if (channel) channel.onmessage = refreshLimits;
+    window.addEventListener("focus", checkLimits);
+    window.addEventListener("pageshow", checkLimits);
+    checkLimits();
+  }
   return () => {
     readers.delete(changed);
+    if (!readers.size) {
+      channel?.close();
+      channel = null;
+      window.removeEventListener("focus", checkLimits);
+      window.removeEventListener("pageshow", checkLimits);
+    }
   };
 }
 
@@ -88,6 +123,5 @@ const beforeHydration = (): AttachmentLimits => DEFAULT_ATTACHMENT_LIMITS;
  * defaults synchronously, then re-renders once the backend policy arrives.
  */
 export function useAttachmentLimits(): AttachmentLimits {
-  useEffect(loadAttachmentLimits, []);
   return useSyncExternalStore(subscribe, present, beforeHydration);
 }

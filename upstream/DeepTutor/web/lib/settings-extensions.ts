@@ -82,4 +82,8 @@ export async function applyExtensionPayload(
     const { invalidateEnabledOptionalToolsCache } = await import("@/lib/tools-settings");
     invalidateEnabledOptionalToolsCache();
   }
+  if (key === "chat-attachments") {
+    const { keepAttachmentLimits } = await import("@/lib/attachment-limits");
+    keepAttachmentLimits((await response.json()).effective);
+  }
 }

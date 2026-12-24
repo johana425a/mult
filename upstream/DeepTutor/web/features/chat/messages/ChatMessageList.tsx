@@ -56,6 +56,7 @@ import Tooltip from "@/shared/ui/Tooltip";
 import type {
   MessageAttachment,
   MessageRequestSnapshot,
+  ReplyRecovery,
 } from "@/features/chat/ChatStateAdapter";
 import { apiFetch, apiUrl } from "@/lib/api";
 import { notify } from "@/lib/notifications";
@@ -98,6 +99,7 @@ import {
   collectMasteryGrades,
   collectMasterySkips,
   collectPrecedingGrades,
+  collectRecoveredQuestions,
   extractMasteryQuestion,
   lastMessagePosing,
   openQuestionCard,
@@ -682,6 +684,7 @@ export function GeneratedFileCards({
 export const AssistantMessage = memo(function AssistantMessage({
   msg,
   isStreaming,
+  replyRecovery,
   outlineStatus,
   reportBelow = false,
   sessionId,
@@ -711,6 +714,7 @@ export const AssistantMessage = memo(function AssistantMessage({
     trace?: MessageTraceMetadata;
   };
   isStreaming?: boolean;
+  replyRecovery?: ReplyRecovery;
   /**
    * Every mastery verdict in the conversation, by question id. Collected once
    * for the whole list because a question answered in the composer is graded a
@@ -1180,6 +1184,7 @@ export const AssistantMessage = memo(function AssistantMessage({
           events={events}
           traceEvents={headerTraceEvents}
           isStreaming={isStreaming}
+          replyRecovery={replyRecovery}
           content={msg.content}
           // ``events`` is a preview of a persisted turn — the events marking
           // where it began are not in it — so the header times the turn from
@@ -2407,12 +2412,14 @@ const UserRow = memo(function UserRow({
 const AssistantRow = memo(function AssistantRow({
   msg,
   rowIndex,
+  recoveredQuestions,
   transcriptOf,
   pairedUserMessage,
   siblings,
   isLastRow,
   isLastAssistant,
   isStreaming,
+  replyRecovery,
   isFreshlyCompleted,
   sessionId,
   language,
@@ -2446,6 +2453,7 @@ const AssistantRow = memo(function AssistantRow({
   Pick<
     ChatMessageListProps,
     | "sessionId"
+    | "replyRecovery"
     | "openMasteryQuestion"
     | "onContinueFailedTask"
     | "onConfirmOutline"
@@ -2469,6 +2477,7 @@ const AssistantRow = memo(function AssistantRow({
   > & {
     /** The place of this answer among the messages that are shown. */
     rowIndex: number;
+    recoveredQuestions?: MasteryQuestion[];
     /** A shown message with the questions and lessons of its cards. */
     transcriptOf: (rowIndex: number) => string;
     pairedUserMessage: ChatMessageItem | null;
@@ -2531,9 +2540,25 @@ const AssistantRow = memo(function AssistantRow({
           events={msg.events}
           onOpen={onPreviewAttachment}
         >
+          {recoveredQuestions?.map((question) => {
+            const grade = masteryGrades?.get(question.questionId);
+            if (!grade || question.questionId === openMasteryQuestion?.questionId) return null;
+            return (
+              <PartBoundary key={question.questionId} part="question card" content={question}>
+                <MasteryQuestionCard
+                  question={question}
+                  grade={grade}
+                  answered
+                  submittedAnswer={grade.learnerAnswer}
+                  onSubmit={() => false}
+                />
+              </PartBoundary>
+            );
+          })}
           <AssistantMessage
             msg={msg}
             isStreaming={isActiveAssistant}
+            replyRecovery={replyRecovery}
             outlineStatus={outlineStatus}
             reportBelow={reportBelow}
             sessionId={sessionId}
@@ -2697,6 +2722,7 @@ export const ChatMessageList = memo(function ChatMessageList(
 const ChatMessageRows = memo(function ChatMessageRows({
   messages,
   isStreaming,
+  replyRecovery,
   sessionId,
   language,
   onCopyAssistantMessage,
@@ -2727,6 +2753,7 @@ const ChatMessageRows = memo(function ChatMessageRows({
 }: {
   messages: ChatMessageItem[];
   isStreaming: boolean;
+  replyRecovery?: ReplyRecovery;
   sessionId?: string | null;
   language?: string;
   onCopyAssistantMessage: CopyHandler;
@@ -2858,6 +2885,12 @@ const ChatMessageRows = memo(function ChatMessageRows({
   const masteryGrades = useSteadyMap(
     useMemo(() => collectMasteryGrades(visibleMessages), [visibleMessages]),
   );
+  const recoveredQuestions = useSteadyMap(
+    useMemo(
+      () => collectRecoveredQuestions(masteryGrades.size ? visibleMessages : []),
+      [masteryGrades.size, visibleMessages],
+    ),
+  );
   const masterySkips = useSteadySet(
     useMemo(() => collectMasterySkips(visibleMessages), [visibleMessages]),
   );
@@ -2985,12 +3018,14 @@ const ChatMessageRows = memo(function ChatMessageRows({
             {...steady}
             msg={msg}
             rowIndex={rowIndex}
+            recoveredQuestions={recoveredQuestions.get(i)}
             transcriptOf={transcriptOf}
             pairedUserMessage={pairedUserMessage}
             siblings={siblings}
             isLastRow={isLastRow}
             isLastAssistant={isLastAssistant}
             isStreaming={isLastAssistant && isStreaming}
+            replyRecovery={isLastAssistant && isLastRow ? replyRecovery : undefined}
             isFreshlyCompleted={freshlyCompletedIndex === i}
             sessionId={sessionId}
             language={language}
@@ -3014,7 +3049,7 @@ const ChatMessageRows = memo(function ChatMessageRows({
       {/* A conversation opened while its answer is being written: nothing of
           that answer has arrived yet. */}
       {isStreaming && messageRows.at(-1)?.msg.role === "user" ? (
-        <StreamingStatus events={NO_EVENTS} isStreaming />
+        <StreamingStatus events={NO_EVENTS} isStreaming replyRecovery={replyRecovery} />
       ) : null}
       {/* Posed in another conversation of this path, or on a branch that is not
           shown: no message here can host the card, and it is still owed. */}

@@ -52,6 +52,9 @@ export interface ReadingCitationTarget {
 
 interface ReadingEvidenceEvent {
   type?: string;
+  turn_id?: string;
+  session_id?: string;
+  content?: string;
   metadata?: unknown;
 }
 
@@ -387,6 +390,40 @@ export function citationTargetFromHref(
   };
 }
 
+// PDF の初版に限り、ingest_pdf が付けた資料番号は原本の SHA-256 の先頭
+// 16 桁。read_document は読書用の番号を返さないので、同じ質問に添えた
+// 資料と照合する。ファイル名、予定範囲、画像の一覧からページを推測しない。
+function documentPages(content: string | undefined, materialId: string): number[] {
+  if (!content) return [];
+  let result;
+  try {
+    result = JSON.parse(content);
+  } catch {
+    // 履歴の短縮表示ではツールの本文が省略されることがある。
+    return [];
+  }
+  const digest = result?.document?.sha256;
+  if (
+    typeof digest !== "string" || !/^[a-f0-9]{64}$/i.test(digest) ||
+    digest.slice(0, 16).toLowerCase() !== materialId ||
+    result.ok === false || result.error ||
+    (result.status !== "ready" && result.status !== "partial") ||
+    !Array.isArray(result.units)
+  ) return [];
+  const pages: number[] = [];
+  for (const unit of result.units) {
+    const page = unit?.locator?.page;
+    if (
+      unit?.kind !== "page" || unit.locator?.page_kind !== "pdf_physical" ||
+      !Number.isSafeInteger(page) || page < 1 || unit.unit_index !== page ||
+      (unit.status != null && unit.status !== "ready" && unit.status !== "partial") ||
+      unit.text_is_placeholder || typeof unit.text !== "string" || !unit.text.trim()
+    ) continue;
+    pages.push(page);
+  }
+  return pages;
+}
+
 /** Locators the model really had for one turn: quoted to it, or read by a tool. */
 export function verifiedReadingLocators(
   events: ReadingEvidenceEvent[] | null | undefined,
@@ -396,12 +433,24 @@ export function verifiedReadingLocators(
   const verified = new Set<number>();
   if (!materialId) return verified;
   const expected = materialId.toLowerCase();
+  let original: { turn: string; session: string; workspace: unknown } | undefined;
   for (const event of events ?? []) {
     if (!event.metadata) continue;
     const outer = event.metadata as Record<string, unknown>;
     // The server puts the page on screen into the question itself.
     const quoted = event.type === "progress" ? outer.reading_evidence : null;
     const tool = String(outer.tool ?? outer.tool_name ?? "");
+    if (event.type === "tool_result" && tool === "read_document") {
+      if (
+        original && event.turn_id === original.turn &&
+        event.session_id === original.session &&
+        outer.workspace_id === original.workspace &&
+        outer.call_state === "complete" && !outer.is_error
+      ) {
+        for (const page of documentPages(event.content, expected)) verified.add(page);
+      }
+      continue;
+    }
     if (!quoted && (event.type !== "tool_result" || !READING_EVIDENCE_TOOLS.has(tool))) {
       continue;
     }
@@ -413,6 +462,19 @@ export function verifiedReadingLocators(
     if (materialRevision) {
       const evidenceRevision = Number(metadata.material_revision);
       if (evidenceRevision !== materialRevision) continue;
+    }
+    if (
+      quoted && event.turn_id && event.session_id &&
+      materialRevision === 1 && /^[a-f0-9]{16}$/.test(expected) &&
+      Array.isArray(metadata.locators) &&
+      metadata.locators.some((n) => Number.isSafeInteger(n) && n >= 1)
+    ) {
+      // 旧履歴には workspace_id がない。作業スペースに属する会話と質問は必須。
+      original = {
+        turn: event.turn_id,
+        session: event.session_id,
+        workspace: outer.workspace_id ?? metadata.workspace_id,
+      };
     }
     const add = (value: unknown) => {
       const locator = Number(value);

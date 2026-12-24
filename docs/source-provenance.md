@@ -1,5 +1,7 @@
 # ソースの由来とビルド範囲
 
+この作業ツリーは r11.9.2 Super（`135fd13a02fcd867e53ad49b979f5bca685def9e`）に Windows 版の修正を加えた [r11.9.5 Super](release-r11.9.5super.md) の候補です。ソースの差分は同梱のファイル一覧で照合できます。以下は基準となった以前の版の記録です。
+
 公開版 `2026.12.24-r11.9.1super`（[r11.9.1 Super](https://github.com/johana425a/mult/releases/tag/r11.9.1super)）のインストーラーは、コミット `65176cf9` からビルドしました。その前の公開版 `2026.12.21-r11.7` は、`main` で進めていた習熟度学習の強化と、デスクトップ版の修正を統合したソース一式です。インストーラーは[リリース](https://github.com/johana425a/mult/releases/tag/r11.7)に記載したコミットからビルドしました。`main` には、その後の修正も含まれます。`main` の版番号は `2026.12.24-r11.9.2super` で、識別情報は [`RELEASE-IDENTITY.json`](../RELEASE-IDENTITY.json) に記載しています。
 
 統合前のデスクトップ版 `2026.12.21-r11.6` は、[DeepSteam の公開リポジトリ](https://github.com/johana425a/mult)にある [`aef2c257`](https://github.com/johana425a/mult/commit/aef2c257f523c12860e93092483e822e2dcc753f) を基に、デスクトップ版の修正を取り込んだソース一式です。基準となるコミットの完全な識別子は `aef2c257f523c12860e93092483e822e2dcc753f` です。

@@ -47,7 +47,7 @@ import { listsFiles, LIST_WITHOUT_COMMAND } from './listing_commands.mjs';
 import { routeRetryPolicy } from './step_retry.mjs';
 import { keepFinishedAnswer, sessionCompaction, writtenSummary } from './compaction.mjs';
 import { installDeclinedHistory } from './declined_history.mjs';
-import { BEFORE_QUESTION, installSupersededContext, withoutLessonState } from './superseded_context.mjs';
+import { BEFORE_QUESTION, installSupersededContext, questionSource, withoutLessonState, withoutRepeatedTasks } from './superseded_context.mjs';
 import { installEarlierAnswers } from './earlier_answers.mjs';
 import { ModelCalls } from './model_calls.mjs';
 import { openStateJournal, readStateFile, writeStateFile } from './state_files.mjs';
@@ -446,6 +446,7 @@ export async function createWorkspaceAdapter(ctx, options) {
   const modelOf = ({ sessionId, provider, model }) => runRoutes.get(sessionId)?.resolved_model ?? { provider, model };
   installEarlierAnswers(ctx, { modelOf });
   installDeclinedHistory(ctx, {
+    project: withoutRepeatedTasks,
     modelOf(payload) { const { provider, model } = modelOf(payload); return `${provider}/${model}`; },
     saved: id => modelStates[id]?.declined,
     async save(id, declined) { if (modelStates[id]) { modelStates[id].declined = declined; await saveModelState(id); } },
@@ -653,7 +654,12 @@ export async function createWorkspaceAdapter(ctx, options) {
     if (interaction?.surface?.startsWith('openmaic-')) denied.add('ask_user_question');
     return denied;
   }
-  const disabledReason = exec => surfaces.closedReason?.(exec) ?? (exec.agent && disabledTools(exec.agent.id).has(exec.name)
+  function readingWithoutTools(id) {
+    const interaction = modelStates[ledgerId(id)]?.task_context?.interaction;
+    return interaction?.surface === 'reading' && interaction.disabled_tools?.includes('*');
+  }
+  const disabledReason = exec => surfaces.closedReason?.(exec) ?? (exec.agent &&
+    (readingWithoutTools(exec.agent.id) || disabledTools(exec.agent.id).has(exec.name))
     ? 'This tool is disabled for the current interaction.' : undefined);
   // Recheck on execution, even after a delayed approval or a stale model call.
   ctx.tools.guard(disabledReason);
@@ -1178,10 +1184,11 @@ export async function createWorkspaceAdapter(ctx, options) {
     // word of it changes, in front of the user's message (question_last.mjs).
     // Rules that stay the same are sections (one copy, in the system prompt),
     // so that the text beside a question stays short (ADR 0031).
-    scope.systemPrompt.section({ name: 'deepsteam:workspace-policy', order: 900, interpolate: false, text: WORKSPACE_POLICY });
+    scope.systemPrompt.section({ name: 'deepsteam:workspace-policy', order: 900, interpolate: false,
+      text: () => readingWithoutTools(agent.id) ? '' : WORKSPACE_POLICY });
     scope.systemPrompt.section({ name: 'deepsteam:interaction-rules', order: 910, interpolate: false, text: () => {
       const interaction = modelStates[ledgerId(agent.id)]?.task_context?.interaction;
-      return interaction ? INTERACTION_POLICY + String(interaction.system_prompt || '') : '';
+      return interaction ? (readingWithoutTools(agent.id) ? '' : INTERACTION_POLICY) + String(interaction.system_prompt || '') : '';
     } });
     // The list of files that were read changes with every file, and a changed
     // context is added to the conversation again, whole, after each of them. So
@@ -1194,6 +1201,15 @@ export async function createWorkspaceAdapter(ctx, options) {
       return sources;
     };
     scope.on('system-prompt/assemble', async (_assembly, _context, next) => {
+      if (readingWithoutTools(agent.id)) {
+        // The previous turn may have populated both the local file list and
+        // native tool schemas. The reader explicitly asked to use neither.
+        instructions = '';
+        const assembled = await next();
+        return { ...assembled, tools: [],
+          sections: assembled.sections.filter(section => section.name !== 'computer-use:cua-driver-native'),
+          contexts: assembled.contexts.filter(entry => !['deepsteam:workspace-instructions', 'deepsteam:window-snapshot'].includes(entry.name)) };
+      }
       const workspace = member(agent.id);
       const access = accessLevel(agent.id) === 'full'
         ? `Access level: Full computer. Besides ${workspace.path}, you may use other folders and drives when the task needs them, and you may proactively look for relevant material (for example list drives with Get-PSDrive, then use glob/grep or catalog_workspace with absolute paths under the user's folders). Say which locations you searched. Credential stores and application state remain off limits.`
@@ -1213,12 +1229,14 @@ export async function createWorkspaceAdapter(ctx, options) {
     });
     scope.systemPrompt.context({ name: 'deepsteam:workspace-instructions', order: 900, interpolate: false, text: () => instructions });
     scope.systemPrompt.context({ name: 'deepsteam:window-snapshot', order: 905, interpolate: false,
-      text: () => capabilities.windowHint(agent) });
+      text: () => readingWithoutTools(agent.id) ? '' : capabilities.windowHint(agent) });
     scope.systemPrompt.context({ name: 'deepsteam:interaction', order: 910, interpolate: false, text: () => {
       const interaction = modelStates[ledgerId(agent.id)]?.task_context?.interaction;
       if (!interaction) return '';
+      const language = `Current interface: ${interaction.surface}. Reply in ${interaction.language || 'the user language'}.\n`;
+      if (readingWithoutTools(agent.id)) return language + String(interaction.learner_requirements || '');
       const denied = disabledTools(agent.id);
-      return `Current interface: ${interaction.surface}. Reply in ${interaction.language || 'the user language'}.\n` +
+      return language +
         `Default output folder: ${interaction.output_dir}. Python executable: ${options.python}.\n` +
         (denied.size ? `Disabled for this turn: ${[...denied].join(', ')}. Respect these settings and do not work around them.\n` : '') +
         String(interaction.learner_requirements || '');
@@ -1335,7 +1353,11 @@ export async function createWorkspaceAdapter(ctx, options) {
   function userText(sessionId, event) {
     const { content } = event.data;
     const run = modelStates[sessionId]?.runs?.findLast(item => item.start_seq <= event.seq);
-    return withoutLessonState(textContent(run?.has_runtime_context && content?.length > 1 ? content.slice(1) : content));
+    const runtime = event.data.source?.runtime ?? run?.has_runtime_context;
+    const parts = runtime && content?.length > 1 ? content.slice(1) : content;
+    const span = event.data.source?.lesson;
+    if (!span || parts?.[0]?.type !== 'text') return textContent(parts);
+    return textContent([{ ...parts[0], text: withoutLessonState(parts[0].text, span) }, ...parts.slice(1)]);
   }
   function firstRequest(agent) {
     const event = agent.session.snapshotEvents().find(item => item.type === 'user/message' && (item.data.source?.kind ?? 'user') === 'user');
@@ -1666,7 +1688,7 @@ export async function createWorkspaceAdapter(ctx, options) {
               }
             }
             operation.signal.throwIfAborted();
-            agent.followup(createUserMessage({ content, source: { kind: 'user' } }));
+            agent.followup(createUserMessage({ content, source: questionSource(input) }));
           // The root may briefly be idle while a child is still working. Keep
           // its credentials, route, admission and abort signal through the
           // official child-settlement handshake, including any parent replies.

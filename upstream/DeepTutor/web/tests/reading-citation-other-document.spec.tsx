@@ -25,6 +25,7 @@ vi.mock("@/components/reading/TextUnitView", () => ({
 import { ReaderPane } from "@/components/reading/ReaderPane";
 import { ReadingProvider, useReading } from "@/context/ReadingContext";
 import { initI18n } from "@/i18n/init";
+import { getMaterial } from "@/lib/reading-api";
 
 initI18n("en");
 
@@ -35,6 +36,7 @@ function Reader() {
     <>
       <ReaderPane sessionId="s1" onClose={() => {}} />
       <a href="#dt-material-bbbbbbbb-locator-3">page 3 of the other document</a>
+      <a href="#dt-material-aaaaaaaa-revision-1-locator-2">削除した資料の引用</a>
     </>
   );
 }
@@ -47,4 +49,27 @@ it("opens another document at the cited page, not where it was last left", async
   await waitFor(() => expect(screen.getByTestId("view")).toHaveTextContent("bbbbbbbb 3"));
   await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 50))));
   expect(screen.getByTestId("view")).toHaveTextContent("bbbbbbbb 3");
+
+  // 元の資料を削除した後。実際の読書 API に 404 を渡し、別の作業スペースを探さない。
+  const api = await vi.importActual<typeof import("@/lib/reading-api")>("@/lib/reading-api");
+  vi.mocked(getMaterial).mockImplementationOnce(api.getMaterial);
+  const request = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    new Response(JSON.stringify({ detail: "not found" }), { status: 404 }),
+  );
+  try {
+    fireEvent.click(screen.getByText("削除した資料の引用"));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "This citation no longer opens its source. Check the workspace or import the document again.",
+    );
+    expect(request).toHaveBeenCalledTimes(1);
+    const url = new URL(String(request.mock.calls[0][0]), window.location.href);
+    expect(url.pathname).toBe("/api/reading/materials/aaaaaaaa");
+    expect(url.searchParams.get("dt_workspace")).toBe("");
+    expect(screen.getByTestId("view")).toHaveTextContent("bbbbbbbb 3");
+    fireEvent.click(screen.getByText("page 3 of the other document"));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(screen.getByTestId("view")).toHaveTextContent("bbbbbbbb 3");
+  } finally {
+    request.mockRestore();
+  }
 });

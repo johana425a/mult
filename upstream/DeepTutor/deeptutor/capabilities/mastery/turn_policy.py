@@ -25,7 +25,7 @@ def set_turn_policy(context: UnifiedContext, progress: LearningProgress) -> None
     """Point the rest of the turn at the path as it stands in *progress*."""
     from deeptutor.learning.control_plane import ACTION_TOOLS, LEARNER_STOPS
     from deeptutor.learning.mastery_policy import resolve_mastery_policy
-    from deeptutor.learning.requests import just_stops
+    from deeptutor.learning.requests import just_stops, pauses_micro_drill
 
     metadata = context.metadata
     policy = resolve_mastery_policy(
@@ -33,9 +33,15 @@ def set_turn_policy(context: UnifiedContext, progress: LearningProgress) -> None
         mode=normalize_mode(metadata.get("mastery_session_mode")),
     )
     finished = policy.pending_action in ("ack_review", "ack_summary")
-    if policy.state_id != "outline" and not finished and just_stops(_request(context)):
+    message = _request(context)
+    pause_drill = (
+        policy.state_id == "micro_drill"
+        and pauses_micro_drill(message)
+        and not _LABEL_RE.search(message)
+    )
+    if policy.state_id != "outline" and not finished and (pause_drill or just_stops(message)):
         # Whatever the path would ask next can wait. An open card stays open.
-        cards = {*ACTION_TOOLS.values(), "mastery_grade"}
+        cards = {*ACTION_TOOLS.values(), "mastery_grade", "mastery_micro_drill_result"}
         policy = replace(
             policy,
             pending_action="",

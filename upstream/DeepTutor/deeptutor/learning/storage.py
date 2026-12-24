@@ -2035,6 +2035,47 @@ class LearningStore:
 
     # ---- durable interaction/event reads --------------------------------
 
+    def graded_cards_for_session(
+        self, session_id: str, cards: list[tuple[str, str, str]]
+    ) -> dict[tuple[str, str, str], MasteryInteraction]:
+        """Match a displayed question to its own posting or grading turn.
+
+        An answer from a second chat moves the interaction's session_id. The
+        original posting is still recorded by the registration event. A
+        current membership alone is never evidence that a card was shown.
+        """
+        if not cards or not session_id:
+            return {}
+        found = {}
+        with self._connect() as conn:
+            for row in conn.execute(
+                """
+                WITH shown AS (
+                    SELECT json_extract(value, '$[0]') AS path,
+                           json_extract(value, '$[1]') AS question,
+                           json_extract(value, '$[2]') AS turn
+                    FROM json_each(?)
+                )
+                SELECT i.*, shown.turn AS visible_turn
+                FROM shown JOIN mastery_interactions i
+                  ON i.interaction_id = shown.question AND i.path_id = shown.path
+                WHERE i.status = 'graded' AND (
+                    (i.session_id = ? AND i.turn_id = shown.turn)
+                    OR EXISTS (
+                        SELECT 1 FROM mastery_events e
+                        WHERE e.path_id = i.path_id AND e.session_id = ?
+                          AND e.turn_id = shown.turn AND e.event_type = 'interaction.registered'
+                          AND json_extract(e.payload_json, '$.interaction_id') = i.interaction_id
+                    )
+                )
+                """,
+                (json.dumps(cards), session_id, session_id),
+            ):
+                item = LearningTransaction._interaction_from_row(row)
+                if item is not None and item.question.question_id == item.interaction_id:
+                    found[(item.path_id, item.interaction_id, row["visible_turn"])] = item
+        return found
+
     def get_interaction(self, path_id: str, interaction_id: str) -> MasteryInteraction | None:
         path_id = self._validate_id(path_id)
         self._import_legacy_if_needed(path_id)

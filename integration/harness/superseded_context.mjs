@@ -26,8 +26,6 @@ import { isAnswer, isContext, isQuestion, turnStarts } from './declined_history.
 export const BEFORE_QUESTION = '\n\nThe user\'s message:\n';
 /** The state of a lesson stands behind the learner's words (capabilities/mastery/loop.py). */
 export const LESSON_STATE = '[Current-turn mastery_status snapshot]\n';
-/** What was looked up for this one question comes after the state. It has no successor. */
-const LOOKED_UP = '\n\n[Current-turn ';
 /** Characters. Less than this is not worth another reading. */
 const LEAST = 3000;
 /** How many characters are read again for each one that goes. It then stays away from all later requests, and a
@@ -36,12 +34,35 @@ const WORTH = 2;
 /** About what a picture weighs beside text. */
 const PICTURE = 4000;
 
-/** What the learner wrote, without the state of the lesson behind it. */
-export function withoutLessonState(text) {
-  const start = text.indexOf(LESSON_STATE), words = text.slice(0, Math.max(0, start)).trimEnd();
-  if (!words) return text;
-  const next = text.indexOf(LOOKED_UP, start);
-  return next < 0 ? words : words + text.slice(next);
+/** Keep provenance with the SDK message, outside the provider's text and images. */
+export function questionSource({ task_context: task, recovery, text }) {
+  const interaction = task?.interaction;
+  const runtime = typeof interaction?.runtime_context === 'string' && Boolean(interaction.runtime_context);
+  const source = { kind: 'user', runtime };
+  if (task?.task_id) source.taskId = task.task_id;
+  if (source.taskId && Number.isSafeInteger(recovery?.start) && Number.isSafeInteger(recovery.prompt)
+      && recovery.start > 0 && recovery.prompt > recovery.start && recovery.prompt < text.length) {
+    source.recovery = recovery;
+  }
+  const offset = source.recovery?.prompt ?? 0;
+  const span = interaction?.lesson_range;
+  if (span && span.length === text.length - offset && Number.isSafeInteger(span.start)
+      && Number.isSafeInteger(span.end) && span.start >= 0 && span.end <= span.length) {
+    source.lesson = { start: span.start + offset, end: span.end + offset, length: text.length };
+  }
+  return source;
+}
+
+/** Never search a question for a heading. Even a verbatim quotation belongs to the learner (ADR 0121). */
+export function withoutLessonState(text, span) {
+  if (!span || text.length !== span.length) return text;
+  const { start, end } = span, header = '\n\n' + LESSON_STATE;
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end > text.length
+      || end <= start + header.length) return text;
+  const state = text.slice(start, end);
+  if (!state.startsWith(header) && !state.startsWith('\n\n' + header)) return text;
+  const words = text.slice(0, start) + text.slice(end);
+  return words.trim() ? words : text;
 }
 
 const weightOf = block => block.type === 'text' || block.type === 'reasoning' ? block.text?.length ?? 0
@@ -54,9 +75,12 @@ function piecesOf(message) {
   if (!isQuestion(message)) return [];
   return content.flatMap((block, index) => {
     if (block.type !== 'text') return [];
-    if (!index && content.length > 1 && block.text.endsWith(BEFORE_QUESTION)) return [{ name: block.text, block, text: null }];
-    const text = withoutLessonState(block.text);
-    return text === block.text ? [] : [{ name: 'lesson', block, text }];
+    if (!index && message.source?.runtime && content.length > 1 && block.text.endsWith(BEFORE_QUESTION)) {
+      return [{ name: block.text, block, text: null }];
+    }
+    if (index !== (message.source?.runtime ? 1 : 0)) return [];
+    const text = withoutLessonState(block.text, message.source?.lesson);
+    return text === block.text ? [] : [{ name: 'lesson', block, text, task: message.source.taskId }];
   });
 }
 
@@ -74,8 +98,16 @@ function survey(messages) {
       stays -= piece.goes;
       // A new state that comes between the steps of an answer counts from the next question on.
       const from = answered ? turn + 1 : turn, before = latest.get(piece.name);
-      if (before) before.until = Math.max(from, before.turn + 1);
-      latest.set(piece.name, Object.assign(piece, { turn, until: Infinity }));
+      // A retry carries a spare copy, not a new observation of the lesson.
+      if (piece.task && piece.task === before?.task) {
+        piece.period = before;
+        piece.spare = true;
+        before.turn = turn;
+      } else {
+        if (before) before.until = Math.max(from, before.turn + 1);
+        piece.period = { turn, until: Infinity, task: piece.task };
+        latest.set(piece.name, piece.period);
+      }
     }
     return { pieces, stays };
   });
@@ -91,36 +123,76 @@ function outOfDate(messages) {
     for (let index = starts[turn] - 1; index >= 0; index -= 1) {
       stays += rows[index].stays;
       for (const piece of rows[index].pieces) {
-        if (out.has(piece)) continue;
-        if (piece.until > turn) { stays += piece.goes; continue; }
-        found.push(piece); goes += piece.goes;
+        // All copies share one decision, even across a long tool result.
+        // Counting the saved copy as a second gain would distort the threshold.
+        if (piece.spare || out.has(piece.period)) continue;
+        if (piece.period.until > turn) { stays += piece.goes; continue; }
+        found.push(piece.period); goes += piece.goes;
       }
       if (goes >= LEAST && goes * WORTH - stays > gain) { gain = goes * WORTH - stays; count = found.length; }
     }
-    for (const piece of found.slice(0, count)) out.add(piece);
+    for (const period of found.slice(0, count)) out.add(period);
   }
   return { rows, out };
 }
 
-/** The same messages when nothing in them is out of date. */
-export function withoutSuperseded(messages) {
+/** Keep one slot per event while measuring the part of each message that goes out. */
+function projected(messages) {
   const { rows, out } = outOfDate(messages);
   if (!out.size) return messages;
-  return messages.flatMap((message, index) => {
-    const gone = rows[index].pieces.filter(piece => out.has(piece));
-    if (!gone.length) return [message];
-    if (isContext(message)) return [];
-    return [{ ...message, content: message.content.flatMap(block => {
+  return messages.map((message, index) => {
+    const gone = rows[index].pieces.filter(piece => out.has(piece.period));
+    if (!gone.length) return message;
+    if (isContext(message)) return null;
+    const source = { ...message.source };
+    if (gone.some(piece => piece.text === null)) source.runtime = false;
+    if (gone.some(piece => piece.name === 'lesson')) delete source.lesson;
+    return { ...message, source, content: message.content.flatMap(block => {
       const piece = gone.find(item => item.block === block);
       return !piece ? [block] : piece.text === null ? [] : [{ ...block, text: piece.text }];
-    }) }];
+    }) };
   });
+}
+
+/** The same messages when nothing in them is out of date. */
+export function withoutSuperseded(messages) {
+  const sent = projected(messages);
+  return sent === messages ? messages : sent.filter(Boolean);
+}
+
+/** After any refusal or compaction, compare only the complete text still in this
+ * request. The first available copy stays, even if it is itself a retry (ADR 0123). */
+export function withoutRepeatedTasks(messages) {
+  if (!messages.some(message => message?.source?.recovery)) return messages;
+  const read = new Map();
+  let result = messages;
+  messages.forEach((message, index) => {
+    if (!message?.source?.taskId || !isQuestion(message)) return;
+    const { taskId, runtime, recovery } = message.source;
+    const at = runtime ? 1 : 0, block = message.content[at];
+    if (block?.type !== 'text') return;
+    const prompt = block.text.slice(recovery?.prompt ?? 0);
+    if (!recovery || !prompt || read.get(taskId) !== prompt) {
+      read.set(taskId, prompt);
+      return;
+    }
+    const source = { ...message.source };
+    delete source.recovery;
+    delete source.lesson;
+    delete source.taskId;
+    const content = message.content.slice();
+    content[at] = { ...block, text: block.text.slice(0, recovery.start) };
+    if (result === messages) result = messages.slice();
+    result[index] = { ...message, source, content };
+  });
+  return result;
 }
 
 /** For each message the part of it that goes out, from 0 to 1. */
 export function shareSent(messages) {
-  const { rows, out } = outOfDate(messages), sum = pieces => pieces.reduce((total, piece) => total + piece.goes, 0);
-  return rows.map(({ pieces, stays }) => 1 - sum(pieces.filter(piece => out.has(piece))) / Math.max(1, stays + sum(pieces)));
+  const weight = message => message.content.reduce((sum, block) => sum + weightOf(block), 0);
+  return withoutRepeatedTasks(projected(messages)).map((message, index) => !message ? 0
+    : message === messages[index] ? 1 : weight(message) / Math.max(1, weight(messages[index])));
 }
 
 /** Before the other modules that change the messages of a request: they then work with what is really sent. */

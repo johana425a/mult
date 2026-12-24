@@ -112,6 +112,16 @@ _PRACTICE_RE = re.compile(
 _MICRO_DRILL_RE = re.compile(
     r"只补|错点|微练习|\bmastery_micro_drill\b|\bmicro[\s-]?drills?\b", re.IGNORECASE
 )
+_DRILL_TARGET = r"(?:剩余|剩下|后面|接下来|这些|这轮|这组)?的?(?:错点|补练|微练习|小练习|补习)"
+_DRILL_PAUSE = r"(?:先|暂时|现在)?(?:暂停|停下|停一停|停一下|暂不继续|不再继续|不继续|先不做|不练了|留到下次)"
+_PAUSE_DRILL_RE = re.compile(
+    rf"(?:请|我想|我们)?(?:先)?(?:{_DRILL_TARGET}\s*{_DRILL_PAUSE}|{_DRILL_PAUSE}\s*{_DRILL_TARGET})(?:吧|了)?"
+    r"|(?:please\s+)?(?:pause|stop|put off|do not continue|don['’]t continue)\s+"
+    r"(?:(?:the|these|remaining|more)\s+)*(?:micro[\s-]?)?drills?(?:\s+(?:for now|please))?"
+    r"|(?:残りの)?(?:補習|ミニ練習|ドリル|小練習)(?:を|は)(?:一旦|いったん|今は)?"
+    r"(?:中断|休止|保留|やめる|やめて|止めて|続けない)(?:して|する)?(?:ください)?",
+    re.IGNORECASE,
+)
 _NUMBER = (
     r"\d{1,2}|[一二三四五六七八九]?十[一二三四五六七八九]?|[一两二三四五六七八九几]"
     r"|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|few)\b"
@@ -321,9 +331,23 @@ def just_stops(message: str | None) -> bool:
     return just_leaves(message) and not asks_for_the_next_module(message)
 
 
+def pauses_micro_drill(message: str | None) -> bool:
+    """An explicit pause may be followed by a request for another kind of card.
+
+    Only a whole leading instruction counts. Do not consume a preceding
+    free-text answer or a submitted drill result as a pause.
+    """
+    clauses = _clauses(message)
+    return bool(
+        clauses
+        and not answers_micro_drill(message)
+        and _PAUSE_DRILL_RE.fullmatch(clauses[0].strip())
+    )
+
+
 def asks_for_micro_drill(message: str | None) -> bool:
     """Whether the learner asks for the next drill on what they got wrong."""
-    if answers_micro_drill(message) or just_goes_on(message):
+    if answers_micro_drill(message) or just_goes_on(message) or pauses_micro_drill(message):
         return False
     return _asks(message, _MICRO_DRILL_RE)
 
@@ -367,4 +391,5 @@ __all__ = [
     "just_leaves",
     "just_passes",
     "just_stops",
+    "pauses_micro_drill",
 ]

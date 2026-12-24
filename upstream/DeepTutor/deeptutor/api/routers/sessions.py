@@ -572,6 +572,66 @@ async def migrate_watching_session(session_id: str):
     return await migrate()
 
 
+def _restore_cross_session_grades(session_id: str, messages: list[dict[str, Any]]) -> None:
+    """Project settled cards onto a UI response only, never onto saved history."""
+    from deeptutor.learning.question_card import graded_question_card
+
+    requests = {
+        message["id"]: (message.get("metadata") or {}).get("request_snapshot")
+        for message in messages
+        if message.get("role") == "user" and message.get("id") is not None
+    }
+    targets = []
+    for message in messages:
+        if message.get("role") != "assistant" or message.get("session_id") != session_id:
+            continue
+        request = requests.get(message.get("parent_message_id"))
+        if not isinstance(request, dict) or request.get("workspaceMode") != "mastery_path":
+            continue
+        path_id = request.get("masteryPathId")
+        turn_id = (message.get("trace") or {}).get("turn_id")
+        if not isinstance(path_id, str) or not path_id or not turn_id:
+            continue
+        for event in message.get("events") or ():
+            if not isinstance(event, dict) or event.get("type") != "tool_result":
+                continue
+            tools = (event.get("metadata") or {}).get("tool_metadata")
+            if not isinstance(tools, dict):
+                continue
+            for key in ("mastery_question", "mastery_grade"):
+                value = tools.get(key)
+                if key == "mastery_grade" and isinstance(value, dict):
+                    value = value.get("result")
+                qid = value.get("question_id") if isinstance(value, dict) else None
+                if isinstance(qid, str) and qid:
+                    targets.append(((path_id, qid, turn_id), key, tools))
+    if not targets:
+        return
+    settled = LearningStore().graded_cards_for_session(
+        session_id, [ref for ref, _, _ in targets]
+    )
+    for ref, key, tools in targets:
+        card = settled.get(ref)
+        if not card:
+            continue
+        if key == "mastery_grade" and card.session_id == session_id:
+            if "mastery_graded_question" not in tools:
+                tools["mastery_graded_question"] = graded_question_card(card.question)
+        elif key == "mastery_question" and card.session_id != session_id:
+            # Only close the posted question. Never import the learner's words
+            # from the other conversation, its explanation or its answer key.
+            verdict = card.result.get("is_correct")
+            outcome = card.result.get("result")
+            public = {
+                "question_id": card.interaction_id,
+                "is_correct": verdict if isinstance(verdict, bool) else None,
+            }
+            if outcome in ("correct", "incorrect", "partial", "ungraded"):
+                public["result"] = outcome
+            if isinstance(verdict, bool) or outcome in ("partial", "ungraded"):
+                tools.setdefault("mastery_grade", {"result": public})
+
+
 @router.get("/{session_id}")
 async def get_session(session_id: str):
     store = get_session_store()
@@ -582,6 +642,12 @@ async def get_session(session_id: str):
         session.get("messages", []), await store.list_orphaned_failed_turns(session_id)
     )
     _redact_private_message_metadata(session.get("messages", []))
+    try:
+        await asyncio.to_thread(_restore_cross_session_grades, session_id, session.get("messages", []))
+    except Exception:
+        # A damaged old course must not prevent a chat from opening. The
+        # admission guard still checks the authoritative state on submission.
+        logger.warning("Could not restore historical question status", exc_info=True)
     _truncate_oversized_events(session.get("messages", []))
     return session
 
@@ -865,26 +931,12 @@ async def record_quiz_results(session_id: str, payload: QuizResultsRequest):
     if not payload.answers:
         raise HTTPException(status_code=400, detail="Quiz results are required")
     store = get_sqlite_session_store()
-    session = await store.get_session(session_id)
-    if session is None:
-        raise HTTPException(status_code=404, detail="Session not found")
     content = _format_quiz_results_message(payload.answers)
-    await store.add_message(
-        session_id=session_id,
-        role="user",
-        content=content,
-        capability="deep_question",
+    notebook_count = await store.record_quiz_results(
+        session_id, payload.turn_id, [item.model_dump() for item in payload.answers], content
     )
-    notebook_count = 0
-    try:
-        notebook_count = await store.upsert_notebook_entries(
-            session_id,
-            [{**item.model_dump(), "turn_id": payload.turn_id} for item in payload.answers],
-        )
-    except Exception:
-        logger.warning(
-            "Failed to upsert notebook entries for session %s", session_id, exc_info=True
-        )
+    if notebook_count is None:
+        raise HTTPException(status_code=404, detail="Session or quiz turn not found")
     return {
         "recorded": True,
         "session_id": session_id,

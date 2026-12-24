@@ -9,6 +9,7 @@ every search applies it.
 from __future__ import annotations
 
 from collections.abc import Collection, Iterable, Mapping
+from contextlib import contextmanager
 import json
 import logging
 from pathlib import Path
@@ -26,12 +27,18 @@ _GONE = ""
 _LOCK = threading.Lock()
 
 
-def load(kb_dir: Path) -> dict[str, str]:
+def load(kb_dir: Path, *, strict: bool = False) -> dict[str, str]:
     """``{source id: current path relative to raw/}``; an empty path means gone."""
     try:
         value = json.loads(read_text(Path(kb_dir) / RECORD_NAME))
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return {}
+    except (OSError, ValueError):
+        if strict:
+            raise
+        return {}
+    if strict and not isinstance(value, dict):
+        raise ValueError("Invalid source changes record.")
     return {str(k): str(v) for k, v in value.items()} if isinstance(value, dict) else {}
 
 
@@ -60,7 +67,9 @@ def _relative(kb_dir: Path, file_path: str) -> str | None:
     return None
 
 
-def _sources(kb_dir: Path, changes: Mapping[str, str]) -> dict[str, str]:
+def _sources(
+    kb_dir: Path, changes: Mapping[str, str], *, strict: bool = False
+) -> dict[str, str]:
     """Current path of every source in the newest index of each embedding model."""
     found: dict[str, str] = {}
     seen: set[str] = set()
@@ -72,6 +81,8 @@ def _sources(kb_dir: Path, changes: Mapping[str, str]) -> dict[str, str]:
             store = json.loads(read_text(Path(str(version["storage_path"])) / "docstore.json"))
             entries = store["docstore/data"].values()
         except (OSError, ValueError, KeyError, AttributeError):
+            if strict and version.get("provider") in (None, "llamaindex"):
+                raise
             continue  # Another engine, or an index that no search can read either.
         for entry in entries:
             data = entry.get("__data__") or {}
@@ -83,6 +94,27 @@ def _sources(kb_dir: Path, changes: Mapping[str, str]) -> dict[str, str]:
             if key and path:
                 found[key] = changes.get(key, path)
     return found
+
+
+@contextmanager
+def replacing(kb_dir: Path, path: str):
+    """Retire the old IDs before a verified replacement can appear in search.
+
+    Only the previous index is published here. If publishing fails, searches
+    must still see the previous document and all earlier moves/deletions.
+    """
+    with _LOCK:
+        before = load(kb_dir, strict=True)
+        sources = _sources(kb_dir, before, strict=True)
+        old = {key: _GONE for key, current in sources.items() if current == path}
+        if old:
+            atomic_write_json(kb_dir / RECORD_NAME, before | old)
+        try:
+            yield
+        except BaseException:
+            if old:
+                atomic_write_json(kb_dir / RECORD_NAME, before)
+            raise
 
 
 def _change(kb_dir: Path, path: str, target: str | None, keep: Collection[str] = ()) -> None:

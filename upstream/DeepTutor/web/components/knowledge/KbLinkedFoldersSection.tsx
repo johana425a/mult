@@ -18,6 +18,7 @@ import type { TaskState } from "@/hooks/useKnowledgeProgress";
 import {
   formatKnowledgeTimestamp,
   knowledgeBaseRef,
+  progressMessage,
   resolveProgressPercent,
   type KnowledgeBase,
 } from "@/lib/knowledge-helpers";
@@ -108,6 +109,12 @@ export default function KbLinkedFoldersSection({
 
   const activeSync =
     syncingId !== null || (task?.kind === "sync" && task.executing);
+  const saved = kb.progress;
+  const conflict =
+    !activeSync &&
+    saved?.stage === "error" &&
+    (saved.error_code === "linked_copy_conflict" ||
+      saved.error_code === "linked_replace_unsupported");
   const readOnly = Boolean(kb.read_only);
 
   const handleLink = async (folderPath: string) => {
@@ -260,7 +267,16 @@ export default function KbLinkedFoldersSection({
         </div>
       )}
 
-      {task?.kind === "sync" &&
+      {conflict && (
+        <div
+          role="alert"
+          className="break-words rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[12px] text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300"
+        >
+          <strong className="block">{saved.message_params?.file}</strong>
+          {progressMessage(saved, t)}
+        </div>
+      )}
+      {!conflict && task?.kind === "sync" &&
         (task.taskId || task.logs.length > 0 || task.executing) && (
           <SyncProgress task={task} progress={kb.progress} />
         )}
@@ -287,7 +303,7 @@ export default function KbLinkedFoldersSection({
             <LinkedFolderCard
               key={folder.id}
               folder={folder}
-              result={syncResults[folder.id]}
+              result={conflict ? undefined : syncResults[folder.id]}
               readOnly={readOnly}
               busy={activeSync}
               syncing={
@@ -477,7 +493,7 @@ function SyncProgress({
           className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[12px] text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300"
         >
           <pre className="whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed">
-            {safeServiceError(task.error)}
+            {t(safeServiceError(task.error))}
           </pre>
         </div>
       )}

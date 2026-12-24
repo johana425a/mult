@@ -1,4 +1,5 @@
 import { apiFetch, apiUrl } from "@/lib/api";
+import { ApiError } from "@/shared/api/errors";
 import { readingActionError, readingImportError } from "@/lib/reading-notes";
 import { activeWorkspaceId, scopedUrl } from "@/lib/workspace-scope";
 
@@ -289,12 +290,18 @@ export async function getMaterial(
   materialId: string,
   options: ReadingReadOptions = {},
 ): Promise<MaterialDetail> {
-  return unwrap(
-    await apiFetch(apiUrl(`${BASE}/materials/${materialId}`), {
-      signal: options.signal,
-      cache: "no-store",
-    }),
-  );
+  const response = await apiFetch(apiUrl(`${BASE}/materials/${materialId}`), {
+    signal: options.signal,
+    cache: "no-store",
+  });
+  if (response.status === 404) {
+    throw new ApiError({
+      status: 404, scope: "network", code: "reading_material_missing",
+      message: "Source document is unavailable. Refresh the file list.",
+      retryable: false,
+    });
+  }
+  return unwrap(response);
 }
 
 export async function deleteMaterial(materialId: string): Promise<void> {
@@ -303,6 +310,25 @@ export async function deleteMaterial(materialId: string): Promise<void> {
       method: "DELETE",
     }),
   );
+}
+
+export async function getReadingSelectionQuote(
+  materialId: string,
+  revision: number,
+  locator: number,
+  selection: string,
+  signal: AbortSignal,
+): Promise<string> {
+  const { quote } = await unwrap<{ quote: string }>(
+    await apiFetch(apiUrl(`${BASE}/materials/${materialId}/selection`), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ revision, locator, selection }),
+      cache: "no-store",
+      signal,
+    }),
+  );
+  return quote;
 }
 
 export async function getUnitText(

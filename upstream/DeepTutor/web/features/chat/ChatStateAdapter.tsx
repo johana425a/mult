@@ -252,6 +252,8 @@ export function emptyResourceSelection(): ResourceSelection {
   return { skills: [], mcp: [] };
 }
 
+export type ReplyRecovery = "reconnecting" | "resuming";
+
 export interface ChatState {
   /** Local identity, available before the backend assigns a session ID. */
   sessionKey: string;
@@ -286,6 +288,8 @@ export interface ChatState {
   serverControls?: MessageControls;
   messages: MessageItem[];
   isStreaming: boolean;
+  /** Local to this session's live reply. Never part of its saved trace. */
+  replyRecovery?: ReplyRecovery;
   currentStage: string;
   language: string;
   /** Explicit conversation choice; null follows the account reply language. */
@@ -529,6 +533,7 @@ type Action =
       replyParent?: number | null;
     }
   | { type: "STREAM_TOUCH"; key: string }
+  | { type: "STREAM_CONNECTION"; key: string; turnId: string; connection: "recovering" | "connected" }
   | { type: "STREAM_EVENT"; key: string; event: StreamEvent }
   | {
       type: "STREAM_END";
@@ -595,6 +600,7 @@ type Action =
       configuration: SessionConfiguration;
     }
   | { type: "DISCARD_UNSENT"; key: string; submissionId: string }
+  | { type: "DISCARD_STALE_MASTERY"; key: string; submissionId: string }
   | { type: "ENSURE_DRAFT_SESSION"; key: string; failedRecords?: FailedSubmissionRecord[] }
   | {
       type: "SET_SELECTED_BRANCH";
@@ -968,6 +974,39 @@ function reducer(state: ProviderState, action: Action): ProviderState {
         },
       };
     }
+    case "DISCARD_STALE_MASTERY": {
+      // Admission created no turn. Match this start's local pair even if
+      // Stop has already removed its empty assistant and flagged the user.
+      const session = state.sessions[action.key];
+      if (!session || session.activeTurnId) return state;
+      const last = session.messages.at(-1);
+      const placeholder = last?.role === "assistant" && !last.content &&
+        !last.events?.length && typeof last.id === "number" && last.id < 0;
+      const user = placeholder ? session.messages.at(-2) : last;
+      if (user?.role !== "user" || typeof user.id !== "number" || user.id >= 0 ||
+          user.failedSubmissionId !== action.submissionId ||
+          (placeholder ? last?.parentMessageId !== user.id : !user.failedSubmission)) return state;
+      const rest = withoutUnsentTail(placeholder ? session.messages.slice(0, -1) : session.messages);
+      const selectedBranches = { ...session.selectedBranches };
+      for (const [parent, child] of Object.entries(selectedBranches)) {
+        if (child === user.id) delete selectedBranches[parent];
+      }
+      return {
+        ...state,
+        sessions: {
+          ...state.sessions,
+          [action.key]: {
+            ...session,
+            messages: rest.messages,
+            selectedBranches,
+            isStreaming: false,
+            currentStage: "",
+            status: rest.failed ? "failed" : "idle",
+            updatedAt: Date.now(),
+          },
+        },
+      };
+    }
     case "DISCARD_UNSENT": {
       const session = state.sessions[action.key];
       const tail = session?.messages.at(-1);
@@ -1082,6 +1121,7 @@ function reducer(state: ProviderState, action: Action): ProviderState {
           [action.key]: {
             ...session,
             isStreaming: true,
+            replyRecovery: undefined,
             status: "running",
             // Sequence numbers belong to one turn, not the conversation.
             // Reusing the previous turn's cursor when answering ask_user
@@ -1105,6 +1145,22 @@ function reducer(state: ProviderState, action: Action): ProviderState {
             ],
             updatedAt: Date.now(),
           },
+        },
+      };
+    }
+    case "STREAM_CONNECTION": {
+      const session = state.sessions[action.key];
+      if (!session?.isStreaming || session.activeTurnId !== action.turnId) return state;
+      // Opening a socket is not proof that the turn has caught up. Keep the
+      // notice until a new frame arrives, without resetting the idle clock.
+      if (action.connection === "connected" && !session.replyRecovery) return state;
+      const replyRecovery = action.connection === "recovering" ? "reconnecting" : "resuming";
+      if (session.replyRecovery === replyRecovery) return state;
+      return {
+        ...state,
+        sessions: {
+          ...state.sessions,
+          [action.key]: { ...session, replyRecovery },
         },
       };
     }
@@ -1195,6 +1251,8 @@ function reducer(state: ProviderState, action: Action): ProviderState {
             ...session,
             messages: msgs,
             ...(resumedReply ? { isStreaming: true, status: "running" as const } : {}),
+            replyRecovery: action.event.turn_id === session.activeTurnId &&
+              (action.event.seq ?? 0) > session.lastSeq ? undefined : session.replyRecovery,
             currentStage:
               action.event.type === "stage_start"
                 ? action.event.stage
@@ -1250,6 +1308,7 @@ function reducer(state: ProviderState, action: Action): ProviderState {
                 ...ending,
                 messages,
                 isStreaming: false,
+                replyRecovery: undefined,
                 currentStage: "",
                 status: action.status ?? "failed",
                 activeTurnId: null,
@@ -1330,6 +1389,7 @@ function reducer(state: ProviderState, action: Action): ProviderState {
             ...(state.sessions[action.key] ?? createSessionEntry(action.key)),
             messages: settled,
             isStreaming: false,
+            replyRecovery: undefined,
             currentStage: "",
             status: action.status ?? "completed",
             activeTurnId:
@@ -1461,6 +1521,7 @@ function reducer(state: ProviderState, action: Action): ProviderState {
             serverControls: action.serverControls ?? existing.serverControls,
             messages: action.messages,
             isStreaming: (action.status || "idle") === "running",
+            replyRecovery: undefined,
             currentStage: "",
             activeTurnId: action.activeTurnId || null,
             // Loaded messages contain only a trace preview. Replay the live
@@ -1655,6 +1716,7 @@ function reducer(state: ProviderState, action: Action): ProviderState {
             ...session,
             ...left,
             isStreaming: false,
+            replyRecovery: undefined,
             status: "idle",
             updatedAt: Date.now(),
           },
@@ -2279,7 +2341,7 @@ export function ChatStateAdapterProvider({
   const loadSessionRef = useRef<
     ((
       sessionId: string,
-      options?: { signal?: AbortSignal; revalidate?: boolean },
+      options?: { signal?: AbortSignal; revalidate?: boolean; preserveVisibleUnsent?: boolean },
     ) => Promise<MessageItem[] | undefined>) | null
   >(null);
 
@@ -2517,10 +2579,10 @@ export function ChatStateAdapterProvider({
   }, [dispatch]);
 
   /** Read the transcript again once the server has settled the turn. */
-  const refreshSettled = useCallback((key: string, sessionId: string) => {
+  const refreshSettled = useCallback((key: string, sessionId: string, preserveVisibleUnsent = false) => {
     window.setTimeout(() => {
       if (runnersRef.current.has(key)) return;
-      loadSessionRef.current?.(sessionId, { revalidate: true }).catch(() => {
+      loadSessionRef.current?.(sessionId, { revalidate: true, preserveVisibleUnsent }).catch(() => {
         /* non-fatal: what is on screen stays usable */
       });
     }, SETTLED_REFRESH_DELAY_MS);
@@ -2830,6 +2892,31 @@ export function ChatStateAdapterProvider({
       const terminalError = startLost || (event.type === "error" &&
         Boolean((event.metadata as { turn_terminal?: boolean } | undefined)?.turn_terminal));
       const reason = terminalError ? (startLost ? "start_turn_rejected" : eventReason) : "";
+      if (reason === "start_turn_rejected" && event.source === "transport" &&
+          event.metadata?.rejection_reason === "mastery_answer_stale") {
+        // A different submission already settled this question (ADR 0126).
+        // There is no DONE. Retire only the rejected start, never a live
+        // turn or the next start, and never put this answer back on retry.
+        const pending = pendingSubmissionIdsRef.current.get(effectiveKey);
+        const submissionId = record.startId;
+        if (record.turn || !submissionId || (pending && pending.submissionId !== submissionId)) return;
+        const session = stateRef.current.sessions[effectiveKey];
+        runnersRef.current.delete(effectiveKey);
+        clearStartWatches(record);
+        record.client.disconnect();
+        pendingSubmissionIdsRef.current.delete(effectiveKey);
+        pendingResendRef.current.delete(effectiveKey);
+        stalledTicksRef.current.delete(effectiveKey);
+        awaitingOnlineRef.current.delete(effectiveKey);
+        markAutoRetry(effectiveKey, "retried", false);
+        const storageKey = pending?.storageKey ?? session?.sessionId ??
+          (session && draftFailedSubmissionKey(session.workspaceId));
+        if (storageKey) clearFailedSubmission(storageKey, submissionId);
+        dispatch({ type: "DISCARD_STALE_MASTERY", key: effectiveKey, submissionId });
+        notify(event.content, { tone: "info" });
+        if (session?.sessionId) refreshSettled(effectiveKey, session.sessionId, true);
+        return;
+      }
       const submissionRejected = new Set([
         "start_turn_rejected", "invalid_command", "invalid_json",
         "unsupported_protocol_version", "unknown_message_type",
@@ -2977,6 +3064,14 @@ export function ChatStateAdapterProvider({
         ),
       };
       runnersRef.current.set(key, record);
+      // One observer for the lifetime of this runner, independent of the
+      // short-lived start watches. Only the transport sends resume_from.
+      record.client.onConnectionState((connection) => {
+        if (connection !== "recovering" && connection !== "connected") return;
+        if (!record.turn || record.completed || record.retired ||
+            runnersRef.current.get(record.key) !== record) return;
+        dispatch({ type: "STREAM_CONNECTION", key: record.key, turnId: record.turn, connection });
+      });
       const session = stateRef.current.sessions[key];
       if (session?.activeTurnId) {
         record.client.setResumeState(session.activeTurnId, session.lastSeq);
@@ -2984,7 +3079,7 @@ export function ChatStateAdapterProvider({
       record.client.connect();
       return record;
     },
-    [handleRunnerEvent, scheduleAutoRetry],
+    [handleRunnerEvent, scheduleAutoRetry, dispatch],
   );
 
   /** Computer access for a start, narrowed to what the visible selectors and
@@ -3456,7 +3551,7 @@ export function ChatStateAdapterProvider({
   const loadSession = useCallback(
     async (
       sessionId: string,
-      options?: { signal?: AbortSignal; revalidate?: boolean },
+      options?: { signal?: AbortSignal; revalidate?: boolean; preserveVisibleUnsent?: boolean },
     ) => {
       const generation = runtimeGeneration.current;
       // An explicit open takes a navigation ticket; a newer navigation (or
@@ -3556,6 +3651,27 @@ export function ChatStateAdapterProvider({
               ).messages),
             ),
           ];
+          restoredStatus = "failed";
+        }
+      }
+      // A stale-card refresh must keep earlier unsent rows in this tab,
+      // including ones that could not be saved. Never import another tab's
+      // drafts or put an unsent row on top of a live turn.
+      if (options?.revalidate && options.preserveVisibleUnsent && !activeTurn &&
+          loadedStatus !== "running" && messagesAtRead?.some((row) => row.failedSubmission)) {
+        const visible = buildVisiblePath(messagesAtRead, controlsAtRead?.selectedBranches).messages;
+        const refreshed = buildVisiblePath(
+          messages, normalizeSelectedBranches(session.preferences?.selected_branches),
+        ).messages;
+        let parentMessageId = tipMessageId(refreshed);
+        for (const row of visible) {
+          if (!row.failedSubmission || !row.failedSubmissionId ||
+              session.messages?.some((message) => message.role === "user" &&
+                message.metadata?.client_submission_id === row.failedSubmissionId)) continue;
+          if (row.parentMessageId != null && row.parentMessageId > 0 &&
+              !refreshed.some((message) => message.id === row.parentMessageId)) break;
+          restoredMessages = [...restoredMessages, { ...row, parentMessageId }];
+          parentMessageId = row.id ?? parentMessageId;
           restoredStatus = "failed";
         }
       }
@@ -4784,6 +4900,7 @@ export function ChatStateAdapterProvider({
       serverControls: current.serverControls,
       messages: current.messages,
       isStreaming: current.isStreaming,
+      replyRecovery: current.replyRecovery,
       currentStage: current.currentStage,
       language: current.language,
       replyLanguageOverride: current.replyLanguageOverride,

@@ -180,14 +180,15 @@ export default function AttachmentSettingsPage() {
           <SettingSection
             title={t("Size limits")}
             description={t(
-              "After applying changes, lower limits take effect immediately. Raising limits needs a backend restart so larger uploads fit through the WebSocket transport.",
+              "New limits apply to the next upload. If a chat still shows the old limit, copy your draft before refreshing that chat tab.",
             )}
           >
             <SettingRow
               title={t("Max file size (MB)")}
               description={t("Largest single file the composer accepts.")}
-              control={
+              control={(labels) => (
                 <input
+                  {...labels}
                   className={`${inputClass} w-28`}
                   type="number"
                   min={bounds?.max_file_mb[0] ?? 1}
@@ -197,15 +198,16 @@ export default function AttachmentSettingsPage() {
                     setField("max_file_mb")(Number(event.target.value))
                   }
                 />
-              }
+              )}
             />
             <SettingRow
               title={t("Max total per message (MB)")}
               description={t(
                 "Combined size of all attachments on a single message. Never below the per-file cap.",
               )}
-              control={
+              control={(labels) => (
                 <input
+                  {...labels}
                   className={`${inputClass} w-28`}
                   type="number"
                   min={bounds?.max_total_mb[0] ?? 1}
@@ -215,7 +217,7 @@ export default function AttachmentSettingsPage() {
                     setField("max_total_mb")(Number(event.target.value))
                   }
                 />
-              }
+              )}
             />
           </SettingSection>
 
@@ -230,8 +232,9 @@ export default function AttachmentSettingsPage() {
               description={t(
                 "Text extracted beyond this from one file is truncated with a notice.",
               )}
-              control={
+              control={(labels) => (
                 <input
+                  {...labels}
                   className={`${inputClass} w-36`}
                   type="number"
                   min={bounds?.chars[0] ?? 10000}
@@ -242,15 +245,16 @@ export default function AttachmentSettingsPage() {
                     setField("max_chars_per_doc")(Number(event.target.value))
                   }
                 />
-              }
+              )}
             />
             <SettingRow
               title={t("Max characters per message")}
               description={t(
                 "Total extracted text across all documents on one message.",
               )}
-              control={
+              control={(labels) => (
                 <input
+                  {...labels}
                   className={`${inputClass} w-36`}
                   type="number"
                   min={bounds?.chars[0] ?? 10000}
@@ -261,7 +265,7 @@ export default function AttachmentSettingsPage() {
                     setField("max_chars_total")(Number(event.target.value))
                   }
                 />
-              }
+              )}
             />
           </SettingSection>
 

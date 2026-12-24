@@ -1,4 +1,4 @@
-import type { CoWriterDocument } from "@/lib/co-writer-api";
+import type { CoWriterDocument, CoWriterUpdateOptions } from "@/lib/co-writer-api";
 
 export interface ChatMarkdownNoteInput {
   title: string;
@@ -67,6 +67,18 @@ function parseDraft(raw: string | null): ChatMarkdownNoteDraft | null {
   }
 }
 
+/** Read only the old exact key. Do not claim or remove an unscoped pending note. */
+export function oldChatMarkdownNote(
+  ownerId: string,
+  sessionId: string | null,
+): ChatMarkdownNoteDraft | null {
+  try {
+    return parseDraft(window.localStorage.getItem(storageKey(ownerId, sessionId)));
+  } catch {
+    return null;
+  }
+}
+
 export function loadChatMarkdownNoteDraft(
   ownerId: string,
   sessionId: string | null,
@@ -114,14 +126,15 @@ export function saveChatMarkdownNoteDraft(
 
 export interface ChatMarkdownNoteStore {
   /** null when it was deleted. The writing page changes and deletes it, too. */
-  get(docId: string): Promise<CoWriterDocument | null>;
-  create(payload: {
-    title?: string | null;
-    content?: string;
-  }): Promise<CoWriterDocument>;
+  get(docId: string, workspaceId?: string): Promise<CoWriterDocument | null>;
+  create(
+    payload: { title?: string | null; content?: string },
+    workspaceId?: string,
+  ): Promise<CoWriterDocument>;
   update(
     docId: string,
     payload: { title?: string | null; content?: string | null },
+    options?: CoWriterUpdateOptions,
   ): Promise<CoWriterDocument>;
 }
 
@@ -158,16 +171,26 @@ export async function persistChatMarkdownNote(
   input: ChatMarkdownNoteInput,
   saved: SavedChatMarkdownNote | null,
   store: ChatMarkdownNoteStore,
+  workspaceId?: string,
 ): Promise<SavedChatMarkdownNote> {
   const title = input.title.trim();
   const payload = { title: title || null, content: input.content };
-  const stored = saved && (await store.get(saved.id));
-  if (!stored || (stored.content ?? "") !== saved.content) {
-    return savedNote(await store.create(payload));
+  const stored = saved && (await store.get(saved.id, workspaceId));
+  if (
+    !stored ||
+    (stored.content ?? "") !== saved.content ||
+    (title !== saved.title.trim() && stored.title !== saved.title && title !== stored.title)
+  ) {
+    return savedNote(await store.create(payload, workspaceId));
   }
   // A title that was not touched here keeps the name it was given there.
   if (title === saved.title.trim()) payload.title = null;
-  return savedNote(await store.update(stored.id, payload));
+  // Also cover the interval between this read and the actual write.
+  return savedNote(await store.update(stored.id, payload, {
+    workspaceId,
+    expectedRevision: stored.revision,
+    conflictTitle: title || stored.title,
+  }));
 }
 
 export function reconcileChatMarkdownNoteAfterSave(

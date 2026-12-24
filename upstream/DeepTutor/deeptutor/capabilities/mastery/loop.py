@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from functools import partial
 import json
 import logging
@@ -395,6 +396,13 @@ def _without_answer_keys(wrong_answers: str) -> str:
         listed + "\n[Correct answers are left out: a question may be open on the card. "
         "Offer to go through them once it is settled.]"
     )
+
+
+@dataclass(frozen=True, slots=True)
+class _LessonSnapshot(PromptBlock):
+    """Only the state can be replaced. A lookup belongs to this question (ADR 0121)."""
+
+    state_chars: int
 
 
 async def _wrong_answers(context: UnifiedContext) -> str:
@@ -1173,15 +1181,18 @@ class MasteryLoopCapability:
         if payload.get("status") == "empty":
             notes.append(await read_ahead(payload["path_id"], language=context.language))
         notes.append(await self._lesson_brief(context, payload, control))
-        notes.append(wrong_answers)
-        return PromptBlock(
-            "mastery_status_snapshot",
+        state = (
             "[Current-turn mastery_status snapshot]\n"
             "The runtime has already read mastery_status for this turn and active path. "
             "Use this result directly; do not call mastery_status again just to begin. "
             "Refresh with mastery_status after changing the path, mode, outline, or progress "
             "when updated state is needed. Earlier turns' snapshots are historical only.\n"
-            + "\n\n".join([result.content, *filter(None, notes)]),
+            + "\n\n".join([result.content, *filter(None, notes)])
+        )
+        return _LessonSnapshot(
+            "mastery_status_snapshot",
+            state + ("\n\n" + wrong_answers if wrong_answers else ""),
+            len(state),
         )
 
     async def _lesson_brief(

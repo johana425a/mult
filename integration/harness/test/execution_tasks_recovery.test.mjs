@@ -7,6 +7,7 @@ import { mkdtemp } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createExecutionTasks, executionTaskRequest, TURN_FAILED_STOP } from '../execution_tasks.mjs';
+import { BEFORE_QUESTION, questionSource, shareSent, withoutRepeatedTasks, withoutSuperseded } from '../superseded_context.mjs';
 
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until(fn, label = 'condition') {
@@ -133,6 +134,21 @@ test('Continue below an answer that broke off tells the model what the page alre
     await fail(3);
     await f.tasks.resume(first.id, 'learner', next);
     await until(() => f.turns.length === 4);
+    const messages = f.turns.map(({ payload }) => {
+      const context = payload.task_context.interaction.runtime_context;
+      const content = [{ type: 'text', text: payload.text }];
+      if (context) content.unshift({ type: 'text', text: context + BEFORE_QUESTION });
+      return { role: 'user', source: questionSource(payload), content };
+    });
+    const sent = withoutRepeatedTasks(withoutSuperseded(messages));
+    const lastText = row => row.content.at(-1).text;
+    const size = row => row.content.reduce((total, block) => total + block.text.length, 0);
+    assert.equal(sent[0], messages[0]);
+    assert.equal(sent.filter(row => lastText(row).includes('Build the notes')).length, 1);
+    assert.match(lastText(sent.at(-1)), /<unfinished_answer>\nFirst, the membrane is\n<\/unfinished_answer>/);
+    assert.ok(sent.slice(1).every(row => lastText(row).includes('Avoid repeating writes')));
+    assert.equal(shareSent(messages).at(-1), size(sent.at(-1)) / size(messages.at(-1)));
+    assert.equal(withoutRepeatedTasks(messages.slice(2))[0], messages[2], 'the first surviving retry keeps its original task');
     for (const turn of f.turns.slice(2)) {
       assert.match(turn.payload.text, /<unfinished_answer>\nFirst, the membrane is\n<\/unfinished_answer>/);
       assert.match(turn.payload.text, /Original task:\nBuild the notes$/);

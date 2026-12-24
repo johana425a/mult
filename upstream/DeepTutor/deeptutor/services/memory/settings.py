@@ -85,10 +85,20 @@ def save_memory_settings(payload: dict[str, Any]) -> MemorySettings:
     Unknown keys are dropped; values are coerced to the schema's types
     so the YAML never picks up junk. Returns the post-merge settings.
     """
-    merged = _from_dict(MemorySettings, payload)
-    coerced = asdict(merged)
-    ConfigManager().save_config({_SETTINGS_KEY: coerced})
-    return merged
+    # Coercion fills in defaults for reads. Writing those defaults would reset
+    # untouched values, including changes already applied in another tab.
+    coerced = asdict(_from_dict(MemorySettings, payload))
+    edits = {}
+    for group, values in coerced.items():
+        supplied = payload.get(group)
+        if isinstance(supplied, dict):
+            changes = {key: value for key, value in values.items() if key in supplied}
+            if changes:
+                edits[group] = changes
+    if edits:
+        # save_config reloads and deep-merges under the same lock.
+        ConfigManager().save_config({_SETTINGS_KEY: edits})
+    return load_memory_settings()
 
 
 def memory_settings_dict() -> dict[str, Any]:

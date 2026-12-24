@@ -11,6 +11,8 @@ export interface StoredDraft {
   docId: string;
   content: string;
   revision: number;
+  /** Revision of the document this edit started from, distinct from local keystrokes. */
+  baseRevision?: string;
   updatedAt: number;
   /** Not on the server yet. Earlier versions kept a copy of every opened document, without this mark. */
   unsaved?: true;
@@ -20,6 +22,27 @@ export interface KeyValueStorage {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
   removeItem(key: string): void;
+}
+
+/** A route change remounts the editor, but all workspaces share one browser origin. */
+export function workspaceDraftStorage(workspaceId: string): KeyValueStorage {
+  const prefix = `dt:note-workspace:${encodeURIComponent(workspaceId)}:`;
+  return {
+    getItem: (key) => window.localStorage.getItem(prefix + key),
+    setItem: (key, value) => window.localStorage.setItem(prefix + key, value),
+    removeItem: (key) => window.localStorage.removeItem(prefix + key),
+  };
+}
+
+export function downloadDraftText(text: string, title = "legacy-draft") {
+  const blob = new Blob([text], { type: "text/markdown;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  const safeTitle = title.trim().replace(/[\\/:*?"<>|]/g, "-").slice(0, 80);
+  anchor.download = `${safeTitle || "co-writer"}.md`;
+  anchor.click();
+  URL.revokeObjectURL(url);
 }
 
 function draftKey(docId: string): string {
@@ -52,6 +75,16 @@ function parseStoredDraft(
   }
 }
 
+/** An unscoped draft is recoverable locally, never copied to an arbitrary workspace. */
+export function oldDraftText(docId: string): string | null {
+  try {
+    const draft = parseStoredDraft(window.localStorage.getItem(draftKey(docId)), docId);
+    return draft?.content ?? window.localStorage.getItem(legacyDraftKey(docId));
+  } catch {
+    return null;
+  }
+}
+
 export function loadDraft(
   storage: KeyValueStorage,
   docId: string,
@@ -77,12 +110,14 @@ export function saveDraft(
   content: string,
   revision: number,
   now = Date.now(),
+  baseRevision?: string,
 ): StoredDraft | null {
   const draft: StoredDraft = {
     version: DRAFT_STORAGE_VERSION,
     docId,
     content,
     revision: Math.max(0, Math.trunc(revision)),
+    ...(baseRevision ? { baseRevision } : {}),
     updatedAt: now,
     unsaved: true,
   };
@@ -99,11 +134,19 @@ export function saveDraft(
  * document since the draft was written: then the draft stands beside it.
  */
 export function reconcileDraft(
-  document: { content: string; updated_at: number },
+  document: { content: string; updated_at: number; revision?: string },
   draft: StoredDraft | null,
 ): { content: string; beside?: string } {
   if (!draft || draft.content === document.content) {
     return { content: document.content };
+  }
+  if (document.revision) {
+    if (draft.baseRevision === document.revision) return { content: draft.content };
+    // Even a later keystroke can be based on a stale version. A legacy
+    // unsaved draft has no verifiable base, so preserve it separately.
+    return draft.unsaved || draft.updatedAt >= document.updated_at * 1000
+      ? { content: document.content, beside: draft.content }
+      : { content: document.content };
   }
   if (draft.updatedAt >= document.updated_at * 1000) {
     return { content: draft.content };

@@ -253,6 +253,12 @@ class MaterialDetail(MaterialInfo):
     unit_refs: list[dict[str, Any]] = Field(default_factory=list)
 
 
+class PassageSelection(BaseModel):
+    revision: int = Field(ge=1)
+    locator: int = Field(ge=1)
+    selection: str = Field(min_length=1, max_length=MAX_TEXT_SELECTOR_CHARS)
+
+
 class UnitText(BaseModel):
     locator: int
     unit: str
@@ -1297,6 +1303,27 @@ def _transcript_snapshot(store: ReadingStore, manifest: MaterialManifest) -> dic
         "truncated": len(segments) < manifest.unit_count,
         "segments": segments,
     }
+
+
+@router.post("/materials/{material_id}/selection")
+async def selection_quote(material_id: str, payload: PassageSelection) -> dict[str, str]:
+    """Preview the selected quote using only this page's text layer."""
+    from deeptutor.reading._grounding import shown_pdf_passage
+
+    try:
+        assert_learning_material(material_id)
+        store = _store()
+        manifest = store.manifest(material_id)
+        if manifest.revision != payload.revision:
+            raise ReadingUpgradeConflict("The material changed. Reopen it and select the passage again.")
+        quote = await asyncio.to_thread(
+            shown_pdf_passage, store, manifest, payload.locator, payload.selection
+        )
+        if store.manifest(material_id).revision != payload.revision:
+            raise ReadingUpgradeConflict("The material changed. Reopen it and select the passage again.")
+        return {"quote": quote}
+    except Exception as exc:
+        raise _http_error(exc) from exc
 
 
 @router.get("/materials/{material_id}/units/{locator}", response_model=UnitText)

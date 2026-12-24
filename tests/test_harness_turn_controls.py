@@ -369,6 +369,19 @@ class NativeTurnTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(set(disabled), {'web_search', 'web_fetch', 'ask_user_question', 'exec', 'pwsh',
                                          'manage_repair', 'manage_extension'})
 
+        self.context.metadata.update(reading_material_id='ab' * 8, reading_viewport={'locator': 2},
+                                     learner_message='ツールを一切使わずに今のページだけで答えてください。')
+        async def check_reading(**kwargs):
+            interaction = kwargs['interaction']
+            self.assertEqual(interaction['surface'], 'reading')
+            self.assertEqual(interaction['tools'], [])
+            self.assertIn('*', interaction['disabled_tools'])
+            self.assertNotIn('invoke_surface_tool', interaction['system_prompt'])
+            return DONE
+        await self.run_fixture(check_reading)
+        self.context.metadata['learner_message'] = '同じ資料で出典を調べてください。'
+        self.assertNotIn('*', turns._surface_catalog(self.pipeline, self.context)[2])
+
     async def test_noninteractive_surface_never_accepts_a_plan(self):
         async def execute(**kwargs):
             self.assertEqual(await kwargs['on_question']({'id': 'plan'}), {'cancel': True})

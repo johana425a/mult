@@ -2586,6 +2586,7 @@ export default function ChatWorkspace() {
                       <ChatMessageList
                         messages={state.messages}
                         isStreaming={state.isStreaming}
+                        replyRecovery={state.replyRecovery}
                         sessionId={state.sessionId}
                         language={state.language}
                         onCopyAssistantMessage={copyAssistantMessage}

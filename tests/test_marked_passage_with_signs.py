@@ -1,6 +1,7 @@
 """A passage that the learner marks in a paper whose text says other letters than its pages (ADR 0103)."""
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 import sys
 import tempfile
@@ -58,10 +59,13 @@ class MarkedPassage(unittest.TestCase):
         self.assertIn('50 μg/mL', grounding_context(text, '5 mM inhibitor (50 mg/mL)', max_chars=400))
 
     def test_the_question_carries_the_passage_as_the_page_shows_it(self) -> None:
+        with patch('deeptutor.services.config.load_config_with_main', return_value={}):
+            from deeptutor.api.routers import reading
         from deeptutor.capabilities.reading.capability import MATERIAL_ID_KEY, VIEWPORT_KEY, ReadingCapability
         from deeptutor.core.context import UnifiedContext
+        from deeptutor.reading.source_revision import resolve_media_revision
         from deeptutor.reading.store import ReadingStore
-        from deeptutor.services.session._turn_runtime_shared import _reading_action_context
+        from deeptutor.services.session._turn_runtime_shared import _reading_action_context, _request_snapshot_metadata
         from tests.test_pdf_signs import PLAIN, a_page
 
         folder = tempfile.TemporaryDirectory(prefix='marked-passage-')
@@ -74,6 +78,30 @@ class MarkedPassage(unittest.TestCase):
         self.assertIn('10 mM', copied)
         material = store.ingest(paper).material_id
         viewport = {'locator': 1, 'selection': '10 mM of it'}
+        revision = store.manifest(material).revision
+        with patch.object(reading, '_store', return_value=store), patch.object(
+            reading, 'assert_learning_material'
+        ) as authorize, patch.object(store, 'unit_text', side_effect=AssertionError) as extract:
+            preview = asyncio.run(reading.selection_quote(
+                material, reading.PassageSelection(revision=revision, **viewport)
+            ))
+            authorize.assert_called_once_with(material)
+            resolved, admitted, _ = resolve_media_revision(store, material, revision, viewport)
+            extract.assert_not_called()
+        self.assertEqual(preview['quote'], '10 μM of it')
+        self.assertEqual(viewport['selection'], '10 mM of it')
+        self.assertEqual(resolved, revision)
+        snapshot = _request_snapshot_metadata(
+            payload={'reading_material_id': material, 'reading_material_revision': resolved,
+                     'reading_viewport': admitted},
+            content='この箇所を説明してください。', capability='reading', config={}, attachments=[],
+            notebook_references=[], history_references=[], partner_group_references=[],
+            question_notebook_references=[], book_references=[], persona='', memory_references=[],
+            llm_selection=None,
+        )['request_snapshot']
+        self.assertEqual(snapshot['readingMaterialRevision'], revision)
+        self.assertEqual(snapshot['readingSelection'], {'locator': 1, 'quote': preview['quote']})
+        self.assertEqual(snapshot['readingViewport'], {'locator': 1, 'selection': preview['quote']})
         with patch('deeptutor.reading.ReadingStore', return_value=store):
             context = UnifiedContext(user_message='这是什么意思', language='zh',
                                      metadata={MATERIAL_ID_KEY: material, VIEWPORT_KEY: viewport})

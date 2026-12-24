@@ -32,6 +32,7 @@ import asyncio
 from html import escape
 from importlib import resources
 import logging
+import re
 from typing import Any
 
 import yaml
@@ -45,7 +46,7 @@ from deeptutor.capabilities.reading.tools import (
     WORKSPACE_KWARG,
 )
 from deeptutor.core.context import UnifiedContext
-from deeptutor.reading._grounding import selection_range, shown_passage
+from deeptutor.reading._grounding import selection_range, shown_pdf_passage
 from deeptutor.reading.page_words import without_pictures
 from deeptutor.runtime.stream_bus import StreamBus
 
@@ -115,6 +116,36 @@ def resolve_viewport(context: UnifiedContext) -> dict[str, Any]:
     return raw if isinstance(raw, dict) else {}
 
 
+# An explicit restriction on this question, never a phrase in the document.
+_WITHOUT_TOOLS = re.compile(
+    r"(?<![A-Za-z0-9_ァ-ヿ一-鿿])(?:すべての|全ての|全)?ツール(?:の(?:使用|利用|呼び出し))?"
+    r"(?:は|を)?(?:\s*(?:一切|全く))?\s*"
+    r"(?:(?:使わ|用い|呼び出さ)(?:ず|ない|ぬ)|(?:使用|利用|実行)(?:しない|せず)|なし|禁止|不要)"
+    r"(?!と|わけ|ことはない|でないと)"
+    r"|(?:禁止|不要|不得|不准|别|不|勿)(?:再|去)?(?:调用|使用|用|调动)(?:任何|一切|所有)?工具"
+    r"|\b(?:without\s+(?:(?:using|calling)\s+)?|(?:do\s+not|don['’]t|never)\s+(?:use|call|invoke)\s+)"
+    r"(?:any\s+)?tools\b|\bno\s+tools\b(?=\s*(?:[.,!?;:]|$))",
+    re.IGNORECASE,
+)
+
+
+def reading_without_tools(context: UnifiedContext) -> bool:
+    """A page question whose author explicitly requested an answer without tools."""
+    if not resolve_material_id(context) or not _as_int(resolve_viewport(context).get("locator")):
+        return False
+    question = (context.metadata or {}).get("learner_message")
+    if question is None:
+        question = getattr(context, "user_message", None)
+    if not isinstance(question, str):
+        return False
+    # Leave quoted examples and Markdown code out of the request.
+    request = re.sub(
+        r'(?ms)^[ \t]*>[^\n]*|\x60{3}.*?\x60{3}|\x60[^\x60\n]*\x60|'
+        r'「[^「」]*」|『[^『』]*』|“[^“”]*”|"[^"\n]*"', " ", question,
+    )
+    return bool(_WITHOUT_TOOLS.search(request))
+
+
 class ReadingCapability:
     """Turn-scoped integration for immersive reading."""
 
@@ -157,7 +188,8 @@ class ReadingCapability:
             empty = str(own.get("no_material") or "").strip()
             return PromptBlock(name="immersive_reading", content=empty) if empty else None
 
-        playbook = str(own.get("playbook") or "").strip()
+        restricted = reading_without_tools(context)
+        playbook = str(own.get("visible_only" if restricted else "playbook") or "").strip()
         if not playbook:
             return None
 
@@ -170,7 +202,7 @@ class ReadingCapability:
                 content=str(own.get("material_missing") or "").strip()
                 or "The reading material is unavailable.",
             )
-        workspace_facts = self._workspace_facts(resolve_workspace_id(context))
+        workspace_facts = "" if restricted else self._workspace_facts(resolve_workspace_id(context))
         content = f"{playbook}\n\n{facts}"
         if workspace_facts:
             content += f"\n\n{workspace_facts}"
@@ -336,12 +368,9 @@ class ReadingCapability:
         """The marked passage as the page shows it: many papers give a browser "mg" for "μg"."""
         try:
             from deeptutor.reading import ReadingStore
-            from deeptutor.reading.pdf_on_demand import EXTRACTOR, page_text_layer
 
             store = ReadingStore()
-            if store.manifest(material_id).extractor != EXTRACTOR:
-                return selection
-            return shown_passage(page_text_layer(store, material_id, locator), selection)
+            return shown_pdf_passage(store, store.manifest(material_id), locator, selection)
         except Exception:
             logger.info("the marked passage stays as it was copied", exc_info=True)
             return selection
@@ -465,6 +494,9 @@ class ReadingCapability:
 
         own = _load_prompts(context.language or "en")
         viewport = resolve_viewport(context)
+        restricted = reading_without_tools(context)
+        if restricted:
+            own = {**own, "page_header": own.get("visible_header"), "page_cut": own.get("visible_cut")}
         parts: list[str] = []
         supplied: list[int] = []
         try:
@@ -477,7 +509,7 @@ class ReadingCapability:
         try:
             hits = (
                 await asyncio.to_thread(self._locate, material_id, question)
-                if len(question) >= 3
+                if not restricted and len(question) >= 3
                 else []
             )
         except Exception:

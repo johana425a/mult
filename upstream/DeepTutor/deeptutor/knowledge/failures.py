@@ -23,6 +23,14 @@ NOTHING_READABLE = (
     "Replace them, then try again."
 )
 NO_FILES = "This knowledge base has no files yet. Add files first."
+LINKED_CONFLICT = (
+    "Sync stopped because the linked file has conflicting copies. Back them up, check which "
+    "copies are outdated, remove only those from the knowledge base, then sync again."
+)
+LINKED_UNSUPPORTED = (
+    "This search engine cannot replace an indexed file during sync. Keep a backup and rebuild "
+    "the knowledge base from the current files."
+)
 BUSY = "This knowledge base is still being prepared. Wait until that has finished, then try again."
 STALLED = (
     "Preparing the knowledge base stopped making progress. Check the embedding service, "
@@ -38,6 +46,8 @@ UNKNOWN = "The knowledge base could not be prepared. Try again; if it fails agai
 SENTENCES = (
     NOTHING_READABLE,
     NO_FILES,
+    LINKED_CONFLICT,
+    LINKED_UNSUPPORTED,
     BUSY,
     STALLED,
     NOT_WRITABLE,

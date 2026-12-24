@@ -218,6 +218,10 @@ class PagesReadTogether(Library):
         material_id = library.ingest(file).material_id
         mixed = {number: f'left line 0 of page {number} goes on right line 0 of page {number} goes on' for number in range(1, 4)}
         kept = {number: self.as_an_earlier_version_kept_it(material_id, number, text) for number, text in mixed.items()}
+        # The immediately preceding release stamped its cached pages with reading=2.
+        receipt = pdf_on_demand._evidence_file(library._dir(material_id), 2)
+        old = json.loads(receipt.read_text('utf-8'))
+        receipt.write_text(json.dumps({**old, 'reading': 2}), encoding='utf-8')
 
         # A search and the page on the screen take the words of the PDF, and start nothing.
         passage = 'left line 0 of page 2 goes on left line 1 of page 2 goes on'
@@ -230,6 +234,7 @@ class PagesReadTogether(Library):
         for _ in range(2):
             self.assertIn(passage, ' '.join(library.unit_text(material_id, 2).split()))
         self.assertEqual(self.requests, ['read'])
+        self.assertEqual(json.loads(receipt.read_text('utf-8'))['reading'], pdf_on_demand.READING)
         self.assertEqual({number: kept[number].read_text('utf-8') for number in (1, 3)}, {number: mixed[number] for number in (1, 3)})
 
     def test_its_earlier_text_stays_when_it_cannot_be_read_again(self):

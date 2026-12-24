@@ -279,6 +279,34 @@ def resolve_module(topic: dict[str, Any], module_ref: str) -> dict[str, Any] | N
     return None
 
 
+def can_resume_pending_session(
+    store: LearningStore,
+    path_id: str,
+    session_id: str,
+    current_path_id: str,
+    remembered_path_id: str,
+) -> bool:
+    """A leave moves the conversation to its own scratch path (ADR 0125).
+
+    The unanswered card is a return ticket for that conversation only. Never
+    change membership on a read or reclaim a conversation on another course.
+    """
+    from deeptutor.learning.identity import sanitize_mastery_path_id
+    from deeptutor.learning.models import InteractionStatus
+
+    if not session_id or current_path_id != sanitize_mastery_path_id(session_id):
+        return False
+    if remembered_path_id and remembered_path_id not in {current_path_id, path_id}:
+        return False
+    pending = store.get_active_interaction(path_id)
+    return bool(
+        pending
+        and pending.session_id == session_id
+        and pending.status in {InteractionStatus.REGISTERED, InteractionStatus.AWAITING_INPUT}
+        and store.get_active_interaction(current_path_id) is None
+    )
+
+
 async def topic_sessions(
     path_id: str, *, store: LearningStore | None = None
 ) -> list[dict[str, Any]]:
@@ -296,13 +324,16 @@ async def topic_sessions(
     """
     learning_store = store or LearningStore()
     session_ids = await asyncio.to_thread(learning_store.list_session_ids, path_id)
-    if not session_ids:
-        return []
     active_interaction = await asyncio.to_thread(
         learning_store.get_active_interaction,
         path_id,
     )
     pending_session_id = active_interaction.session_id if active_interaction else ""
+    returning = bool(pending_session_id and pending_session_id not in session_ids)
+    if returning:
+        session_ids = [*session_ids, pending_session_id]
+    if not session_ids:
+        return []
 
     from deeptutor.services.session import get_session_store
 
@@ -320,6 +351,15 @@ async def topic_sessions(
         has_pending_question = bool(
             pending_session_id and pending_session_id == session_id
         )
+        if returning and has_pending_question:
+            bound = await asyncio.to_thread(learning_store.path_id_for_session, session_id)
+            if not await asyncio.to_thread(
+                can_resume_pending_session, learning_store, path_id, session_id, bound,
+                str(preferences.get("mastery_path_id") or ""),
+            ):
+                continue
+            # The last message may now be an unrelated ordinary chat.
+            last_message = ""
         # A draft created by "New conversation" has no useful thread yet. Keep
         # it out of the history list until it holds a real exchange or a
         # question the learner still has to answer; otherwise every abandoned

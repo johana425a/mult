@@ -1,4 +1,5 @@
 import { apiFetch, apiUrl } from "@/lib/api";
+import { scopedUrl } from "@/lib/workspace-scope";
 
 const BASE = "/api";
 
@@ -16,6 +17,18 @@ export interface CoWriterDocument {
   content: string;
   created_at: number;
   updated_at: number;
+  revision?: string;
+}
+
+export interface CoWriterUpdateOptions {
+  workspaceId?: string;
+  expectedRevision?: string;
+  conflictTitle?: string;
+}
+
+// Queued saves and page cleanup can run after the URL has changed.
+function documentUrl(path: string, workspaceId?: string) {
+  return apiUrl(workspaceId === undefined ? path : scopedUrl(path, workspaceId));
 }
 
 /**
@@ -51,11 +64,11 @@ export async function listCoWriterDocuments(): Promise<
     : [];
 }
 
-export async function createCoWriterDocument(payload?: {
-  title?: string | null;
-  content?: string;
-}): Promise<CoWriterDocument> {
-  const res = await apiFetch(apiUrl(`${BASE}/documents`), {
+export async function createCoWriterDocument(
+  payload?: { title?: string | null; content?: string },
+  workspaceId?: string,
+): Promise<CoWriterDocument> {
+  const res = await apiFetch(documentUrl(`${BASE}/documents`, workspaceId), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -68,9 +81,10 @@ export async function createCoWriterDocument(payload?: {
 
 export async function getCoWriterDocument(
   docId: string,
+  workspaceId?: string,
 ): Promise<CoWriterDocument> {
   const res = await apiFetch(
-    apiUrl(`${BASE}/documents/${encodeURIComponent(docId)}`),
+    documentUrl(`${BASE}/documents/${encodeURIComponent(docId)}`, workspaceId),
     {
       cache: "no-store",
     },
@@ -81,15 +95,18 @@ export async function getCoWriterDocument(
 export async function updateCoWriterDocument(
   docId: string,
   payload: { title?: string | null; content?: string | null },
+  options: CoWriterUpdateOptions = {},
 ): Promise<CoWriterDocument> {
   const res = await apiFetch(
-    apiUrl(`${BASE}/documents/${encodeURIComponent(docId)}`),
+    documentUrl(`${BASE}/documents/${encodeURIComponent(docId)}`, options.workspaceId),
     {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         title: payload.title ?? null,
         content: payload.content ?? null,
+        expected_revision: options.expectedRevision,
+        conflict_title: options.conflictTitle,
       }),
     },
   );

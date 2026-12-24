@@ -15,10 +15,13 @@ Layout (relative to ``data/user/workspace/co-writer/``)::
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+import hashlib
 import json
 import logging
 from pathlib import Path
 import shutil
+import sys
 import time
 from typing import Any
 import uuid
@@ -32,6 +35,10 @@ from deeptutor.services.path_service import get_path_service
 logger = logging.getLogger(__name__)
 
 
+class DocumentConflict(Exception):
+    """A conditional update was based on a different document revision."""
+
+
 class CoWriterDocument(BaseModel):
     """Lightweight document model for Co-Writer projects."""
 
@@ -40,6 +47,12 @@ class CoWriterDocument(BaseModel):
     content: str = ""
     created_at: float = Field(default_factory=lambda: time.time())
     updated_at: float = Field(default_factory=lambda: time.time())
+
+    @property
+    def revision(self) -> str:
+        # Old manifests need no rewrite. Equal timestamps alone cannot identify a draft.
+        fields = (self.id, self.title, self.content, self.updated_at)
+        return hashlib.sha256(json.dumps(fields, ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
 class CoWriterDocumentSummary(BaseModel):
@@ -201,34 +214,69 @@ class CoWriterStorage:
         *,
         title: str | None = None,
         content: str | None = None,
+        expected_revision: str | None = None,
+        conflict_title: str | None = None,
     ) -> CoWriterDocument | None:
-        document = self.load_document(doc_id)
-        if document is None:
-            return None
-        if title is not None:
-            document.title = title.strip() or _derive_title(
-                content if content is not None else document.content
-            )
-        if content is not None:
-            document.content = content
-            if title is None:
-                # Keep title in sync with the first heading when the user
-                # never set an explicit title (or kept the default).
-                derived = _derive_title(content, document.title or "Untitled draft")
-                if not document.title or document.title == "Untitled draft":
-                    document.title = derived
-        document.updated_at = time.time()
-        self._write(document)
-        return document
+        with self._write_lock():
+            document = self.load_document(doc_id)
+            if document is None:
+                return None
+            if conflict_title is not None and not expected_revision:
+                # A caller asking for conflict protection must supply its base.
+                raise DocumentConflict
+            if expected_revision is not None and document.revision != expected_revision:
+                if content == document.content and (title is None or title == document.title):
+                    return document  # Acknowledgement was lost, but this edit is already saved.
+                if conflict_title is not None and content is not None:
+                    return self.create_document(title=conflict_title, content=content)
+                raise DocumentConflict
+            if title is not None:
+                document.title = title.strip() or _derive_title(
+                    content if content is not None else document.content
+                )
+            if content is not None:
+                document.content = content
+                if title is None and (not document.title or document.title == "Untitled draft"):
+                    document.title = _derive_title(content, document.title or "Untitled draft")
+            document.updated_at = time.time()
+            self._write(document)
+            return document
 
     def delete_document(self, doc_id: str) -> bool:
-        root = self.doc_root(doc_id)
-        if not root.exists():
-            return False
-        shutil.rmtree(root, ignore_errors=True)
-        return not root.exists()
+        with self._write_lock():
+            root = self.doc_root(doc_id)
+            if not root.exists():
+                return False
+            shutil.rmtree(root, ignore_errors=True)
+            return not root.exists()
 
     # ── Internal ─────────────────────────────────────────────────────────
+
+    @contextmanager
+    def _write_lock(self):
+        # A manifest is atomically replaced and its directory can be deleted.
+        # Use a stable file outside both for the complete read/compare/write.
+        with (self.ensure_root() / ".documents.lock").open("a+b") as handle:
+            if sys.platform == "win32":
+                import msvcrt
+
+                handle.seek(0, 2)
+                if not handle.tell():
+                    handle.write(b"\0")
+                    handle.flush()
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                if sys.platform == "win32":
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
     def _write(self, document: CoWriterDocument) -> None:
         self.ensure_doc_root(document.id)
@@ -249,5 +297,6 @@ __all__ = [
     "CoWriterDocument",
     "CoWriterDocumentSummary",
     "CoWriterStorage",
+    "DocumentConflict",
     "get_co_writer_storage",
 ]

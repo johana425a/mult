@@ -7,7 +7,7 @@ Handles knowledge base CRUD operations, file uploads, and initialization.
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import datetime
 import json
 import logging
@@ -15,6 +15,7 @@ import mimetypes
 import os
 from pathlib import Path
 import shutil
+from tempfile import TemporaryDirectory
 import threading
 import traceback
 from typing import TYPE_CHECKING, Annotated, Any
@@ -50,6 +51,7 @@ from deeptutor.knowledge.add_documents import (
     remove_raw_document,
 )
 from deeptutor.knowledge.failures import explain, no_files, nothing_readable
+from deeptutor.knowledge.folder_sync import FolderSync, LinkedCopyConflict, indexed_content_matches
 from deeptutor.knowledge.initializer import KnowledgeBaseInitializer
 from deeptutor.knowledge.kb_types import is_connected_kb, supports_local_raw_files
 from deeptutor.knowledge.manager import KnowledgeBaseManager
@@ -1170,19 +1172,9 @@ async def run_upload_processing_task(
     progress_tracker = ProgressTracker(kb_name, Path(base_dir))
     progress_tracker.task_id = task_id
 
-    with capture_task_logs(task_id):
+    sync = None
+    with capture_task_logs(task_id), ExitStack() as staging:
         try:
-            # Snapshot before staging: changes made while indexing must still
-            # appear as modified on the next linked-folder sync.
-            source_mtimes = {}
-            if folder_id:
-                for source_path in uploaded_file_paths:
-                    try:
-                        source_mtimes[source_path] = datetime.fromtimestamp(
-                            Path(source_path).stat().st_mtime
-                        ).isoformat()
-                    except OSError:
-                        pass
             _task_log(task_id, f"Processing {len(uploaded_file_paths)} file(s) for KB '{kb_name}'")
             progress_tracker.update(
                 ProgressStage.PROCESSING_DOCUMENTS,
@@ -1205,12 +1197,25 @@ async def run_upload_processing_task(
             # ``async def`` is awaited ON the event loop — starlette only routes
             # *sync* callables to its threadpool — so doing this inline stalled
             # every other request for the length of the batch (#777).
-            staged_files = await asyncio.to_thread(
-                adder.add_documents,
-                uploaded_file_paths,
-                allow_duplicates=False,
-                source_root=folder_root,
-            )
+            if folder_id:
+                # A queued or resumed task must use today's mapping, not the
+                # one seen before a preceding task updated the same file.
+                sync = await asyncio.to_thread(FolderSync, adder.kb_dir, folder_id)
+                home = staging.enter_context(TemporaryDirectory(dir=adder.kb_dir, prefix=".sync-"))
+                staged_files = await asyncio.to_thread(
+                    sync.stage,
+                    uploaded_file_paths,
+                    folder_root,
+                    Path(home).resolve(),
+                    replace=adder.rag_provider == DEFAULT_PROVIDER,
+                )
+            else:
+                staged_files = await asyncio.to_thread(
+                    adder.add_documents,
+                    uploaded_file_paths,
+                    allow_duplicates=False,
+                    source_root=folder_root,
+                )
             _task_log(task_id, f"Staged {len(staged_files)} new file(s)")
             progress_tracker.update(
                 ProgressStage.PROCESSING_DOCUMENTS,
@@ -1222,19 +1227,8 @@ async def run_upload_processing_task(
 
             if not staged_files:
                 _task_log(task_id, "No new files to process (all duplicates or invalid)")
-                if folder_id:
-                    try:
-                        manager = get_kb_manager()
-                        manager.update_folder_sync_state(
-                            kb_name, folder_id, uploaded_file_paths, source_mtimes
-                        )
-                        _task_log(task_id, f"Updated folder sync state: {folder_id}")
-                    except Exception as sync_err:
-                        _task_log(
-                            task_id,
-                            f"Folder sync state update failed: {sync_err}",
-                            level="warning",
-                        )
+                if sync is not None:
+                    await asyncio.to_thread(sync.finish)
                 progress_tracker.update(
                     ProgressStage.COMPLETED,
                     message_key="No new files to process (all duplicates or invalid)",
@@ -1248,7 +1242,7 @@ async def run_upload_processing_task(
                 return
 
             with _tell_waits(progress_tracker):
-                index_result = await adder.process_new_documents(staged_files)
+                index_result = await adder.process_new_documents(staged_files, sync=sync)
             _task_log(task_id, f"Indexed {index_result.processed_count} file(s)")
 
             for failure in index_result.failures:
@@ -1268,7 +1262,7 @@ async def run_upload_processing_task(
                     [
                         _raw_relative(item.file_path, adder.raw_dir)
                         for item in index_result.failures
-                        if not item.unreadable
+                        if not item.unreadable and (not sync or item.file_path not in sync.revisions)
                     ],
                 )
             if broken is not None or (unread and not index_result.processed_count):
@@ -1279,7 +1273,7 @@ async def run_upload_processing_task(
                     indexed_count=index_result.processed_count,
                     index_changed=index_result.processed_count > 0,
                     index_action="upload",
-                    kb_usable=broken is None,
+                    kb_usable=broken is None or bool(sync and sync.revisions),
                 )
                 _task_log(task_id, str(failure), level="error")
                 task_manager.update_task_status(task_id, "error", error=str(failure))
@@ -1298,29 +1292,22 @@ async def run_upload_processing_task(
                 current=index_result.processed_count,
                 total=len(staged_files),
             )
-            adder.update_metadata(index_result.processed_count)
-
-            if folder_id:
-                try:
-                    manager = get_kb_manager()
-                    # Indexed paths are the staged copies under raw/.
-                    # Folder change detection keys state by the original
-                    # source paths, so persist the complete successful input
-                    # batch instead of the internal staging paths.
-                    manager.update_folder_sync_state(
-                        kb_name, folder_id, uploaded_file_paths, source_mtimes
-                    )
-                    _task_log(task_id, f"Updated folder sync state: {folder_id}")
-                except Exception as sync_err:
-                    _task_log(
-                        task_id, f"Folder sync state update failed: {sync_err}", level="warning"
-                    )
+            await asyncio.to_thread(adder.update_metadata, index_result.processed_count)
+            if sync is not None and not index_result.failures:
+                await asyncio.to_thread(sync.finish)
 
             num_processed = index_result.processed_count
             finished = {
                 "message_key": "Successfully processed {{count}} files!",
                 "message_params": {"count": num_processed},
             } | unread_progress(adder.kb_dir, unread, num_processed)
+            if sync and unread:
+                # A failed revision leaves its previous copy searchable. Report
+                # the rejected input here without marking that old copy unread.
+                finished = {
+                    "message_key": "Added {{count}} files. Not readable and therefore not searchable - {{names}}",
+                    "message_params": {"count": num_processed, "names": ", ".join(unread)},
+                }
             progress_tracker.update(
                 ProgressStage.COMPLETED,
                 **finished,
@@ -1356,7 +1343,11 @@ async def run_upload_processing_task(
                 )
                 return
             _server_task_trace(task_id, trace)
-            failure = progress_tracker.fail(e)
+            failure = progress_tracker.fail(
+                e,
+                kb_usable=bool(sync and sync.indexed),
+                message_params={"file": e.file} if isinstance(e, LinkedCopyConflict) else None,
+            )
             _task_log(task_id, str(failure), level="error")
             task_manager.update_task_status(task_id, "error", error=str(failure))
             task_stream_manager.emit_failed(
@@ -4295,6 +4286,7 @@ async def reindex_knowledge_base(
                 and matching_version.get("layout") == "flat"
                 and matching_valid
                 and not force_reindex
+                and await asyncio.to_thread(indexed_content_matches, kb_dir)
             ):
                 return {
                     "message": (
@@ -4894,7 +4886,8 @@ async def sync_folder(kb_name: str, folder_id: str, background_tasks: Background
             # A completed scan is a successful sync even when it found no work.
             # Persisting this timestamp makes the UI's "last successful sync"
             # truthful for empty and already-current folders as well.
-            manager.update_folder_sync_state(kb_name, folder_id, [])
+            sync = await asyncio.to_thread(FolderSync, kb_base_dir / kb_name, folder_id)
+            await asyncio.to_thread(sync.finish)
             return SyncFolderResponse(
                 message="No new or modified files to sync",
                 folder_path=folder_path,
@@ -4910,10 +4903,6 @@ async def sync_folder(kb_name: str, folder_id: str, background_tasks: Background
         )
         task_id = _build_unique_task_id("kb_upload", f"{kb_name}_folder_{folder_id}")
         get_task_stream_manager().ensure_task(task_id)
-
-        # NOTE: We DO NOT update sync state here anymore.
-        # It is updated in run_upload_processing_task only after successful processing.
-        # This prevents marking files as synced if processing fails (race condition fix).
 
         _mark_kb_queued_for_processing(
             manager,

@@ -1,6 +1,7 @@
 "use client";
 
 import { ChevronRight } from "lucide-react";
+import { createContext, useContext, useId } from "react";
 import { useTranslation } from "react-i18next";
 import { serviceEndpointLabel } from "@/lib/deepsteam-transport";
 
@@ -140,6 +141,13 @@ export function labelClass(
   return "text-[10px] font-semibold uppercase tracking-[0.16em]";
 }
 
+type FieldLabels = {
+  "aria-labelledby": string;
+  "aria-describedby"?: string;
+};
+
+const SectionLabels = createContext<FieldLabels | null>(null);
+
 // One-row settings group used on simple pages (Appearance, Status etc.).
 // Title + optional description on the left, control flushed right. Matches
 // the visual rhythm used on Codex-style preferences pages.
@@ -150,21 +158,31 @@ export function SettingRow({
 }: {
   title: string;
   description?: string;
-  control: React.ReactNode;
+  control: React.ReactNode | ((labels: FieldLabels) => React.ReactNode);
 }) {
+  const section = useContext(SectionLabels);
+  const titleId = useId();
+  const helpId = useId();
+  // Include the section to distinguish repeated fields such as Temperature.
+  const field = typeof control === "function"
+    ? control({
+        "aria-labelledby": section ? `${titleId} ${section["aria-labelledby"]}` : titleId,
+        "aria-describedby": description ? helpId : section?.["aria-describedby"],
+      })
+    : control;
   return (
     <div className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:gap-6 border-t border-[color-mix(in_srgb,var(--border)_50%,transparent)] py-5 first:border-t-0">
       <div className="min-w-0 flex-1">
-        <div className="text-[14px] font-medium text-[var(--foreground)]">
+        <div id={titleId} className="text-[14px] font-medium text-[var(--foreground)]">
           {title}
         </div>
         {description && (
-          <p className="mt-1 text-[13px] leading-relaxed text-[var(--muted-foreground)]">
+          <p id={helpId} className="mt-1 text-[13px] leading-relaxed text-[var(--muted-foreground)]">
             {description}
           </p>
         )}
       </div>
-      <div className="max-w-full shrink-0">{control}</div>
+      <div className="max-w-full shrink-0">{field}</div>
     </div>
   );
 }
@@ -179,14 +197,16 @@ export function SettingSection({
   description?: string;
   children: React.ReactNode;
 }) {
+  const titleId = useId();
+  const helpId = useId();
   return (
     <section className="mb-10">
       <header className="mb-3">
-        <h2 className="text-[15px] font-semibold tracking-tight text-[var(--foreground)]">
+        <h2 id={titleId} className="text-[15px] font-semibold tracking-tight text-[var(--foreground)]">
           {title}
         </h2>
         {description && (
-          <p className="mt-1 text-[13px] leading-relaxed text-[var(--muted-foreground)]">
+          <p id={helpId} className="mt-1 text-[13px] leading-relaxed text-[var(--muted-foreground)]">
             {description}
           </p>
         )}
@@ -198,7 +218,12 @@ export function SettingSection({
           here rather than on the first row because sections also hold custom
           content (theme tiles, previews) that draws no rule of its own. */}
       <div className="border-t border-[color-mix(in_srgb,var(--border)_60%,transparent)]">
-        {children}
+        <SectionLabels.Provider value={{
+          "aria-labelledby": titleId,
+          "aria-describedby": description ? helpId : undefined,
+        }}>
+          {children}
+        </SectionLabels.Provider>
       </div>
     </section>
   );

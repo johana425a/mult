@@ -353,6 +353,40 @@ test("a citation of the page that came with the question can be opened", () => {
   assert.deepEqual([...verifiedReadingLocators(quoted("progress"), "fedcba9876543210", 4)], []);
   // Only the server's own row counts, not text that a tool brought along.
   assert.deepEqual([...verifiedReadingLocators(quoted("tool_result"), materialId, 4)], []);
+
+  // 画面は 1 ページ目。同じ質問で開いた原本の 2 ページ目にも本文がある。
+  const scope = { session_id: "reading", turn_id: "question" };
+  const supplied = {
+    ...scope, type: "progress",
+    metadata: { reading_evidence: { material_id: materialId, material_revision: 1, locators: [1] } },
+  };
+  const result = {
+    ...scope, type: "tool_result",
+    metadata: { tool_name: "read_document", call_state: "complete" },
+    content: JSON.stringify({
+      status: "partial",
+      document: { sha256: materialId.repeat(4) },
+      units: [1, 2].map((page) => ({
+        kind: "page", unit_index: page, locator: { page, page_kind: "pdf_physical" },
+        text: page === 1 ? "式" : "表",
+        ...(page === 2 ? { status: "partial", visual_pending: true } : {}),
+      })),
+    }),
+  };
+  const response = "引用 [p.1] 続き [p.1-2] 式 [p.1] 表 [p.2]";
+  const href = `#dt-material-${materialId}-revision-1-locator-`;
+  const render = (event: typeof result) => linkifyLocatorCitations(response, {
+    materialId, materialRevision: 1,
+    allowedLocators: verifiedReadingLocators([supplied, event], materialId, 1),
+  });
+  assert.equal(
+    render(result),
+    `引用 [p.1](${href}1) 続き [p.1-2](${href}1) 式 [p.1](${href}1) 表 [p.2](${href}2)`,
+  );
+  const onlyFirst = `引用 [p.1](${href}1) 続き [p.1-2] 式 [p.1](${href}1) 表 [p.2]`;
+  assert.equal(render({ ...result, turn_id: "other" }), onlyFirst);
+  assert.equal(render({ ...result, content: result.content.replace(materialId, "a".repeat(16)) }), onlyFirst);
+  assert.deepEqual([...verifiedReadingLocators([supplied, result], materialId, 2)], []);
 });
 
 test("locatorLabel uses the material's own unit word", () => {

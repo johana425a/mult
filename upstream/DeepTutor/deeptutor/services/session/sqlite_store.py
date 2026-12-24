@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator, Iterator, Sequence
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import asynccontextmanager, contextmanager, nullcontext
 from dataclasses import dataclass
 import errno
 import hashlib
@@ -2360,9 +2360,12 @@ class SQLiteSessionStore:
         attachments: list[dict[str, Any]] | None = None,
         metadata: dict[str, Any] | None = None,
         parent_message_id: int | str | None | _Unset = _PARENT_AUTO,
+        *,
+        transaction: sqlite3.Connection | None = None,
     ) -> int:
         now = time.time()
-        with self._connect() as conn:
+        # _connect commits on success. A caller supplying a transaction owns its commit.
+        with (self._connect() if transaction is None else nullcontext(transaction)) as conn:
             session = conn.execute(
                 "SELECT id, title FROM sessions WHERE id = ?", (session_id,)
             ).fetchone()
@@ -2422,7 +2425,6 @@ class SQLiteSessionStore:
                 "UPDATE sessions SET updated_at = ? WHERE id = ?",
                 (now, session_id),
             )
-            conn.commit()
             return int(cur.lastrowid)
 
     async def add_message(
@@ -3936,6 +3938,106 @@ class SQLiteSessionStore:
         items: list[dict[str, Any]],
     ) -> int:
         return await self._run(self._upsert_notebook_entries_sync, session_id, items)
+
+    async def record_quiz_results(
+        self, session_id: str, turn_id: str, items: list[dict[str, Any]], content: str
+    ) -> int | None:
+        """Keep one conversation entry per submitted answer sheet (ADR 0127)."""
+        return await self._run(self._record_quiz_results_sync, session_id, turn_id, items, content)
+
+    def _record_quiz_results_sync(
+        self, session_id: str, turn_id: str, items: list[dict[str, Any]], content: str
+    ) -> int | None:
+        # Question numbers repeat on each branch. A different verdict alone
+        # corrects the same sheet; a changed answer or an extra question does not.
+        answers = sorted(
+            (item["question_id"], item["question"], item["user_answer"]) for item in items
+        )
+        sheet = hashlib.sha256(_json_dumps(answers).encode()).hexdigest()
+        with self._connect() as conn:
+            # Serialize the read with both writes, including across processes.
+            conn.execute("BEGIN IMMEDIATE")
+            session = conn.execute(
+                "SELECT preferences_json FROM sessions WHERE id = ? AND deleted_at IS NULL",
+                (session_id,),
+            ).fetchone()
+            if session is None:
+                return None
+            parent: int | _Unset = _PARENT_AUTO
+            previous = None
+            metadata: dict[str, Any] = {}
+            if turn_id:
+                turn = conn.execute(
+                    "SELECT assistant_message_id FROM turns WHERE id = ? AND session_id = ?",
+                    (turn_id, session_id),
+                ).fetchone()
+                if turn is None:
+                    return None
+                parent = turn["assistant_message_id"] or _PARENT_AUTO
+                rows = conn.execute(
+                    """SELECT id, content, metadata_json FROM messages
+                       WHERE session_id = ? AND role = 'user' AND capability = 'deep_question'
+                         AND metadata_json LIKE '%"quiz_result"%' ORDER BY id""",
+                    (session_id,),
+                )
+                for row in rows:
+                    saved = _json_loads(row["metadata_json"], {})
+                    report = saved.get("quiz_result") if isinstance(saved, dict) else None
+                    if not isinstance(report, dict) or report.get("turn_id") != turn_id:
+                        continue
+                    if report.get("sheet") == sheet:
+                        if row["content"] == content and isinstance(report.get("notebook_count"), int):
+                            return int(report["notebook_count"])
+                        previous, metadata = row["id"], saved
+                        break
+
+            count = self._upsert_notebook_entries_in_conn(
+                conn, session_id, [{**item, "turn_id": turn_id} for item in items]
+            )
+            if turn_id:
+                metadata["quiz_result"] = {
+                    "turn_id": turn_id,
+                    "sheet": sheet,
+                    "notebook_count": count,
+                }
+            if previous is None:
+                # A learner can return to a quiz after asking follow-up questions.
+                # Continue its branch without making those questions siblings of
+                # the score or following a newer quiz on a different branch.
+                if isinstance(parent, int):
+                    prefs = _json_loads(session["preferences_json"], {})
+                    selected = prefs.get("selected_branches") if isinstance(prefs, dict) else None
+                    while True:
+                        children = [
+                            row["id"] for row in conn.execute(
+                                """SELECT id FROM messages WHERE session_id = ?
+                                   AND parent_message_id = ? AND id > ? ORDER BY id DESC""",
+                                (session_id, parent, parent),
+                            )
+                        ]
+                        if not children:
+                            break
+                        choice = selected.get(str(parent)) if isinstance(selected, dict) else None
+                        parent = choice if choice in children else children[0]
+                self._add_message_sync(
+                    session_id,
+                    "user",
+                    content,
+                    "deep_question",
+                    metadata=metadata,
+                    parent_message_id=parent,
+                    transaction=conn,
+                )
+            else:
+                conn.execute(
+                    """UPDATE messages SET content = ?, metadata_json = ?
+                       WHERE session_id = ? AND id = ?""",
+                    (content, _json_dumps(metadata), session_id, previous),
+                )
+                conn.execute(
+                    "UPDATE sessions SET updated_at = ? WHERE id = ?", (time.time(), session_id)
+                )
+            return count
 
     def _append_assessment_attempt_sync(
         self,

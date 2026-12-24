@@ -87,6 +87,47 @@ def _chapter_title(value: Any) -> str:
     return _CHAPTER_NUMBER.sub("", title, count=1).strip(" *#") or title
 
 
+_HEADING = re.compile(r"^ {0,3}#{1,6}[ \t]+([^\r\n]+)", re.MULTILINE)
+_KEEP_HEADINGS = re.compile(
+    r"(?:見出し|章題|章名|章タイトル)(?:と順番|と順序)?[をはも]?\s*"
+    r"(?:(?:原文|原稿|元)のまま|そのまま|原文どおり|変えない|変更しない|維持して|残して)"
+    r"(?!にしない|にせず|にしなく)"
+    r"|(?<!不)(?<!不要)(?<!无需)(?<!勿)(?:保留|保持)原?(?:章节标题|章标题|章名|小标题)"
+    r"|(?<!not )(?<!n't )(?<!never )\b(?:keep|preserve|retain) "
+    r"(?:the |all )?(?:original )?chapter (?:headings|titles)\b",
+    re.IGNORECASE,
+)
+
+
+def _restore_manuscript_headings(
+    chapters: list[Chapter], request: str, materials: BookMaterials | None
+) -> None:
+    """Match the original spelling once, before the map and the learner's edits."""
+    first = _HEADING.search(request)
+    instructions = request[: first.start()] if first else request
+    if not _KEEP_HEADINGS.search(instructions):
+        return
+
+    def headings(text: str) -> list[str]:
+        return [
+            title for match in _HEADING.finditer(text)
+            if (title := match[1].strip()) and _CHAPTER_NUMBER.match(title)
+        ]
+
+    originals = headings(request)
+    if not originals and materials:
+        originals = [name for chunk in materials.chunks for name in headings(chunk.text)]
+    # A repeated or unmatched heading cannot safely be assigned by position.
+    by_title = {_chapter_title(name).casefold(): name for name in originals}
+    if len(by_title) != len(originals) or len(originals) != len(chapters):
+        return
+    if set(by_title) != {chapter.title.casefold() for chapter in chapters}:
+        return
+    for chapter in chapters:
+        chapter.title = by_title[chapter.title.casefold()]
+        chapter.prerequisites = [by_title.get(p.casefold(), p) for p in chapter.prerequisites]
+
+
 def read_outline(raw: str) -> dict[str, Any]:
     """The chapters and the concept graph of a reply, in any usable form."""
     data = reply_object(raw)
@@ -270,6 +311,7 @@ class SpineSynthesizer(BaseAgent):
             payload=current,
             exploration=exploration,
             materials=materials,
+            request=request,
         )
         return spine
 
@@ -422,6 +464,7 @@ class SpineSynthesizer(BaseAgent):
         payload: dict[str, Any],
         exploration: ExplorationReport | None,
         materials: BookMaterials | None = None,
+        request: str = "",
     ) -> Spine:
         raw_graph = self._coerce_graph(payload.get("concept_graph"))
         chapters_raw = payload.get("chapters")
@@ -430,6 +473,7 @@ class SpineSynthesizer(BaseAgent):
         if not chapters:
             raise OutlineUnavailable("The model wrote no outline that could be read.")
 
+        _restore_manuscript_headings(chapters, request, materials)
         raw_graph = _ensure_full_coverage(chapters, raw_graph)
 
         for idx, chapter in enumerate(chapters):

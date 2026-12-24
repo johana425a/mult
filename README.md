@@ -10,6 +10,7 @@ DeepSteam は、教材を読みながら質問し、対話や演習で理解を�
 
 | 版 | 内容 | 入手先 |
 | --- | --- | --- |
+| r11.9.5 Super（ローカル候補） | Windows 版で報告された三十項目の保守作業。未公開です | [更新内容](docs/release-r11.9.5super.md) |
 | r11.9.1 Super（プレリリース） | Windows 10/11 の 64 ビット版インストーラー（約 1 GB、コード署名なし） | [r11.9.1 Super のリリース](https://github.com/johana425a/mult/releases/tag/r11.9.1super) |
 | r11.7（以前のプレリリース） | Windows 10/11 の 64 ビット版インストーラー（約 1.2 GB、コード署名なし） | [r11.7 のリリース](https://github.com/johana425a/mult/releases/tag/r11.7) |
 | r11.6.8（安定版） | 三つに分割したインストーラーと結合用スクリプト | [r11.6.8 のリリース](https://github.com/johana425a/mult/releases/tag/r11.6.8-settings) |

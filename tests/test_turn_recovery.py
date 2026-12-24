@@ -774,6 +774,12 @@ class OrchestratorRecoveryTests(unittest.IsolatedAsyncioTestCase):
         return "".join(event.content for event in self._of(events, "content")), capability.calls, events
 
     async def test_an_answer_longer_than_one_message_has_no_seam(self):
+        async def check(whole, *steps):
+            answer, calls, events = await self._answer(*steps)
+            self.assertEqual(answer, whole)
+            self.assertEqual((calls, self._of(events, "error")), (len(steps), []))
+            self.assertEqual([event.metadata["status"] for event in self._of(events, "done")], ["completed"])
+
         code = "看代码：\n\n```python\ndef f(x):\n    return"
         for pieces, whole in (
             (["线粒体的内膜上有", "电子传递链，它产生 ATP。"], "线粒体的内膜上有电子传递链，它产生 ATP。"),
@@ -792,9 +798,41 @@ class OrchestratorRecoveryTests(unittest.IsolatedAsyncioTestCase):
             (["它", "它是一个细胞器，合成蛋白质。"], "它它是一个细胞器，合成蛋白质。"),
             (["一，二，三，", "四，", "五，", "六。"], "一，二，三，四，五，六。"),
         ):
-            answer, calls, events = await self._answer(*map(self._cut, pieces[:-1]), _say(pieces[-1]))
-            self.assertEqual(answer, whole)
-            self.assertEqual((calls, self._of(events, "error")), (len(pieces), []))
+            await check(whole, *map(self._cut, pieces[:-1]), _say(pieces[-1]))
+
+        # The last fragment occurs earlier in the answer, not at the cut.
+        # Completed sentences and identical lines are part of the transcript.
+        for left, right in (
+            ("出発地は青い森駅の北口。到着地は", "青い森駅"),
+            ("全名是海风观测站南门。简称是", "海风观测"),
+            ("Old title: Bluebird Chronicles. New title: ", "Bluebird"),
+            ("太鼓を鳴らそう。", "太鼓を鳴らそう。これで二回。"),
+            ("报数两遍。风从东来。", "风从东来。结束。"),
+            ("```python\nprint(37)\n", "print(37)\n```"),
+            ("| 色 | 数 |\n| --- | --- |\n| 黄 | 3 |\n", "| 黄 | 3 |\n| 青 | 6 |"),
+            ("温度记录为 ", "- 5 ℃，请保留符号。"),
+            ("符号表示 ", "> 1 的值。"),
+        ):
+            with self.subTest(left=left, right=right):
+                await check(left + right, self._cut(left), _say(right))
+
+        async def station_at_limit(context, bus):
+            for fragment in ("青", "い森", "駅"):
+                await bus.content(fragment, source="chat")
+            await self._cut("")(context, bus)
+
+        first = "甲便の到着地は青い森駅北口。乙便の到着地は"
+        await check(first + "青い森駅南口。", self._cut(first), station_at_limit, _say("南口。"))
+
+        # Vary only where the model reaches the limit in each original.
+        for whole in (
+            "| 色 | 数量 |\n| --- | --- |\n| 青 | 12 |\n| 黄 | 13 |",
+            "绝对值 $|a - b| + 2$ 非负。",
+            '```py\nprint("A")\nprint("A")\n```',
+        ):
+            for at in range(1, len(whole)):
+                with self.subTest(whole=whole, at=at):
+                    await check(whole, self._cut(whole[:at]), _say(whole[at:]))
 
     async def test_an_answer_without_end_stops_with_what_to_do(self):
         answer, calls, events = await self._answer(*(self._cut(f"第{number}段很长的内容。") for number in range(9)))

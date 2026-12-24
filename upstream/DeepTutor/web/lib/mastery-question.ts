@@ -19,7 +19,7 @@
  */
 
 import type { StreamEvent } from "@/features/chat/model/protocol";
-import { toolResultPayload } from "@/lib/tool-event";
+import { toolResultMetadata, toolResultPayload } from "@/lib/tool-event";
 
 /** Tool-metadata key the posed card travels under. */
 export const MASTERY_QUESTION_KEY = "mastery_question";
@@ -143,7 +143,7 @@ function parseGrade(value: unknown): MasteryGradeResult | null {
   if (!questionId) return null;
   return {
     questionId,
-    isCorrect: raw.is_correct === true,
+    isCorrect: raw.result !== "ungraded" && raw.result !== "partial" && raw.is_correct === true,
     learnerAnswer: text(raw.learner_answer),
     correctLabel: text(raw.correct_label),
     correctBody: text(raw.correct_body),
@@ -265,6 +265,44 @@ export function collectMasteryGrades(
     }
   }
   return grades;
+}
+
+/**
+ * A question answered here may have been posed in another conversation.
+ * Keep its public copy on the grading message only if this branch has no
+ * original card. It never counts as a newly posed question.
+ */
+export function collectRecoveredQuestions(
+  messages: readonly { role: string; events?: readonly StreamEvent[] }[],
+): Map<number, MasteryQuestion[]> {
+  const posed = new Set<string>();
+  const recovered = new Map<string, { index: number; question: MasteryQuestion }>();
+  for (const [index, message] of messages.entries()) {
+    if (message.role !== "assistant") continue;
+    for (const event of message.events ?? []) {
+      if (event.type !== "tool_result") continue;
+      const original = readPosedQuestion(event);
+      if (original) posed.add(original.questionId);
+      const metadata = toolResultMetadata(event.metadata);
+      if (!metadata?.mastery_graded_question) continue;
+      const question = parseQuestion(metadata.mastery_graded_question);
+      const result = asRecord(asRecord(metadata.mastery_grade)?.result);
+      if (
+        !question?.prompt.trim() ||
+        !result ||
+        (typeof result.is_correct !== "boolean" &&
+          result.result !== "ungraded" &&
+          result.result !== "partial") ||
+        text(result.question_id).trim() !== question.questionId
+      ) continue;
+      recovered.set(question.questionId, { index, question });
+    }
+  }
+  const rows = new Map<number, MasteryQuestion[]>();
+  for (const [id, { index, question }] of recovered) {
+    if (!posed.has(id)) rows.set(index, [...(rows.get(index) ?? []), question]);
+  }
+  return rows;
 }
 
 /**

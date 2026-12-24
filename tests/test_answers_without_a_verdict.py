@@ -36,6 +36,7 @@ def bank(tmp_path, monkeypatch):
 
     async def fill():
         session = await store.create_session("测验")
+        await store.begin_turn(session["id"], "deep_question", turn_id="t1")
         payload = api.QuizResultsRequest(
             turn_id="t1",
             answers=[

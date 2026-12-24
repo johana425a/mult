@@ -28,6 +28,8 @@ const utf8Encoder = new TextEncoder();
 const CARD_METADATA_KEYS = [
   "ask_user",
   "mastery_question",
+  "mastery_grade",
+  "mastery_graded_question",
   "mastery_explain",
   "setup_credential",
   "setup_applied",

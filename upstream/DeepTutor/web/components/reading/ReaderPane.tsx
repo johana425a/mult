@@ -29,11 +29,14 @@ import {
   type ReaderActionPayload,
 } from "@/lib/reading-reader-action";
 import { citationTargetFromHref } from "@/lib/reading-citations";
+import { activeWorkspaceId } from "@/lib/workspace-scope";
+import { isApiError } from "@/shared/api/errors";
 import {
   fetchExport,
   findCurrentLocator,
   getMaterial,
   getReadingPosition,
+  getReadingSelectionQuote,
   saveReadingPosition,
   type AnnotationColor,
   type AnnotationItem,
@@ -216,18 +219,25 @@ export function ReaderPane({
   // fetch, no spinner, no error: 引导我 / 翻译成英文 / 翻译成中文 / 解释词汇
   // have been unreachable by pointer since the toolbar shipped.
   const [popoverOpen, setPopoverOpen] = useState(false);
+  const pendingQuote = useRef<AbortController | null>(null);
+  const cancelQuote = useCallback(() => {
+    pendingQuote.current?.abort();
+    pendingQuote.current = null;
+  }, []);
 
   /** One place to open a selection, so the popover cannot drift out of step. */
   const openSelection = useCallback((payload: SelectionPayload | null) => {
+    cancelQuote();
     setSelection(payload);
     setPopoverOpen(payload !== null);
-  }, []);
+  }, [cancelQuote]);
 
   /** Drop the selection entirely — it is stale, not merely unfocused. */
   const clearSelection = useCallback(() => {
+    cancelQuote();
     setSelection(null);
     setPopoverOpen(false);
-  }, []);
+  }, [cancelQuote]);
   const [jump, setJump] = useState<JumpRequest | null>(null);
   // `null` = follow the document: show the panel once there is something in it.
   // An empty panel is a whole column of nothing next to the page, which reads as
@@ -237,6 +247,9 @@ export function ReaderPane({
   const [autoJump, setAutoJump] = useState(true);
   const [exporting, setExporting] = useState(false);
   const [currentLocator, setCurrentLocator] = useState(1);
+  useEffect(() => cancelQuote, [
+    cancelQuote, material?.material_id, material?.revision, sessionId, loadingMaterial, currentLocator,
+  ]);
   const [epubPosition, setEpubPosition] = useState<{
     materialId: string; percentage: number | null;
   } | null>(null);
@@ -638,48 +651,62 @@ export function ReaderPane({
     [],
   );
 
+  const citationRequest = useRef(0);
+  const citationWorkspace = activeWorkspaceId();
+  useEffect(() => () => {
+    citationRequest.current += 1;
+  }, [sessionId, citationWorkspace, material?.material_id, material?.revision]);
+
   const navigateCitation = useCallback(
     async (href: string | null | undefined) => {
       const target = citationTargetFromHref(href);
       if (!target) return false;
+      if (citationWorkspace !== activeWorkspaceId()) return true;
+      const request = ++citationRequest.current;
+      const current = () =>
+        request === citationRequest.current && citationWorkspace === activeWorkspaceId();
+      const missing = t("This citation no longer opens its source. Check the workspace or import the document again.");
+      const moved = t("This passage comes from an earlier version of the material and is no longer in it.");
+      // 同じページへの移動では openMaterial が呼ばれない。引用の案内だけを消す。
+      if (notice === missing || notice === moved) dismissError();
       let locator = target.locator;
-      // The material changed since the answer was written: follow the text.
-      const follow = async (candidate: MaterialDetail | null) => {
-        if (
-          !candidate ||
-          !target.materialRevision ||
-          candidate.revision === target.materialRevision
-        )
+      let candidate = material;
+      if (target.materialId && target.materialId !== material?.material_id) {
+        try {
+          candidate = await getMaterial(target.materialId);
+        } catch (caught) {
+          if (current()) {
+            setError(isApiError(caught) && caught.status === 404
+              ? missing
+              : calmActionError(caught, "open"));
+          }
           return true;
+        }
+      }
+      if (!current() || !candidate) return true;
+      if (target.materialId && candidate.material_id !== target.materialId) {
+        setError(missing);
+        return true;
+      }
+      if (target.materialRevision && candidate.revision !== target.materialRevision) {
         try {
           locator = await findCurrentLocator(
             candidate.material_id,
             target.materialRevision,
             target.locator,
           );
-          return true;
         } catch {
-          setError(
-            t("This passage comes from an earlier version of the material and is no longer in it."),
-          );
-          return false;
+          if (current()) setError(moved);
+          return true;
         }
-      };
-      if (target.materialId && target.materialId !== material?.material_id) {
-        try {
-          const candidate = await getMaterial(target.materialId);
-          if (!(await follow(candidate))) return true;
-          const entry = locationEntry(candidate, locator);
-          await openHistoryEntry(entry, "push", false, candidate);
-        } catch (caught) {
-          setError(
-            calmActionError(caught, "open"),
-          );
-        }
-        // The other document is at its passage now. What follows belongs to
-        // the one this callback was made for.
+      }
+      if (!current()) return true;
+      if (!Number.isSafeInteger(locator) || locator < 1 || locator > candidate.unit_count) {
+        setError(missing);
         return true;
-      } else if (!(await follow(material))) {
+      }
+      if (candidate.material_id !== material?.material_id) {
+        await openHistoryEntry(locationEntry(candidate, locator), "push", false, candidate);
         return true;
       }
       rememberExplicitLocation(locator);
@@ -687,7 +714,10 @@ export function ReaderPane({
       return true;
     },
     [
+      citationWorkspace,
+      dismissError,
       material,
+      notice,
       openHistoryEntry,
       rememberExplicitLocation,
       requestJump,
@@ -855,12 +885,37 @@ export function ReaderPane({
   const selectionText = selection ? selection.text || selection.quote : "";
 
   const askAboutSelection = useCallback(
-    (prompt?: string) => {
-      if (!selection || !material) return;
+    async (prompt?: string) => {
+      if (!selection || !material || pendingQuote.current) return;
+      let quote = selectionText;
+      // Only a question needs the printed signs. Pointer movement and annotations
+      // keep the original text and the browser's exact coordinates.
+      if (material.extractor === "pdf-on-demand" && selectionText.trim()) {
+        const workspace = activeWorkspaceId();
+        const controller = new AbortController();
+        pendingQuote.current = controller;
+        const current = () =>
+          pendingQuote.current === controller && workspace === activeWorkspaceId();
+        try {
+          quote = await getReadingSelectionQuote(
+            material.material_id,
+            material.revision ?? 1,
+            selection.locator,
+            selectionText,
+            controller.signal,
+          );
+          if (!current()) return;
+        } catch (error) {
+          if (current()) setError(calmActionError(error, "action"));
+          return;
+        } finally {
+          if (pendingQuote.current === controller) pendingQuote.current = null;
+        }
+      }
       window.dispatchEvent(
         new CustomEvent(READER_ASK_EVENT, {
           detail: {
-            quote: selectionText,
+            quote,
             locator: selection.locator,
             unit: material.unit,
             ...(prompt ? { prompt } : {}),
@@ -870,7 +925,7 @@ export function ReaderPane({
       clearSelection();
       window.getSelection()?.removeAllRanges();
     },
-    [selection, selectionText, material, clearSelection],
+    [selection, selectionText, material, clearSelection, setError],
   );
 
   // Inside a workspace the selection's AI actions sit on the popover, next to
@@ -1387,7 +1442,10 @@ export function ReaderPane({
           aiActions={aiActions}
           // Closes the popover WITHOUT dropping the selection, so the
           // toolbar's selection-gated actions stay reachable.
-          onDismiss={() => setPopoverOpen(false)}
+          onDismiss={() => {
+            cancelQuote();
+            setPopoverOpen(false);
+          }}
         />
       )}
     </div>

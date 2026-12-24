@@ -4,12 +4,15 @@ from __future__ import annotations
 
 from functools import lru_cache
 import json
+import logging
 import re
 from typing import TYPE_CHECKING
 import unicodedata
 
 if TYPE_CHECKING:
     from deeptutor.reading.extensions import ReadingContext
+    from deeptutor.reading.models import MaterialManifest
+    from deeptutor.reading.store import ReadingStore
 
 MAX_GROUNDING_CONTEXT_CHARS = 6_000
 
@@ -137,6 +140,28 @@ def shown_passage(text: str, selection: str) -> str:
     return " ".join(text[bounds[0] : bounds[1]].split()) if bounds else selection
 
 
+def shown_pdf_passage(
+    store: ReadingStore, material: MaterialManifest, locator: int, selection: str
+) -> str:
+    """Check the quote against one authorized page without starting an extraction job."""
+    from deeptutor.reading.models import MAX_TEXT_SELECTOR_CHARS
+    from deeptutor.reading.pdf_on_demand import EXTRACTOR, page_text_layer
+
+    if (
+        material.extractor != EXTRACTOR
+        or not 1 <= locator <= material.unit_count
+        or not selection.strip()
+        or len(selection) > MAX_TEXT_SELECTOR_CHARS
+    ):
+        return selection
+    try:
+        text = page_text_layer(store, material.material_id, locator)
+        return shown_passage(text, selection)
+    except Exception:
+        logging.getLogger(__name__).info("Could not check the selected signs against the PDF page")
+        return selection
+
+
 def selection_range(text: str, selection: str) -> tuple[int, int] | None:
     return _range_of_words(text, selection) or _range_by_signs(text, selection)
 
@@ -228,4 +253,5 @@ __all__ = [
     "plain_exponents",
     "selection_range",
     "shown_passage",
+    "shown_pdf_passage",
 ]

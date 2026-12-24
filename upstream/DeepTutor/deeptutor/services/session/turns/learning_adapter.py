@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from typing import TYPE_CHECKING, Any
 
 from deeptutor.core.stream import StreamEvent, StreamEventType
@@ -19,6 +20,7 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger(__name__)
+_STARTED = time.time()
 
 #: Shorter than this, reading the materials is not worth a word.
 _UNNOTICED_SECONDS = 0.7
@@ -122,6 +124,7 @@ class LearningTurnAdapter:
         turn_id: str,
         question_id: str,
         answer: str,
+        retry_turn_id: str = "",
     ) -> None:
         """Record an answer submitted from a card that outlived its turn.
 
@@ -132,30 +135,38 @@ class LearningTurnAdapter:
         learner's own words, so the model grades what they actually picked
         instead of having to pair a bare "C" with a question from scrollback.
 
-        Best-effort by design: the answer is also in the message the learner
-        sent and the tutor can still grade it from there, so a stale card or a
-        storage hiccup must not sink the turn.
+        Do not spend a model call or move a session if the durable answer
+        cannot be attributed to this turn or its exact failed attempt.
         """
-        from deeptutor.learning.service import LearningService
+        from deeptutor.learning.models import InteractionStatus
+        from deeptutor.learning.service import LearningService, StaleInteractionError
+        from deeptutor.services.session.turn_rejection import StaleMasteryAnswer
 
         def _commit() -> None:
-            LearningService().record_question_answer(
+            saved = LearningService().record_question_answer(
                 path_id,
                 answer,
                 interaction_id=question_id,
                 session_id=session_id,
                 turn_id=turn_id,
             )
+            if not (
+                saved and saved.interaction_id == question_id
+                and saved.session_id == session_id and saved.user_answer == answer
+                and (
+                    (saved.turn_id == turn_id and saved.status == InteractionStatus.ANSWERED)
+                    or (
+                        retry_turn_id and saved.turn_id == retry_turn_id
+                        and saved.status in {InteractionStatus.ANSWERED, InteractionStatus.GRADED}
+                    )
+                )
+            ):
+                raise StaleMasteryAnswer()
 
         try:
             await asyncio.to_thread(_commit)
-        except Exception:
-            logger.warning(
-                "Failed to commit mastery card answer for path %s question %s",
-                path_id,
-                question_id,
-                exc_info=True,
-            )
+        except StaleInteractionError as exc:
+            raise StaleMasteryAnswer() from exc
 
     async def _typed_card_answer(
         self, *, path_id: str, session_id: str, message: str
@@ -261,6 +272,27 @@ class LearningTurnAdapter:
         payload = (result.metadata or {}).get("mastery_grade")
         if not result.success or not isinstance(payload, dict):
             return None
+        # A learner can answer the snapshot in another chat of the same
+        # course. That transcript has a verdict but no posting of its own.
+        # Attach the public prompt to the display event, never to model input.
+        display = {"mastery_grade": payload}
+        try:
+            from deeptutor.learning.models import InteractionStatus
+            from deeptutor.learning.question_card import graded_question_card
+            from deeptutor.learning.storage import LearningStore
+
+            settled = await asyncio.to_thread(
+                LearningStore().get_interaction, path_id, question_id
+            )
+            if (
+                settled and settled.status == InteractionStatus.GRADED
+                and settled.session_id == execution.session_id
+                and settled.turn_id == execution.turn_id
+                and settled.question.question_id == question_id
+            ):
+                display["mastery_graded_question"] = graded_question_card(settled.question)
+        except Exception:
+            logger.warning("Could not attach the public prompt to a grade", exc_info=True)
         # One complete trace group, the same shape the dispatcher emits for a
         # tool the model called: a lone result with no terminal status renders
         # as a row that never stops running.
@@ -283,7 +315,7 @@ class LearningTurnAdapter:
                 metadata={
                     **trace_meta,
                     "trace_kind": "tool_result",
-                    "tool_metadata": {"mastery_grade": payload},
+                    "tool_metadata": display,
                 },
             ),
         )
@@ -423,32 +455,51 @@ class LearningTurnAdapter:
         session_id: str,
         turn_id: str,
         owns_path: bool,
+        reserve_answer: bool = False,
     ) -> None:
-        """Bind a session to its path and take over from any superseded turn."""
+        """Reserve answers without moving the session until the commit succeeds."""
         from deeptutor.learning.storage import LearningStore, PathLeaseConflictError
 
         learning_store = LearningStore()
-        await asyncio.to_thread(
-            learning_store.bind_session,
-            path_id,
-            session_id,
-            owns_path=owns_path,
-        )
         lease = await asyncio.to_thread(learning_store.get_path_lease, path_id)
-        if lease is not None and lease.turn_id != turn_id and lease.session_id != "__path_api__":
-            await self._release_superseded_lease(path_id, lease)
+        if lease is not None and lease.turn_id != turn_id:
+            if lease.session_id != "__path_api__":
+                await self._release_superseded_lease(path_id, lease)
+            elif lease.turn_id.startswith("turn_") and lease.acquired_at < _STARTED:
+                # An interrupted admission from a previous run. Ordinary
+                # administrative leases (api-*) remain owned by the router.
+                if self.coordinator is None or not await self.coordinator.get_lease(lease.turn_id):
+                    await self._release_superseded_lease(path_id, lease)
         try:
             await asyncio.to_thread(
                 learning_store.acquire_path_lease,
                 path_id,
-                session_id,
+                # A turn without a chat row would look orphaned. Use the
+                # existing path mutation fence until the row is durable.
+                "__path_api__" if reserve_answer else session_id,
                 turn_id,
+                bind_session=False,
+                create_unbound_path=not reserve_answer,
             )
+        except KeyError:
+            if not reserve_answer:
+                raise
+            from deeptutor.services.session.turn_rejection import StaleMasteryAnswer
+
+            raise StaleMasteryAnswer() from None
         except PathLeaseConflictError as exc:
             raise RuntimeError(
                 "mastery_path_busy: "
                 f"path {path_id!r} is already active in session {exc.lease.session_id!r}"
             ) from exc
+        if not reserve_answer:
+            try:
+                await asyncio.to_thread(
+                    learning_store.bind_session, path_id, session_id, owns_path=owns_path
+                )
+            except BaseException:
+                await asyncio.to_thread(learning_store.release_path_lease, path_id, turn_id=turn_id)
+                raise
 
     @staticmethod
     async def _validate_mastery_session_topic(
@@ -477,6 +528,13 @@ class LearningTurnAdapter:
         )
         expected = current or str(remembered_path_id or "").strip()
         if expected and requested_path_id != expected:
+            from deeptutor.learning.navigation import can_resume_pending_session
+
+            if await asyncio.to_thread(
+                can_resume_pending_session, learning_store, requested_path_id,
+                session_id, current, remembered_path_id,
+            ):
+                return
             raise RuntimeError(
                 "mastery_session_topic_mismatch: "
                 f"session {session_id!r} is on path {expected!r}, not {requested_path_id!r}"

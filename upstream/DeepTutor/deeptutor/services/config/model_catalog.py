@@ -258,6 +258,35 @@ def _default_catalog() -> dict[str, Any]:
     }
 
 
+def _has_catalog_structure(value: Any) -> bool:
+    """Check before filling defaults, which would turn a damaged file into an empty catalog."""
+    def records(items: Any) -> bool:
+        return isinstance(items, list) and all(
+            isinstance(item, dict) and isinstance(item.get("id", ""), str) for item in items
+        )
+
+    if not isinstance(value, dict) or not records(value.get("connections", [])):
+        return False
+    services = value.get("services")
+    if not isinstance(services, dict) or not any(name in services for name in SERVICE_NAMES):
+        return False
+    for name in SERVICE_NAMES:
+        if name not in services:  # Older catalogs omit services added later.
+            continue
+        service = services[name]
+        if not isinstance(service, dict) or not records(service.get("profiles")):
+            return False
+        for key in ("active_profile_id", "active_model_id"):
+            if service.get(key) is not None and not isinstance(service[key], str):
+                return False
+        for profile in service["profiles"]:
+            if not records(profile.get("models", [])):
+                return False
+            if profile.get("binding") is not None and not isinstance(profile["binding"], str):
+                return False
+    return True
+
+
 class ModelCatalogService:
     _instances: dict[str, "ModelCatalogService"] = {}
 
@@ -279,10 +308,14 @@ class ModelCatalogService:
         return self.path.with_name(f".{self.path.name}.copy")
 
     def load(self) -> dict[str, Any]:
+        # Another reader must not see the gap between setting aside the damaged
+        # file and restoring it, or take that gap for a first run.
+        with self._lock:
+            return self._load()
+
+    def _load(self) -> dict[str, Any]:
         stored = self._read_existing_catalog()
         if stored:
-            if not self._copy.exists():
-                self._keep_copy(stored)
             loaded = unseal(stored)
             catalog = _default_catalog()
             catalog.update({k: v for k, v in loaded.items() if k != "services"})
@@ -292,6 +325,8 @@ class ModelCatalogService:
             self._normalize(catalog)
             if merged_defaults or catalog != before or seal(stored) != stored:
                 self.save(catalog)
+            elif not self._copy.exists():
+                self._keep_copy(stored)
             return catalog
 
         catalog = _default_catalog()
@@ -312,7 +347,7 @@ class ModelCatalogService:
             loaded = json.loads(read_text(path))
         except (FileNotFoundError, json.JSONDecodeError, UnicodeDecodeError):
             return None
-        return loaded if isinstance(loaded, dict) else None
+        return loaded if _has_catalog_structure(loaded) else None
 
     def _from_copy(self) -> dict[str, Any]:
         """Put the copy in the place of a damaged file, which stays beside it."""
@@ -346,6 +381,8 @@ class ModelCatalogService:
     def save(self, catalog: dict[str, Any]) -> dict[str, Any]:
         with self._lock:
             normalized = deepcopy(catalog)
+            if not _has_catalog_structure(normalized):
+                raise ValueError("Invalid model catalog structure.")
             self._normalize(normalized)
             stored = seal(normalized)
             self._write(stored, self.path)

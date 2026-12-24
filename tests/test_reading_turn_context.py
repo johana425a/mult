@@ -59,6 +59,17 @@ class TheTextOnScreen(unittest.TestCase):
             {"material_id": material, "material_revision": 1, "locators": [2]},
         ])
         self.assertIn("what the user is looking at", self.block(material, language="en", locator=2)[0])
+        # The page still carries its own citation when the reader declined tools.
+        with patch.object(ReadingCapability, "_locate", return_value=[]) as locate:
+            text, context = self.block(
+                material, question="今表示している本文だけを使い、ツールを一切使わずに答えてください。", locator=2
+            )
+            locate.assert_not_called()
+        self.assertIn("[p.2]", text)
+        self.assertNotIn("read_material", text)
+        self.assertEqual(self.quoted_units()[0]["locators"], [2])
+        rules = ReadingCapability().system_block(context, language="en", prompts={})
+        self.assertNotIn("reader_goto", rules.content)
 
     def test_a_citation_of_a_place_the_search_found_can_be_opened_too(self):
         material = self.units("第一节的正文。", "米氏常数是半最大速度时的底物浓度。", "第三节。")

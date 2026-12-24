@@ -63,7 +63,23 @@ def resolve_media_revision(store, material_id, requested, viewport, *, replay=Fa
     viewport = dict(viewport or {})
     current = store.manifest(material_id)
     if current.render_mode not in {"video", "audio"}:
-        return _after_new_layout(store, current, requested, viewport)
+        revision, viewport, refreshed = _after_new_layout(store, current, requested, viewport)
+        selection = viewport.get("selection")
+        if (
+            current.render_mode == "pdf"
+            and revision in (None, current.revision)
+            and isinstance(selection, str)
+            and selection.strip()
+        ):
+            from deeptutor.reading._grounding import shown_pdf_passage
+
+            try:
+                locator = int(viewport.get("locator") or 0)
+            except (TypeError, ValueError, OverflowError):
+                locator = 0
+            # Both the saved quote and the replay viewport are derived from this copy.
+            viewport["selection"] = shown_pdf_passage(store, current, locator, selection)
+        return revision, viewport, refreshed
     if requested is None or requested == current.revision:
         return current.revision, viewport, None
     if not isinstance(requested, int) or not 1 <= requested < current.revision:

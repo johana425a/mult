@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { calmActionError } from "@/lib/learner-copy";
-import { useCallback, useEffect, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import {
   AlertCircle,
   ExternalLink,
@@ -18,21 +18,24 @@ import {
   updateCoWriterDocument,
 } from "@/lib/co-writer-api";
 import { notifyCoWriterChanged } from "@/lib/co-writer-events";
-import { scopedUrl } from "@/lib/workspace-scope";
+import { activeWorkspaceId, scopedUrl } from "@/lib/workspace-scope";
+import { downloadDraftText, workspaceDraftStorage } from "@/features/co-writer/storage/drafts";
 import {
   adoptStoredNote,
   loadChatMarkdownNoteDraft,
   EMPTY_CHAT_MARKDOWN_NOTE_DRAFT,
   reconcileChatMarkdownNoteAfterSave,
   isChatMarkdownNoteDirty,
+  oldChatMarkdownNote,
   persistChatMarkdownNote,
   saveChatMarkdownNoteDraft,
   type ChatMarkdownNoteStore,
+  type ChatMarkdownNoteDraft,
 } from "@/lib/chat-markdown-note";
 
 const noteStore: ChatMarkdownNoteStore = {
-  get: (docId) =>
-    getCoWriterDocument(docId).catch((error: unknown) => {
+  get: (docId, workspaceId) =>
+    getCoWriterDocument(docId, workspaceId).catch((error: unknown) => {
       if (String((error as Error)?.message).includes("(404)")) return null;
       throw error;
     }),
@@ -46,6 +49,9 @@ export default function ChatMarkdownNoteTab({
   sessionId: string | null;
 }) {
   const { t } = useTranslation();
+  const [workspaceId] = useState(activeWorkspaceId);
+  const [storage] = useState(() => workspaceDraftStorage(workspaceId));
+  const [legacy, setLegacy] = useState<ChatMarkdownNoteDraft | null>(null);
   const auth = useAuthStatus();
   const ownerId =
     !auth.loading && auth.statusAvailable
@@ -53,7 +59,7 @@ export default function ChatMarkdownNoteTab({
         ? auth.userId
         : "local"
       : null;
-  const draftScope = ownerId ? `${ownerId}:${sessionId ?? "pending"}` : null;
+  const draftScope = ownerId ? JSON.stringify([workspaceId, ownerId, sessionId]) : null;
   const [loadedScope, setLoadedScope] = useState<string | null>(null);
   const [draft, setDraft] = useState(() => ({
     ...EMPTY_CHAT_MARKDOWN_NOTE_DRAFT,
@@ -62,36 +68,51 @@ export default function ChatMarkdownNoteTab({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [apart, setApart] = useState(false);
+  const scopeRevision = useRef(0);
   const dirty = isChatMarkdownNoteDirty({ title, content }, saved);
-  const canSave = dirty && !saving;
+  const canSave = dirty && !saving && !!draftScope && draftScope === loadedScope;
 
   useEffect(() => {
+    scopeRevision.current += 1;
+    setSaving(false);
     if (!ownerId || !draftScope) return;
-    const kept = loadChatMarkdownNoteDraft(ownerId, sessionId);
+    const kept = loadChatMarkdownNoteDraft(ownerId, sessionId, storage);
+    const previous = oldChatMarkdownNote(ownerId, sessionId);
+    setLegacy(previous);
     setDraft(kept);
     setLoadedScope(draftScope);
     setError(null);
     setApart(false);
-    if (!kept.saved) return;
+    // Only a previously saved, bound chat can recover its link automatically.
+    // A legacy pending note has no workspace information, even if it has a link.
+    const oldLink = !kept.saved && !kept.title && !kept.content && sessionId
+      ? previous?.saved : null;
+    const target = kept.saved ?? oldLink;
+    if (!target) return;
     let current = true;
-    noteStore.get(kept.saved.id).then(
+    noteStore.get(target.id, workspaceId).then(
       (document) => {
-        if (current) setDraft((latest) => adoptStoredNote(latest, document));
+        if (oldLink && (!document || document.title !== oldLink.title ||
+            document.content !== oldLink.content)) return;
+        if (current) setDraft((latest) =>
+          latest.saved === kept.saved ? adoptStoredNote(latest, document) : latest,
+        );
       },
       () => undefined, // Saving asks again.
     );
     return () => {
       current = false;
     };
-  }, [draftScope, ownerId, sessionId]);
+  }, [draftScope, ownerId, sessionId, storage, workspaceId]);
 
   useEffect(() => {
     if (!ownerId || loadedScope !== draftScope) return;
-    saveChatMarkdownNoteDraft(ownerId, sessionId, draft);
-  }, [draft, draftScope, loadedScope, ownerId, sessionId]);
+    saveChatMarkdownNoteDraft(ownerId, sessionId, draft, storage);
+  }, [draft, draftScope, loadedScope, ownerId, sessionId, storage]);
 
   const save = useCallback(async () => {
     if (!canSave) return;
+    const scope = scopeRevision.current;
     setSaving(true);
     setError(null);
     try {
@@ -99,7 +120,10 @@ export default function ChatMarkdownNoteTab({
         { title, content },
         saved,
         noteStore,
+        workspaceId,
       );
+      notifyCoWriterChanged();
+      if (scope !== scopeRevision.current) return;
       setDraft((latest) => ({
         ...reconcileChatMarkdownNoteAfterSave(
           { title: latest.title, content: latest.content },
@@ -109,13 +133,12 @@ export default function ChatMarkdownNoteTab({
         saved: nextSaved,
       }));
       setApart(Boolean(saved) && nextSaved.id !== saved?.id);
-      notifyCoWriterChanged();
     } catch (err) {
-      setError(calmActionError(err, "action"));
+      if (scope === scopeRevision.current) setError(calmActionError(err, "action"));
     } finally {
-      setSaving(false);
+      if (scope === scopeRevision.current) setSaving(false);
     }
-  }, [canSave, content, saved, title]);
+  }, [canSave, content, saved, title, workspaceId]);
 
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -160,7 +183,7 @@ export default function ChatMarkdownNoteTab({
         ) : null}
         {saved ? (
           <Link
-            href={scopedUrl(`/co-writer/${encodeURIComponent(saved.id)}`)}
+            href={scopedUrl(`/co-writer/${encodeURIComponent(saved.id)}`, workspaceId)}
             className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-[var(--border)]/55 px-2 text-[11px] font-medium text-[var(--muted-foreground)] transition-colors hover:border-[var(--primary)]/35 hover:text-[var(--primary)]"
           >
             <ExternalLink size={11} strokeWidth={1.9} />
@@ -180,6 +203,16 @@ export default function ChatMarkdownNoteTab({
           {t("Save")}
         </button>
       </div>
+      {draftScope && draftScope === loadedScope && legacy && (legacy.content || legacy.title) &&
+      (legacy.content !== content || legacy.title !== title) ? (
+        <button
+          type="button"
+          className="shrink-0 self-start px-3 py-2 text-xs text-[var(--primary)] underline"
+          onClick={() => downloadDraftText(legacy.content, legacy.title || undefined)}
+        >
+          {t("Legacy")} · {t("Download Markdown")}
+        </button>
+      ) : null}
       {error ? (
         <div
           role="alert"

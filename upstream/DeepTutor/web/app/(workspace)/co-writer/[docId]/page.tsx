@@ -11,5 +11,5 @@ export default function CoWriterPage() {
     ? (rawDocId[0] ?? "")
     : (rawDocId ?? "");
 
-  return <CoWriterWorkspace docId={docId} />;
+  return <CoWriterWorkspace docId={docId} key={docId} />;
 }

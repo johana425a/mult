@@ -2062,7 +2062,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
             // Metadata is offered to the addressed model for explicit adoption.
             if (entry.type === "completed") finish("success", entry.message);
             if (entry.type === "failed")
-              finish("failed", t(modelTestAdvice(entry.code, entry.message)));
+              finish("failed", t(modelTestAdvice(entry.code, entry.message, entry.probe)));
           } catch {
             finish("failed", t("Could not read the model test result."));
           }

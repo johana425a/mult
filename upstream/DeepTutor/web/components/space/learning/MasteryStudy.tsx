@@ -732,6 +732,32 @@ export function MasteryStudy({
   const total = topic.map.counts.total;
   const needsOutline = total === 0 && sessionMode !== "outline";
 
+  // The learner's availability can be a schedule. Keep their wording and
+  // never turn a generic step estimate into a duration for the whole goal.
+  const timeBudget = topic.learner_profile?.time_budget?.trim();
+  const headerDetails: string[] = [];
+  if (timeBudget) headerDetails.push(`${t("Time available")} ${timeBudget}`);
+  // Outline sessions receive a study snapshot even before teaching starts.
+  if (sessionMode !== "outline" && waypoint.name && total > 0) {
+    const step = stepLabel(topic.control?.state_id, t);
+    const minutes = topic.control?.estimated_minutes ?? 0;
+    if (step) {
+      const showEstimate =
+        !timeBudget &&
+        topic.control?.mode === sessionMode &&
+        !topic.control.summary?.review_complete &&
+        Number.isFinite(minutes) &&
+        minutes > 0;
+      headerDetails.push(
+        showEstimate ? `${step} (${t("about {{count}} min", { count: minutes })})` : step,
+      );
+    }
+    headerDetails.push(waypoint.name);
+    const left = topic.control?.summary?.due_count;
+    if (left) headerDetails.push(t("mastery.step.left", { left }));
+  }
+  const headerText = headerDetails.join(" · ");
+
   return (
     <main className="mastery-shell flex h-full min-h-0 flex-col overflow-hidden">
       {/* One line, not two: the topic and the waypoint the tutor is on read
@@ -757,22 +783,15 @@ export function MasteryStudy({
           >
             {displayName}
           </h1>
-          {/* Before there is an outline no step has begun, so none is named. */}
-          {waypoint.name && total > 0 ? (
-            <span className="hidden min-w-0 shrink-[99] truncate text-[12.5px] text-[var(--muted-foreground)] sm:inline">
+          {headerText && topic.path_id === pathId && !sessionLoading ? (
+            <span
+              title={headerText}
+              className="hidden min-w-0 shrink-[99] truncate text-[12.5px] text-[var(--muted-foreground)] sm:inline"
+            >
               <span aria-hidden="true" className="mr-2 opacity-40">
                 /
               </span>
-              {[
-                stepLabel(topic.control?.state_id, t),
-                waypoint.name,
-                topic.control?.estimated_minutes
-                  ? t("mastery.step.minutes", { minutes: topic.control.estimated_minutes })
-                  : "",
-                topic.control?.summary?.due_count
-                  ? t("mastery.step.left", { left: topic.control.summary.due_count })
-                  : "",
-              ].filter(Boolean).join(" · ")}
+              {headerText}
             </span>
           ) : null}
         </div>

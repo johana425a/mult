@@ -6,7 +6,7 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { installDeclinedHistory } from '../declined_history.mjs';
 import { DECLINED } from '../model_failures.mjs';
-import { BEFORE_QUESTION, installSupersededContext, LESSON_STATE, shareSent, withoutLessonState, withoutSuperseded } from '../superseded_context.mjs';
+import { BEFORE_QUESTION, installSupersededContext, LESSON_STATE, questionSource, shareSent, withoutLessonState, withoutSuperseded } from '../superseded_context.mjs';
 import { conversation, python } from './support/conversation.mjs';
 
 const say = (role, id, blocks, kind = role) => ({ role, id, source: { kind }, content: blocks.map(block => typeof block === 'string' ? { type: 'text', text: block } : block) });
@@ -14,7 +14,13 @@ const system = say('system', 's', ['fixed rules'], 'system-prompt');
 const context = (turn, size = 2000) => say('user', `c${turn}`, [`snapshot ${turn} ${'c'.repeat(size)}`], 'runtime-context');
 const data = (text = '{"runtime_context": "2026-12-23"}') => text + BEFORE_QUESTION;
 const lesson = (turn, size = 4000) => `\n\n${LESSON_STATE}state ${turn} ${'l'.repeat(size)}`;
-const question = (turn, { state = '', before = data() } = {}) => say('user', `q${turn}`, [...(before ? [before] : []), `question ${turn}${state}`]);
+const range = (words, state, after = '') => ({ start: words.length, end: words.length + state.length, length: words.length + state.length + after.length });
+const question = (turn, { state = '', before = data(), words = `question ${turn}` } = {}) => {
+  const text = words + state;
+  const source = questionSource({ text, task_context: { task_id: `task-${turn}`,
+    interaction: { runtime_context: before, lesson_range: state ? range(words, state) : undefined } } });
+  return { ...say('user', `q${turn}`, [...(before ? [before] : []), text]), source };
+};
 const answer = (turn, text = `answer ${turn}`) => say('assistant', `a${turn}`, [text], 'model');
 const call = (id, size = 10) => [say('assistant', `call-${id}`, [{ type: 'tool-call', id, name: 'read', arguments: '{}' }], 'model'),
   { ...say('tool', `result-${id}`, [`result ${id} ${'r'.repeat(size)}`]), toolCallId: id }];
@@ -77,11 +83,18 @@ test('a state stays until a later one replaces it', () => {
 
 test('what was looked up for one question stays, and words are never cut away', () => {
   const found = '\n\n[Current-turn question_bank read: the learner\'s wrong answers from every course]\n3 wrong answers';
-  assert.equal(withoutLessonState(`Which did I get wrong?${lesson(1)}${found}`), `Which did I get wrong?${found}`);
-  assert.equal(withoutLessonState('[Mastery] graded: correct' + lesson(1)), '[Mastery] graded: correct');
+  const asked = 'Which did I get wrong?', graded = '[Mastery] graded: correct';
+  assert.equal(withoutLessonState(asked + lesson(1) + found, range(asked, lesson(1), found)), asked + found);
+  assert.equal(withoutLessonState(graded + lesson(1), range(graded, lesson(1))), graded);
   assert.equal(withoutLessonState('an ordinary question'), 'an ordinary question');
   const onlyState = lesson(1);
-  assert.equal(withoutLessonState(onlyState), onlyState, 'a provider refuses an empty text');
+  assert.equal(withoutLessonState(onlyState, range('', onlyState)), onlyState, 'a provider refuses an empty text');
+  const words = '表を引用 🧭\n\n' + LESSON_STATE + Array.from({ length: 80 }, (_, i) => `| ${i + 1} | ${'x'.repeat(46)} |\n`).join('') + 'END-80';
+  assert.equal(withoutLessonState(words), words);
+  const ordinary = [question(1, { words }), answer(1), question(2), answer(2), question(3, { words })];
+  assert.equal(withoutSuperseded(ordinary)[0].content.at(-1).text, words);
+  const lessonTurns = [question(1, { words, state: '\n\n' + lesson(1) }), answer(1), question(2, { state: lesson(2) })];
+  assert.equal(withoutSuperseded(lessonTurns)[0].content.at(-1).text, words);
 });
 
 test('runtime data goes only when a later question repeats it word for word', () => {
@@ -158,7 +171,9 @@ async function lessons(f, turns) {
   let last;
   for (let turn = 1; turn <= turns; turn += 1) {
     wishes.push(`${turn}. wish ${turn} ${'w'.repeat(300)}`);
-    last = await f.ask(`Question ${turn}: go on.${lesson(turn)}`, { runtime_context: '{"runtime_context": "2026-12-23"}', learner_requirements: wishes.join('\n') });
+    const words = `Question ${turn}: go on.`, state = lesson(turn);
+    last = await f.ask(words + state, { lesson_range: range(words, state),
+      runtime_context: '{"runtime_context": "2026-12-23"}', learner_requirements: wishes.join('\n') });
     assert.equal(last.state.status, 'completed', `turn ${turn}: ${JSON.stringify(last.state.error)}`);
   }
   return last;

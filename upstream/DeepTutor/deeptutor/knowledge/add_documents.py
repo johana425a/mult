@@ -12,11 +12,12 @@ import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, List, Optional
 
+from deeptutor.knowledge.folder_sync import FolderSync, follow_raw
 from deeptutor.knowledge.indexing_run import IndexingCancelled
 from deeptutor.knowledge.staging import content_hash, stage_source
 from deeptutor.services.config import resolve_llm_runtime_config
 from deeptutor.services.embedding.failures import explain_embedding_failure
-from deeptutor.services.file_io import atomic_write_json
+from deeptutor.services.file_io import atomic_write_json, read_text
 from deeptutor.services.rag.factory import (
     DEFAULT_PROVIDER,
     LIGHTRAG_PROVIDER,
@@ -154,6 +155,7 @@ def move_indexed_hashes(kb_dir: Path, source: str, target: str) -> None:
         target + key.removeprefix(source) if f"{key}/".startswith(f"{source}/") else key: value
         for key, value in hashes.items()
     }
+    follow_raw(metadata, source, target)
     _write_metadata(kb_dir / "metadata.json", metadata)
 
 
@@ -203,6 +205,8 @@ def remove_raw_document(kb_dir: Path, file_path: Path) -> RawDocumentRemoval:
     was_indexed = isinstance(hashes, dict) and hash_key in hashes
     if was_indexed:
         del hashes[hash_key]
+    if was_indexed or metadata.get("linked_folders"):
+        follow_raw(metadata, hash_key, None)
         _write_metadata(metadata_file, metadata)
 
     return RawDocumentRemoval(rel_path=hash_key, was_indexed=was_indexed)
@@ -367,13 +371,19 @@ class DocumentAdder:
 
         return files_to_process
 
-    async def process_new_documents(self, new_files: List[Path]) -> DocumentIndexResult:
+    async def process_new_documents(
+        self, new_files: List[Path], *, sync: FolderSync | None = None
+    ) -> DocumentIndexResult:
         """Index staged files via the KB's bound provider."""
         if not new_files:
             return DocumentIndexResult(processed_files=[], failures=[])
 
         if self.rag_provider == LIGHTRAG_PROVIDER:
-            return await self._process_lightrag_batch(new_files)
+            result = await self._process_lightrag_batch(new_files)
+            if sync is not None:
+                for path in result.processed_files:
+                    await asyncio.to_thread(sync.confirm, path)
+            return result
 
         rag_service = RAGService(kb_base_dir=str(self.base_dir), provider=self.rag_provider)
         processed_files: list[Path] = []
@@ -393,24 +403,23 @@ class DocumentAdder:
                         total=total_files,
                     )
 
-                success = await rag_service.add_documents(self.kb_name, [str(doc_file)])
+                revision = sync.revisions.get(doc_file) if sync else None
+                if revision:
+                    success = await rag_service.add_documents(
+                        self.kb_name, [str(revision.candidate)], linked_revision=revision
+                    )
+                else:
+                    success = await rag_service.add_documents(self.kb_name, [str(doc_file)])
                 if success:
-                    processed_files.append(doc_file)
                     # Re-hashes the whole file, so it stays off the event loop:
                     # this runs inside a FastAPI BackgroundTasks entry, which is
                     # awaited on the loop and would otherwise stall unrelated
                     # requests once per indexed file (#777).
-                    try:
+                    if sync:
+                        await asyncio.to_thread(sync.confirm, doc_file)
+                    else:
                         await asyncio.to_thread(self._record_successful_hash, doc_file)
-                    except Exception:
-                        if self.rag_provider != LIGHTRAG_PROVIDER:
-                            raise
-                        logger.warning(
-                            "LightRAG published '%s' before its duplicate-detection hash "
-                            "was recorded",
-                            doc_file.name,
-                            exc_info=True,
-                        )
+                    processed_files.append(doc_file)
                     logger.info(f"Processed: {doc_file.name}")
                     if self.progress_tracker is not None:
                         self.progress_tracker.update(
@@ -507,13 +516,10 @@ class DocumentAdder:
 
     def update_metadata(self, added_count: int) -> None:
         """Update metadata after incremental add."""
-        metadata: dict = {}
-        if self.metadata_file.exists():
-            try:
-                with open(self.metadata_file, "r", encoding="utf-8") as f:
-                    metadata = json.load(f)
-            except Exception:
-                metadata = {}
+        try:
+            metadata = json.loads(read_text(self.metadata_file))
+        except FileNotFoundError:
+            metadata = {}
 
         metadata["rag_provider"] = self.rag_provider
         metadata["needs_reindex"] = False

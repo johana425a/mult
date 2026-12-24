@@ -72,18 +72,22 @@ export function reduced(messages, out) {
 }
 
 const sizeOf = messages => JSON.stringify(messages.map(message => message.content)).length;
+const unchanged = messages => messages;
 
 /** The older half of a long conversation, in whole turns; nothing of a short one. */
-function olderHalf(turns, messages) {
-  if (sizeOf(messages) < LONG) return [];
-  const sizes = turns.map(sizeOf), half = sizes.reduce((sum, size) => sum + size, 0) / 2;
+function olderHalf(turns, messages, project) {
+  const projected = project(messages);
+  if (sizeOf(projected) < LONG) return [];
+  const sent = projected === messages ? null : new Map(projected.map(message => [message.id, message]));
+  const sizes = turns.map(turn => sizeOf(sent ? turn.map(message => sent.get(message.id) ?? message) : turn));
+  const half = sizes.reduce((sum, size) => sum + size, 0) / 2;
   let gone = 0, count = 0;
   while (gone < half) gone += sizes[count++];
   return turns.slice(0, count).flat();
 }
 
 /** What to leave out next, the least first. An answer in the conversation shows that the model read all that was before it. */
-export function narrower(messages, out, unexplained = false) {
+export function narrower(messages, out, unexplained = false, project = unchanged) {
   const turns = turnsOf(messages), current = turns.pop() ?? messages;
   const earlier = messages.slice(0, messages.indexOf(current[0])).filter(message => !['system', 'developer'].includes(message.role));
   // Each context replaces the ones before it, so only the newest one counts.
@@ -93,9 +97,10 @@ export function narrower(messages, out, unexplained = false) {
   const unread = known.filter(turn => !turn.some(isAnswer) || lastAnswer < 0 && turn === known.at(-1)).flat();
   const withheld = new Set([...out.withheld, ...ids(current.slice(lastAnswer + 1).filter(message => message.role === 'tool'))]);
   const without = parts => new Set([...out.left, ...ids(parts.filter(message => message !== context))]);
-  const older = unexplained ? olderHalf(known, reduced(messages, out)) : [];
+  const visible = step => project(reduced(messages, step));
+  const older = unexplained ? olderHalf(known, reduced(messages, out), project) : [];
   const steps = [{ ...out, left: without(older) }, { left: without([...older, ...unread]), withheld, unquoted: out.unquoted }, { left: without(earlier), withheld, unquoted: true }];
-  const words = step => JSON.stringify(reduced(messages, step).map(message => message.content)), asked = new Set([words(out)]);
+  const words = step => JSON.stringify(visible(step).map(message => message.content)), asked = new Set([words(out)]);
   return steps.filter(step => { const asks = words(step); return !asked.has(asks) && asked.add(asks); });
 }
 
@@ -103,8 +108,9 @@ export function narrower(messages, out, unexplained = false) {
  * @param modelOf - payload => a name for the model behind the request.
  * @param saved - session id => what this module keeps there from one start of the Host to the next, or undefined.
  * @param save - (session id, value) => a promise.
+ * @param project - omit only copies that are still present in this attempt.
  */
-export function installDeclinedHistory(ctx, { modelOf, saved, save }) {
+export function installDeclinedHistory(ctx, { modelOf, saved, save, project = unchanged }) {
   const own = new WeakSet();
   /** The signal of a turn -> the request that it is making, with all its attempts. */
   const requests = new WeakMap();
@@ -120,7 +126,8 @@ export function installDeclinedHistory(ctx, { modelOf, saved, save }) {
     const { sessionId, signal } = payload, model = modelOf(payload);
     const request = requests.get(signal) ?? { model, out: read(saved(sessionId)?.[model]), step: null, steps: null, refusal: null, spoken: false };
     request.messages = payload.messages; requests.set(signal, request);
-    const messages = reduced(payload.messages, request.step ?? request.out);
+    // A retry still needs the original question if the earlier copy was left out.
+    const messages = project(reduced(payload.messages, request.step ?? request.out));
     for await (const chunk of messages === payload.messages ? next() : ask(payload, messages)) {
       if (chunk.type === 'text-delta') request.spoken = true;
       const failure = chunk.type === 'finish' && chunk.reason.kind === 'error' ? chunk.reason.failure : null;
@@ -137,7 +144,7 @@ export function installDeclinedHistory(ctx, { modelOf, saved, save }) {
     const declined = isDeclined(failure.message);
     if (!request || request.spoken || signal.aborted || !declined && !isUnexplained(failure)) return next();
     request.refusal ??= failure;
-    request.steps ??= [...declined ? [] : [request.out], ...narrower(request.messages, request.out, !declined)];
+    request.steps ??= [...declined ? [] : [request.out], ...narrower(request.messages, request.out, !declined, project)];
     if (request.steps.length) { request.step = request.steps.shift(); return { kind: 'retry' }; }
     if (!declined) return next();
     // The question itself is in the way, so the later ones do without it.

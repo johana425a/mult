@@ -618,7 +618,9 @@ export default function SpineEditor({
             )}
           </div>
 
-          <div className="flex items-center gap-2">
+          {/* Anchor the picker to the whole action row. Its button can be
+              narrower than the menu and sit at the editor's left edge. */}
+          <div className="relative flex min-w-0 max-w-full flex-wrap items-center gap-2">
             {/* #655: the backend always supported deferring compilation; only
                 the UI insisted on building everything up front. */}
             {/* What goes *in* a chapter, beside how many chapters. Both
@@ -626,7 +628,7 @@ export default function SpineEditor({
                 model call per chapter — so leaving a kind out is how a
                 reader controls both the shape and the cost of the book. */}
             {blockTypes && typeCatalog.length > 0 && (
-              <div className="relative" ref={typesRef}>
+              <div className="min-w-0 max-w-full" ref={typesRef}>
                 <button
                   type="button"
                   onClick={() => setTypesOpen((current) => !current)}
@@ -646,19 +648,22 @@ export default function SpineEditor({
                   />
                 </button>
                 {typesOpen && (
-                  <div data-anim="pop" className="absolute bottom-full right-0 z-40 mb-1.5 w-64 rounded-xl border border-[var(--border)] bg-[var(--card)] p-2 shadow-lg">
+                  <div
+                    data-anim="pop"
+                    className="absolute bottom-full start-0 z-40 mb-1.5 flex max-h-[55dvh] w-64 max-w-full flex-col overflow-y-auto rounded-xl border border-[var(--border)] bg-[var(--card)] p-2 shadow-lg"
+                  >
                     <p className="px-1.5 pb-1.5 text-[11px] leading-snug text-[var(--muted-foreground)]">
                       {t(
                         "Kinds of content the chapters may contain. Each one is a separate model call per chapter.",
                       )}
                     </p>
-                    <ul className="max-h-64 overflow-y-auto">
+                    <ul className="min-h-16 max-h-64 overflow-y-auto">
                       <li className="flex items-center gap-2 rounded-md px-1.5 py-1 text-[12px] text-[var(--muted-foreground)]">
                         <input
                           type="checkbox"
                           checked
                           disabled
-                          className="h-3.5 w-3.5 accent-[var(--primary)]"
+                          className="h-3.5 w-3.5 shrink-0 accent-[var(--primary)]"
                         />
                         <span className="text-[var(--foreground)]">
                           {t(ALWAYS_ON_TYPE)}
@@ -684,9 +689,9 @@ export default function SpineEditor({
                                       : [...(current || []), option.value],
                                   )
                                 }
-                                className="h-3.5 w-3.5 accent-[var(--primary)]"
+                                className="h-3.5 w-3.5 shrink-0 accent-[var(--primary)]"
                               />
-                              <span className="text-[var(--foreground)]">
+                              <span className="min-w-0 break-words text-[var(--foreground)]">
                                 {t(option.value)}
                               </span>
                             </label>

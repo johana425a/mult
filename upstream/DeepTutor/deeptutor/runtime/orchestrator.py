@@ -161,58 +161,88 @@ def _tells(text: str) -> bool:
     return _weight(text) >= _TELLING and len(set(text)) > 2
 
 
-_BLOCK_START = re.compile(r"(#{1,6} |```)|(?:[-*+>] |\d{1,3}[.)] |\|)")
+_NUMBERED_ITEM = re.compile(r"^ {0,3}(\d{1,3})([.)]) ")
+
+
+def _open_fence(shown: str) -> str:
+    """Return the opening line of a fenced block still being written."""
+    marker = opening = ""
+    for match in re.finditer(r"^ {0,3}(`{3,}|~{3,})([^\r\n]*)", shown, re.MULTILINE):
+        fence, info = match.groups()
+        if not marker:
+            marker, opening = fence, match[0]
+        elif fence.startswith(marker) and not info.strip():
+            marker = opening = ""
+    return opening
 
 
 class _DirectContinuation(_ContinuationFilter):
-    """Attach the rest of an answer that reached the longest length of the model.
-
-    The Host goes on at the character where the last message stopped, mostly
-    inside a sentence. Last words that it repeats are left out, and so is the
-    line that opens a code block which is still open.
-    """
+    """Join output-limit continuations at the character where the Host stopped."""
 
     def __init__(self, shown: str) -> None:
         super().__init__(shown)
-        ending = shown[-600:]
-        self._repeats = [text for text in (shown, *(ending[at:] for at in range(len(ending)))) if _tells(text)]
-        self._in_code = len(re.findall(r"^ {0,3}```", shown, re.MULTILINE)) % 2 == 1
-        self._opened = False
+        self._line = shown.rpartition("\n")[2]
+        opening = _open_fence(shown)
+        self._opener = opening if opening.strip("`~ \t") else ""
+        self._literal = bool(opening) or any(
+            mark in self._line for mark in ("|", "$", "`", r"\(", r"\[")
+        )
+        # A complete sentence or line may intentionally occur twice. Only
+        # unfinished prose can supply last words for a continuation to echo.
+        self._repeats: list[str] = []
+        if not self._literal and self._line[-1:].isalnum():
+            ending = self._line[-600:]
+            suffixes = (ending[at:] for at in range(len(ending)))
+            self._repeats = [suffix for suffix in suffixes if _tells(suffix)]
+            if len(self._line) > len(ending) and _tells(self._line):
+                self._repeats.append(self._line)
 
     def feed(self, text: str) -> str:
         if not self.matching or not text:
             return text
         self.pending += text
-        words = self.pending.lstrip()
-        if self._in_code and not self._opened and words.startswith("```"):
-            line, end, rest = words.partition("\n")
-            if not end:
-                return ""
-            self._opened = True
-            if line.strip("` "):
-                self.pending = rest
-                words = rest.lstrip()
-        if _weight(words) < _TELLING:
+        if self._opener:
+            for newline in ("\n", "\r\n"):
+                prefix = self._opener + newline
+                if prefix.startswith(self.pending):
+                    return ""
+                if self.pending.startswith(prefix):
+                    self.matching = False
+                    return self.pending[len(prefix) :]
+        if self._literal:
+            self.matching = False
+            return self.pending
+        # Wait for a complete block marker, or for characters *beyond*
+        # a matching suffix. A prefix alone does not prove a replay.
+        if len(self.pending) < _TELLING and _weight(self.pending) < _TELLING:
             return ""
-        if any(len(words) < len(known) and known.startswith(words) for known in self._repeats):
+        if any(known.startswith(self.pending) for known in self._repeats):
             return ""
         self.matching = False
-        repeated = [len(known) for known in self._repeats if words.startswith(known)]
-        return words[max(repeated) :] if repeated else self._joined(self.pending)
+        repeated = [len(known) for known in self._repeats if self.pending.startswith(known)]
+        return self.pending[max(repeated) :] if repeated else self._joined(self.pending)
 
     def _joined(self, text: str) -> str:
-        shown, block = self._shown[0], _BLOCK_START.match(text)
-        if self._in_code or not block or shown.endswith("\n"):
+        if self._literal or not self._line.endswith(tuple(".!?。！？…")):
             return text
-        if block[1]:
+        if re.match(r"#{1,6} |```|~~~", text):
             return "\n\n" + text
-        # "It takes 1" and "2. " belong together, after a full stop they do not.
-        return text if shown[-1].isalnum() else "\n" + text
+        # Pipes and arithmetic signs also occur in the middle of a row
+        # or formula. A numbered list gives us evidence on both sides.
+        previous = _NUMBERED_ITEM.match(self._line)
+        following = _NUMBERED_ITEM.match(text)
+        if (
+            previous and following
+            and previous[2] == following[2]
+            and int(following[1]) == int(previous[1]) + 1
+        ):
+            return "\n" + text
+        return text
 
     def rest(self) -> str:
-        """What was held back when the answer ended: its last few characters, or words that stand there already."""
+        """Keep unresolved text, even if the next output limit arrived mid-match."""
         self.matching = False
-        return self._joined(self.pending) if _weight(self.pending.strip()) < _TELLING else ""
+        return self._joined(self.pending)
 
 
 class _RecoveringBus(StreamBus):

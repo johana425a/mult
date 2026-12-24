@@ -23,7 +23,7 @@ const catalogDigest = interaction => interaction?.tool_catalog_digest
 // finished one keeps only what later admissions compare. Its answer and files stay in the session. A driver still unwinding
 // holds the original object, so replace the interaction instead of editing it.
 const finished = new Set(['completed', 'cancelled']);
-const REQUEST_ONLY = ['images', 'history', 'history_summary', 'learner_requirements', 'context', 'runtime_context', 'system_prompt'];
+const REQUEST_ONLY = ['images', 'history', 'history_summary', 'learner_requirements', 'context', 'runtime_context', 'system_prompt', 'lesson_range'];
 function releaseRequest(task) {
   delete task.unfinished_answer;
   const { interaction } = task;
@@ -51,14 +51,19 @@ const LOST_CALL = 'A tool call that was not complete is lost. Make it again, and
 const CUT = 'Your last message stopped because it had reached the longest length that one message can have. '
   + 'The learner reads it, and your next text is attached directly to its last character, also inside a sentence, a code block, a table or a formula. '
   + 'Go on from that character: do not repeat anything, do not open the block again, and do not say that you go on. ';
-const resumeText = task => 'Resume the previous task. Check existing tool results and generated files first. '
+const resumeInstructions = task => 'Resume the previous task. Check existing tool results and generated files first. '
   + 'Avoid repeating writes, submissions, or commands that already completed. Handle only unfinished work. '
   + (task.unfinished_answer ? 'The learner keeps the beginning of your answer on the page, in the message above:\n'
     + `<unfinished_answer>\n${task.unfinished_answer}\n</unfinished_answer>\n`
     + 'Go on from the exact place where it stops. Do not repeat it, sum it up or announce that you go on. '
     + 'If it stops inside a code block, a table or a formula, start that part again. ' : task.cut ? CUT : '')
-  + (task.cut ? LOST_CALL : '')
-  + `Original task:\n${task.prompt}`;
+  + (task.cut ? LOST_CALL : '');
+// The backup must survive a missing or shortened session. Only the final request
+// can tell whether the model actually has the original in front of it (ADR 0123).
+function resumeRequest(task) {
+  const instructions = resumeInstructions(task), prefix = instructions + 'Original task:\n';
+  return { text: prefix + task.prompt, recovery: { start: instructions.length, prompt: prefix.length } };
+}
 const nativeTip = task => task.native_tip ?? task.interaction?.native_branch;
 const publicTask = task => structuredClone({...Object.fromEntries(Object.entries(task).filter(([key]) => !['prompt', 'fingerprint', 'interaction', 'native_tip', 'unfinished_answer', 'cut'].includes(key))),
   request_hash:createHash('sha256').update(task.prompt).digest('hex'),
@@ -298,7 +303,7 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
     task.updated_at = new Date().toISOString();
     return true;
   }
-  async function drive(task, text) {
+  async function drive(task, request) {
     const controller = controllers.get(task.id);
     // Continue can start a new driver on the same task while this one is
     // still inside a slow Host call (Stop stopped waiting for it). From then
@@ -336,7 +341,7 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
       await save(task);
       check();
       task.workspace_access = scope(task.workspace_access ?? 'workspace');
-      const result = await workspaces.turn(task.session_id, { text, llm_selection: task.llm_selection,
+      const result = await workspaces.turn(task.session_id, { ...request, llm_selection: task.llm_selection,
         access_level: task.workspace_access,
         task_context: { task_id: task.id, owner: task.owner, source: task.source, native_workspace_id: task.native_workspace_id,
           expected_model: task.resolved_model, interaction: task.interaction, source_references: task.source_references,
@@ -396,12 +401,12 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
       }
     }
   }
-  function start(task, text) {
+  function start(task, request) {
     // A driver that Stop stopped waiting for may still be running. Abort it
     // and take ownership; it bails out at its next step (see drive()).
     controllers.get(task.id)?.abort();
     controllers.set(task.id, new AbortController());
-    const job = drive(task, text).finally(() => {
+    const job = drive(task, request).finally(() => {
       if (drivers.get(task.id) === job) { drivers.delete(task.id); controllers.delete(task.id); }
     });
     drivers.set(task.id, job); job.catch(() => {});
@@ -469,7 +474,7 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
         const parent=find(task.parent_task_id,input.owner);
         if(!active.has(parent.status)||cancelled(parent)){rememberCancellation(task);task.status='cancelled';await save(task);}
       }
-      if (task.status === 'queued') start(task, task.prompt);
+      if (task.status === 'queued') start(task, { text: task.prompt });
       return { task: publicTask(task), reused: false };
     },
     async get(id, owner, afterSeq = -1) {
@@ -641,7 +646,7 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
       for (const field of ['error_code','error','run_id','start_seq','end_seq','result','artifacts','recovery','stop_failure']) delete task[field];
       task.status = 'queued'; await save(task);
       if (closed || cancelled(task)) return {task:publicTask(task),reused:true};
-      start(task, resumeText(task));
+      start(task, resumeRequest(task));
       return { task: publicTask(task), reused: false };
     },
     async close() {

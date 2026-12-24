@@ -182,6 +182,16 @@ def build_question_card(
     return payload
 
 
+def graded_question_card(question: PendingQuestion) -> dict[str, Any]:
+    """Public question for a verdict that may be shown in a different chat."""
+    return build_question_card(
+        question,
+        lead_in=question.lead_in,
+        teaching_text=question.teaching_text,
+        source_footer=question.source_footer,
+    )
+
+
 def build_grade_result(
     *,
     question_id: str,

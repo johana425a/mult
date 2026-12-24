@@ -432,6 +432,7 @@ class LlamaIndexPipeline:
 
         signature = self._current_signature()
         plan = storage.resolve_add_storage_plan(kb_dir, signature)
+        revision = kwargs.get("linked_revision")
 
         try:
             await self._verify_embedding_connectivity()
@@ -440,13 +441,20 @@ class LlamaIndexPipeline:
             documents = await self.document_loader.load(
                 file_paths,
                 image_progress_callback=image_progress_callback,
-                kb_dir=kb_dir,
+                kb_dir=revision.home if revision else kb_dir,
                 visual_candidates=visual_candidates,
             )
             if not documents:
                 self.logger.warning("No valid documents to add")
                 return False
 
+            if revision:
+                # The isolated tree has the same relative path for figures
+                # and their source IDs. No temporary name enters a citation.
+                for document in documents:
+                    document.metadata["file_path"] = str(revision.target)
+                    if getattr(document, "image_path", None) == str(revision.candidate):
+                        document.image_path = str(revision.target)
             VisualAssetStore(kb_dir).publish(visual_candidates)
             if plan.existing_storage is not None:
                 self.logger.info(f"Loading existing index from {plan.existing_storage}...")
@@ -471,11 +479,14 @@ class LlamaIndexPipeline:
                 )
                 self.logger.info(f"Created new index with {num_added} documents")
 
-            await self._publish_verified(kb_dir, plan.storage_dir, signature, documents)
-            try:
-                await asyncio.to_thread(source_changes.withdraw_replaced, kb_dir, documents)
-            except Exception:
-                self.logger.warning("Replaced passages stay searchable", exc_info=True)
+            await self._publish_verified(
+                kb_dir, plan.storage_dir, signature, documents, revision=revision
+            )
+            if not revision:
+                try:
+                    await asyncio.to_thread(source_changes.withdraw_replaced, kb_dir, documents)
+                except Exception:
+                    self.logger.warning("Replaced passages stay searchable", exc_info=True)
             self.logger.info(f"Successfully added documents to KB '{kb_name}'")
             return True
 
@@ -490,7 +501,7 @@ class LlamaIndexPipeline:
         finally:
             set_progress_callback(None)
 
-    async def _publish_verified(self, kb_dir, storage_dir, signature, documents):
+    async def _publish_verified(self, kb_dir, storage_dir, signature, documents, *, revision=None):
         from deeptutor.knowledge.indexing_run import current_run
         from deeptutor.services.file_io import atomic_write_json
 
@@ -500,21 +511,38 @@ class LlamaIndexPipeline:
         await asyncio.to_thread(storage.verify_persisted_index, storage_dir)
         if run:
             await asyncio.to_thread(run.verify_sources)
-        if signature is not None:
-            write_version_meta(kb_dir, signature, storage_dir=storage_dir)
+
+        def publish():
+            if signature is not None:
+                write_version_meta(kb_dir, signature, storage_dir=storage_dir)
+            else:
+                atomic_write_json(
+                    storage_dir / "meta.json",
+                    {
+                        "version": storage_dir.name,
+                        "provider": "llamaindex",
+                        "state": "published",
+                        "readiness_verified": True,
+                    },
+                )
+
+        if revision:
+            # Cancellation cannot let the caller remove the staged source or
+            # unlock the index halfway through switching a verified revision.
+            swap = asyncio.create_task(asyncio.to_thread(revision.publish, kb_dir, publish))
+            try:
+                await asyncio.shield(swap)
+            except asyncio.CancelledError:
+                await swap
+                raise
         else:
-            atomic_write_json(
-                storage_dir / "meta.json",
-                {
-                    "version": storage_dir.name,
-                    "provider": "llamaindex",
-                    "state": "published",
-                    "readiness_verified": True,
-                },
-            )
+            publish()
         await asyncio.to_thread(drop_superseded_versions, kb_dir, storage_dir)
         if run:
             run.data["usable_version"] = storage_dir.name
+            if revision:
+                run.document(revision.candidate, "completed")
+                return
             for document in documents:
                 path = (getattr(document, "metadata", None) or {}).get("file_path")
                 if path:

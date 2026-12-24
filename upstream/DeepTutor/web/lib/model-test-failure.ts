@@ -21,7 +21,9 @@ const ADDRESS_PROBLEMS: [RegExp, string][] = [
 ];
 
 /** The locale key of the line shown for a failed test. */
-export function modelTestAdvice(code: unknown, detail: unknown): string {
+export function modelTestAdvice(code: unknown, detail: unknown, probe?: unknown): string {
+  if (probe === "tools")
+    return "The model answered the basic request, but the request with tools was blocked. Check whether this connection allows tool calls, then test again.";
   const address = ADDRESS_PROBLEMS.find(([pattern]) => pattern.test(String(detail ?? "")));
   if (address) return address[1];
   const { kind } = classifyTurnFailure({ code, content: detail });

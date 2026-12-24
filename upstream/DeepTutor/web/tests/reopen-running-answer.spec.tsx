@@ -50,6 +50,7 @@ function Conversation() {
     <>
       <span data-testid="streaming">{String(state.isStreaming)}</span>
       <ChatMessageList messages={state.messages} isStreaming={state.isStreaming} sessionId={state.sessionId}
+        replyRecovery={state.replyRecovery}
         onCopyAssistantMessage={async () => {}} onRegenerateMessage={() => {}} />
     </>
   );
@@ -64,7 +65,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("goes on waiting for a running answer whose connection takes long to open", async () => {
+it("distinguishes a slow initial connection from reconnecting partway through the same answer", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   render(<ChatStateAdapterProvider><Conversation /></ChatStateAdapterProvider>);
   await screen.findByText("Teach me");
@@ -76,6 +77,41 @@ it("goes on waiting for a running answer whose connection takes long to open", a
   const socket = TestSocket.all.at(-1)!;
   act(() => socket.open());
   expect(socket.sent).toEqual([expect.objectContaining({ type: "resume_from", turn_id: "t1", seq: 0 })]);
+  expect(screen.getByText(/Reasoning…/)).toBeVisible();
+
+  const frame = { source: "chat", stage: "responding", session_id: "s1", turn_id: "t1", timestamp: Date.now() / 1000 };
+  const first = { ...frame, type: "content", seq: 3, content: "Partial answer." };
+  act(() => {
+    socket.receive({ ...frame, type: "session", seq: 1 });
+    socket.receive({ ...frame, type: "stage_start", seq: 2 });
+    socket.receive(first);
+  });
+  expect(await screen.findByText("Partial answer.")).toBeVisible();
+  act(() => socket.close());
+  expect(screen.getByText("Chat connection lost. Reconnecting…")).toBeVisible();
+  await act(async () => { await vi.advanceTimersByTimeAsync(65_000); });
+  expect(screen.getByText("Chat connection lost. Reconnecting…")).toBeVisible();
+  expect(screen.queryByText(/Exploring…/)).toBeNull();
+  expect(screen.getByText("Partial answer.")).toBeVisible();
+  expect(screen.getByTestId("streaming")).toHaveTextContent("true");
+
+  const resumed = TestSocket.all.at(-1)!;
+  expect(resumed).not.toBe(socket);
+  act(() => resumed.open());
+  expect(resumed.sent).toEqual([expect.objectContaining({ type: "resume_from", turn_id: "t1", seq: 3 })]);
+  act(() => resumed.receive(first));
+  expect(screen.getByText("Reconnected. Waiting for reply updates…")).toBeVisible();
+  act(() => resumed.receive({ ...first, seq: 4, content: " Final sentence." }));
+  expect(screen.queryByText(/Waiting for reply updates/)).toBeNull();
+  expect(screen.getByText(/Exploring…/)).toBeVisible();
+  act(() => resumed.receive({
+    ...frame, type: "done", seq: 5,
+    metadata: { status: "completed", user_message_id: 1, assistant_message_id: 2 },
+  }));
+  expect(screen.getByTestId("streaming")).toHaveTextContent("false");
+  expect(await screen.findByText("Partial answer. Final sentence.")).toBeVisible();
+  expect(document.querySelectorAll('[data-chat-message-role="assistant"]')).toHaveLength(1);
+  expect(resumed.sent.some(({ type }) => type === "start_turn")).toBe(false);
 });
 
 it("shows a report that is being written with its outline, and leaves the answer before it alone", async () => {
