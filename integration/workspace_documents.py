@@ -7,17 +7,17 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 from pathlib import Path, PureWindowsPath
 import re
 
 import httpx
 
+from integration import document_reader_call as reader_call
 from integration.harness_bridge import HarnessError, HarnessTransport
 
 _ROOT = Path(__file__).resolve().parents[1]
 _ACTIONS = {'list', 'search', 'inventory', 'coverage', 'read', 'asset', 'status', 'cancel', 'prepare', 'queue'}
-_READ_FIELDS = {'path', 'cursor', 'start_unit', 'ocr', 'max_chars', 'max_units', 'asset_id', 'document_sha256', 'max_dimension', 'engine', 'job_id', 'tier'}
+_READ_FIELDS = {'path', 'cursor', 'start_unit', 'ocr', 'max_chars', 'max_units', 'max_recognized', 'asset_id', 'document_sha256', 'max_dimension', 'engine', 'job_id', 'tier'}
 _CATALOG_FIELDS = {'path', 'depth', 'limit', 'query'}
 _INVENTORY_FIELDS = {'path', 'cursor', 'limit', 'refresh'}
 _COVERAGE_FIELDS = {'path', 'coverage_cursor', 'limit', 'document_sha256'}
@@ -54,6 +54,15 @@ def _relative_path(path):
     windows = PureWindowsPath(path)
     if windows.drive or windows.root or '..' in windows.parts:
         raise ValueError('document_path_invalid')
+
+
+def reading_choices() -> dict:
+    """The learner's settings that decide how a file is read: another choice gives another text."""
+    from integration import document_reading_policy
+    from scripts.storage_paths import select_storage
+
+    policy = document_reading_policy.get_policy(select_storage(_ROOT).state_root / 'runtime/document-jobs')
+    return {key: policy[key] for key in ('local_mineru_enabled', 'local_ocr', 'vision_verification')}
 
 
 async def document_request(workspace_id: str, action: str, *, wait_seconds: float | None = None, **payload) -> dict:
@@ -190,11 +199,52 @@ def joined_units(units: list) -> list:
     return [{key: value for key, value in unit.items() if key != 'joined'} for unit in joined]
 
 
-def model_view(result: dict) -> dict:
-    """Model-facing read result: no duplicated text, navigation at both ends.
+# Facts of a reading that the model already has or cannot use: bookkeeping of
+# the job, the settings, and what the units and the navigation say themselves.
+_RESULT_BOOKKEEPING = frozenset({
+    'ok', 'text', 'units', 'navigation', 'coverage', 'document', 'next_cursor', 'next_start_unit', 'next_tool', 'truncated',
+    'visual_pending', 'document_sha256', 'format', 'image_reading', 'reading_policy', 'schema_version', 'job_id', 'job_status',
+    'stage', 'attempt'})
+_COVERAGE_BOOKKEEPING = frozenset({
+    'document_fully_read', 'scope', 'semantic_completeness', 'source_units_enumerated', 'returned_unit_count', 'returned_locators',
+    'text_units', 'visual_units', 'ocr_units', 'ocr_filtered_lines', 'ocr_watermark_lines', 'vision_verification'})
+_UNIT_BOOKKEEPING = frozenset({'unit_text_sha256', 'ocr_applied', 'visual_verification', 'image_reading'})
+_UNIT_COVERAGE_BOOKKEEPING = frozenset({
+    'table_structure', 'text_method', 'visual_assets', 'visual_review_required', 'visual_verification', 'visual_status'})
+# The answer "no" to these is news. Of everything else only a "yes" is.
+_WHOLE = frozenset({'document_fully_read', 'text_extraction_complete', 'text_layer_complete', 'visual_fully_read'})
+_USUAL = {'status': ('ready', 'empty'), 'engine': ('builtin',), 'extraction': ('text',),
+          'visual_status': ('not_requested', 'ocr_text_available')}
 
-    Tool-output trimming keeps a head and a tail of long results, so the next
-    position must be present at both ends. The full result stays in metadata.
+
+def _news(facts: dict | None, bookkeeping: frozenset) -> dict:
+    return {name: value for name, value in (facts or {}).items() if name not in bookkeeping
+            and (value is False if name in _WHOLE else bool(value) and value not in _USUAL.get(name, ()))}
+
+
+def _unit_view(unit: dict) -> dict:
+    shown = {key: unit[key] for key in ('kind', 'locator', 'unit_index') if unit.get(key) is not None}
+    if unit.get('truncated_unit') or unit.get('char_start'):
+        shown |= {key: unit.get(key) for key in ('char_start', 'char_end', 'total_chars')}
+    shown['text'] = unit.get('text')
+    shown |= _news({key: value for key, value in unit.items() if key not in {
+        'kind', 'locator', 'unit_index', 'text', 'assets', 'coverage', 'char_start', 'char_end', 'total_chars'}}, _UNIT_BOOKKEEPING)
+    if facts := _news(unit.get('coverage'), _UNIT_COVERAGE_BOOKKEEPING):
+        shown['coverage'] = facts
+    if unit.get('assets'):
+        shown['assets'] = [{key: value for key, value in asset.items() if key != 'mime_type'
+                            and not (key == 'locator' and value == unit.get('locator'))} for asset in unit['assets']]
+    return shown
+
+
+def model_view(result: dict) -> dict:
+    """Model-facing read result: the text with its places, how to go on, and what is unusual.
+
+    The bookkeeping around a short note was twenty times the note. The next
+    position stands in front and, after a long text, also at the end, because
+    tool-output trimming keeps a head and a tail. The full result stays in the
+    metadata. integration/harness/documents.mjs makes the same view;
+    integration/harness/test/fixtures/reading-view.json is the contract of both.
     """
     if isinstance(result, dict) and result.get('ok') and result.get('status') in {'queued', 'running'} and result.get('job_id') \
             and not isinstance(result.get('units'), list):
@@ -214,15 +264,25 @@ def model_view(result: dict) -> dict:
         'image-verified model; do not mark the document fully read.'
         if result.get('visual_pending') or result.get('vision_pending') else
         'Requested document data has been delivered. Delivery is not proof of semantic comprehension.')
-    hint = (complete_hint if navigation.get('done') else
-            f'Continue with cursor="{navigation.get("next_cursor")}" or, equivalently, start_unit={navigation.get("next_start_unit")}.')
-    navigation = {**navigation, 'how_to_continue': hint}
-    body = {key: value for key, value in result.items() if key not in {'text', 'navigation', 'units'}}
-    units = [{key: value for key, value in unit.items() if key != 'unit_text_sha256'}
-             for unit in joined_units([unit for unit in result['units'] if isinstance(unit, dict)])]
-    if len(units) < len(result['units']) and isinstance(body.get('coverage'), dict):
-        body['coverage'] = {**body['coverage'], 'returned_locators': [unit.get('locator', {}) for unit in units]}
-    return {'navigation': navigation, **body, 'units': units, 'navigation_end': navigation}
+    done = bool(navigation.get('done'))
+    hint = (complete_hint if done else 'Continue with cursor=navigation.next_cursor or, equivalently, '
+            f'start_unit={navigation.get("next_start_unit")}.')
+    units = [_unit_view(unit) for unit in joined_units([unit for unit in result['units'] if isinstance(unit, dict)])]
+    coverage = dict(result.get('coverage') or {})
+    if not done:
+        # While pages are left, the navigation says that the text is not complete.
+        coverage.pop('text_extraction_complete', None)
+        coverage.pop('text_layer_complete', None)
+    told = ({'document_fully_read': coverage['document_fully_read']} if 'document_fully_read' in coverage else {}) \
+        | _news(coverage, _COVERAGE_BOOKKEEPING)
+    # workspace_document_image asks for the checksum. Without pictures nothing does.
+    digest = (result.get('document') or {}).get('sha256')
+    pictures = any(unit.get('assets') for unit in units) or result.get('vision_pending')
+    long = sum(len(unit.get('text') or '') for unit in units) > 4000
+    return {'navigation': {'done': done, **_news(navigation, frozenset({'done', 'complete_through_unit'})), 'how_to_continue': hint},
+            **_news(result, _RESULT_BOOKKEEPING), **({'coverage': told} if told else {}),
+            **({'document': {'sha256': digest}} if pictures and digest else {}), 'units': units,
+            **({'navigation_end': {'next_start_unit': navigation.get('next_start_unit'), 'how_to_continue': hint}} if long and not done else {})}
 
 
 async def load_workspace_dependencies() -> dict:
@@ -233,10 +293,7 @@ async def load_workspace_dependencies() -> dict:
 
 
 def _runtime_paths():
-    # Installation-owned runtime, independent of ambient PATH and user site.
-    portable = _ROOT / 'runtime' / 'python' / 'python.exe'
-    development = _ROOT / 'runtime' / 'deeptutor-venv' / 'Scripts' / 'python.exe'
-    return (portable if portable.is_file() else development), _ROOT / 'scripts' / 'workspace_document_reader.py'
+    return reader_call.runtime_python(), _ROOT / 'scripts' / 'workspace_document_reader.py'
 
 
 async def read_managed_document(root: Path, path: str, action='read', **payload) -> dict:
@@ -252,48 +309,32 @@ parser enforces canonical/reparse boundaries and budgets in both entrypoints.
         trusted_root = Path(root)
         if not trusted_root.is_absolute():
             raise ValueError('document_root_invalid')
-        python, _ = _runtime_paths()
-        helper = _ROOT / 'scripts/document_job_worker.py'
-        if not python.is_file() or not helper.is_file():
-            return _failure('document_runtime_unavailable', 'Document not read: the installed reader is incomplete.')
-        allowed = {'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'PATH', 'PATHEXT', 'TEMP', 'TMP'}
-        environment = {key: value for key, value in os.environ.items() if key.upper() in allowed}
-        environment.update(PYTHONUTF8='1', PYTHONDONTWRITEBYTECODE='1', PYTHONNOUSERSITE='1')
-        try:
-            max_bytes = min(512 * 1024 * 1024, max(1024 * 1024, int(os.environ.get('EDUAGENT_DOCUMENT_MAX_BYTES', str(512 * 1024 * 1024)))))
-        except ValueError:
-            max_bytes = 512 * 1024 * 1024
-        environment['EDUAGENT_DOCUMENT_MAX_BYTES'] = str(max_bytes)
-        arguments = [str(python), '-I', '-B', str(helper)]
-        if os.environ.get('DEEPSTEAM_HARNESS_TEST_ROOT'):
-            arguments += ['--test-root', os.environ['DEEPSTEAM_HARNESS_TEST_ROOT']]
+        command = reader_call.command(_runtime_paths()[0])
+        if command is None:
+            return reader_call.unavailable()
+        interruptions = 0
         while True:
             process = await asyncio.create_subprocess_exec(
-                *arguments, stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
-                env=environment, **({'creationflags': 0x08000000} if os.name == 'nt' else {}),
+                *command, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL, **reader_call.options(),
             )
             try:
-                stdout, _ = await asyncio.wait_for(process.communicate(json.dumps(
-                    {**request, 'action': action, 'root': str(trusted_root)}, ensure_ascii=False,
-                ).encode('utf-8')), timeout=35)
-            except (asyncio.CancelledError, asyncio.TimeoutError):
+                output, _ = await asyncio.wait_for(process.communicate(reader_call.question(
+                    {**request, 'action': action, 'root': str(trusted_root)})), timeout=reader_call.ANSWER_SECONDS)
+            except asyncio.TimeoutError:
+                interruptions += 1
+                if interruptions == reader_call.INTERRUPTIONS:
+                    return reader_call.interrupted()
+                continue
+            finally:
                 if process.returncode is None:
                     process.kill()  # Only the short waiter, not its detached queue.
-                await process.wait()
-                raise
-            if len(stdout) > 24 * 1024 * 1024:
-                return _failure('document_result_limit', 'The document result exceeds the reading limit. Reduce the page range.')
-            result = json.loads(stdout)
-            if not isinstance(result, dict):
-                raise ValueError('document_result_invalid')
-            if action != 'read' or result.get('status') not in {'queued', 'running'}:
+                    await process.wait()
+            interruptions = 0
+            result = reader_call.answer(process.returncode, output)
+            if action != 'read' or not reader_call.under_way(result):
                 return result
             request['job_id'] = result['job_id']
             await asyncio.sleep(.25)
-    except asyncio.CancelledError:
-        raise
-    except asyncio.TimeoutError:
-        return _failure('document_connection_interrupted', 'The document connection was interrupted. The task is retained; continue shortly.', retryable=True)
     except (OSError, ValueError):
-        return _failure('document_reader_failed', 'Document not read: the file path, format, or reader is unavailable.')
+        return reader_call.answer(1, b'')

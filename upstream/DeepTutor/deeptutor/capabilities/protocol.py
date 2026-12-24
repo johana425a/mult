@@ -87,6 +87,12 @@ class LoopExtension(Protocol):
     A capability MAY define ``after_tools(context, dispatch)``. It is called
     after each round of tool calls, with what the tools returned.
 
+    A capability whose steps offer different tools MAY define
+    ``mode_tools(context) -> tuple[str, ...]``: every tool that some step of
+    the mode can offer. Under the Harness the definitions of a capability's
+    tools stand in the fixed rules of the conversation (ADR 0110); without this
+    hook those are its ``owned_tools``.
+
     A capability MAY also define ``finish_instruction(context, final_text)``.
     It is called after a tool-less LLM round and may return a short protocol
     instruction when that round must not finalize the turn. The answer loop

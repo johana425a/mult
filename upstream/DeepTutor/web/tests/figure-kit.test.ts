@@ -6,6 +6,7 @@ import path from "node:path";
 
 import { localLibrary, withLocalLibraries } from "../lib/figure-kit";
 import { prepareIframeHtml } from "../lib/iframe-html";
+import threeAddons from "../lib/three-addons.json";
 
 const APP = "http://127.0.0.1:3792";
 
@@ -22,6 +23,9 @@ test("the libraries the app ships come from the app", () => {
     ["https://fastly.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css", "katex.min.css"],
     ["https://unpkg.com/katex@latest/dist/contrib/auto-render.min.js", "auto-render.min.js"],
     ["https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/mhchem.min.js", "mhchem.min.js"],
+    ["https://unpkg.com/three@0.160.0/build/three.module.js", "three/three.module.min.js"],
+    ["https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.module.min.js", "three/three.module.min.js"],
+    ["https://cdn.jsdelivr.net/npm/three@0.160/examples/jsm/controls/OrbitControls.js", "three/addons/controls/OrbitControls.js"],
   ] as const) {
     assert.equal(localLibrary(address), `/figure-kit/${file}`, address);
   }
@@ -37,6 +41,11 @@ test("another version, another package or a module keeps its own address", () =>
     "https://example.com/npm/chart.js",
     "./chart.js",
     "https://unpkg.com/constructor",
+    "https://unpkg.com/three@0.152.2/build/three.module.js",
+    "https://unpkg.com/three@0.16.0/build/three.module.js",
+    "https://unpkg.com/three@0.160.0/build/three.min.js",
+    "https://unpkg.com/three@0.160.0/examples/jsm/loaders/GLTFLoader.js",
+    "https://unpkg.com/three@0.160.0/examples/jsm/",
     "not a url at %%%",
   ]) {
     assert.equal(localLibrary(address), null, address);
@@ -51,6 +60,36 @@ test("a rewritten tag drops what belonged to the CDN's file", () => {
     ),
     `<script defer src="${APP}/figure-kit/d3.min.js"></script><script src="mine.js" crossorigin></script>`,
   );
+});
+
+test("a page with a three-dimensional model takes three.js and its add-ons from the app", () => {
+  const cdn = "https://unpkg.com/three@0.160.0";
+  const page = (use: string) =>
+    withLocalLibraries(
+      `<script type="importmap">{"imports": {"three": "${cdn}/build/three.module.js", "three/addons/": "${cdn}/examples/jsm/"}}</script>
+<script type="module">import * as THREE from 'three'; import { X } from '${use}';</script>`,
+      APP,
+    );
+  const imports = (html: string) => JSON.parse(html.match(/importmap">(.*?)<\/script>/)![1]).imports;
+  const orbit = "three/addons/controls/OrbitControls.js";
+  assert.deepEqual(imports(page(orbit)), {
+    three: `${APP}/figure-kit/three/three.module.min.js`,
+    "three/addons/": `${cdn}/examples/jsm/`,
+    [orbit]: `${APP}/figure-kit/${orbit}`,
+  });
+  // An add-on that the app does not ship still comes from the CDN.
+  assert.deepEqual(imports(page("three/addons/loaders/GLTFLoader.js")), {
+    three: `${APP}/figure-kit/three/three.module.min.js`,
+    "three/addons/": `${cdn}/examples/jsm/`,
+  });
+  // Written out in the import, without an import map.
+  assert.equal(
+    withLocalLibraries(`<script type="module">import * as THREE from '${cdn}/build/three.module.js';</script>`, APP),
+    `<script type="module">import * as THREE from '${APP}/figure-kit/three/three.module.min.js';</script>`,
+  );
+  // Another version keeps all of its files, or its add-ons would not fit.
+  const other = page(orbit).replaceAll(`${APP}/figure-kit/three/three.module.min.js`, `${cdn}/build/three.module.js`).replaceAll("0.160.0", "0.170.0");
+  assert.equal(withLocalLibraries(other, APP), other);
 });
 
 test("a prepared page asks no CDN for formulas and reports a failed download first", () => {
@@ -78,6 +117,15 @@ test("the build publishes the libraries with the fonts inside the sheet", () => 
   const kit = (name: string) => readFileSync(path.join(root, "public", "figure-kit", name), "utf8");
   // A page without an origin may not load font files from the app.
   assert.doesNotMatch(kit("katex.min.css"), /url\((?!data:font\/woff2)/);
+  // A module of an add-on that is missing would leave the whole page empty.
+  for (const addon of threeAddons) {
+    const folder = path.posix.dirname(addon);
+    for (const [, neighbour] of kit(`three/addons/${addon}`).matchAll(/from\s*['"](\.[^'"]+)['"]/g)) {
+      assert.ok(threeAddons.includes(path.posix.join(folder, neighbour)), `${addon} needs ${neighbour}`);
+    }
+  }
+  assert.match(kit("three/three.module.min.js"), /export\{/);
+  assert.match(kit("three/LICENSE"), /MIT/);
   for (const [name, global] of [["chart.min.js", "Chart"], ["d3.min.js", "d3"], ["katex.min.js", "katex"], ["auto-render.min.js", "renderMathInElement"], ["mhchem.min.js", "mhchem"]]) {
     assert.ok(kit(name).includes(global), name);
     assert.doesNotMatch(kit(name), /sourceMappingURL/);

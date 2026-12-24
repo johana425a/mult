@@ -10,6 +10,7 @@ import asyncio
 import errno
 import io
 import os
+import re
 import sys
 import tempfile
 import threading
@@ -220,6 +221,61 @@ class SavedDataTests(unittest.TestCase):
             )
         self.assertIn("1\t\t3", _extract_xlsx_ooxml(data.getvalue(), "scores.xlsx"))
 
+    def test_questions_beyond_one_call_are_named_when_they_are_filed(self):
+        from deeptutor.tools.question_bank import run_question_bank
+
+        store = mock.Mock(
+            find_category_by_name=mock.AsyncMock(return_value={"id": 1, "name": "酶"}),
+            link_entries_to_category=mock.AsyncMock(side_effect=lambda ids, *_, **__: len(ids)),
+            update_notebook_entry=mock.AsyncMock(return_value=True),
+        )
+        for request in ({"action": "organize", "category": "酶"}, {"action": "bookmark"}):
+            done = asyncio.run(
+                run_question_bank(entry_ids=[*range(1, 251), "x"], store=store, **request)
+            )
+            self.assertIn("200 of 200", done.text)
+            self.assertIn("The 50 after 200 were not used", done.text)
+            self.assertIn("non-numeric ids: x.", done.text)
+
+    def test_a_long_question_bank_is_read_to_its_end(self):
+        from deeptutor.services.session.sqlite_store import SQLiteSessionStore
+        from deeptutor.tools.builtin import QuestionBankTool
+
+        store = SQLiteSessionStore(self.folder / "chat.db")
+
+        async def read():
+            session = await store.create_session("测验")
+            await store.upsert_notebook_entries(
+                session["id"],
+                [
+                    {
+                        "question_id": f"q{number}",
+                        "question": f"第 {number} 题",
+                        "user_answer": "甲",
+                        "correct_answer": "乙",
+                        "is_correct": False,
+                    }
+                    for number in range(130)
+                ],
+            )
+            found, request = [], {"action": "list", "filter": "wrong", "limit": 100}
+            while True:
+                text = (await QuestionBankTool().execute(**request)).content
+                found += re.findall(r"第 \d+ 题", text)
+                go_on = re.search(r"go on with offset=(\d+)", text)
+                if go_on is None:
+                    break
+                request["offset"] = int(go_on[1])
+            request["offset"] = len(found)
+            return found, (await QuestionBankTool().execute(**request)).content
+
+        with mock.patch(
+            "deeptutor.tools.question_bank._resolve_store", mock.AsyncMock(return_value=store)
+        ):
+            found, after = asyncio.run(read())
+        self.assertEqual(sorted(found), sorted(f"第 {number} 题" for number in range(130)))
+        self.assertIn("the last of 130", after)
+
     def test_an_unreadable_settings_file_is_kept(self):
         from deeptutor.services.config.runtime_settings import RuntimeSettingsService
 
@@ -232,19 +288,21 @@ class SavedDataTests(unittest.TestCase):
         self.assertEqual(path.read_bytes(), broken)
 
     def test_a_failed_import_leaves_existing_files_alone(self):
-        from deeptutor.utils.archive_extractor import safe_extract_zip
+        from deeptutor.knowledge.uploads import UploadBatch
 
         archive = self.folder / "a.zip"
         with zipfile.ZipFile(archive, "w") as handle:
             handle.writestr("new.txt", "new")
             handle.writestr("existing.txt", "replacement")
-        target = self.folder / "out"
-        target.mkdir()
-        (target / "existing.txt").write_text("original", "utf-8")
-        with self.assertRaises(OSError):
-            safe_extract_zip(archive, target, allowed_extensions={".txt"})
-        self.assertEqual((target / "existing.txt").read_text("utf-8"), "original")
-        self.assertFalse((target / "new.txt").exists())
+        raw = self.folder / "raw"
+        raw.mkdir()
+        (raw / "existing.txt").write_text("original", "utf-8")
+        batch = UploadBatch(raw, "llamaindex")
+        with archive.open("rb") as content:
+            batch.add_archive(content, "a.zip", "", {".txt"})
+        self.assertEqual((raw / "existing.txt").read_text("utf-8"), "original")
+        batch.undo()
+        self.assertEqual([path.name for path in raw.iterdir()], ["existing.txt"])
 
 
 class RunningTurnTests(unittest.TestCase):

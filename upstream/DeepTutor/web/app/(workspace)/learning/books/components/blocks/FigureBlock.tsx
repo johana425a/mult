@@ -3,6 +3,7 @@
 import VisualizationViewer from "@/components/visualize/VisualizationViewer";
 import MarkdownRenderer from "@/components/common/MarkdownRenderer";
 import { useTranslation } from "react-i18next";
+import { captionOf } from "@/lib/book-block-words";
 import type { Block } from "@/lib/book-types";
 import type {
   VisualizeResult,
@@ -42,9 +43,7 @@ export default function FigureBlock({ block }: FigureBlockProps) {
       | undefined) || {};
   const language = String(code.language || "svg");
   const content = String(code.content || "");
-  const description = block.payload?.description
-    ? String(block.payload.description)
-    : "";
+  const description = captionOf(block.payload);
   const chartType = block.payload?.chart_type
     ? String(block.payload.chart_type)
     : "";
@@ -74,7 +73,7 @@ export default function FigureBlock({ block }: FigureBlockProps) {
     presentation: {
       title: "",
       description,
-      alt_text: description,
+      alt_text: description || block.title || "",
       aspect_ratio: "",
     },
     interaction: { events: [] },

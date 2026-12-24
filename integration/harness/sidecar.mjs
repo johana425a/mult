@@ -3,7 +3,7 @@ import { readFile, mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
-import { createHost, COMMIT } from './host.mjs';
+import { createHost, COMMIT, deepSeekConnection } from './host.mjs';
 import { requestCredential } from './credentials.mjs';
 import { convertRequest, failureInfo, openAiResponse } from './protocol.mjs';
 import { workspaceRequest } from './workspace_http.mjs';
@@ -12,6 +12,11 @@ import { interactionRequest } from './interaction_http.mjs';
 import sharp from 'sharp';
 import { deploymentProtectedPaths } from './deployment_policy.mjs';
 import { executionError } from './execution_errors.mjs';
+import { answerModelRequest, ModelConnections } from './model_connections.mjs';
+import { relayModelRequest } from './model_relay.mjs';
+import { modelSeats, tellAsked, WORK_HEADER, workOf } from './model_seats.mjs';
+import { createBackgroundWork, fail } from './background_work.mjs';
+import { backgroundWorkRequest } from './background_work_http.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 // A new process has a fresh in-memory route table even on the same port.
@@ -38,15 +43,25 @@ async function rpc(path, body, signal) {
   }
   return response.json();
 }
-const host = await createHost({ profile, sessions: join(profile, 'sessions'), port,
+const MODEL_PATH = '/model/v1';
+/** One count of the requests to every model connection, whoever asks (ADR 0104). */
+const seats = modelSeats();
+/** The one list of what goes on behind the screens. A disk that does not take it must not
+ * keep the app from opening: the backend then does its work without the list. */
+const ledger = await createBackgroundWork({ directory: join(profile, 'background-work'), seats,
+  send: async () => { throw fail('WORK_SENDER_MISSING', 501); } }).catch(error => { console.error('Background work has no list:', error.code ?? error.name); return null; });
+const connections = new ModelConnections({ seats, readCalls: (body, signal) => rpc('/api/harness/internal/model-read-calls', body, signal) });
+const host = await createHost({ seats, profile, sessions: join(profile, 'sessions'), port,
   python: process.env.DEEPSTEAM_HARNESS_PYTHON, credentialHelper: join(here, 'credential_store.py'),
   documentHelper: join(dirname(dirname(here)), 'scripts', 'workspace_document_reader.py'),
   chromium: process.env.DEEPSTEAM_CHROMIUM,
   protectedPaths: deploymentProtectedPaths(dirname(dirname(here)), process.env.DEEPSTEAM_STATE_ROOT, tokenFile),
   async resolveWorkspaceRoute(llm_selection = null, signal) {
     const selected = await rpc('/api/harness/internal/workspace-provider', { llm_selection }, signal);
+    // The plan holds the provider's keys. It stays here; the route only names the endpoint (ADR 0100).
+    if (selected.connection) connections.open(selected.model, selected.api_key, selected.connection);
     return { provider: selected.provider, model: selected.model, route_id: selected.route_id,
-      base_url: selected.base_url, vision_verified: selected.vision_verified, vision_supported: selected.vision_supported,
+      base_url: selected.connection ? `http://127.0.0.1:${port}${MODEL_PATH}` : selected.base_url, vision_verified: selected.vision_verified, vision_supported: selected.vision_supported,
       context_window: selected.context_window, max_output_tokens: selected.max_output_tokens,
       context_window_source: selected.context_window_source,
       resolved_model: selected.resolved_model, llm_selection: selected.llm_selection ?? llm_selection,
@@ -59,6 +74,9 @@ const host = await createHost({ profile, sessions: join(profile, 'sessions'), po
   },
   async resolveWorkspaceSearchStatus(llm_selection = null) {
     return rpc('/api/harness/internal/workspace-search-status', { llm_selection });
+  },
+  async recordModelCalls(calls) {
+    await rpc('/api/harness/internal/model-calls', { calls });
   },
   async searchWeb(query, signal) {
     return rpc('/api/harness/internal/web-search', { query }, signal);
@@ -95,15 +113,55 @@ async function visionProbe(provider, model, signal) {
 function accountView(state) {
   return { ...state, authenticated: state.status === 'credential-stored', login_pending: Boolean(state.attempt && ['initializing', 'waiting-browser', 'exchanging', 'committing'].includes(state.attempt.phase)), attempt_id: state.attempt?.id ?? null, authorization_url: state.attempt?.authorizeUrl, expires_at: state.attempt?.expiresAt, error_code: state.attempt?.errorCode };
 }
+/** The agent's own endpoint for a provider that the Host calls itself. */
+async function modelRequest(req, res, guard) {
+  const controller = new AbortController(); controllers.add(controller);
+  const disconnect = () => { if (!res.writableEnded) controller.abort(); };
+  res.once('close', disconnect);
+  try {
+    const body = await bodyOf(req, TASK_BODY_LIMIT);
+    const plan = connections.authorized(body.model, guard);
+    if (!plan) return json(res, { error: { code: 'model_execution_expired', message: 'The model task expired. Start again; no other model will be substituted.' } }, 409);
+    if (!Array.isArray(body.messages) || !body.messages.length) return json(res, { error: { code: 'INVALID_REQUEST' } }, 422);
+    await answerModelRequest(connections, plan, body, res, controller.signal);
+  } catch (error) {
+    if (!res.headersSent && !res.destroyed) json(res, { error: executionError(error, 'host_request') }, error.status ?? 502);
+  } finally { controllers.delete(controller); res.removeListener('close', disconnect); }
+}
+/** A request that the backend has built, on its way to the provider. */
+async function relayRequest(req, res) {
+  const controller = new AbortController(); controllers.add(controller);
+  const disconnect = () => { if (!res.writableFinished) controller.abort(); };
+  res.once('close', disconnect);
+  try { await relayModelRequest(req, res, controller.signal, seats); }
+  finally { controllers.delete(controller); res.removeListener('close', disconnect); }
+}
+/** The list of background work, for the backend that does it. Its refusals carry their own names. */
+async function backgroundRequest(req, res, path) {
+  const controller = new AbortController();
+  const disconnect = () => { if (!res.writableEnded) controller.abort(); };
+  res.once('close', disconnect);
+  try {
+    if (!ledger) throw fail('WORK_NOT_SAVED', 507);
+    const body = req.method === 'POST' ? await bodyOf(req) : {};
+    const answer = await backgroundWorkRequest(ledger, req.method, path, new URL(req.url, 'http://127.0.0.1').searchParams, body, controller.signal);
+    if (!res.destroyed) json(res, answer?.value ?? { error: { code: 'NOT_FOUND' } }, answer ? 200 : 404);
+  } catch (error) {
+    if (!res.headersSent && !res.destroyed) json(res, { error: { code: error.code ?? 'WORK_ERROR', message: error.message } }, error.status ?? 500);
+  } finally { res.removeListener('close', disconnect); }
+}
 async function route(req, res) {
   const path = new URL(req.url, 'http://127.0.0.1').pathname;
   if (path === '/health' && req.method === 'GET') return json(res, { healthy: !closing, instance_id: instanceId, protocol: 2, implementation: 'official-harness-plugins', version: '0.2.1-alpha.2', source_commit: COMMIT, port, active: ['cordis', 'deepseek-account-platform', 'llm-deepseek-account', 'llm-deepseek-api-key', 'llm-pi-ai', 'agent-loop', 'session-persistence-jsonl', 'workspace-files-search-shell', 'authorized-tasks', 'durable-execution-tasks', 'source-ledger', 'lazy-capabilities', 'tool-web', 'web-fetch-http', 'web-search-deepseek', 'user-questions', 'tool-ask-user', 'plan-mode', 'tool-present', 'workspace-changes'] });
   if (req.headers.origin !== undefined) return json(res, { error: { code: 'BROWSER_ORIGIN_DENIED', message: 'Use the local application gateway' } }, 403);
   let selected;
   const presented = bearer(req);
+  if (path === MODEL_PATH + '/chat/completions' && req.method === 'POST') return modelRequest(req, res, presented);
   if (path.startsWith('/v1/')) selected = [...routes.values()].find(value => same(presented, value.guard));
   if (!same(presented, token) && !selected) return json(res, { error: { code: 'UNAUTHORIZED', message: 'Internal authentication required' } }, 401);
   if (closing) return json(res, { error: { code: 'HOST_CLOSING' } }, 503);
+  if (path === MODEL_PATH + '/relay' && req.method === 'POST' && same(presented, token)) return relayRequest(req, res);
+  if (path.startsWith('/background-work') && same(presented, token)) return backgroundRequest(req, res, path);
   const controller = new AbortController(); controllers.add(controller);
   const disconnect = () => { if (!res.writableEnded) controller.abort(); };
   res.once('close', disconnect);
@@ -201,7 +259,10 @@ async function route(req, res) {
       const provider = selected.route === 'account' ? 'deepseek-account' : 'deepseek-official';
       const signal = host.requestSignal(selected.route, controller.signal);
       const converted = await convertRequest({ ...body, provider, model: selected.model }, ctx);
-      return await requestCredential.run({ apiKey: secret.api_key }, () => openAiResponse(ctx, { ...converted, provider, model: selected.model, publicModel: body.model, signal }, res, Boolean(body.stream)));
+      return await requestCredential.run({ apiKey: secret.api_key, work: workOf(req.headers[WORK_HEADER]) }, () => {
+        tellAsked(res, deepSeekConnection(provider), selected.model);
+        return openAiResponse(ctx, { ...converted, provider, model: selected.model, publicModel: body.model, signal }, res, Boolean(body.stream));
+      });
     }
     if (path === '/shutdown' && req.method === 'POST') { json(res, { stopping: true }); setImmediate(shutdown); return; }
     return json(res, { error: { code: 'NOT_FOUND' } }, 404);
@@ -218,6 +279,7 @@ ctx.effect(() => ctx.webServer.registerFallback(route));
 async function shutdown() {
   if (closing) return; closing = true;
   for (const controller of controllers) controller.abort();
+  await ledger?.close();
   await ctx.fiber.dispose(); process.exit(0);
 }
 // A promise nobody awaited (a late notice from a closed session, a provider

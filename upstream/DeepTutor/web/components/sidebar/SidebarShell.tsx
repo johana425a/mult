@@ -283,7 +283,7 @@ export function SidebarShell({
                 );
               })}
               {renderedFooter}
-              <VersionBadge onNavigate={closeDrawerOnNav} />
+              <VersionBadge compact onNavigate={closeDrawerOnNav} />
             </div>
           </div>
         </div>

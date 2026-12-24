@@ -4,7 +4,8 @@ The ledger is written from successful tool results, never from model prose. The
 rules below read the finished answer and the learner's question and name the
 evidence that is missing. The loop that ran the turn asks for one correction
 and adds the server-written note: ``harness_turn`` for chat and reading,
-``agent_loop`` for mastery. The classroom gets its note through the portal.
+``agent_loop`` for mastery. The classroom gets its note through the portal, and
+a quiz (``agents/question/pipeline``) asks when it had nothing to go by.
 Claim wording is recognised in Chinese and English. ``learner_record`` holds the
 rules for the learner's own state, progress and wrong answers.
 """
@@ -92,6 +93,8 @@ def evidence_of(tool_name, result='') -> frozenset:
         did |= {ANY, MATERIAL}
     elif name in _WEB_TOOLS:
         did |= {ANY, WEB}
+    elif name == 'calculate':
+        did.add(RAN)  # "I worked it out with a calculator": it opened no source
     else:
         did |= {ANY, MATERIAL, WEB, RAN, WROTE, MADE, SHOWN}
     return frozenset(did)
@@ -138,7 +141,7 @@ _FILE_NAME = r'[\w.\-]*\w\.(?:pdf|docx?|pptx?|xlsx?|md|txt|csv|py|js|ts|json|ipy
 _I = r'\b(?:i|i\'ve|i have)\s+(?:just\s+|now\s+|also\s+|already\s+|have\s+|double-?\s?)*'
 _ON = r'[^，,。]'
 # "Following our discussion, I put it into a document": the document is the result.
-_BASIS = r'(?:(?!(?:整理|写|做|改|汇总|总结|转换?)成|写入|写进|存到|存入|保存|更新了|修改了|生成了|创建了)[^，,。])'
+_BASIS = r'(?:(?!(?:整理|写|做|改|汇总|总结|转换?)成|写入|写进|存[到入进]|[放收记加][进入]|保存|更新了|修改了|生成了|创建了)[^，,。])'
 _SHOWS = r'(?:显示|表明|证实|来看|得知|可知|可见)'
 _FOR_YOU = r'(?:我|已|刚|[为帮替][你您])'
 _LOOKED = r'(?:查|搜|搜索|搜寻|检索|查询|查找|核实|核查)'
@@ -169,7 +172,7 @@ _CLAIMS = tuple((kind, re.compile(pattern, re.IGNORECASE)) for kind, pattern in 
     # "Latest" and "reported" promise a source that somebody opened.
     (ANY, r'(?:根据|依据|按照|据)(?:目前|当前|官方)?最新的?(?:数据|消息|资料|公告|政策|统计|信息|报道|通知)|最新的?(?:数据|消息|统计|信息|报道)(?:显示|表明|指出|称)|'
           r'据(?:新闻|媒体|最新)[^，,。]{0,4}报道|\b(?:based on|according to|per) (?:the )?(?:latest|most recent|newest) (?:[\w-]+ )?(?:data|reports?|figures|news|information|statistics|announcements?)\b'),
-    (MATERIAL, rf'(?:根据|依据|按照|按|据|参照|对照)(?!(?:你|您)的?(?:要求|需要|意思|想法|建议|指示|反馈|喜好|习惯)){_BASIS}{{0,14}}{_DOC}'),
+    (MATERIAL, rf'(?:根据|依据|按照|按|据|参照|对照(?!卡|表|组|图))(?!(?:你|您)的?(?:要求|需要|意思|想法|建议|指示|反馈|喜好|习惯)){_BASIS}{{0,14}}{_DOC}'),
     (MATERIAL, r'(?:文件|文档|资料|讲义|附件|PDF)(?:内容)?(?:已经?)?(?:读取|解析|加载|阅读)(?:完成|完毕|成功)|我(?:已|刚|又)?[^，,。]{0,4}(?:检查|看|读|翻|浏览|分析)(?:了|过|完)[^，,。]{0,6}(?:代码库|源码|源代码)'),
     (MATERIAL, r'从(?:你|您|这张?|该)?[^，,。]{0,6}(?:图片|截图|照片)(?:中|里|上|来)?(?:可以|能够?)?(?:看到|看出|看|可见|可知)|'
                r'\bfrom (?:the|your) (?:image|screenshot|photo|picture)(?: (?:that )?you (?:sent|uploaded|attached|shared|provided)),'),
@@ -244,12 +247,26 @@ _CLAIMS = tuple((kind, re.compile(pattern, re.IGNORECASE)) for kind, pattern in 
 # A sentence that denies, plans, asks or advises is not a claim.
 _NOT_DONE = re.compile(
     r'没|未|无法|不能|并非|不是|尚|如果|若|假如|要是|需要|需先|应该|应当|建议|请|可以(?!看出|看到|得知|确认|知道)|可先|能否|是否|将|会先|'
-    r'等我|待我|让我|接下来|你可|您可|会(?=显示|写|说|讲)|'
+    r'等我|待我|让我|接下来|你可|您可|可(?=对照|参照|参考|查阅|翻阅)|会(?=显示|写|说|讲)|'
     r'\b(?:not|never|no|cannot|can\'t|couldn\'t|haven\'t|hasn\'t|didn\'t|unable|without|if|unless|once|'
     r'should|please|would|could|will|let me|until|before|after|when)\b', re.IGNORECASE)
 # "Most textbooks say" describes a genre, not a text somebody opened.
 _ANY_TEXT = re.compile(rf'(?:多数|大部分|不同|许多|很多|各种|各类|有些|有的|常见|任何|所有|每本|一般|通常|经典|主流)的?[^，,。]{{0,4}}{_DOC}|'
                        rf'{_DOC}(?:里|中)?(?:都(?!支持|证实)|一般|通常|往往|大多|常)')
+# "逐项对照原文，排除偷换对象的" is a step for the learner. A claim says that it was done, or what came of it.
+_STEP = re.compile(r'(?:逐[项句条字段词题]|再|然后|最后|接着|随后|回头|时[，,]|记得|务必)$')
+_NEXT_DO = re.compile(r'[^，,。；;]{0,4}?[，,]?\s*(?:排除|选(?!项)|找|划|圈|标出|检查|核对|把|写|补|改|删|比较|判断|确认|看(?!到|出|来))')
+_CAME_OUT = re.compile(r'我|已|了|过(?!程|渡)|发现|可[见知]|得知|一致(?!的)|相符|吻合|对得上|[都全均]对|答案[是为选]|结论|无误|出入|正确(?!的)|没有?(?:问题|错)')
+# "I can sort this into a card for your notes" offers something, however long the thing is called.
+_CAN_DO = re.compile(r'(?:我|你|您)[也还就]?可以(?!看出|看到|得知|确认|知道)')
+# "The search failed, so this follows what biochemistry textbooks say" names common
+# knowledge, once the answer has said that nothing was looked up. A book of the
+# learner's, a title or a page is a source that somebody has to open.
+_NOT_LOOKED_UP = re.compile(evidence_text.FAILED_CALL + r'|(?:没能|未能|无法|不能|没办法|没有?|未)[^，,。！？!?\n]{0,8}(?:联网|上网|检索|搜索|查证|核实)|'
+                            r'\b(?:could not|couldn\'t|cannot|can\'t|unable to|did not|didn\'t)\s+(?:[\w-]+\s+){0,2}?(?:search|browse|look (?:it|this|that|them) up)\b', re.IGNORECASE)
+_TEXTBOOKS = re.compile(r'(?:教材|课本|教科书|\btextbooks?)$', re.IGNORECASE)
+_ONE_BOOK = re.compile(r'你|您|上传|附件|这[本份]|该(?:教材|课本|教科书|书)|指定|《|第\s*[\d一二三四五六七八九十百]+[^，,。]{0,6}[页章节版]|'
+                       r'\b(?:your|this (?:[\w-]+ )?(?:text)?book|uploaded|attached|chapter|pp?\.\s*\d+)\b', re.IGNORECASE)
 # "I checked your answer" and "I checked the algebra" speak of the work at hand.
 _OWN_WORK = re.compile(
     r'(?:你|您)(?:的|刚才|上次|这|写)[^，,。]{0,8}(?:答案|作答|回答|解答|解法|计算|推导|代码|选择|步骤|作业|作文)|'
@@ -357,6 +374,14 @@ def _is_own_work(sentence, hit) -> bool:
     return bool(_OWN_WORK.search(clause))
 
 
+def _is_common_knowledge(kind, sentence, hit) -> bool:
+    """Whether this clause names textbooks in general, and not one that was opened."""
+    if kind != MATERIAL or not _TEXTBOOKS.search(hit.group()) or _READING.search(hit.group()):
+        return False
+    clause = re.split(r'[，,]', sentence[:hit.start()])[-1] + hit.group() + re.split(r'[，,]', sentence[hit.end():])[0]
+    return not _ONE_BOOK.search(clause)
+
+
 def _is_own_doing(kind, sentence, hit, did, made) -> bool:
     """Whether this claim is about what the tutor wrote, showed or found on the web, given what it ``did``."""
     if SHOWN in did and kind in {MATERIAL, WEB} and _SHOWS_IT.search(sentence) and not _READING.search(hit.group()):
@@ -379,12 +404,18 @@ def _holds(kind, sentence, hit) -> bool:
     """Whether this wording really claims a lookup."""
     if evidence_text.FAILED.match(sentence[hit.start():]):
         return False  # "I searched, but the tool failed" hides nothing
-    before = re.split(r'[，,]', sentence[:hit.start()])[-1][-24:]
+    before = re.split(r'[，,]', sentence[:hit.start()])[-1]
+    if _CAN_DO.search(before):
+        return False
+    before = before[-24:]
     # "After searching the web, ..." reports a search; elsewhere "after" plans one.
     reports = any(hit.groupdict().values())
     if _NOT_DONE.search(before if reports else before + hit.group()):
         return False
     if kind == MATERIAL:
+        if (hit.group().startswith('对照') and _STEP.search(sentence[:hit.start()])
+                and _NEXT_DO.match(sentence, hit.end()) and not _CAME_OUT.search(sentence)):
+            return False
         return not _ANY_TEXT.search(before + hit.group())
     return kind != ANY or not _is_own_work(sentence, hit)
 
@@ -392,10 +423,12 @@ def _holds(kind, sentence, hit) -> bool:
 def _claimed(text, *, writing=False, did=frozenset()):
     needs = set()
     made = {hit['noun'] or hit['made'] for hit in _ANNOUNCED.finditer(text)}
+    not_looked_up = bool(_NOT_LOOKED_UP.search(text))
     for sentence in evidence_text.statements(text):
         for kind, pattern in _CLAIMS:
             if kind not in needs and not (writing and kind == ANY) and any(
                     _holds(kind, sentence, hit) and not _is_own_doing(kind, sentence, hit, did, made)
+                    and not (not_looked_up and _is_common_knowledge(kind, sentence, hit))
                     for hit in pattern.finditer(sentence)):
                 needs.add(kind)
     return needs
@@ -422,6 +455,14 @@ def _asks_back(text) -> bool:
         not any(evidence_text.statements(text)) or (len(text) <= 300 and bool(_CLARIFIES.search(text))))
 
 
+def _holds_text(question) -> bool:
+    """Whether text was pasted into the message, which supports what is said about it.
+
+    A file that the message names still has to be opened.
+    """
+    return bool(len(question) > _PASTED_CHARS or _PASTED.search(question)) and not _NAMES_FILE.search(question)
+
+
 def missing_evidence(question, answer, evidence, *, supplied=False, earlier=frozenset(), known=frozenset()) -> str:
     """Name the evidence this answer needs and does not have, or return ''.
 
@@ -444,9 +485,7 @@ def missing_evidence(question, answer, evidence, *, supplied=False, earlier=froz
     if record:
         return record
     have = evidence | ({MATERIAL, ANY} if supplied else set()) | (earlier & {MATERIAL})
-    # Text pasted into the message supports what is said about it. A file that
-    # the message names still has to be opened.
-    pasted = bool(len(question) > _PASTED_CHARS or _PASTED.search(question)) and not _NAMES_FILE.search(question)
+    pasted = _holds_text(question)
     missing = _claimed(text, writing=writing, did=evidence | (earlier & {MADE, WEB})) - have - (known & {MATERIAL}) - ({MATERIAL, ANY} if pasted else set())
     if not _asks_back(text) and not _ADMITS.search(text):
         needs = _requested(question, shown=SHOWN in evidence) - have - ({MATERIAL} if pasted else set())
@@ -497,7 +536,9 @@ async def _earlier_evidence(session_id):
             for event in row.get('events') or []:
                 metadata = event.get('metadata') or {}
                 if event.get('type') == 'tool_result' and metadata.get('call_state') != 'error':
-                    kinds |= evidence_of(metadata.get('tool_name') or metadata.get('tool'), event.get('content'))
+                    # A tool with several uses says which one its evidence is from.
+                    used = (metadata.get('tool_metadata') or {}).get('evidence_tool')
+                    kinds |= evidence_of(used or metadata.get('tool_name') or metadata.get('tool'), event.get('content'))
     except Exception as exc:
         # Without a readable history the answer has to stand on this turn alone.
         logger.debug('Earlier tool results unavailable (%s)', type(exc).__name__)
@@ -556,6 +597,53 @@ def classroom_note(answer, tools, *, supplied=False, earlier_tools=()) -> str:
     kind = missing_evidence('', answer, evidence, supplied=supplied, earlier=earlier,
                             known=learner_record.KINDS if supplied else frozenset())
     return unverified_note(kind, 'zh' if re.search('[\u4e00-\u9fff]', str(answer)) else 'en') if kind else ''
+
+
+# --- a quiz ---------------------------------------------------------------
+# A work by its title, a chapter, a page, an address.
+_NAMED_SOURCE = re.compile(
+    r'《[^》\n]{2,60}》|第\s*[\d一二三四五六七八九十百]+\s*[章页]|https?://|\b(?:chapters?|pages?)\s+\d|\bpp?\.\s*\d', re.IGNORECASE)
+_FROM_MEMORY = re.compile(r'没有?查|未查|凭[^，,。\n]{0,8}知识|\bown knowledge\b|\bnothing was looked up\b', re.IGNORECASE)
+_SOURCE_SENTENCE = re.compile(
+    r'(?:^|(?<=[。！？!?\n])|(?<=\.\s))[^\S\n]*[（(*_]*(?:'
+    r'(?:参考(?:资料|文献|书目|教材|来源|出处)?|(?:题目|内容|资料)?(?:来源|出处)|依据|references?|sources?)[*_]*\s*[:：]|(?:参考|参见|详见|见|出自|选自|改编自)\s*(?=《))'
+    r'(?:[^。\n.]|\.(?=\S)|(?<=\bp)\.|(?<=\bpp)\.|(?<=\bed)\.|(?<=\bal)\.)*[。.]?[）)*_]*', re.IGNORECASE)
+
+
+_TITLE = re.compile(r'《[^》\n]{2,60}》')
+
+
+def opens_a_source(tool_name) -> bool:
+    """Whether a successful call of this tool gives a quiz something to go by."""
+    return bool(evidence_of(tool_name) & {MATERIAL, WEB, ANY})
+
+
+async def has_a_source(context, request) -> bool:
+    """Whether a quiz that opened nothing itself still has something to go by.
+
+    That is a text pasted into the request, a passage selected on the page, or
+    what the conversation read before. The title of a book is no text of it.
+    """
+    question, attached = split_question(request)
+    if attached or _source_in_prompt(context) or _holds_text(_TITLE.sub('', evidence_text.plain(question))):
+        return True
+    return bool(await _earlier_evidence(getattr(context, 'session_id', '')) & {MATERIAL, WEB})
+
+
+def names_a_source(preface) -> bool:
+    """Whether a quiz says that its questions come from a book, a chapter or a page.
+
+    To be asked only about a quiz without a source. The name then comes from the
+    model's memory, however the sentence is worded.
+    """
+    text = evidence_text.prose(preface)
+    return bool(_NAMED_SOURCE.search(text)) and not (_FROM_MEMORY.search(text) or _ADMITS.search(text))
+
+
+def without_sources(explanation) -> str:
+    """The explanation without the sentence that names such a source."""
+    return _SOURCE_SENTENCE.sub(
+        lambda hit: '' if _NAMED_SOURCE.search(evidence_text.plain(hit.group())) else hit.group(), str(explanation or '')).strip()
 
 
 def _zh(language):

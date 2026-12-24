@@ -19,6 +19,7 @@ const { createCapabilities } = await import('../capabilities.mjs');
 const { installExtensionTools } = await import('../extensions.mjs');
 const { installRepairTools } = await import('../repairs.mjs');
 const { createInteractionSurfaces } = await import('../interaction_surfaces.mjs');
+const { installSurfaceTools } = await import('../surface_tools.mjs');
 
 const python = (() => {
   for (const candidate of [process.env.DEEPSTEAM_HARNESS_TEST_PYTHON, 'python3', 'python']) {
@@ -142,6 +143,16 @@ test('capabilities: browser tools refuse local targets and MCP tools follow the 
   assert.equal(reason({ name: 'mcp__playwright-mcp__browser_click', agent }), undefined);
 });
 
+test('arithmetic has a tool of its own, so it needs no command and no card (ADR-0088)', async () => {
+  const ctx = fakeContext();
+  await installSurfaceTools(ctx, { context: () => ({}) });
+  const tool = ctx.registered.get('calculate');
+  assert.deepEqual(tool.execute({ units: 'none', steps: ['Km = 3 / 0.75'] }, {}), { results: [{ name: 'Km', value: 4 }] });
+  assert.equal(tool.isConcurrencySafe(), true);
+  assert.match(ctx.registered.get('exec').description, /calculate, and to list or read files glob, catalog_workspace, read or read_document: these need no permission/);
+  assert.equal(policy.hostRequirement('calculate', {}, 'workspace').kind, 'allow');
+});
+
 test('extensions: nothing installs, restores or is removed without Full computer access', async () => {
   const root = await mkdtemp(join(tmpdir(), 'extensions-'));
   const skill = join(root, 'skill'); await mkdir(skill); await writeFile(join(skill, 'SKILL.md'), '# Fixture');
@@ -231,6 +242,8 @@ test('interaction surfaces refuse a model question that borrows a host id', asyn
   assert.equal((await pre({ name: 'load_harness_tools', agent, arguments: { capability: 'mcp' } }, async () => 'next')).kind, 'deny');
   assert.equal((await pre({ name: 'load_harness_tools', agent, arguments: { capability: 'computer' } }, async () => 'next')).kind, 'deny');
   assert.equal(await pre({ name: 'load_harness_tools', agent, arguments: { capability: 'skills' } }, async () => 'next'), 'next');
+  assert.equal((await pre({ name: 'exec', agent, arguments: { code: '1 + 1' } }, async () => 'next')).kind, 'deny');
+  assert.equal(await pre({ name: 'calculate', agent, arguments: { units: 'none', steps: ['1 + 1'] } }, async () => 'next'), 'next');
   planning = false;
   const ask = ctx.handlers['user-questions/request'][0];
   const events = [{ type: 'tool/call', seq: 3, data: { callId: 'c1', name: 'ask_user_question' } }];
@@ -251,11 +264,19 @@ test('a host approval card is granted only with the nonce issued with it', async
   ctx.agents = { get: id => id === agent.id ? agent : undefined, roots: () => [agent] };
   const surface = await createInteractionSurfaces(ctx, { profile: await mkdtemp(join(tmpdir(), 'surface-')),
     workspaces: { questionBinding: () => null, events: async () => ({ session: {} }), assertInteractive: async () => {} } });
+  // A card is stored before it is shown, and a slow disk takes longer than any fixed wait.
+  const shown = async () => {
+    for (let tries = 0; tries < 400; tries++) {
+      const [record] = (await surface.state(agent.id, { panel_poll: true })).pending_questions;
+      if (record) return record;
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    throw new Error('The card did not appear within 10 seconds');
+  };
   const ask = ctx.handlers['user-questions/request'][0];
   const card = policy.hostCard('repair_check', false, ['manage_repair verify']);
   const granted = ask({ agent, wait: { callId: 'cmd1' }, questions: [card] }, async () => {});
-  await new Promise(resolve => setTimeout(resolve, 50));
-  const [record] = (await surface.state(agent.id, { panel_poll: true })).pending_questions;
+  const record = await shown();
   assert.equal(record.host_permission, true);
   assert.match(record.answer_nonce, /^[a-f0-9]{32}$/);
   const allow = { answers: [{ id: card.id, selected: [card.options[1].label] }] };
@@ -265,8 +286,7 @@ test('a host approval card is granted only with the nonce issued with it', async
   assert.equal(policy.approvedOnce(await granted, card), true);
   // Declining needs no nonce.
   const declined = ask({ agent, wait: { callId: 'cmd2' }, questions: [card] }, async () => {}).catch(cause => cause);
-  await new Promise(resolve => setTimeout(resolve, 50));
-  const [second] = (await surface.state(agent.id, { panel_poll: true })).pending_questions;
+  const second = await shown();
   assert.equal((await surface.answer(agent.id, second.id, { cancel: true })).cancelled, true);
   assert.equal((await declined).code, 'ASK_CANCELLED');
 });

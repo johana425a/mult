@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
 import sys
 import urllib.request
@@ -39,11 +40,27 @@ def file_hashes(state: Path) -> dict:
     return result
 
 
-def get(url: str):
-    request = urllib.request.Request(url)
+def get(url: str, token: str | None = None):
+    request = urllib.request.Request(url, headers={"Authorization": "Bearer " + token} if token else {})
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     with opener.open(request, timeout=20) as response:
         return response.status, response.read().decode("utf-8", "replace")
+
+
+def unchanged(expected: dict, before: dict) -> tuple[bool, list]:
+    """Whether the older installation is byte for byte as it was, except for
+    files that the test itself wrote there in the older app's name."""
+    after = file_hashes(Path(expected["state_root"]))
+    ignored = set(expected.get("written_by_the_old_app", []))
+    changed = sorted(name for name in (set(before) | set(after)) - ignored if before.get(name) != after.get(name))
+    return not changed, changed[:10]
+
+
+def report(results: dict, target: Path) -> int:
+    target.write_text(json.dumps(results, indent=2, ensure_ascii=False), encoding="utf-8")
+    for name, value in results.items():
+        print(f"{value.split(':', 1)[0]:8} {name}{(' -' + value.split(':', 1)[1]) if ':' in value else ''}")
+    return 1 if any(value.startswith("FAIL") for value in results.values()) else 0
 
 
 def check(new_root: Path, expected: dict, before: dict) -> dict:
@@ -111,9 +128,16 @@ def check(new_root: Path, expected: dict, before: dict) -> dict:
     settings = state / "runtime" / "deeptutor-home" / "data" / "user" / "settings"
     interface = json.loads((settings / "interface.json").read_text(encoding="utf-8-sig"))
     record("interface language copied", interface.get("language") == "zh", interface.get("language"))
-    profiles = json.loads((settings / "model_catalog.json").read_text(encoding="utf-8-sig"))["services"]["llm"]["profiles"]
-    custom = [p for p in profiles if p.get("id") == "ci-custom"]
-    record("plain-text key not carried over", custom and custom[0].get("api_key") == "", custom and custom[0].get("api_key"))
+    catalog_text = (settings / "model_catalog.json").read_text(encoding="utf-8-sig")
+    record("custom model connection copied", '"ci-custom"' in catalog_text)
+    record("no readable key in the new version", expected["plain_key"] not in catalog_text)
+    try:
+        from portal.storage import protect
+        sealed = re.findall(r'"api_key_protected":\s*"([^"]+)"', catalog_text)
+        opened = {json.loads(protect(value, decrypt=True)) for value in sealed}
+        record("the learner's key arrived sealed for this Windows account", expected["plain_key"] in opened)
+    except Exception as error:  # noqa: BLE001
+        record("the learner's key arrived sealed for this Windows account", False, type(error).__name__)
     import sqlite3 as _sqlite
     catalog = state / "runtime" / "deeptutor-home" / "data" / "user" / ".runtime" / "workspaces.sqlite3"
     if catalog.is_file():
@@ -133,15 +157,26 @@ def check(new_root: Path, expected: dict, before: dict) -> dict:
             record(f"{name} is this install's own", path.read_bytes() != (old_state / "runtime/harness-state" / name).read_bytes()
                    if (old_state / "runtime/harness-state" / name).exists() else True)
 
-    after = file_hashes(old_state)
-    changed = sorted(name for name in set(before) | set(after) if before.get(name) != after.get(name))
-    record("older installation unchanged", not changed, changed[:10])
+    record("older installation unchanged", *unchanged(expected, before))
 
     try:
         status, _body = get("http://127.0.0.1:3791/api/status")
         record("new version serves after the move", status == 200, status)
     except Exception as error:  # noqa: BLE001
         record("new version serves after the move", False, type(error).__name__)
+    # Without its Host the app opens and lists every chat, but answers none (issue 67).
+    try:
+        status, body = get("http://127.0.0.1:3796/health")
+        record("the Harness Host runs after the move", status == 200 and json.loads(body).get("healthy") is True, status)
+    except Exception as error:  # noqa: BLE001
+        record("the Harness Host runs after the move", False, type(error).__name__)
+    filed = expected["harness_chat"]
+    try:
+        token = (state / "runtime" / "harness-state" / "control-token").read_text(encoding="utf-8").strip()
+        _status, body = get(f"http://127.0.0.1:3796/sessions/{filed['session']}/events", token)
+        record("a chat of the older version opens in the Harness", filed["question"] in body and filed["answer"] in body, body[:300])
+    except Exception as error:  # noqa: BLE001
+        record("a chat of the older version opens in the Harness", False, error)
     return results
 
 
@@ -149,13 +184,9 @@ def main() -> int:
     if sys.argv[1] == "hash":
         Path(sys.argv[3]).write_text(json.dumps(file_hashes(Path(sys.argv[2])), indent=1), encoding="utf-8")
         return 0
-    new_root, expected, before, report = (Path(sys.argv[2]), json.loads(Path(sys.argv[3]).read_text(encoding="utf-8")),
+    new_root, expected, before, target = (Path(sys.argv[2]), json.loads(Path(sys.argv[3]).read_text(encoding="utf-8")),
                                           json.loads(Path(sys.argv[4]).read_text(encoding="utf-8")), Path(sys.argv[5]))
-    results = check(new_root, expected, before)
-    report.write_text(json.dumps(results, indent=2, ensure_ascii=False), encoding="utf-8")
-    for name, value in results.items():
-        print(f"{value.split(':', 1)[0]:8} {name}{(' -' + value.split(':', 1)[1]) if ':' in value else ''}")
-    return 1 if any(value.startswith("FAIL") for value in results.values()) else 0
+    return report(check(new_root, expected, before), target)
 
 
 if __name__ == "__main__":

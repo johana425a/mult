@@ -37,7 +37,7 @@
 @container feature-page (min-width: 520px) {
   .dt-page-grid-2,
   .dt-page-grid-3,
-  .dt-page-grid-5 {
+  .dt-page-grid-4 {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
@@ -58,14 +58,14 @@
 
 @container feature-page (min-width: 800px) {
   .dt-page-grid-3,
-  .dt-page-grid-5,
   .dt-page-grid-board {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 
-@container feature-page (min-width: 1040px) {
-  .dt-page-grid-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+/* Four cards go two by two or all in one row, never three and one. */
+@container feature-page (min-width: 960px) {
+  .dt-page-grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 
 @layer base {
@@ -270,6 +270,17 @@
     -webkit-backdrop-filter: blur(8px);
     border: 1px solid rgba(255, 255, 255, 0.1);
     box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
+  }
+
+  /* Its cards are glass: what lies below shows through. A menu, a panel or a
+     dialog lies over other text, so it takes the ground of the popovers. */
+  .theme-glass
+    :is(
+      :where(.absolute, .fixed, .sticky, .fixed.inset-0 > *)[class~="bg-[var(--card)]"],
+      [class~="bg-[var(--card)]/92"],
+      [class~="bg-[var(--card)]/95"]
+    ) {
+    background-color: var(--popover);
   }
 
   @media (min-width: 768px) {
@@ -738,13 +749,18 @@
 }
 
 /* ─── Subscript / Superscript ─── */
+.prose sub,
+.prose sup {
+  font-size: 0.75em;
+  /* The reset moves them too, and both together tore "10⁻⁶" apart. */
+  position: static;
+}
+
 .prose sub {
-  @apply text-[0.75em];
   vertical-align: sub;
 }
 
 .prose sup {
-  @apply text-[0.75em];
   vertical-align: super;
 }
 
@@ -805,7 +821,7 @@
 
 /* ─── Blockquote ─── */
 .prose blockquote {
-  @apply border-l-[3px] pl-4 italic my-4;
+  @apply border-l-[3px] pl-4 my-4;
   border-color: var(--muted-foreground);
   color: var(--muted-foreground);
 }
@@ -1896,4 +1912,12 @@ div.animate-pulse:empty:not(.rounded-full)::after {
   > .md-renderer.prose
   > p:not(:has(br, .katex-display)) {
   white-space-collapse: preserve-breaks;
+}
+
+/* A formula wider than the answer is scrolled instead of cut off at the edge.
+   The padding, taken from KaTeX's margin, keeps the feet of fractions inside. */
+span.katex-display {
+  margin-block: 0.6em;
+  padding-block: 0.4em;
+  overflow: auto hidden;
 }

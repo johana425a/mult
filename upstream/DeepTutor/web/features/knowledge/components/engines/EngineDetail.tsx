@@ -23,6 +23,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
+import { settingsErrorText } from "@/lib/learner-copy";
 import {
   getEngineModelOptions,
   getEnginePreflight,
@@ -417,7 +418,7 @@ export function LlamaIndexForm({
         setForm(cfg);
       })
       .catch((err) =>
-        onError(err instanceof Error ? err.message : String(err)),
+        onError(settingsErrorText(err)),
       );
     return () => {
       cancelled = true;
@@ -467,7 +468,7 @@ export function LlamaIndexForm({
       setForm(next);
       onChanged();
     } catch (err) {
-      onError(err instanceof Error ? err.message : String(err));
+      onError(settingsErrorText(err));
     } finally {
       setSaving(false);
     }
@@ -761,7 +762,7 @@ export function ImaForm({
         setClientId(cfg.client_id || "");
       })
       .catch((err) =>
-        onError(err instanceof Error ? err.message : String(err)),
+        onError(settingsErrorText(err)),
       );
     return () => {
       cancelled = true;
@@ -778,7 +779,7 @@ export function ImaForm({
       setApiKey("");
       onChanged();
     } catch (err) {
-      onError(err instanceof Error ? err.message : String(err));
+      onError(settingsErrorText(err));
     } finally {
       setSaving(false);
     }
@@ -985,7 +986,7 @@ function useEngineForm<T>(
         setForm(cfg);
       })
       .catch((err) =>
-        onError(err instanceof Error ? err.message : String(err)),
+        onError(settingsErrorText(err)),
       );
     return () => {
       cancelled = true;
@@ -1032,7 +1033,7 @@ export function GraphRagForm({
       setForm(next);
       onChanged();
     } catch (err) {
-      onError(err instanceof Error ? err.message : String(err));
+      onError(settingsErrorText(err));
     } finally {
       setSaving(false);
     }
@@ -1098,7 +1099,7 @@ export function LightRagForm({
       setForm(next);
       onChanged();
     } catch (err) {
-      onError(err instanceof Error ? err.message : String(err));
+      onError(settingsErrorText(err));
     } finally {
       setSaving(false);
     }
@@ -1227,7 +1228,7 @@ export function LightRagModelsForm({
       setForm(next);
       onChanged();
     } catch (err) {
-      onError(err instanceof Error ? err.message : String(err));
+      onError(settingsErrorText(err));
     } finally {
       setSaving(false);
     }
@@ -1296,7 +1297,7 @@ function LightRagServerForm({
         setServerUrl(config.server_url);
       })
       .catch((err) =>
-        onError(err instanceof Error ? err.message : String(err)),
+        onError(settingsErrorText(err)),
       );
     return () => {
       cancelled = true;
@@ -1322,7 +1323,7 @@ function LightRagServerForm({
         }),
       );
     } catch (err) {
-      onError(err instanceof Error ? err.message : String(err));
+      onError(settingsErrorText(err));
     } finally {
       setProbing(false);
     }
@@ -1341,7 +1342,7 @@ function LightRagServerForm({
       setApiKey("");
       onChanged();
     } catch (err) {
-      onError(err instanceof Error ? err.message : String(err));
+      onError(settingsErrorText(err));
     } finally {
       setSaving(false);
     }
@@ -1499,7 +1500,7 @@ function ModelsSection({
         const updated = await setEngineActiveModel(kind, profileId, modelId);
         setData((prev) => (prev ? { ...prev, [kind]: updated } : prev));
       } catch (err) {
-        onError(err instanceof Error ? err.message : String(err));
+        onError(settingsErrorText(err));
       } finally {
         setBusyKind(null);
       }
@@ -1515,7 +1516,7 @@ function ModelsSection({
         const result = await testGraphRagModelCompatibility(profileId, modelId);
         setCompatibility({ testedKey: candidateKey, result });
       } catch (err) {
-        onError(err instanceof Error ? err.message : String(err));
+        onError(settingsErrorText(err));
       } finally {
         setTestingKind(null);
       }
@@ -1772,7 +1773,7 @@ function EnvRequirements({
     try {
       setReport(await getEnginePreflight(providerId));
     } catch (err) {
-      onError(err instanceof Error ? err.message : String(err));
+      onError(settingsErrorText(err));
     } finally {
       setChecking(false);
     }

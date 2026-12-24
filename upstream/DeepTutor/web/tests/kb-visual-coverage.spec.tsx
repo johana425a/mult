@@ -20,7 +20,7 @@ describe("Inspectable source visual coverage", () => {
     expect(screen.getByText("Extracted figures do not prove complete visual coverage. Inspect the original page when labels, vectors or tables are missing.")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Page 88:" })).toHaveAttribute("href", "/api/knowledge-bases/kb/files/book.pdf#page=88");
     expect(screen.getByRole("link", { name: "Figure 1.99 (Page 100)" })).toHaveAttribute("href", "/api/knowledge-bases/kb/visual-assets/known");
-    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
     await waitFor(() => expect(vi.mocked(apiFetch).mock.calls.at(-1)?.[0]).toContain("offset=20"));
   });
   it("displays unreadable or missing source states rather than permanent loading", async () => {

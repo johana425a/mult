@@ -2,6 +2,7 @@
 
 import { pageGridClass } from '@/components/layout/FeaturePage'
 import { askConfirm } from "@/lib/ask-confirm";
+import { doneOrTold } from "@/lib/done-or-told";
 import { navigateTask } from "@/lib/workspace-scope";
 import { sessionWorkspaceId } from "@/lib/session-api";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -240,7 +241,7 @@ export default function ChatHistorySection({
   const handleRestore = useCallback(
     async (sessionId: string) => {
       setRestoringId(sessionId);
-      try {
+      await doneOrTold(async () => {
         await updateSessionOrganization(
           sessionId,
           { archived: false },
@@ -252,9 +253,8 @@ export default function ChatHistorySection({
         // the server's own list is what says which rows are left.
         await reload(true, true);
         notifySessionsChanged();
-      } finally {
-        setRestoringId(null);
-      }
+      });
+      setRestoringId(null);
     },
     [filteredSessions, reload],
   );

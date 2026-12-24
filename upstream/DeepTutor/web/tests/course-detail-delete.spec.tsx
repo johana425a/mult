@@ -78,7 +78,9 @@ it("shows a visible error and stays on the course page when deletion fails", asy
   );
 
   const alert = await screen.findByRole("alert");
-  expect(alert).toHaveTextContent("offline");
+  expect(alert).toHaveTextContent(/\S/);
+  // What the browser calls it means nothing to a learner.
+  expect(alert).not.toHaveTextContent("offline");
   expect(fixture.push).not.toHaveBeenCalled();
   // The dialog stays open so the failure is seen in context and retry is possible.
   expect(screen.getByRole("alertdialog")).toBeInTheDocument();

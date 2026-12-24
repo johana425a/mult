@@ -7,6 +7,7 @@
 // message text. A damaged file reads as "no preference" and is rewritten.
 
 const path = require('node:path');
+const { replaceFile } = require('./replace-file.cjs');
 
 const FILE_NAME = 'desktop-preferences.json';
 const CLOSE_ACTIONS = new Set(['tray', 'quit']);
@@ -65,7 +66,7 @@ function createPreferences({ fs, folder }) {
     try {
       fs.mkdirSync(folder, { recursive: true });
       fs.writeFileSync(pending, JSON.stringify({ version: 1, ...next }), 'utf8');
-      fs.renameSync(pending, file);
+      replaceFile(fs, pending, file);
       return true;
     } catch {
       try { fs.unlinkSync?.(pending); } catch {}

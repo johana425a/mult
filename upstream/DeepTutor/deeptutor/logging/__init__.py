@@ -4,7 +4,7 @@ from .config import LoggingConfig, get_default_log_dir, get_global_log_level, lo
 from .configure import configure_logging
 from .context import LOG_CONTEXT_FIELDS, bind_log_context, current_log_context
 from .process_stream import PROCESS_LOG_PRIVATE_ATTR, ProcessLogEvent, capture_process_logs
-from .stats import MODEL_PRICING, LLMCall, LLMStats, estimate_tokens, get_pricing
+from .stats import LLMCall, LLMStats, estimate_tokens
 
 __all__ = [
     "LOG_CONTEXT_FIELDS",
@@ -17,9 +17,7 @@ __all__ = [
     "ProcessLogEvent",
     "LLMStats",
     "LLMCall",
-    "MODEL_PRICING",
     "estimate_tokens",
-    "get_pricing",
     "load_logging_config",
     "get_default_log_dir",
     "get_global_log_level",

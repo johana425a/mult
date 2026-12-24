@@ -18,6 +18,7 @@ from .base import (
     EmbeddingResponse,
     looks_like_multimodal_embedding_model,
 )
+from integration.host_transport import model_http_client
 
 logger = logging.getLogger(__name__)
 
@@ -262,7 +263,7 @@ class OpenAICompatibleEmbeddingAdapter(BaseEmbeddingAdapter):
         # （UnboundLocalError）。多给 4 个槽位兜住 8 轮限流 + 网络重试。
         for attempt in range(1 + max(self._MAX_RETRIES, 10)):
             try:
-                async with httpx.AsyncClient(
+                async with model_http_client(
                     timeout=timeout, verify=not disable_ssl_verify_enabled()
                 ) as client:
                     response = await client.post(url, json=payload, headers=headers)
@@ -278,7 +279,7 @@ class OpenAICompatibleEmbeddingAdapter(BaseEmbeddingAdapter):
                         retry_after = parse_retry_after_seconds(response.headers.get("Retry-After"))
                         wait = (
                             None
-                            if out_of_quota(response.text)
+                            if out_of_quota(response.status_code, response.text)
                             else rate_limit_wait(
                                 retry_after, rate_limit_retries, interactive=request.interactive
                             )

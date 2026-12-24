@@ -28,6 +28,7 @@ from deeptutor.services.llm.capabilities import (
 from deeptutor.services.llm.exceptions import LLMConfigError
 from deeptutor.services.llm.openai_http_client import openai_sdk_client_kwargs
 from deeptutor.services.llm.openai_models import (
+    effort_with_tools,
     is_openai_reasoning_model,
     openai_output_limit,
     openai_reasoning_body,
@@ -36,6 +37,7 @@ from deeptutor.services.llm.provider_core.base import (
     LLMProvider,
     LLMResponse,
     ToolCallRequest,
+    check_end,
     is_delta_event,
     until_silent,
 )
@@ -43,10 +45,11 @@ from deeptutor.services.llm.provider_core.openai_responses import (
     ToolArgsDeltaHook,
     add_chat_settings,
     consume_sdk_stream,
-    convert_messages,
+    conversation_body,
     convert_tool_choice,
     convert_tools,
     parse_response_output,
+    provider_fields,
     without_answer_format,
 )
 from deeptutor.services.llm.provider_core.tool_arguments import load_tool_arguments
@@ -176,6 +179,8 @@ def _accumulate_streamed_tool_call(
     tc_id = _get(tc_delta, "id")
     if tc_id:
         buffer["id"] = str(tc_id)
+    if extra_content := _get(tc_delta, "extra_content"):
+        buffer["extra_content"] = extra_content
     fn = _get(tc_delta, "function")
     if fn is not None:
         fn_name = _get(fn, "name")
@@ -826,13 +831,14 @@ class OpenAICompatProvider(LLMProvider):
         if self._spec and self._spec.strip_model_prefix:
             model_name = model_name.split("/")[-1]
 
-        instructions, input_items = convert_messages(
-            self._sanitize_messages(self._sanitize_empty_content(messages), responses_api=True)
+        conversation = conversation_body(
+            self._sanitize_messages(self._sanitize_empty_content(messages), responses_api=True),
+            model_name,
         )
+        reasoning_effort = effort_with_tools(model_name, reasoning_effort, messages, tools, tool_choice)
         body: dict[str, Any] = {
             "model": model_name,
-            "instructions": instructions or None,
-            "input": input_items,
+            **conversation,
             "max_output_tokens": openai_output_limit(model_name, reasoning_effort, max_tokens),
             "store": False,
             "stream": False,
@@ -940,6 +946,7 @@ class OpenAICompatProvider(LLMProvider):
                     function_provider_specific_fields=(
                         getattr(tc.function, "provider_specific_fields", None) or None
                     ),
+                    extra_content=_coerce_dict(getattr(tc, "extra_content", None)),
                 )
             )
 
@@ -1017,6 +1024,7 @@ class OpenAICompatProvider(LLMProvider):
                     id=b["id"] or _short_tool_id(),
                     name=b["name"],
                     arguments=load_tool_arguments(b["arguments"]) if b["arguments"] else {},
+                    extra_content=_coerce_dict(b.get("extra_content")),
                 )
                 for _, b in sorted(tc_bufs.items())
             ],
@@ -1209,12 +1217,6 @@ class OpenAICompatProvider(LLMProvider):
                         on_provider_event=_collect_provider_event,
                         on_tool_args_delta=on_tool_args_delta,
                     )
-                    if not any(item.get("type") == "reasoning" for item in native_output_items):
-                        native_output_items = [
-                            item
-                            for item in native_output_items
-                            if item.get("type") in {"web_search_call", "web_search"}
-                        ]
                     self._record_responses_success(model, reasoning_effort)
                     return LLMResponse(
                         content=content or None,
@@ -1222,13 +1224,8 @@ class OpenAICompatProvider(LLMProvider):
                         finish_reason=finish_reason,
                         usage=usage,
                         reasoning_content=reasoning_content,
-                        provider_specific_fields=(
-                            {
-                                "native_output_items": native_output_items,
-                                "citations": native_citations,
-                            }
-                            if native_output_items or native_citations
-                            else {}
+                        provider_specific_fields=provider_fields(
+                            native_output_items, native_citations
                         ),
                     )
                 except Exception as responses_error:
@@ -1261,6 +1258,9 @@ class OpenAICompatProvider(LLMProvider):
                 else:
                     raise
 
+            from integration.whole_text import WholeDeltas
+
+            stream = WholeDeltas(stream)
             chunks: list[Any] = []
             # Mirrors the accumulation ``_parse_chunks`` does after the fact,
             # but live, so ``on_tool_args_delta`` can report a call while it is
@@ -1289,6 +1289,11 @@ class OpenAICompatProvider(LLMProvider):
                                     buffered["name"],
                                     buffered["arguments"],
                                 )
+            check_end(
+                self._effective_base or "",
+                str(request_kwargs.get("model")),
+                any(chunk.choices and chunk.choices[0].finish_reason for chunk in chunks),
+            )
             return self._parse_chunks(chunks)
         except asyncio.TimeoutError:
             return LLMResponse(

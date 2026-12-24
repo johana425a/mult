@@ -8,6 +8,7 @@
  */
 import i18n from "i18next";
 import { LearnerFacingError } from "@/lib/learner-failure";
+import { modelFailureReason } from "@/lib/service-message";
 
 const IMPORT_REASONS: Readonly<Record<string, string>> = {
   old_office:
@@ -26,6 +27,11 @@ const VIEW_NOTES: Readonly<Record<string, string>> = {
   objects_left_out: "Some formulas, charts or embedded objects may be incomplete here.",
   pictures_left_out: "Some pictures of this file are not shown here.",
 };
+
+/** Why a file cannot be used, as a translation key; undefined for anything that is not about the file. */
+export function fileProblem(reason: string): string | undefined {
+  return Object.hasOwn(IMPORT_REASONS, reason) ? IMPORT_REASONS[reason] : undefined;
+}
 
 /** The file itself is the problem: sending it again cannot help. */
 export class ReadingImportError extends LearnerFacingError {
@@ -50,10 +56,11 @@ const ACTION_PROBLEMS: Readonly<Record<string, string>> = {
 /** The error for a reading action that stopped, or null for anything else. */
 export function readingActionError(detail: unknown): LearnerFacingError | null {
   if (typeof detail !== "object" || detail === null) return null;
-  const { code } = detail as { code?: unknown };
-  return typeof code === "string" && Object.hasOwn(ACTION_PROBLEMS, code)
-    ? new LearnerFacingError(String(i18n.t(ACTION_PROBLEMS[code])))
-    : null;
+  const { code, message } = detail as { code?: unknown; message?: unknown };
+  if (typeof code !== "string" || !Object.hasOwn(ACTION_PROBLEMS, code)) return null;
+  // An empty account or a refused key has its own sentence, with what to do.
+  const reason = code === "reading_action_model" ? modelFailureReason(message) : "";
+  return new LearnerFacingError(reason || String(i18n.t(ACTION_PROBLEMS[code])));
 }
 
 /** The error for a refused file, or null when *detail* is about something else. */

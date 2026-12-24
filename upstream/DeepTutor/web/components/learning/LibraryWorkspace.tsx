@@ -5,14 +5,14 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { useTranslation } from 'react-i18next'
 import { FolderPlus, Loader2 } from 'lucide-react'
 import type { TFunction } from 'i18next'
+import { tellFailure } from '@/lib/done-or-told'
 import { useChatWorkspaces } from '@/hooks/useChatWorkspaces'
-import { carryForm } from '@/hooks/useCarriedState'
+import { carryForm, useCarriedState } from '@/hooks/useCarriedState'
 import { useHydrated } from '@/hooks/useHydratedState'
 import { canPickWorkspaceDirectory, pickWorkspaceDirectory } from '@/lib/deepsteam-desktop'
-import { calmActionError } from '@/lib/learner-copy'
+import type { CreationStart } from '@/lib/learning-routes'
 import { activeWorkspaceId, scopedUrl } from '@/lib/workspace-scope'
 import type { LearningOrigin } from '@/lib/learning-library'
-import { notify } from '@/lib/notifications'
 import { openWorkspaceFolder, type ChatWorkspaceRegistration } from '@/lib/workspaces-api'
 import { browserStorage } from '@/shared/storage'
 
@@ -60,6 +60,9 @@ export function useLibraryFilter<T extends LearningOrigin>(rows: T[]) {
   }
 }
 
+/** What the address says only to open the form (`creationRoute`). */
+const FORM_START = ['create', 'materials', 'about']
+
 /** Opens creation when a link arrives with `?create=1`, then drops the flag from the URL. */
 export function useCreateRequest(open: () => void) {
   const router = useRouter()
@@ -74,7 +77,7 @@ export function useCreateRequest(open: () => void) {
     consumed.current = true
     openRef.current()
     const next = new URLSearchParams(query.toString())
-    next.delete('create')
+    for (const name of FORM_START) next.delete(name)
     router.replace(`${pathname}${next.size ? `?${next}` : ''}`, { scroll: false })
   }, [pathname, query, router])
 }
@@ -157,7 +160,7 @@ export function AddSourceFolder() {
       carryForm()
       router.push(creationUrl(pathname, query, row.workspace_id))
     } catch (failure) {
-      notify(calmActionError(failure, 'open'), { tone: 'info' })
+      tellFailure(failure, 'open')
     } finally {
       setBusy(false)
     }
@@ -175,4 +178,15 @@ export function AddSourceFolder() {
 
 export function requestedLearningCreation() {
   return typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('create') === '1'
+}
+
+function requestedStart(): CreationStart {
+  const query = new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search)
+  return { materials: query.get('materials')?.split(',').filter(Boolean) ?? [], about: query.get('about') ?? '' }
+}
+
+/** What the page that opened this form starts it with. It stays when another place to save is chosen. */
+export function useCreationStart(form: string) {
+  const [start] = useCarriedState(`${form}.start`, requestedStart)
+  return start
 }

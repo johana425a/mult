@@ -33,9 +33,9 @@ const MODE_TO_ORB: Record<StreamingMode, OrbState> = {
 /**
  * Per-mode overrides on the preset's baked speed.
  *
- * A finished turn keeps breathing rather than freezing, but at half pace: the
- * row is no longer reporting progress, so the motion should read as "still
- * here" and not as "still working".
+ * A finished turn breathes at half pace: the row is no longer reporting
+ * progress, so the motion should read as "still here" and not as "still
+ * working". After a few breaths ActivityHeader lets it rest.
  */
 const MODE_SPEED: Partial<Record<StreamingMode, number>> = {
   responded: 0.5,

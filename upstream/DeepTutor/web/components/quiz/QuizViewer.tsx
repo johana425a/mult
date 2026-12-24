@@ -49,7 +49,10 @@ import {
   startQuizJudge,
   type QuizJudgeHandle,
 } from "@/lib/quiz-judge";
+import { attachmentRejectionText } from "@/features/chat/controllers/pending-attachments";
+import { classifyFile, unsupportedFileText } from "@/lib/doc-attachments";
 import { calmActionError } from "@/lib/learner-copy";
+import { notify } from "@/lib/notifications";
 import {
   DIFFICULTY_LABEL_KEYS,
   QUIZ_TYPE_LABEL_KEYS,
@@ -667,7 +670,10 @@ export default function QuizViewer({
 
       const newImages: AnswerImage[] = [];
       for (const file of files) {
-        if (!file.type.startsWith("image/")) continue;
+        if (classifyFile(file) !== "image") {
+          notify(t(unsupportedFileText(file), { name: file.name }), { tone: "error" });
+          continue;
+        }
         try {
           const { base64, mime, name } = await readFileAsBase64(file);
           newImages.push({
@@ -679,7 +685,10 @@ export default function QuizViewer({
             previewUrl: URL.createObjectURL(file),
           });
         } catch {
-          /* skip this file — user can retry */
+          const { name, type } = file;
+          notify(attachmentRejectionText([{ name, type, reason: "unreadable" }], t), {
+            tone: "error",
+          });
         }
       }
       if (newImages.length === 0) return;
@@ -687,7 +696,7 @@ export default function QuizViewer({
       const prev = answers[idx] ?? EMPTY_ANSWER;
       updateAnswer({ images: [...prev.images, ...newImages] });
     },
-    [answers, idx, updateAnswer],
+    [answers, idx, t, updateAnswer],
   );
 
   const handleRemoveImage = useCallback(
@@ -751,6 +760,7 @@ export default function QuizViewer({
           mime_type: image.mime,
         })),
         language: judgeLanguage,
+        session_id: sessionId ?? null,
       },
       {
         onChunk: (chunk) => {
@@ -762,7 +772,7 @@ export default function QuizViewer({
             };
           });
         },
-        onDone: (finalText) => {
+        onDone: (finalText, whole) => {
           setJudgments((prev) => {
             const current = prev[idx] ?? EMPTY_JUDGMENT;
             return {
@@ -785,7 +795,7 @@ export default function QuizViewer({
               () => {},
             );
           }
-          const judged = judgedVerdict(finalText);
+          const judged = whole ? judgedVerdict(finalText) : null;
           if (judged) recordVerdict(idx, answer, judged);
         },
         onError: (message) => {
@@ -801,7 +811,7 @@ export default function QuizViewer({
       },
     );
     judgeHandlesRef.current.set(idx, handle);
-  }, [answers, entryIds, idx, language, q, recordVerdict]);
+  }, [answers, entryIds, idx, language, q, recordVerdict, sessionId]);
 
   const handleStopAiJudge = useCallback(() => {
     judgeHandlesRef.current.get(idx)?.cancel();

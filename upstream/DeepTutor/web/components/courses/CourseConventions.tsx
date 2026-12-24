@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Sparkles } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -25,31 +25,34 @@ export default function CourseConventions({
 }: {
   instructions: string;
   agentNotes: string;
-  onSave: (instructions: string) => Promise<void>;
+  /** Resolves to whether it was saved; a failure has been told by then. */
+  onSave: (instructions: string) => Promise<boolean>;
 }) {
   const { t } = useTranslation();
   const [draft, setDraft] = useState(instructions);
+  const [saved, setSaved] = useState(instructions);
   const [saving, setSaving] = useState(false);
   // Shown briefly after a save so the learner knows it landed. Without it a
   // blur-save is completely silent — indistinguishable from a lost edit.
   const [justSaved, setJustSaved] = useState(false);
 
-  useEffect(() => {
-    setDraft(instructions);
-  }, [instructions]);
+  // A text that arrives, such as the one just saved, takes the place of what
+  // was there before, never of words typed since.
+  if (instructions !== saved) {
+    setSaved(instructions);
+    if (draft.trim() === saved.trim()) setDraft(instructions);
+  }
 
   const dirty = draft.trim() !== instructions.trim();
 
   const save = async () => {
     if (!dirty || saving) return;
     setSaving(true);
-    try {
-      await onSave(draft.trim());
+    if (await onSave(draft.trim())) {
       setJustSaved(true);
       window.setTimeout(() => setJustSaved(false), 2000);
-    } finally {
-      setSaving(false);
     }
+    setSaving(false);
   };
 
   return (

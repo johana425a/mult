@@ -183,7 +183,7 @@ async def reset_doc(layer: str, key: str):
 
     from deeptutor.services.memory.consolidator.runs import get_run_manager
 
-    if get_run_manager().active_for(lyr, key) is not None:
+    if await get_run_manager().active_for(lyr, key) is not None:
         raise HTTPException(
             status_code=409,
             detail="cancel the active run before resetting this doc",
@@ -237,80 +237,27 @@ class RunStartRequest(BaseModel):
     llm_selection: LLMSelectionPayload | None = None
 
 
-def _runner_for(req: RunStartRequest):
-    """Return an ``async on_event → None`` runner for the requested mode."""
-    from deeptutor.services.memory.consolidator import (
-        run_audit,
-        run_dedup,
-        run_merge,
-        run_update,
+async def _start(req: RunStartRequest):
+    from deeptutor.services.memory.consolidator.runs import get_run_manager
+
+    return await get_run_manager().start(
+        layer=req.layer,
+        key=req.key,
+        mode=req.mode,
+        language=req.language,
+        budget=req.budget,
+        iterations=req.iterations,
+        llm_selection=req.llm_selection.model_dump() if req.llm_selection else None,
     )
-
-    selection = (
-        {"profile_id": req.llm_selection.profile_id, "model_id": req.llm_selection.model_id}
-        if req.llm_selection
-        else None
-    )
-
-    if req.mode == "update":
-
-        async def go(on_event):
-            await run_update(
-                req.layer,
-                req.key,
-                language=req.language,
-                budget=req.budget,
-                llm_selection=selection,
-                on_event=on_event,
-            )
-
-        return go
-    if req.mode == "audit":
-
-        async def go(on_event):
-            await run_audit(
-                req.layer,
-                req.key,
-                language=req.language,
-                budget=req.budget,
-                llm_selection=selection,
-                on_event=on_event,
-            )
-
-        return go
-    if req.mode == "dedup":
-
-        async def go(on_event):
-            await run_dedup(
-                req.layer,
-                req.key,
-                language=req.language,
-                iterations=req.iterations,
-                llm_selection=selection,
-                on_event=on_event,
-            )
-
-        return go
-    if req.mode == "merge":
-
-        async def go(on_event):
-            await run_merge(
-                req.layer,
-                req.key,
-                language=req.language,
-                on_event=on_event,
-            )
-
-        return go
-    raise HTTPException(status_code=400, detail=f"unknown mode {req.mode!r}")
 
 
 @router.post("/runs/start")
 async def start_run(req: RunStartRequest):
     """Start one consolidator mode and return a run handle.
 
-    The run survives client disconnects; reconnect via
-    ``GET /runs/{id}/events?since=N``.
+    The run survives client disconnects and a restart of the app; reconnect
+    via ``GET /runs/{id}/events?since=N``. When another run still writes the
+    document, this one waits for its turn.
     """
     lyr = _validate_layer(req.layer)
     _validate_doc_key(lyr, req.key)
@@ -319,42 +266,14 @@ async def start_run(req: RunStartRequest):
             status_code=405,
             detail="preferences is written by the write_memory tool, not consolidated",
         )
-    from deeptutor.services.memory.consolidator.runs import (
-        RunBusyError,
-        get_run_manager,
-    )
-
-    manager = get_run_manager()
-    runner = _runner_for(req)
-    selection = (
-        {"profile_id": req.llm_selection.profile_id, "model_id": req.llm_selection.model_id}
-        if req.llm_selection
-        else None
-    )
-    try:
-        run = await manager.start(
-            layer=lyr,
-            key=req.key,
-            mode=req.mode,
-            runner=runner,
-            params={
-                "budget": req.budget,
-                "iterations": req.iterations,
-                "language": req.language,
-                "llm_selection": selection,
-            },
-            language=req.language,
-        )
-    except RunBusyError as exc:
-        raise HTTPException(status_code=409, detail=str(exc))
-    return run.to_dict()
+    return (await _start(req)).to_dict()
 
 
 @router.get("/runs/{run_id}")
 async def get_run(run_id: str):
     from deeptutor.services.memory.consolidator.runs import get_run_manager
 
-    run = get_run_manager().get(run_id)
+    run = await get_run_manager().find(run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="unknown run_id")
     return run.to_dict()
@@ -386,7 +305,7 @@ async def undo_run_edit(run_id: str):
         raise HTTPException(status_code=409, detail=str(exc))
     if event is None:
         raise HTTPException(status_code=409, detail="nothing to undo")
-    run = manager.get(run_id)
+    run = await manager.find(run_id)
     return {
         "run_id": run_id,
         "undone": True,
@@ -402,7 +321,7 @@ async def list_runs(layer: str | None = None, key: str | None = None):
     lyr = _validate_layer(layer) if layer is not None else None
     if lyr and key is not None:
         _validate_doc_key(lyr, key)
-    runs = get_run_manager().list_for(layer=lyr, key=key)
+    runs = await get_run_manager().list_for(layer=lyr, key=key)
     return {"runs": [r.to_dict() for r in runs]}
 
 
@@ -417,7 +336,7 @@ async def stream_run_events(run_id: str, since: int = 0):
     from deeptutor.services.memory.consolidator.runs import get_run_manager
 
     manager = get_run_manager()
-    run = manager.get(run_id)
+    run = await manager.find(run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="unknown run_id")
 
@@ -458,40 +377,11 @@ async def stream_run_events(run_id: str, since: int = 0):
 
 def _legacy_run_stream(req: RunStartRequest) -> StreamingResponse:
     """Old contract: POST /doc/{layer}/{key}/<mode> streams events inline."""
-    from deeptutor.services.memory.consolidator.runs import (
-        RunBusyError,
-        get_run_manager,
-    )
+    from deeptutor.services.memory.consolidator.runs import get_run_manager
 
     async def producer():
         manager = get_run_manager()
-        runner = _runner_for(req)
-        selection = (
-            {"profile_id": req.llm_selection.profile_id, "model_id": req.llm_selection.model_id}
-            if req.llm_selection
-            else None
-        )
-        try:
-            run = await manager.start(
-                layer=req.layer,
-                key=req.key,
-                mode=req.mode,
-                runner=runner,
-                params={
-                    "budget": req.budget,
-                    "iterations": req.iterations,
-                    "language": req.language,
-                    "llm_selection": selection,
-                },
-                language=req.language,
-            )
-        except RunBusyError as exc:
-            yield (
-                "data: "
-                + json.dumps({"stage": "error", "message": str(exc)}, ensure_ascii=False)
-                + "\n\n"
-            )
-            return
+        run = await _start(req)
         cursor = 0
         while True:
             events = await manager.wait_for_events(run, since=cursor)

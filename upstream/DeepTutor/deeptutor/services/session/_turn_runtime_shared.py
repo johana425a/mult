@@ -488,28 +488,20 @@ def _mastery_loop_managed(workspace_mode: str, capability: str) -> bool:
     return workspace_mode == WORKSPACE_MODE_MASTERY and capability in _MASTERY_AGENTIC_ACTIONS
 
 
-def _topic_material_manifest(path_id: str) -> tuple[str, dict[str, str]]:
+def _topic_material_manifest(path_id: str, wait: float) -> tuple[str, dict[str, str]]:
     """Load a mastery topic's materials as (manifest, read_source index).
+
+    A file that is not read after *wait* seconds is there with what has been
+    read of it.
 
     Storage-bound and synchronous; the caller runs it off the event loop. A
     topic that cannot be loaded yields no manifest rather than failing the turn
     — losing the materials degrades the lesson, losing the turn ends it.
     """
     try:
-        from deeptutor.learning.storage import LearningStore
-        from deeptutor.learning.topic_materials import (
-            build_topic_materials,
-            render_topic_manifest,
-        )
+        from deeptutor.learning.topic_materials import materials_of, render_topic_manifest
 
-        store = LearningStore()
-        progress = store.load(path_id)
-        if progress is None:
-            return "", {}
-        topic = store.get_topic(path_id, progress=progress)
-        if topic is None or not topic.sources:
-            return "", {}
-        materials = build_topic_materials(topic.sources)
+        materials = materials_of(path_id, wait=wait)
         if materials.warnings:
             logger.warning(
                 "Mastery topic %s: %d material(s) could not be loaded: %s",
@@ -590,10 +582,13 @@ def _mastery_action_context(
     manifest: str,
     source_index: dict[str, str],
     request: str = "",
-) -> str:
-    """Bounded topic/progress context for Quiz/Research/Visualize actions."""
+) -> tuple[str, str]:
+    """Bounded topic/progress context for Quiz/Research/Visualize actions.
+
+    With it comes the name of the knowledge point that the learner is at.
+    """
     if not path_id:
-        return ""
+        return "", ""
     lines = [f"Mastery topic id: {path_id}"]
     objective = ""
     try:
@@ -627,7 +622,7 @@ def _mastery_action_context(
         "Use this topic as context for the requested action. Do not change mastery progress "
         "unless the turn is running the guided tutor loop."
     )
-    return "\n\n".join(lines)
+    return "\n\n".join(lines), objective
 
 
 # Reading material ids are content hashes or catalog-minted rm_ ids (a second
@@ -893,19 +888,18 @@ def _reading_references(value: Any) -> list[dict[str, Any]]:
     return normalize_reading_references(value)
 
 
-# One reading unit's own cap, for all attached units together: up to 24 units
-# of 60k chars each would otherwise be inlined into a single message.
+# For all chosen parts of the reading library together: a hundred pages would
+# otherwise be inlined into a single message.
 READING_SECTIONS_MAX_CHARS = 60_000
 
 
-def _reading_sections_context(references: list[dict[str, Any]]) -> str:
-    """Text of the reading units attached to a turn, for capabilities that
-    cannot call ``read_source`` (chat reaches them through the source
-    inventory).
+def _reading_sections_context(references: list[dict[str, Any]], language: str = "en") -> str:
+    """What a turn brings along from the reading library, for capabilities that
+    cannot call ``read_source`` (chat reaches it through the source inventory).
 
-    Units are kept in order until ``READING_SECTIONS_MAX_CHARS`` is used up; the
-    unit that crosses it is cut with a marker, and the ones after it are named
-    but left out."""
+    The documents are kept in order until ``READING_SECTIONS_MAX_CHARS`` is used
+    up; the one that crosses it is cut with a marker, and the ones after it are
+    named but left out."""
 
     if not references:
         return ""
@@ -914,24 +908,23 @@ def _reading_sections_context(references: list[dict[str, Any]]) -> str:
     sections: list[str] = []
     omitted: list[str] = []
     remaining = READING_SECTIONS_MAX_CHARS
-    for source in resolve_reading_sources(references):
+    for source in resolve_reading_sources(references, language=language):
+        name = f"{source.name} ({source.place})"
         text = source.full_text.strip()
-        if not text:
-            continue
-        if remaining <= 0:
-            omitted.append(source.name)
+        note = f"\nNote: {source.note}" if source.note else ""
+        if text and remaining <= 0:
+            omitted.append(name)
             continue
         if len(text) > remaining:
             text = (
                 text[:remaining].rstrip()
-                + f"\n… [{source.name}: truncated, {remaining:,} of {len(text):,}"
-                " characters shown]"
+                + f"\n… [{name}: truncated, {remaining:,} of {len(text):,} characters shown]"
             )
         remaining -= len(text)
-        sections.append(text)
+        sections.append(f"# {name}{note}\n\n{text}".rstrip())
     if omitted:
         sections.append(
-            f"[{len(omitted)} more attached reading section(s) left out, over the "
+            f"[{len(omitted)} more attached document(s) left out, over the "
             f"{READING_SECTIONS_MAX_CHARS:,}-character limit: " + "; ".join(omitted) + "]"
         )
     return "\n\n---\n\n".join(sections)
@@ -1702,3 +1695,6 @@ class _TurnExecution:
     shutdown_requested: bool = False
     # The answer this turn is to replace, held back until the turn has ended.
     replaced_answer_id: int | str | None = None
+    # What goes on after DONE. The learner's next message cancels both.
+    title_task: asyncio.Task[None] | None = None
+    reading_task: asyncio.Task[str | None] | None = None

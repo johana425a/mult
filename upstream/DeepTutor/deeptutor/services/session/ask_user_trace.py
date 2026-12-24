@@ -11,7 +11,8 @@ question.
 
 A lesson is told on cards as well. The text of such a message is often empty,
 so without its cards a later turn would know neither what was taught nor what
-was asked (ADR 0072).
+was asked (ADR 0072). The same goes for a quiz: "why is it A in question 2?"
+says nothing to a model that has not seen the quiz (ADR 0089).
 """
 
 from __future__ import annotations
@@ -25,7 +26,11 @@ from deeptutor.tools.host_permission import is_reserved_question_id
 #: a thousand streamed content deltas, and only the rare row that paused on
 #: a card is worth the JSON parse.
 _LESSON_CARD_KEYS = ("mastery_question", "mastery_explain", "mastery_grade")
-_CARD_MARKERS = ('"ask_user', *(f'"{key}"' for key in _LESSON_CARD_KEYS))
+#: Every question of a quiz comes in an event of its own, with this in it.
+_QUIZ_KEY = "qa_pair"
+#: Enough to know what "I don't get the explanation" is about.
+_EXPLANATION_CHARS = 300
+_CARD_MARKERS = ('"ask_user', *(f'"{key}"' for key in (*_LESSON_CARD_KEYS, _QUIZ_KEY)))
 #: The same for a trace in ``turn_events``, as a condition on its metadata.
 CARD_EVENT_SQL = " OR ".join(
     f"json_extract(metadata_json, '$.{path}') IS NOT NULL"
@@ -34,6 +39,7 @@ CARD_EVENT_SQL = " OR ".join(
         "ask_user_resolved",
         "tool_metadata.ask_user",
         *(f"tool_metadata.{key}" for key in _LESSON_CARD_KEYS),
+        _QUIZ_KEY,
     )
 )
 
@@ -57,9 +63,9 @@ def _is_card_event(event: dict[str, Any]) -> bool:
     metadata = event.get("metadata")
     if not isinstance(metadata, dict):
         return False
-    if metadata.get("ask_user_resolved") or any(
-        _lesson_card(event, key) for key in _LESSON_CARD_KEYS
-    ):
+    if metadata.get("ask_user_resolved") or isinstance(metadata.get(_QUIZ_KEY), dict):
+        return True
+    if any(_lesson_card(event, key) for key in _LESSON_CARD_KEYS):
         return True
     return event.get("type") == "tool_result" and _ask_user_payload(metadata) is not None
 
@@ -196,7 +202,11 @@ def _said(value: Any) -> str:
     return str(value or "").strip()
 
 
-def _grade_line(grade: dict[str, Any]) -> str:
+def _grade_line(card: dict[str, Any]) -> str:
+    # The card is the whole answer of the grading tool; what the learner sees
+    # of it is what ``build_grade_result`` made.
+    shown = card.get("result")
+    grade = shown if isinstance(shown, dict) else card
     verdict = "right" if grade.get("is_correct") else _said(grade.get("result")) or "wrong"
     answer = " ".join(filter(None, map(_said, (grade.get("correct_label"), grade.get("correct_body")))))
     return "\n".join(filter(None, (
@@ -246,12 +256,43 @@ def extract_lesson_cards(message: dict[str, Any]) -> str:
     return "\n\n".join(parts)
 
 
+def quiz_questions(events: Any) -> list[dict[str, Any]]:
+    """The questions of a quiz in the order of their cards, each as the pipeline wrote it."""
+    pairs = (
+        event["metadata"].get(_QUIZ_KEY)
+        for event in events or []
+        if isinstance(event, dict) and isinstance(event.get("metadata"), dict)
+    )
+    return [pair for pair in pairs if isinstance(pair, dict) and _said(pair.get("question"))]
+
+
+def extract_quiz(message: dict[str, Any]) -> str:
+    """The quiz that a message showed, numbered like its cards."""
+    rows = []
+    for number, pair in enumerate(quiz_questions(message.get("events")), 1):
+        rows.append(f"{number}. {_said(pair['question'])}")
+        options = pair.get("options")
+        if isinstance(options, dict):
+            rows += [f"   {key}. {_said(text)}" for key, text in options.items() if _said(text)]
+        if answer := _said(pair.get("correct_answer")):
+            rows.append(f"   Reference answer: {answer}")
+        if why := " ".join(_said(pair.get("explanation")).split()):
+            clipped = f"{why[:_EXPLANATION_CHARS]}…" if len(why) > _EXPLANATION_CHARS else why
+            rows.append(f"   Explanation: {clipped}")
+    if not rows:
+        return ""
+    head = "[Quiz shown to the learner on cards, each answer hidden until they have answered]"
+    return "\n".join([head, *rows])
+
+
 __all__ = [
     "CARD_EVENT_SQL",
     "extract_ask_user_clarification_blocks",
     "extract_lesson_cards",
+    "extract_quiz",
     "extract_unanswered_question",
     "filter_card_events",
     "open_question",
+    "quiz_questions",
     "select_card_events",
 ]

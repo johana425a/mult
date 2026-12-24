@@ -9,6 +9,7 @@ const api = vi.hoisted(() => ({
   listCategories: vi.fn(async () => []),
   recordQuizResults: vi.fn(async () => undefined),
   startQuizJudge: vi.fn(),
+  readFileAsBase64: vi.fn(),
 }));
 vi.mock("@/lib/notebook-api", async (original) => ({
   ...(await original<typeof import("@/lib/notebook-api")>()),
@@ -28,11 +29,15 @@ vi.mock("@/lib/workspace-drafts", () => ({
     clearIf: vi.fn(async () => true),
   })),
 }));
-vi.mock("@/lib/quiz-judge", () => ({ startQuizJudge: api.startQuizJudge }));
+vi.mock("@/lib/quiz-judge", () => ({
+  startQuizJudge: api.startQuizJudge,
+  readFileAsBase64: api.readFileAsBase64,
+}));
 
 import QuizViewer from "@/components/quiz/QuizViewer";
 import { QuizFollowupProvider } from "@/context/QuizFollowupContext";
 import { initI18n } from "@/i18n/init";
+import * as notifications from "@/lib/notifications";
 import type { QuizQuestion } from "@/lib/quiz-types";
 
 initI18n("zh");
@@ -91,7 +96,7 @@ it("saves a written answer unjudged, then what the learner says, and reports the
 
 it("takes the verdict of the AI judge", async () => {
   api.startQuizJudge.mockImplementation((_request, handlers) => {
-    queueMicrotask(() => handlers.onDone("⚠️ 部分正确：没有提到脱氢反应。"));
+    queueMicrotask(() => handlers.onDone("⚠️ 部分正确：没有提到脱氢反应。", true));
     return { close: vi.fn(), cancel: vi.fn() };
   });
   show("s2");
@@ -100,6 +105,20 @@ it("takes the verdict of the AI judge", async () => {
   await waitFor(() => expect(saved().at(-1)).toEqual(["partial", false]));
   await settle();
   expect(screen.getByText("部分正确")).toBeInTheDocument();
+});
+
+it("keeps the question open when the AI judge did not see every picture", async () => {
+  api.startQuizJudge.mockImplementation((_request, handlers) => {
+    queueMicrotask(() => handlers.onDone("❌ 不正确：没有看到图片，评判可能不完整。", false));
+    return { close: vi.fn(), cancel: vi.fn() };
+  });
+  show("s-unseen");
+  await answer("见图。");
+  fireEvent.click(screen.getByRole("button", { name: "AI 评判" }));
+  expect(await screen.findByText(/没有看到图片/)).toBeInTheDocument();
+  await settle();
+  expect(saved().at(-1)).toEqual(["ungraded", false]);
+  expect(screen.getByRole("button", { name: "答对了" })).toBeInTheDocument();
 });
 
 it.each([
@@ -130,4 +149,21 @@ it("shows the stored verdict after a reload", async () => {
   show("s3");
   expect(await screen.findByText("正确")).toBeInTheDocument();
   expect(api.upsertNotebookEntry).not.toHaveBeenCalled();
+});
+
+it("keeps the photos it could read and names the one it could not", async () => {
+  const notify = vi.spyOn(notifications, "notify");
+  URL.createObjectURL = () => "blob:photo";
+  URL.revokeObjectURL = () => undefined;
+  api.readFileAsBase64.mockImplementation(async (file: File) => {
+    if (file.name === "云端.jpg") throw new DOMException("gone", "NotFoundError");
+    return { base64: "QQ==", mime: "image/jpeg", name: file.name };
+  });
+  const { container } = show("s9");
+  await screen.findByRole("textbox");
+  const files = ["第1页.jpg", "云端.jpg"].map((name) => new File(["x"], name, { type: "image/jpeg" }));
+  fireEvent.change(container.querySelector<HTMLInputElement>("input[type=file]")!, { target: { files } });
+  await waitFor(() => expect(container.querySelectorAll('img[src="blob:photo"]')).toHaveLength(1));
+  expect(notify).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("“云端.jpg”读不出来"), { tone: "error" });
+  notify.mockRestore();
 });

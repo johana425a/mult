@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { settingsErrorText } from "@/lib/learner-copy";
 import { apiFetch, apiUrl } from "@/lib/api";
 import { EXTENSION_ENDPOINTS } from "@/lib/settings-extensions";
 import {
@@ -64,7 +65,7 @@ export default function MemorySettingsPage() {
       })
       .catch((err) => {
         if (!cancelled)
-          setError(err instanceof Error ? err.message : String(err));
+          setError(settingsErrorText(err));
       });
     return () => {
       cancelled = true;

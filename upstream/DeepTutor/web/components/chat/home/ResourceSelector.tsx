@@ -5,6 +5,7 @@ import { Check, ChevronDown, Plug, Search, Wand2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useLingerExpand } from "@/hooks/use-linger-expand";
 import { useOutsideClick } from "@/hooks/use-outside-click";
+import { resourcePlace } from "@/lib/knowledge-helpers";
 import type { WorkspaceResourceOption } from "@/lib/workspaces-api";
 
 /**
@@ -174,7 +175,7 @@ export default function ResourceSelector({
                   kind === "skills"
                     ? option.description
                     : [
-                        option.provenance_label ||
+                        resourcePlace(option.provenance_label, t) ||
                           t(option.source || "account"),
                         unavailable ? t("Disabled") : "",
                       ]

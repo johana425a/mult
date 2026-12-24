@@ -16,6 +16,8 @@ describe("tool summary in settings", () => {
     expect(toolSummary({ ...quiz, name: "new_tool" }, { short_description: "" }, "zh", t)).toBe(
       quiz.description,
     );
+    const quoting = { ...quiz, description: "Pose one practice question. Use this for 变式题 or 再练一道." };
+    expect(toolSummary(quoting, { short_description: "" }, "zh", t)).toBe("准备题目");
   });
 });
 

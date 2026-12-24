@@ -19,7 +19,12 @@ from deeptutor.tools.builtin_specs import (
 from deeptutor.tools.prompting import load_prompt_hints
 from deeptutor.tools.question_bank import ACTIONS as QB_ACTIONS
 from deeptutor.tools.question_bank import FILTERS as QB_FILTERS
-from deeptutor.tools.source_pages import source_page, source_passages
+from deeptutor.tools.source_pages import (
+    SOURCE_PAGE_CHARS,
+    source_page,
+    source_passages,
+    source_places,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -900,11 +905,30 @@ class GeoGebraAnalysisTool(_PromptHintsMixin, BaseTool):
         )
 
 
+def _without_text(material: Any) -> str:
+    """What the tutor is told about a material of the goal that has no text now."""
+    if material.growing:
+        return (
+            f"{material.name!r} is {material.note}. Go on with what you have, and call "
+            f"read_source({material.source!r}) again later in this conversation."
+        )
+    elsewhere = (
+        f"It is the file {material.path!r} of this workspace: if you have a tool that opens "
+        "files, open it with that. Otherwise say"
+        if material.path
+        else "Say"
+    )
+    return (
+        f"Error: {material.name!r} could not be read ({material.note}). {elsewhere} plainly "
+        "that it cannot be read. Never describe or quote what you have not read."
+    )
+
+
 class ReadSourceTool(_PromptHintsMixin, BaseTool):
     """Load the text of an attached Space source by its manifest id.
 
-    A long source comes in pages (``offset``), or as the passages that match
-    ``query``.
+    A long source comes in parts (``offset``), by the numbers of its ``pages``, or
+    as the passages that match ``query``.
 
     The chat pipeline auto-enables this tool whenever a turn has any non-image
     attached source (notebook record, book reference, reading unit, history
@@ -920,8 +944,9 @@ class ReadSourceTool(_PromptHintsMixin, BaseTool):
             description=(
                 "Read one attached source by id. Use it when the text shown in the "
                 "Attached Sources manifest is not enough to answer the user's "
-                "question. A long source comes in pages: pass query to find the "
-                "passages about something, or offset to read on. For a workspace source in "
+                "question. A long source comes in parts: pass query to find the "
+                "passages about something, pages to open certain pages, or offset to read on. "
+                "For a workspace source in "
                 "personalized learning this also supplies selected original images and "
                 "formula-review notes; use it before answering visual formula details. The id must be "
                 "copied verbatim from the manifest — do not invent ids. Do not "
@@ -934,9 +959,11 @@ class ReadSourceTool(_PromptHintsMixin, BaseTool):
                     description=(
                         "The source identifier from the Attached Sources "
                         "manifest. Begins with one of: nb- (notebook record), "
-                        "bk- (book reference), rd- (reading unit), hs- (history "
+                        "bk- (book page), bo- (original behind a book page), "
+                        "rd- (reading unit), hs- (history "
                         "session), qb- (question-bank entry), at- (document attachment), "
-                        "wf- (selected workspace source)."
+                        "wf- (selected workspace source). The source_ id that mastery_status "
+                        "shows for a document works too."
                     ),
                 ),
                 ToolParameter(
@@ -946,6 +973,15 @@ class ReadSourceTool(_PromptHintsMixin, BaseTool):
                     description=(
                         "Words to look for in the source, such as a term, a heading or a "
                         "question number. Returns the matching passages with their offsets."
+                    ),
+                ),
+                ToolParameter(
+                    name="pages",
+                    type="string",
+                    required=False,
+                    description=(
+                        "Pages or slides to open by number, such as 12-18 or 12-18, 45. Only for "
+                        "a source that has pages."
                     ),
                 ),
                 ToolParameter(
@@ -961,32 +997,34 @@ class ReadSourceTool(_PromptHintsMixin, BaseTool):
         # DeepSteam: a private bound index wins even if it is empty. Legacy
         # direct callers such as the context explorer pass source_index.
         source_index = kwargs.get("_source_index", kwargs.get("source_index"))
-        if not isinstance(source_index, dict) or not source_index:
+        if not isinstance(source_index, dict):
+            source_index = {}
+        path_id = kwargs.get("_mastery_path_id")
+        source_id = str(kwargs.get("source_id") or "").strip()
+        if not source_id and len(source_index) > 1:
+            return ToolResult(
+                content="Error: source_id is required when multiple sources are available.",
+                success=False,
+            )
+        requested_source_id = source_id = source_id or next(iter(source_index), "")
+        full_text = source_index.get(source_id)
+        opened = None
+        if not full_text and path_id:
+            from deeptutor.learning.topic_materials import open_document
+
+            try:
+                opened = await open_document(path_id, source_id, source_index)
+            except Exception:
+                logger.warning("A material of a goal could not be opened", exc_info=True)
+            if opened and opened.readable:
+                source_id, full_text = opened.sid, opened.full_text
+            elif opened:
+                return ToolResult(content=_without_text(opened), success=False)
+        if not full_text and not source_index:
             return ToolResult(
                 content=("Error: no attached sources are available for this turn."),
                 success=False,
             )
-        source_id = str(kwargs.get("source_id") or "").strip()
-        if not source_id:
-            if len(source_index) == 1:
-                source_id = next(iter(source_index))
-            else:
-                return ToolResult(
-                    content="Error: source_id is required when multiple sources are available.",
-                    success=False,
-                )
-        requested_source_id = source_id
-        full_text = source_index.get(source_id)
-        if not full_text and source_id.startswith('source_') and kwargs.get('_mastery_path_id'):
-            from integration.native_formula_review import resolve_mastery_source_id
-            try:
-                resolved = await resolve_mastery_source_id(
-                    kwargs['_mastery_path_id'], source_id, source_index)
-            except Exception:
-                resolved = None
-            if resolved:
-                source_id = resolved
-                full_text = source_index[source_id]
         if not full_text:
             available = ", ".join(sorted(source_index.keys()))
             return ToolResult(
@@ -997,6 +1035,8 @@ class ReadSourceTool(_PromptHintsMixin, BaseTool):
                 success=False,
             )
         query = str(kwargs.get("query") or "").strip()
+        pages = str(kwargs.get("pages") or "").strip()
+        page_chars = kwargs.get("_page_chars") or SOURCE_PAGE_CHARS
         try:
             offset = int(kwargs.get("offset") or 0)
         except (TypeError, ValueError):
@@ -1007,19 +1047,22 @@ class ReadSourceTool(_PromptHintsMixin, BaseTool):
         text = str(full_text)
 
         def shown(_text: str = "") -> tuple[str, dict[str, Any]]:
+            if pages and not offset:
+                return source_places(text, pages, page_chars)
             if query and not offset:
                 return source_passages(text, query)
-            return source_page(text, offset)
+            return source_page(text, offset, page_chars)
 
-        if source_id.startswith('wf-') and kwargs.get('_mastery_path_id'):
+        if source_id.startswith('wf-') and path_id:
             from deeptutor.learning.corpus_index import material_path
             from deeptutor.learning.workspace_sources import without_unseen_notes
             from integration.native_formula_review import mastery_source_evidence, present_mastery_source
             try:
                 grounded, visuals = await mastery_source_evidence(
-                    kwargs['_mastery_path_id'], source_id, shown=shown, path=material_path(text)
+                    path_id, source_id, shown=shown, path=material_path(text)
                 )
             except Exception:
+                logger.warning("The pictures of a material could not be verified", exc_info=True)
                 return ToolResult(content='The selected source images could not be verified. The original document is retained; do not reconstruct its formulas from memory.',
                                   success=False, metadata={'source_id': source_id, 'visual_status': 'unavailable'})
             workspace_items = []
@@ -1035,9 +1078,11 @@ class ReadSourceTool(_PromptHintsMixin, BaseTool):
                 content = without_unseen_notes(content)
             if visuals.unseen:
                 preview_note += '\n' + visuals.unseen_note()
+            if opened and opened.note:
+                preview_note += f'\n[{opened.note}]'
             return ToolResult(content=content + preview_note,
                 metadata={'source_id': source_id, 'requested_source_id': requested_source_id,
-                          **details,
+                          'source_path': material_path(text), **details,
                           'formula_review': visuals.formula_review, 'visual_evidence': visuals.manifest,
                           'workspace_items': workspace_items},
                 sources=[{'type': 'workspace_file', **entry} for entry in visuals.manifest]
@@ -1453,6 +1498,12 @@ class QuestionBankTool(_PromptHintsMixin, BaseTool):
                     description="For action='list'. Max entries to return (default 20, max 100).",
                     required=False,
                 ),
+                ToolParameter(
+                    name="offset",
+                    type="integer",
+                    description="For action='list'. Entries to skip, to go on where a list ended.",
+                    required=False,
+                ),
             ],
         )
 
@@ -1474,6 +1525,7 @@ class QuestionBankTool(_PromptHintsMixin, BaseTool):
             is_correct=bool(kwargs.get("is_correct", False)),
             bookmarked=bool(kwargs.get("bookmarked", True)),
             limit=int(kwargs.get("limit") or 20),
+            offset=int(kwargs.get("offset") or 0),
         )
         if not outcome.ok:
             return ToolResult(content=outcome.error, success=False)

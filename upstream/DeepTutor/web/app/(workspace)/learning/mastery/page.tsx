@@ -25,6 +25,8 @@ import { activeWorkspaceId } from "@/lib/workspace-scope";
 import { learningLibrary } from "@/lib/learning-library";
 import { useLearningCreation, requestedLearningCreation } from "@/components/learning/LibraryWorkspace";
 import { type MasteryTopic } from "@/lib/learning-api";
+import { materialsTakeLong } from "@/lib/goal-materials";
+import { masteryTopicRoute } from "@/lib/learning-routes";
 import {
   MASTERY_OPENING_SCOPE,
   hasChosenMaterials,
@@ -101,6 +103,12 @@ function MasteryPathRoute() {
               topic.path_id,
               topicDisplayName(topic, t as Translate),
             );
+            // A scanned textbook takes a quarter of an hour. The goal's page
+            // says how far it is and offers to begin with what is there.
+            if (await materialsTakeLong(topic.path_id, topic.sources)) {
+              router.push(masteryTopicRoute(topic.path_id));
+              return;
+            }
             // Straight into the goal's outline session: a goal is created
             // without an outline, and that kind of session is the one that
             // designs it — it cannot examine the learner, and it opens by

@@ -1,0 +1,60 @@
+# Français: what the app itself writes into a book. See ../fixed_words.py.
+
+guide:
+  chapter_title: Comment lire ce livre
+  chapter_summary: Carte des concepts et table des chapitres, créées automatiquement.
+  objectives:
+  - Voir d’un coup d’œil tous les chapitres
+  - Comprendre comment les concepts dépendent les uns des autres
+  - Choisir le parcours qui correspond à vos objectifs
+  intro_title: Comment lire ce livre
+  intro_body: Le schéma ci-dessous montre comment les chapitres de ce livre dépendent les uns des autres.
+    Vient ensuite la table des chapitres ({chapters}). L’ordre conseillé va de haut en bas, mais vous
+    pouvez aussi commencer par celui qui vous intéresse le plus.
+  untitled_book: Ce livre
+  concept_map_title: Carte des concepts
+  chapter_index_title: Table des chapitres
+  chapter_index_heading: '## Table des chapitres'
+  deep_dive_title: '{topic} (approfondissement)'
+  deep_dive_objective: 'Approfondir : {topic}'
+  deep_dive_summary: Approfondit un sujet du chapitre « {parent} ».
+  sources_partly: 'Trop long pour être lu en entier ; seuls des passages répartis sur tout le texte ont
+    été utilisés : {names}.'
+  sources_unread: 'N’a pas pu être lu et ne fait pas partie de ce livre : {names}.'
+  sources_beside: 'Documents des bases de connaissances qui n’ont pas été lus en entier ({count}) : {names}.'
+  sources_skimmed: 'Les chapitres ont été prévus d’après les seuls titres de : {names}.'
+  sources_left_out: 'Pages des documents qui ne servent à aucun chapitre : {names}.'
+  sources_pictures: 'Endroits des documents avec une image, un tableau ou une formule qui n’ont pas été
+    regardés : {count}. Ce que le livre en dit vient uniquement du texte.'
+  comma: ', '
+  pasted_text: Texte collé
+callout:
+  key_idea: Idée clé
+  common_pitfall: Erreur fréquente
+  warning: Attention
+  insight: Pour mieux comprendre
+  connection: Lien
+  summary: Résumé
+  tip: Astuce
+export:
+  takeaway: À retenir
+  answer: Réponse
+  front: Recto
+  back: Verso
+  sources: Sources
+  general: Vos documents ne disent rien sur ce chapitre. Il s’agit des connaissances générales du modèle.
+  comma: ', '
+  chapters: Chapitres
+  note: Note
+  untitled_book: Livre sans titre
+  untitled_chapter: Chapitre sans titre
+  not_generated: (Ce chapitre n’a pas encore été généré.)
+  separator: ' : '
+  figure: figure
+  interactive: figure interactive
+  animation: animation
+  source_code: 'Code source : {kind}'
+  omitted: '(Élément qui ne fonctionne que dans l’application : {kind}.)'
+  'true': Vrai
+  'false': Faux
+unwritten: Cette partie n’a pas pu être écrite cette fois. Régénérez le bloc pour l’ajouter.

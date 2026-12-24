@@ -24,6 +24,9 @@ import re
 import time
 from typing import Any
 
+from deeptutor.utils.natural_order import by_number
+from deeptutor.utils.text_encoding import decode_text
+
 TEXT_SUFFIXES = {".md", ".markdown", ".txt"}
 #: What ``workspace_document_read`` opens and this index does not.
 DOCUMENT_SUFFIXES = {".pdf", ".docx", ".pptx", ".xlsx"}
@@ -36,6 +39,8 @@ CJK_CHAPTER_RE = re.compile(
 )
 CHUNK_TARGET_CHARS = 700
 CHUNK_MAX_CHARS = 1200
+#: A heading or a caption. On its own it would be a passage that says nothing.
+_CAPTION_CHARS = 80
 DATA_IMAGE_RE = re.compile(r"!\[[^\]]*\]\(data:[^)]+\)", re.I)
 HTML_IMG_RE = re.compile(r"<img\b[^>]*>", re.I)
 _SENTENCE_END_RE = re.compile(r"(?<=[。！？；])|(?<=[.!?;])\s")
@@ -48,6 +53,8 @@ _MAX_FILE_BYTES = 20 * 1024 * 1024
 
 #: The line the document reader puts above each page, slide or range of lines.
 _UNIT_RE = re.compile(r"^\[locator=(\{.*?\}); extraction=[^\]]*\]$")
+#: The line that a file attached to a message has in the same places.
+_MARK_RE = re.compile(r"^--- (?:(Page|Slide) (\d+)|Sheet: (.+)) ---$")
 _MATERIAL_PATH_RE = re.compile(r"^\[Workspace document: (.+?); sha256=")
 _MATERIAL_PART_RE = re.compile(r"^\[Workspace document: .+?; sha256=[^;\]]*; partial excerpt")
 
@@ -60,6 +67,8 @@ class SourceDocument:
     order: int
     sha256: str
     char_len: int
+    #: What it was given under: its path, or the id of a chosen material.
+    key: str = ""
 
 
 @dataclass(frozen=True)
@@ -121,12 +130,6 @@ def _stable_id(prefix: str, value: str, length: int = 10) -> str:
     return f"{prefix}_{digest}"
 
 
-def _natural_key(path: str) -> tuple[Any, ...]:
-    # Every second part is a run of digits, so numbers only ever meet numbers.
-    parts = re.split(r"(\d+)", path)
-    return tuple(int(part) if index % 2 else part.lower() for index, part in enumerate(parts))
-
-
 def _list_files(root: Path) -> _Listing:
     """The files of a workspace, without entering folders that hold no material.
 
@@ -172,22 +175,16 @@ def _list_files(root: Path) -> _Listing:
         ):
             complete = False
             break
-    texts.sort(key=lambda row: _natural_key(row[0]))
-    unread.sort(key=_natural_key)
+    texts.sort(key=lambda row: by_number(row[0]))
+    unread.sort(key=by_number)
     return _Listing(tuple(texts), tuple(unread), complete)
 
 
 def _read_text(path: Path) -> str:
     """The text of a note, also when Windows saved it in its own encoding."""
     data = path.read_bytes()
-    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
-        return data.decode("utf-16", errors="replace")
-    for encoding in ("utf-8-sig", "gb18030"):
-        try:
-            return data.decode(encoding)
-        except UnicodeDecodeError:
-            continue
-    return data.decode("utf-8", errors="replace")
+    text = decode_text(data)
+    return data.decode("utf-8", errors="replace") if text is None else text
 
 
 def _without_images(line: str) -> str:
@@ -265,8 +262,10 @@ def _chunk_lines(lines: list[str], first_line: int) -> list[tuple[str, int, int]
 
     chunks: list[tuple[str, int, int]] = []
     for text, start, end in blocks:
-        if chunks and len(chunks[-1][0]) + len(text) + 2 <= CHUNK_TARGET_CHARS:
-            before, opened, _ = chunks[-1]
+        before, opened = chunks[-1][:2] if chunks else ("", start)
+        if before and (
+            len(before) <= _CAPTION_CHARS or len(before) + len(text) + 2 <= CHUNK_TARGET_CHARS
+        ):
             chunks[-1] = (f"{before}\n\n{text}", opened, end)
         else:
             chunks.append((text, start, end))
@@ -279,13 +278,17 @@ def place_of(locator: Mapping[str, Any]) -> tuple[str, ...]:
         if locator.get(key):
             row = _span(locator, "row", "row_end") if key == "sheet" else ""
             return (key, str(locator[key]), row) if row else (key, str(locator[key]))
+    if locator.get("section"):
+        # Every chapter can end with a "Summary". The number tells them apart.
+        number = (str(locator["unit"]),) if locator.get("unit") else ()
+        return ("section", str(locator["section"]), *number)
     for kind, first, last in (
         ("lines", "line_start", "line_end"),
         ("paragraphs", "paragraph", "paragraph_end"),
     ):
         if locator.get(first):
             return (kind, _span(locator, first, last))
-    return ()
+    return ("unit", str(locator["unit"])) if locator.get("unit") else ()
 
 
 def _span(locator: Mapping[str, Any], first: str, last: str) -> str:
@@ -295,20 +298,59 @@ def _span(locator: Mapping[str, Any], first: str, last: str) -> str:
     return f"{start}-{end}" if end and end != start else str(start)
 
 
+def announced_place(line: str) -> tuple[str, ...] | None:
+    """The place that begins below *line*, or None when it is a line like any other."""
+    if mark := _MARK_RE.match(line):
+        kind, number, sheet = mark.groups()
+        return (kind.lower(), number) if kind else ("sheet", sheet)
+    match = _UNIT_RE.match(line)
+    if match is None:
+        return None
+    try:
+        locator = json.loads(match.group(1))
+    except ValueError:
+        locator = {}
+    return place_of(locator if isinstance(locator, dict) else {})
+
+
+def by_place(chunks: Iterable[Chunk]) -> list[tuple[tuple[str, ...], list[Chunk]]]:
+    """The chunks of one document by where they stand, those on one page together.
+
+    Where a text has no places, its passages are counted from 1: ``("passage", "7")``.
+    A plan can name them the way it names a page.
+    """
+    found: list[tuple[tuple[str, ...], list[Chunk]]] = []
+    for chunk in chunks:
+        if found and chunk.place and found[-1][0] == chunk.place:
+            found[-1][1].append(chunk)
+        else:
+            found.append((chunk.place or ("passage", str(len(found) + 1)), [chunk]))
+    return found
+
+
+def chunks_between(
+    manifest: CorpusManifest, key: str, first: Iterable[str], last: Iterable[str]
+) -> list[Chunk]:
+    """One document from its *first* to its *last* place; nothing when it has no such places."""
+    own = {document.source_id for document in manifest.documents if document.key == key}
+    there = by_place(chunk for chunk in manifest.chunks if chunk.source_id in own)
+    places = [place for place, _ in there]
+    try:
+        run = there[places.index(tuple(first)) : places.index(tuple(last)) + 1]
+    except ValueError:
+        return []
+    return [chunk for _, chunks in run for chunk in chunks]
+
+
 def units_of(text: str) -> list[tuple[tuple[str, ...], list[str]]]:
-    """Text of the document reader, split at the places it names."""
+    """Text of a document, split at the places that its lines name."""
     units: list[tuple[tuple[str, ...], list[str]]] = [((), [])]
     for line in text.splitlines():
-        match = _UNIT_RE.match(line)
-        if match is None:
-            if not _MATERIAL_PATH_RE.match(line):
-                units[-1][1].append(line)
-            continue
-        try:
-            locator = json.loads(match.group(1))
-        except ValueError:
-            locator = {}
-        units.append((place_of(locator if isinstance(locator, dict) else {}), []))
+        place = announced_place(line)
+        if place is not None:
+            units.append((place, []))
+        elif not _MATERIAL_PATH_RE.match(line):
+            units[-1][1].append(line)
     return [unit for unit in units if any(line.strip() for line in unit[1])]
 
 
@@ -332,6 +374,7 @@ class _Builder:
                 order=len(self.documents) + 1,
                 sha256=hashlib.sha256(cleaned.encode("utf-8")).hexdigest(),
                 char_len=len(cleaned),
+                key=key,
             )
         )
         units = [] if own_lines else units_of(cleaned)
@@ -493,8 +536,11 @@ __all__ = [
     "Chunk",
     "CorpusManifest",
     "SourceDocument",
+    "announced_place",
     "build_corpus_manifest",
     "build_materials_manifest",
+    "by_place",
+    "chunks_between",
     "material_path",
     "place_of",
     "units_of",

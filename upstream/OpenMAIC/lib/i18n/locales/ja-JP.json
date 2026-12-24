@@ -724,6 +724,7 @@
     "keepGoing": "その調子！",
     "needsReview": "復習が必要です",
     "correct": "正解",
+    "partial": "一部正解",
     "incorrect": "不正解",
     "answering": "回答中",
     "submitAnswers": "回答を提出",
@@ -2170,6 +2171,7 @@
     }
   },
   "deepsteam": {
+    "speechNeedsService": "DeepSteam には音声認識が内蔵されていません。設定の「音声認識」でサービスを選ぶか、文字で入力してください。",
     "reading": "DeepSteam の現在のモデルを確認しています…",
     "unavailable": "現在の接続を確認できません。デスクトップサービスの起動を確認して、もう一度お試しください。",
     "routeAccount": "アカウントでログイン",
@@ -2188,7 +2190,8 @@
     "enableNarration": "このパソコンのナレーションを有効にする",
     "mediaHint": "画像と動画の生成サービスは設定で個別に選べます。",
     "madeWithAi": "AI の支援で制作 · 主なツール：Codex",
-    "localDocuments": "文書はこのパソコンで読み取るため、解析 API の設定は不要です。スキャンしたページには内蔵の OCR を使います。図表、数式、複雑なレイアウトは原文と照合してください。読み取りの注意は結果と一緒に残ります。"
+    "localDocuments": "文書はこのパソコンで読み取るため、解析 API の設定は不要です。スキャンしたページには内蔵の OCR を使います。図表、数式、複雑なレイアウトは原文と照合してください。読み取りの注意は結果と一緒に残ります。",
+    "localReader": "DeepSteam の読み取り"
   },
   "playerControls": {
     "toggleSidebar": "ページ一覧の表示を切り替え",

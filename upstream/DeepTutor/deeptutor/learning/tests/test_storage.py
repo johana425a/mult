@@ -237,7 +237,7 @@ class TestSaveLoad:
             conn.execute(
                 "DELETE FROM mastery_schema_migrations WHERE name='learning_evidence_projection_v1'"
             )
-        _initialized_db_paths.discard(store.db_path.resolve())
+        _initialized_db_paths.pop(store.db_path.resolve(), None)
         upgraded = LearningStore(root=store.db_path.parent)
         assert upgraded.count_learning_evidence("legacy-evidence") == 1
         assert upgraded.load("legacy-evidence").model_dump() == before.model_dump()
@@ -702,7 +702,7 @@ class TestSingleMembership:
                 ) VALUES ('topic-japanese', 'session-1', 1.0, 1.0)
                 """
             )
-        _initialized_db_paths.discard(store.db_path.resolve())
+        _initialized_db_paths.pop(store.db_path.resolve(), None)
 
         reopened = LearningStore(root=tmp_path)
 

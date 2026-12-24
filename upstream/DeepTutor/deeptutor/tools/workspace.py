@@ -4,6 +4,7 @@ from __future__ import annotations
 from deeptutor.product_brand import PRODUCT_NAME
 
 import asyncio
+from datetime import datetime
 import json
 from pathlib import PurePosixPath
 from typing import Any
@@ -184,6 +185,28 @@ class WorkspaceDependenciesTool(BaseTool):
         return ToolResult(content=json.dumps(result, ensure_ascii=False), success=bool(result.get('ok')))
 
 
+def _as_lines(page: dict[str, Any], path: str) -> str:
+    """DeepSteam: one short line for each entry.
+
+    As JSON with a name, a kind and a time for each, 200 entries were 43,000
+    characters, and every later request of the turn carried them along.
+    """
+    lines = [f"In {path} (a folder ends with /, a file has its size and the time of its last change):"]
+    for row in page["entries"]:
+        if row["kind"] == "file":
+            changed = datetime.fromtimestamp(row["modified_at"]).strftime("%Y-%m-%d %H:%M")
+            lines.append(f"{row['path']} | {row['size_bytes']} bytes | {changed}")
+        elif row.get("left_closed"):
+            lines.append(f"{row['path']}/ | {row['left_closed']} folders of the app, one for each conversation or task; list this path to see them")
+        else:
+            lines.append(f"{row['path']}/")
+    if not page["entries"]:
+        lines.append("Nothing.")
+    if page["truncated"]:
+        lines.append("There is more: list one of the folders, or give a higher limit (at most 1000).")
+    return "\n".join(lines)
+
+
 class WorkspaceListTool(BaseTool):
     def get_definition(self) -> ToolDefinition:
         return ToolDefinition(
@@ -238,7 +261,7 @@ class WorkspaceListTool(BaseTool):
         except WorkspaceError as exc:
             return _failure(exc)
         return ToolResult(
-            content=json.dumps(page, ensure_ascii=False, indent=2),
+            content=_as_lines(page, str(kwargs.get("path") or ".")),
             metadata={"workspace_id": binding.workspace_id, **page},
         )
 

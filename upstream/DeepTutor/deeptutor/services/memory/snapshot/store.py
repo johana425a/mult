@@ -16,10 +16,10 @@ from __future__ import annotations
 
 from dataclasses import asdict
 import json
-import os
 from pathlib import Path
 from typing import Iterator
 
+from deeptutor.services.file_io import _atomic_replace, read_text
 from deeptutor.services.memory.paths import Surface, memory_root
 from deeptutor.services.memory.snapshot.entity import ChangeEntry
 
@@ -41,7 +41,7 @@ def load_state(surface: Surface) -> dict:
     if not path.exists():
         return {"fingerprints": {}, "labels": {}, "last_refresh": None}
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(read_text(path))
     except (OSError, json.JSONDecodeError):
         return {"fingerprints": {}, "labels": {}, "last_refresh": None}
     return {
@@ -67,7 +67,7 @@ def save_state(
         "last_refresh": last_refresh,
     }
     tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp, target)
+    _atomic_replace(tmp, target)
 
 
 def append_changes(surface: Surface, changes: list[ChangeEntry]) -> None:

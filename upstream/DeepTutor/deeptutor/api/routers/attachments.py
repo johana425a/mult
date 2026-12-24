@@ -72,7 +72,9 @@ async def get_attachment(
     # ``inline`` lets the browser preview the file when possible while still
     # honouring the suggested filename for the drawer's download action.
     headers = {
-        "Content-Disposition": _content_disposition(target.name),
+        # The stored name starts with the attachment ID, which is not part of
+        # the learner's file name.
+        "Content-Disposition": _content_disposition(filename.replace("\\", "/").rsplit("/", 1)[-1]),
         # User-uploaded data; do not let intermediaries cache it.
         "Cache-Control": "private, max-age=0, must-revalidate",
     }

@@ -20,6 +20,28 @@ RUNTIME_SOURCE_FILES += ("permission_policy.mjs",)
 RUNTIME_SOURCE_FILES += ("step_retry.mjs", "compaction.mjs")
 # ADR-0025: the single owner of the Host's JSON state files.
 RUNTIME_SOURCE_FILES += ("state_files.mjs",)
+# ADR-0088: arithmetic without a permission, imported by surface_tools.mjs.
+RUNTIME_SOURCE_FILES += ("calculator.mjs",)
+# ADR-0088: commands that only list files, imported by workspaces.mjs.
+RUNTIME_SOURCE_FILES += ("listing_commands.mjs",)
+# ADR-0108: stored conversations in the folders their headers name, imported by host.mjs.
+RUNTIME_SOURCE_FILES += ("session_folders.mjs",)
+# ADR-0093: the learner's question behind the Host's own context, imported by host.mjs.
+RUNTIME_SOURCE_FILES += ("question_last.mjs",)
+# ADR-0100: calls to model providers made by the Host, imported by sidecar.mjs.
+RUNTIME_SOURCE_FILES += ("model_connections.mjs", "model_requests.mjs", "model_answers.mjs", "model_network.mjs")
+RUNTIME_SOURCE_FILES += ("model_failures.mjs", "model_limits.mjs", "kept_thoughts.mjs")
+# The Host reports each model call to the one usage record (ADR 0101).
+RUNTIME_SOURCE_FILES += ("model_calls.mjs",)
+# ADR-0100: requests that the backend has built, on their way through the Host.
+RUNTIME_SOURCE_FILES += ("model_relay.mjs", "model_seats.mjs")
+# ADR-0104: the seats of every model connection (model_seats.mjs) and the one ledger for
+# background work, which sidecar.mjs does not import yet.
+RUNTIME_SOURCE_FILES += ("background_work.mjs", "background_seats.mjs", "background_runner.mjs", "background_work_http.mjs")
+# ADR-0101: what a safety check declined stays out of later requests, imported by workspaces.mjs.
+RUNTIME_SOURCE_FILES += ("declined_history.mjs", "earlier_answers.mjs")
+# ADR-0110: what a later message has replaced is not sent again, imported by workspaces.mjs and compaction.mjs.
+RUNTIME_SOURCE_FILES += ("superseded_context.mjs",)
 for name in RUNTIME_SOURCE_FILES:
     shutil.copy2(SOURCE / name, DESTINATION / name)
 shutil.copytree(SOURCE / "node_modules", DESTINATION / "node_modules", dirs_exist_ok=True)

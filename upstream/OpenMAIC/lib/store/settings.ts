@@ -28,7 +28,7 @@ import {
   TTS_PROVIDERS,
 } from '@/lib/audio/constants';
 import { DEFAULT_VOXCPM_BACKEND, VOXCPM_MODEL_ID, VOXCPM_VLLM_MODEL_ID } from '@/lib/audio/voxcpm';
-import { PDF_PROVIDERS } from '@/lib/pdf/constants';
+import { isDisabledRemotePdfProvider, isDocumentReaderReady, LOCAL_DOCUMENT_READER, PDF_PROVIDERS } from '@/lib/pdf/constants';
 import type { PDFProviderId } from '@/lib/pdf/types';
 import {
   MODALITY_ORDER,
@@ -306,6 +306,8 @@ export interface SettingsState {
 
   // PDF settings
   pdfProviderId: PDFProviderId;
+  /** The learner chose the reader. Until r11.9 every start put 'unpdf' there, whatever had been chosen. */
+  pdfReaderChosen?: boolean;
   pdfProvidersConfig: Record<
     PDFProviderId,
     {
@@ -720,7 +722,7 @@ const getDefaultAudioConfig = () => ({
 
 // Initialize default PDF config
 const getDefaultPDFConfig = () => ({
-  pdfProviderId: 'unpdf' as PDFProviderId,
+  pdfProviderId: LOCAL_DOCUMENT_READER,
   pdfProvidersConfig: {
     'deepsteam-local': { apiKey: '', baseUrl: '', enabled: true },
     unpdf: { apiKey: '', baseUrl: '', enabled: true },
@@ -853,7 +855,12 @@ function ensureValidProviderSelections(state: Partial<SettingsState>): void {
   const defaultVideoConfig = getDefaultVideoConfig();
   const defaultWebSearchConfig = getDefaultWebSearchConfig();
 
-  if (!hasProviderId(PDF_PROVIDERS, state.pdfProviderId)) {
+  // A plain PDF reader that nobody chose takes no Word file, no PowerPoint and no scan.
+  if (
+    !hasProviderId(PDF_PROVIDERS, state.pdfProviderId) ||
+    isDisabledRemotePdfProvider(state.pdfProviderId) ||
+    (state.pdfProviderId === 'unpdf' && !state.pdfReaderChosen)
+  ) {
     state.pdfProviderId = defaultPdfConfig.pdfProviderId;
   }
 
@@ -1462,7 +1469,7 @@ export const useSettingsStore = create<SettingsState>()(
           })),
 
         // PDF actions
-        setPDFProvider: (providerId) => set({ pdfProviderId: providerId }),
+        setPDFProvider: (providerId) => set({ pdfProviderId: providerId, pdfReaderChosen: true }),
 
         setPDFProviderConfig: (providerId, config) =>
           set((state) => ({
@@ -2016,7 +2023,6 @@ export const useSettingsStore = create<SettingsState>()(
               const llmFallback = buildUsableFallbackOrder<ProviderId>(newProvidersConfig);
               const ttsFallback = buildUsableFallbackOrder<TTSProviderId>(newTTSConfig);
               const asrFallback = buildUsableFallbackOrder<ASRProviderId>(newASRConfig);
-              const pdfFallback = buildUsableFallbackOrder<PDFProviderId>(newPDFConfig);
               // image/video 的 enabled:false 是「尚未采纳」态，服务端条目
               // 允许被采纳后翻开（auto-enable 流程），不按授权排除。
               const imageFallback = buildUsableFallbackOrder<ImageProviderId>(newImageConfig, {
@@ -2049,12 +2055,10 @@ export const useSettingsStore = create<SettingsState>()(
                 asrFallback,
                 'browser-native' as ASRProviderId,
               );
-              const validPDFProvider = validateProvider(
-                state.pdfProviderId,
-                newPDFConfig,
-                pdfFallback,
-                'unpdf' as PDFProviderId,
-              );
+              // A chosen reader stays while it can work. No reader that sends files away is chosen for the learner.
+              const validPDFProvider = isDocumentReaderReady(state.pdfProviderId, newPDFConfig[state.pdfProviderId])
+                ? state.pdfProviderId
+                : LOCAL_DOCUMENT_READER;
               let validImageProvider = validateProvider(
                 state.imageProviderId,
                 newImageConfig,
@@ -2132,7 +2136,6 @@ export const useSettingsStore = create<SettingsState>()(
               let autoTtsVoice: string | undefined;
               let autoAsrProvider: ASRProviderId | undefined;
               let autoAsrLanguage: string | undefined;
-              let autoPdfProvider: PDFProviderId | undefined;
               let autoImageProvider: ImageProviderId | undefined;
               let autoImageModel: string | undefined;
               let autoVideoProvider: VideoProviderId | undefined;
@@ -2142,15 +2145,6 @@ export const useSettingsStore = create<SettingsState>()(
               let autoTtsEnabled: boolean | undefined;
 
               if (!state.autoConfigApplied) {
-                // PDF: unpdf → mineru-cloud or mineru if server has it
-                if (state.pdfProviderId === 'unpdf') {
-                  if (newPDFConfig['mineru-cloud']?.isServerConfigured) {
-                    autoPdfProvider = 'mineru-cloud' as PDFProviderId;
-                  } else if (newPDFConfig.mineru?.isServerConfigured) {
-                    autoPdfProvider = 'mineru' as PDFProviderId;
-                  }
-                }
-
                 // TTS: select first server provider if current is not server-configured.
                 // Skip server-disabled entries — they are force-off, not selectable.
                 const serverTtsIds = Object.entries(data.tts || {})
@@ -2261,9 +2255,7 @@ export const useSettingsStore = create<SettingsState>()(
                   !autoAsrProvider && {
                     asrLanguage: validASRLanguage,
                   }),
-                ...(validPDFProvider !== state.pdfProviderId && {
-                  pdfProviderId: validPDFProvider as PDFProviderId,
-                }),
+                ...(validPDFProvider !== state.pdfProviderId && { pdfProviderId: validPDFProvider }),
                 ...(validWebSearchProvider !== state.webSearchProviderId && {
                   webSearchProviderId: validWebSearchProvider as WebSearchProviderId,
                 }),
@@ -2284,7 +2276,6 @@ export const useSettingsStore = create<SettingsState>()(
                 // First-run auto-select overrides validation (autoConfigApplied guard).
                 // On first sync, auto-select picks the best provider. On subsequent syncs,
                 // auto* variables stay undefined so only validation spreads take effect.
-                ...(autoPdfProvider && { pdfProviderId: autoPdfProvider }),
                 ...(autoTtsProvider && {
                   ttsProviderId: autoTtsProvider,
                   ttsVoice: autoTtsVoice,

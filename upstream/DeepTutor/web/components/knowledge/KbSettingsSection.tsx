@@ -3,7 +3,10 @@
 import { useTranslation } from "react-i18next";
 import { useEffect, useState } from "react";
 import { ArrowRight, Star, Trash2 } from "lucide-react";
+import { formatBytes } from "@/lib/doc-attachments";
+import { calmActionError } from "@/lib/learner-copy";
 import { knowledgeBaseRef } from "@/lib/knowledge-helpers";
+import { serviceMessage } from "@/lib/service-message";
 import {
   listWorkspaces,
   previewKnowledgeMove,
@@ -11,6 +14,7 @@ import {
   type KnowledgeMovePreview,
 } from "@/lib/workspaces-api";
 import {
+  embeddingLabel,
   formatKnowledgeTimestamp,
   isMarginNoteKb,
   providerUsesEmbeddingMetadata,
@@ -53,7 +57,7 @@ export default function KbSettingsSection({
     try {
       setMovePreview(await previewKnowledgeMove(sourceId, targetWorkspaceId));
     } catch (error) {
-      setMoveError(error instanceof Error ? error.message : String(error));
+      setMoveError(calmActionError(error));
     } finally {
       setMoveBusy(false);
     }
@@ -65,7 +69,7 @@ export default function KbSettingsSection({
     try {
       await onMove?.(targetWorkspaceId);
     } catch (error) {
-      setMoveError(error instanceof Error ? error.message : String(error));
+      setMoveError(calmActionError(error));
     } finally {
       setMoveBusy(false);
     }
@@ -80,11 +84,6 @@ export default function KbSettingsSection({
     : kb.statistics?.rag_provider || "llamaindex";
   const pageIndexProvider =
     isMarginNote || !providerUsesEmbeddingMetadata(provider);
-  const embeddingLabel = meta.embedding_model
-    ? typeof meta.embedding_dim === "number"
-      ? `${meta.embedding_model} · ${meta.embedding_dim}${t("d")}`
-      : meta.embedding_model
-    : t("Default embedding");
   const created = formatKnowledgeTimestamp(meta.created_at);
   const updated = formatKnowledgeTimestamp(meta.last_updated);
   const lastIndexed = formatKnowledgeTimestamp(meta.last_indexed_at);
@@ -104,7 +103,7 @@ export default function KbSettingsSection({
         <dl className="grid gap-3 rounded-lg border border-[var(--border)] bg-[var(--background)] p-3 sm:grid-cols-2">
           <Field label={t("RAG provider")}>{provider}</Field>
           {!pageIndexProvider && (
-            <Field label={t("Embedding")}>{embeddingLabel}</Field>
+            <Field label={t("Embedding")}>{embeddingLabel(meta, t)}</Field>
           )}
           <Field label={t("Created")}>{created || "—"}</Field>
           <Field label={t("Updated")}>{updated || "—"}</Field>
@@ -191,12 +190,12 @@ export default function KbSettingsSection({
           </button>
           {movePreview && (
             <div className="space-y-2 text-[11.5px] text-[var(--muted-foreground)]">
-              <p>{t("{{count}} files · {{bytes}} bytes", { count: movePreview.files, bytes: movePreview.bytes })}</p>
+              <p>{t("{{count}} files · {{size}}", { count: movePreview.files, size: formatBytes(movePreview.bytes) })}</p>
               {movePreview.assignments.length > 0 && (
                 <p>{t("Assignments updated: {{names}}", { names: movePreview.assignments.map((row) => row.display_name).join(", ") })}</p>
               )}
               {movePreview.blockers.map((blocker) => (
-                <p key={blocker} role="alert" className="text-red-600">{blocker}</p>
+                <p key={blocker} role="alert" className="text-red-600">{serviceMessage(blocker)}</p>
               ))}
               {movePreview.blockers.length === 0 && (
                 <button

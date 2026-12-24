@@ -5,6 +5,7 @@ import { knowledgeBaseRef } from "@/lib/knowledge-helpers";
 import type { EmbeddingModelSelection } from "@/features/knowledge/model/types";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import {
   connectImaKnowledgeBase as connectImaApi,
   connectKiwix as connectKiwixApi,
@@ -54,12 +55,16 @@ const DEFAULT_PROVIDER_FALLBACK: RagProviderSummary[] = [
   },
 ];
 
+/** The first line of a task's log. The lines after it come from the service. */
+const QUEUED = "Queued. It starts when its turn comes.";
+
 interface LoadOptions {
   force?: boolean;
   showSpinner?: boolean;
 }
 
 export function useKnowledgeBases() {
+  const { t } = useTranslation();
   const [kbs, setKbs] = useState<KnowledgeBase[]>([]);
   const [providers, setProviders] = useState<RagProviderSummary[]>([]);
   const [uploadPolicy, setUploadPolicy] = useState<KnowledgeUploadPolicy>(
@@ -211,10 +216,7 @@ export function useKnowledgeBases() {
           taskId: result.task_id,
           kind: "create",
           label: `Create ${params.name}`,
-          initialLogs: [
-            `Queued create task for ${params.name}.`,
-            "Waiting for backend indexing logs...",
-          ],
+          initialLogs: [t(QUEUED)],
           seed: {
             stage: "initializing",
             message: "Initializing knowledge base...",
@@ -227,7 +229,7 @@ export function useKnowledgeBases() {
       await load({ force: true, showSpinner: false });
       return result;
     },
-    [load, progress],
+    [load, progress, t],
   );
 
   const uploadFiles = useCallback(
@@ -246,10 +248,7 @@ export function useKnowledgeBases() {
           taskId: result.task_id,
           kind: "upload",
           label: `Upload to ${kbName}`,
-          initialLogs: [
-            `Queued upload task for ${kbName}.`,
-            "Waiting for backend indexing logs...",
-          ],
+          initialLogs: [t(QUEUED)],
           seed: {
             stage: "processing_documents",
             message: `Processing ${fileCount} files...`,
@@ -264,7 +263,7 @@ export function useKnowledgeBases() {
       await load({ force: true, showSpinner: false });
       return result;
     },
-    [load, progress],
+    [load, progress, t],
   );
 
   const setDefault = useCallback(
@@ -296,16 +295,13 @@ export function useKnowledgeBases() {
           taskId: result.task_id,
           kind: "reindex",
           label: `Re-index ${kbName}`,
-          initialLogs: [
-            `Queued re-index task for ${kbName}.`,
-            "Waiting for backend indexing logs...",
-          ],
+          initialLogs: [t(QUEUED)],
         });
       }
       await load({ force: true, showSpinner: false });
       return result;
     },
-    [load, progress],
+    [load, progress, t],
   );
 
   const retry = useCallback(
@@ -317,10 +313,7 @@ export function useKnowledgeBases() {
           taskId: result.task_id,
           kind: "retry",
           label: `Retry ${kbName}`,
-          initialLogs: [
-            `Queued retry task for ${kbName}.`,
-            "Waiting for backend indexing logs...",
-          ],
+          initialLogs: [t(QUEUED)],
         });
       } else {
         progress.subscribeWs(kbName);
@@ -328,7 +321,7 @@ export function useKnowledgeBases() {
       await load({ force: true, showSpinner: false });
       return result;
     },
-    [load, progress],
+    [load, progress, t],
   );
 
   const deleteKb = useCallback(
@@ -387,10 +380,7 @@ export function useKnowledgeBases() {
           taskId: result.task_id,
           kind: "sync",
           label: "Sync linked folder",
-          initialLogs: [
-            "Queued linked-folder sync.",
-            "Waiting for backend indexing logs...",
-          ],
+          initialLogs: [t(QUEUED)],
           seed: {
             stage: "starting",
             message: result.message,
@@ -404,7 +394,7 @@ export function useKnowledgeBases() {
       await load({ force: true, showSpinner: false });
       return result;
     },
-    [load, progress],
+    [load, progress, t],
   );
 
   const connectLightRagServer = useCallback(

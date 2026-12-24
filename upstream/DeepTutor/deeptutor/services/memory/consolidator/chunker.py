@@ -51,7 +51,10 @@ def chunk_with_boundary(
 ) -> list[ChunkSpan]:
     """Cut ``text`` into ≤ ``budget`` chunks aligned to natural boundaries.
 
-    * Target size = ``clamp(ceil(len(text) / budget), min, max)``.
+    * Target size = the smallest with which ``budget`` overlapping chunks
+      cover the text, clamped to ``min`` and ``max``. A text that is too long
+      for ``budget`` chunks of ``max`` gives more of them: the caller decides
+      what to do with the rest.
     * Right edge of each chunk is extended forward to the next
       ``boundary`` so no sentence/paragraph is split.
     * Adjacent chunks overlap by ``round(target * overlap_ratio)`` chars.
@@ -64,7 +67,8 @@ def chunk_with_boundary(
         budget = 1
 
     n = len(text)
-    target = math.ceil(n / budget)
+    # Every chunk after the first repeats the end of the one before.
+    target = math.ceil(n / (1 + (budget - 1) * (1 - overlap_ratio))) + 1
     target = max(min_chunk_chars, min(max_chunk_chars, target))
     overlap = max(0, min(target - 1, round(target * overlap_ratio)))
 

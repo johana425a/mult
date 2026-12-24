@@ -28,6 +28,19 @@ it('lets a learner add an objective and write several words in it', async () => 
   expect(confirm.mock.calls[0][0].chapters[0].learning_objectives).toEqual(['Explain Km', 'Compare  inhibitors'])
 })
 
+it('keeps the wishes for the writing apart from what readers see', async () => {
+  const confirm = vi.fn()
+  const chapters = [{ ...spine.chapters[0], summary: 'How enzymes work.', author_notes: '600 words, two exercises' }]
+  render(<SpineEditor spine={{ ...spine, chapters }} onConfirm={confirm} />)
+  const wishes = screen.getByLabelText('Wishes for the writing')
+  expect(wishes).toHaveValue('600 words, two exercises')
+  expect(screen.getByLabelText('Chapter summary')).toHaveValue('How enzymes work.')
+  fireEvent.change(wishes, { target: { value: '600 words' } })
+  fireEvent.click(screen.getByText('Confirm spine'))
+  await waitFor(() => expect(confirm).toHaveBeenCalled())
+  expect(confirm.mock.calls[0][0].chapters[0]).toMatchObject({ summary: 'How enzymes work.', author_notes: '600 words' })
+})
+
 it('does not build a book from which every chapter was removed', () => {
   render(<SpineEditor spine={spine} onConfirm={vi.fn()} />)
   fireEvent.click(screen.getByLabelText('Remove chapter'))

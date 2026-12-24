@@ -289,6 +289,13 @@ async def lifespan(app: FastAPI):
     except Exception:
         logger.exception("Failed to configure cron change notifications")
 
+    try:
+        from deeptutor.services import background_work
+
+        background_work.go_on()
+    except Exception:
+        logger.exception("Background work of the last run was not taken up")
+
     from deeptutor.runtime.background_leader import BackgroundLeaderSupervisor
 
     background_supervisor = BackgroundLeaderSupervisor(
@@ -402,6 +409,7 @@ async def lifespan(app: FastAPI):
         logger.warning(f"Failed to stop EventBus: {e}")
 
 
+from deeptutor.api.utils.live_streams import LiveStreamMiddleware
 from deeptutor.services.workspace.activity import WorkspaceActivityMiddleware
 
 app = FastAPI(
@@ -415,8 +423,13 @@ app = FastAPI(
     redirect_slashes=False,
 )
 app.add_middleware(WorkspaceActivityMiddleware)
+app.add_middleware(LiveStreamMiddleware)
 from deeptutor.services.competition_profile import CompetitionProfileMiddleware
 app.add_middleware(CompetitionProfileMiddleware)
+from integration.refused_requests import tell_refused_requests
+from integration.whole_text import WholeTextMiddleware
+app.add_middleware(WholeTextMiddleware)
+tell_refused_requests(app)
 
 
 @app.post("/api/app/glossary/confirm")
@@ -858,7 +871,7 @@ app.include_router(quiz_judge.router, prefix="/ws", tags=["quiz-judge"])
 
 @app.get("/api/app/version")
 async def app_version():
-    """Return the DeepSteam package version and the upstream engine version."""
+    """Return the DeepSteam package version, its home and the upstream engine version."""
     candidates = []
     if os.environ.get("DEEPSTEAM_ROOT"):
         candidates.append(Path(os.environ["DEEPSTEAM_ROOT"]) / "RELEASE-IDENTITY.json")
@@ -879,6 +892,7 @@ async def app_version():
     return {
         "deepsteam_version": str(identity.get("version") or ""),
         "engine_version": str(engine.get("version") or "").lstrip("v"),
+        "repository": str(identity.get("source_repository") or ""),
     }
 
 

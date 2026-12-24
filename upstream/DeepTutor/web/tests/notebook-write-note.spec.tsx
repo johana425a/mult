@@ -115,7 +115,7 @@ it("opens the record that the address names", async () => {
   }));
   const view = render(<NotebookConsole initialNotebookId="n1" initialRecordId="r2" />);
   expect((await screen.findByTestId("text")).textContent).toBe("Text of r2");
-  expect(state.scrolled).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(state.scrolled).toHaveBeenCalledTimes(1));
   screen.getByText("A summary of its own.");
 
   // A second notice while the page is open.

@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { AlertTriangle, CheckCircle2, Clock3 } from "lucide-react";
 import {
   kbHasLiveProgress,
+  kbIsBeingPrepared,
   kbNeedsReindex,
   kbEmbeddingUnavailable,
   resolveKbStatus,
@@ -51,7 +52,7 @@ export default function KbStatusBadge({
             ? t("Processing live")
             : isReady
               ? t("Ready")
-              : status.replaceAll("_", " ");
+              : t(kbIsBeingPrepared(kb) ? "Processing" : "Needs reindex");
 
   return (
     <span

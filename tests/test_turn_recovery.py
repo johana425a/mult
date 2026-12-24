@@ -177,7 +177,7 @@ class ClassificationTests(unittest.TestCase):
             ("model_not_found", recovery.MODEL_NOT_FOUND, True),
             ("model_selection_unavailable", recovery.MODEL_REQUIRED, True),
             ("model_not_allowed", recovery.MODEL_REQUIRED, True),
-            ("model_tools_unsupported", recovery.MODEL_REQUIRED, True),
+            ("model_tools_unsupported", recovery.TOOLS_UNSUPPORTED, True),
         ):
             cause = recovery.cause_of(code=code)
             self.assertEqual(cause, expected)
@@ -1148,6 +1148,11 @@ class ModelAdapterFailureTests(ProviderBaseTests):
             ('{"message":"exceeds the available context window","n_prompt_tokens":20345,"n_ctx":16384}', 16384),
             ("too long: Range of input length should be [1, 129024]", 129024),
             ("Prompt contains 40000 tokens, too large for model with 32768 maximum context length", 32768),
+            ("length of prompt_tokens (48322) must be less than max_seq_len (32768).", 32768),
+            ("request->getInputTokenNum() must be smaller than max_model_seq_len_, 40000 vs 32768", 32768),
+            ("The decoder prompt (length 40000) is longer than the maximum model length of 32768.", 32768),
+            ("input length and `max_tokens` exceed context limit: 190000 + 21333 > 200000", 200000),
+            ("Total tokens of image and text exceed max message tokens.", None),
             ("Your input exceeds the context window of this model.", None),
             ("prompt too long; exceeded max context length by 500 tokens", None),
         ):

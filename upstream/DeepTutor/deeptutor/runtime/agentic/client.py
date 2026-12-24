@@ -37,6 +37,7 @@ from deeptutor.services.llm.openai_models import is_openai_reasoning_model
 from deeptutor.services.llm.reasoning_params import (
     build_openai_compatible_reasoning_kwargs,
 )
+from deeptutor.services.llm.types import finish_was_truncated
 from deeptutor.services.llm.request_limits import create_within_limits
 from deeptutor.services.provider_registry import (
     api_format_for_provider,
@@ -197,6 +198,7 @@ def _sanitize_chat_client(client: Any, provider_name: str | None = None) -> Any:
     create = client.chat.completions.create
 
     async def create_chat_completion(**kwargs: Any) -> Any:
+        from deeptutor.services.llm.provider_core.base import without_nul
         from deeptutor.services.llm.provider_core.openai_compat_provider import (
             OpenAICompatProvider,
         )
@@ -204,9 +206,14 @@ def _sanitize_chat_client(client: Any, provider_name: str | None = None) -> Any:
         request = dict(kwargs)
         if "messages" in request:
             request["messages"] = OpenAICompatProvider.project_messages(
-                request["messages"], provider_name=provider_name
+                without_nul(request["messages"]), provider_name=provider_name
             )
-        return await create_within_limits(create, request, route=str(client.base_url))
+        response = await create_within_limits(create, request, route=str(client.base_url))
+        if not request.get("stream"):
+            return response
+        from integration.whole_text import WholeDeltas
+
+        return WholeDeltas(response)
 
     client.chat.completions.create = create_chat_completion
     return client
@@ -530,13 +537,17 @@ class _ProviderOpenAIAdapter:
                         thinking_blocks=response.thinking_blocks,
                         provider_specific_fields=response.provider_specific_fields,
                     ),
-                    finish_reason=(
-                        "tool_calls" if response.tool_calls else response.finish_reason or "stop"
-                    ),
+                    finish_reason=_finish_reason(response),
                 )
             ],
             usage=response.usage or None,
         )
+
+
+def _finish_reason(response: Any) -> str:
+    """How an answer ended. One that the output limit cut off is not a finished tool call."""
+    reason = response.finish_reason or "stop"
+    return "tool_calls" if response.tool_calls and not finish_was_truncated(reason) else reason
 
 
 def _provider_streams_tool_args(provider: Any) -> bool:
@@ -637,9 +648,12 @@ class _ProviderOpenAIStream:
             from deeptutor.services.llm.provider_core.base import LLMProvider
 
             is_transient = LLMProvider._is_transient_error
-        if is_transient(message):
-            raise LLMProviderTransportError(detail, partial_response=self._emitted_content)
-        raise LLMProviderError(detail)
+        failure = getattr(response, "failure", None)
+        if is_transient(message, exception=failure):
+            raise LLMProviderTransportError(
+                detail, partial_response=self._emitted_content
+            ) from failure
+        raise LLMProviderError(detail) from failure
 
     async def _run(self) -> None:
         assert self._queue is not None
@@ -711,9 +725,7 @@ class _ProviderOpenAIStream:
                 provider_fields["thinking_blocks"] = response.thinking_blocks
             await self._queue.put(
                 _openai_stream_chunk(
-                    finish_reason=(
-                        "tool_calls" if response.tool_calls else response.finish_reason or "stop"
-                    ),
+                    finish_reason=_finish_reason(response),
                     usage=response.usage or None,
                     provider_specific_fields=provider_fields,
                 )

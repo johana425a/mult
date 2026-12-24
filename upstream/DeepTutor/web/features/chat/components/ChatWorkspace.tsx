@@ -4,7 +4,7 @@
 
 import { ResourceReuseContext, useResourceReusePolicy } from "@/components/chat/home/ResourceReuse";
 import { retainedKnowledgeBases } from "@/lib/resource-reuse";
-import { knowledgeBaseRef } from "@/lib/knowledge-helpers";
+import { knowledgeBaseKey, knowledgeBaseRef } from "@/lib/knowledge-helpers";
 import { scopedUrl } from "@/lib/workspace-scope";
 import { watchingRoute } from "@/lib/learning-routes";
 
@@ -23,6 +23,8 @@ import {
   useState,
 } from "react";
 import { useChatRouteSession } from "@/features/chat/controllers/useChatRouteSession";
+import { useDraftChoices } from "@/features/chat/controllers/useDraftChoices";
+import { unsentControls } from "@/features/chat/model/chat-controls";
 import { draftFromUnsent } from "@/features/chat/model/unsent-draft";
 import { waitForReplyLanguageSave } from "@/features/chat/controllers/reply-language-save";
 
@@ -80,15 +82,10 @@ import type { FilePreviewSource } from "@/components/chat/preview/previewerFor";
 import type { LLMSelection, StreamEvent } from "@/features/chat/model/protocol";
 import { selectAttachmentProcessing } from "@/features/chat/selectors/attachment-processing";
 import {
-  extractBase64FromDataUrl,
-  readFileAsDataUrl,
-} from "@/lib/file-attachments";
-import {
-  fileToPendingAttachment,
   overlongPasteAsFile,
-  selectAttachmentFiles,
   type PendingAttachment,
 } from "@/features/chat/controllers/pending-attachments";
+import { useAttachmentFiles } from "@/features/chat/controllers/useAttachmentFiles";
 import { readChatLaunchIntent } from "@/lib/chat-launch-intent";
 import { useAttachmentLimits } from "@/lib/attachment-limits";
 import {
@@ -113,6 +110,7 @@ import { sameLLMSelection } from "@/lib/llm-options";
 import { useMeasuredHeight } from "@/hooks/useMeasuredHeight";
 import { useNextLine } from "@/hooks/useNextLine";
 import { useOwnSurface } from "@/hooks/useOwnSurface";
+import { useResearchOutlineContinuation } from "@/hooks/useResearchOutlineContinuation";
 import { useReturnToChat } from "@/hooks/useReturnToChat";
 import { useSetupSync } from "@/hooks/useSetupSync";
 import { listCourses, type StudyCourse } from "@/lib/courses-api";
@@ -298,6 +296,7 @@ export default function ChatWorkspace() {
     setLLMSelection,
     setPersonaSelection,
     setResourceSelection,
+    restoreUnsentControls,
     setReplyLanguageOverride,
     sendMessage: sendMessageFromAdapter,
     cancelStreamingTurn,
@@ -320,6 +319,8 @@ export default function ChatWorkspace() {
 
   // What was open before this page; its own conversation is another one.
   const [entrySessionId] = useState(state.sessionId);
+  const conversationId =
+    sessionIdParam || (state.sessionId !== entrySessionId ? state.sessionId : null);
   const [replyLanguageSavingKey, setReplyLanguageSavingKey] = useState<string | null>(null);
   const replyLanguageSaveRef = useRef<{ key: string; pending: Promise<void> } | null>(null);
   const handleReplyLanguageChange = useCallback((value: string) => {
@@ -340,11 +341,14 @@ export default function ChatWorkspace() {
       });
   }, [setReplyLanguageOverride, state.sessionKey, t]);
 
-  const resourceReuse = useResourceReusePolicy(state.sessionKey || "draft", state.messages[0]?.id);
+  const resourceReuse = useResourceReusePolicy(
+    conversationId || state.sessionKey || "draft",
+    state.messages[0]?.id,
+  );
   const [knowledgeBases, setKnowledgeBases] = useState<KnowledgeBase[]>([]);
   const [knowledgeBasesLoaded, setKnowledgeBasesLoaded] = useState(false);
   const availableKbNames = useMemo(
-    () => new Set(knowledgeBases.map(knowledgeBaseRef)),
+    () => new Set(knowledgeBases.map((kb) => knowledgeBaseKey(knowledgeBaseRef(kb)))),
     [knowledgeBases],
   );
   // Sent-message reference chips show the readable KB name; the snapshot
@@ -385,6 +389,11 @@ export default function ChatWorkspace() {
     () => draftTaskSelections[state.sessionKey] ?? [],
     [draftTaskSelections, state.sessionKey],
   );
+  const setDraftTaskIds = useCallback(
+    (ids: string[]) =>
+      setDraftTaskSelections((value) => ({ ...value, [state.sessionKey]: ids })),
+    [state.sessionKey],
+  );
   const activeWorkspace = useMemo(
     () =>
       state.workspaceId
@@ -423,9 +432,19 @@ export default function ChatWorkspace() {
     null,
   );
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
-  const attachmentLimits = useAttachmentLimits();
+  const { addFiles, attachmentError, readingFiles } = useAttachmentFiles({
+    attachedBytes: attachments.reduce(
+      (total, item) => total + (item.size ?? 0),
+      0,
+    ),
+    limits: useAttachmentLimits(),
+    onRead: useCallback(
+      (read: PendingAttachment[]) =>
+        setAttachments((prev) => [...prev, ...read]),
+      [],
+    ),
+  });
   const [dragging, setDragging] = useState(false);
-  const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [previewSource, setPreviewSource] = useState<FilePreviewSource | null>(
     null,
   );
@@ -488,9 +507,6 @@ export default function ChatWorkspace() {
     setViewerOpen(true);
     viewerPanelRef.current?.focusActivityHome();
   }, [setViewerOpen]);
-  const attachmentErrorTimer = useRef<ReturnType<typeof setTimeout> | null>(
-    null,
-  );
   const [capMenuOpen, setCapMenuOpen] = useState(false);
   const [quizConfig, setQuizConfig] = useState<DeepQuestionFormConfig>({
     ...DEFAULT_QUIZ_CONFIG,
@@ -498,7 +514,6 @@ export default function ChatWorkspace() {
   const [quizValidationErrors, setQuizValidationErrors] = useState<string[]>(
     [],
   );
-  const [quizPdf, setQuizPdf] = useState<File | null>(null);
   const [visualizeConfig, setVisualizeConfig] = useState<VisualizeFormConfig>({
     ...DEFAULT_VISUALIZE_CONFIG,
   });
@@ -1285,7 +1300,7 @@ export default function ChatWorkspace() {
   useEffect(() => {
     if (!knowledgeBasesLoaded) return;
     const selected = state.knowledgeBases;
-    const pruned = selected.filter((name) => availableKbNames.has(name));
+    const pruned = selected.filter((name) => availableKbNames.has(knowledgeBaseKey(name)));
     if (pruned.length !== selected.length) setKBs(pruned);
   }, [availableKbNames, knowledgeBasesLoaded, state.knowledgeBases, setKBs]);
 
@@ -1485,45 +1500,8 @@ export default function ChatWorkspace() {
     [capabilities, setCapability, setTools, userEnabledTools],
   );
 
-  const fileToAttachment = fileToPendingAttachment;
-
-  const showAttachmentError = useCallback((message: string) => {
-    setAttachmentError(message);
-    if (attachmentErrorTimer.current) {
-      clearTimeout(attachmentErrorTimer.current);
-    }
-    attachmentErrorTimer.current = setTimeout(() => {
-      setAttachmentError(null);
-      attachmentErrorTimer.current = null;
-    }, 4000);
-  }, []);
-
-  const filterAndReportFiles = useCallback(
-    (files: File[]): File[] => {
-      const { accepted, rejected } = selectAttachmentFiles(
-        files,
-        attachments.reduce((total, item) => total + (item.size ?? 0), 0),
-        attachmentLimits,
-      );
-      if (rejected.length) {
-        const first = rejected[0];
-        let msg: string;
-        if (first.reason === "too_large") {
-          msg = t("File too large: {{name}}", { name: first.name });
-        } else if (first.reason === "quota") {
-          msg = t("Too many files, skipped some");
-        } else {
-          msg = t("Unsupported file type: {{name}}", { name: first.name });
-        }
-        showAttachmentError(msg);
-      }
-      return accepted;
-    },
-    [attachments, attachmentLimits, showAttachmentError, t],
-  );
-
   const handlePaste = useCallback(
-    async (event: React.ClipboardEvent) => {
+    (event: React.ClipboardEvent) => {
       const items = Array.from(event.clipboardData.items);
       const files = items
         .filter((item) => item.kind === "file")
@@ -1542,11 +1520,8 @@ export default function ChatWorkspace() {
         event.preventDefault();
         files.push(longText);
       }
-      const accepted = filterAndReportFiles(files);
-      if (!accepted.length) return;
+      if (!addFiles(files)) return;
       event.preventDefault();
-      const next = await Promise.all(accepted.map(fileToAttachment));
-      setAttachments((prev) => [...prev, ...next]);
       if (longText) {
         notify(
           t(
@@ -1556,7 +1531,7 @@ export default function ChatWorkspace() {
         );
       }
     },
-    [attachments, fileToAttachment, filterAndReportFiles, t],
+    [addFiles, attachments, t],
   );
 
   const removeAttachment = useCallback((index: number) => {
@@ -1618,8 +1593,9 @@ export default function ChatWorkspace() {
           <QuizConfigPanel
             value={quizConfig}
             onChange={handleChangeQuizConfig}
-            uploadedPdf={quizPdf}
-            onUploadPdf={setQuizPdf}
+            papers={attachments.map((item) => item.filename)}
+            onAddPapers={addFiles}
+            onRemovePaper={removeAttachment}
           />
         </CapabilityConfigCard>
       );
@@ -1652,7 +1628,9 @@ export default function ChatWorkspace() {
     isVisualizeMode,
     quizConfig,
     quizValidationErrors,
-    quizPdf,
+    attachments,
+    addFiles,
+    removeAttachment,
     handleChangeQuizConfig,
     visualizeConfig,
     researchConfig,
@@ -1814,27 +1792,14 @@ export default function ChatWorkspace() {
   }, []);
 
   const handleDrop = useCallback(
-    async (e: React.DragEvent) => {
+    (e: React.DragEvent) => {
       e.preventDefault();
       e.stopPropagation();
       setDragging(false);
       dragCounter.current = 0;
-      const accepted = filterAndReportFiles(Array.from(e.dataTransfer.files));
-      if (!accepted.length) return;
-      const next = await Promise.all(accepted.map(fileToAttachment));
-      setAttachments((prev) => [...prev, ...next]);
+      addFiles(Array.from(e.dataTransfer.files));
     },
-    [fileToAttachment, filterAndReportFiles],
-  );
-
-  const handleAddFiles = useCallback(
-    async (files: File[]) => {
-      const accepted = filterAndReportFiles(files);
-      if (!accepted.length) return;
-      const next = await Promise.all(accepted.map(fileToAttachment));
-      setAttachments((prev) => [...prev, ...next]);
-    },
-    [fileToAttachment, filterAndReportFiles],
+    [addFiles],
   );
 
   // Connected subagents are stored as ``type: subagent`` KBs. Derive the
@@ -1858,6 +1823,52 @@ export default function ChatWorkspace() {
   const [subagentBudget, setSubagentBudget] = useState<number | null>(null);
   const [selectedPartner, setSelectedPartner] = useState<string | null>(null);
   const [selectedPartnerGroup, setSelectedPartnerGroup] = useState<string | null>(null);
+  const nextMessageControls = useMemo(
+    () => (state.sessionId === conversationId ? unsentControls(state) : []),
+    // The six fields it reads, not every delta of an answer.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      conversationId,
+      state.sessionId,
+      state.serverControls,
+      state.workspaceMode,
+      state.activeCapability,
+      state.knowledgeBases,
+      state.personaSelection,
+      state.resourceSelection,
+    ],
+  );
+  const { draftChoices, restoreDraftChoices } = useDraftChoices(
+    {
+      books: [selectedBookReferences, setSelectedBookReferences],
+      reading: [selectedReadingReferences, setSelectedReadingReferences],
+      notebooks: [selectedNotebookRecords, setSelectedNotebookRecords],
+      history: [selectedHistorySessions, setSelectedHistorySessions],
+      agentSessions: [selectedAgentSessions, setSelectedAgentSessions],
+      questions: [selectedQuestionEntries, setSelectedQuestionEntries],
+      memory: [selectedMemoryFiles, setSelectedMemoryFiles],
+      partner: [selectedPartner, setSelectedPartner],
+      partnerGroup: [selectedPartnerGroup, setSelectedPartnerGroup],
+      everyTurn: [resourceReuse.chosen, resourceReuse.restore],
+      ...(conversationId && {
+        controls: [
+          nextMessageControls,
+          (controls) => restoreUnsentControls(conversationId, controls),
+        ],
+      }),
+    },
+    conversationId
+      ? null
+      : {
+          model: [state.llmSelection, setLLMSelection],
+          mode: [state.activeCapability, setCapability],
+          knowledgeBases: [state.knowledgeBases, setKBs],
+          persona: [state.personaSelection, setPersonaSelection],
+          resources: [state.resourceSelection, setResourceSelection],
+          language: [state.replyLanguageOverride, (value) => void setReplyLanguageOverride(value)],
+          tasks: [draftTaskIds, setDraftTaskIds],
+        },
+  );
 
   useEffect(() => {
     void getSubagentSettings()
@@ -1876,7 +1887,10 @@ export default function ChatWorkspace() {
 
   const handleSend = useCallback(
     async (content: string) => {
-      if (sessionSubmissionBlocked(sessionIdParam, state.sessionId, sessionLoading, sessionLoadFailed)) {
+      if (
+        readingFiles ||
+        sessionSubmissionBlocked(sessionIdParam, state.sessionId, sessionLoading, sessionLoadFailed)
+      ) {
         if (content) prefillInputRef.current?.(content);
         return;
       }
@@ -1973,7 +1987,7 @@ export default function ChatWorkspace() {
         return;
       }
 
-      let extraAttachments = attachments.map((a) => ({
+      const extraAttachments = attachments.map((a) => ({
         type: a.type,
         filename: a.filename,
         base64: a.base64,
@@ -1983,20 +1997,6 @@ export default function ChatWorkspace() {
 
       if (isQuizMode) {
         config = buildQuizWSConfig(quizConfig, content);
-        if (quizConfig.mode === "mimic" && quizPdf) {
-          const b64 = extractBase64FromDataUrl(
-            await readFileAsDataUrl(quizPdf),
-          );
-          extraAttachments = [
-            ...extraAttachments,
-            {
-              type: "pdf",
-              filename: quizPdf.name,
-              base64: b64,
-              mime_type: "application/pdf",
-            },
-          ];
-        }
       }
       if (isVisualizeMode) config = buildVisualizeWSConfig(visualizeConfig);
       if (isResearchMode) {
@@ -2069,6 +2069,7 @@ export default function ChatWorkspace() {
       if (!resourceReuse.policy.memory) setSelectedMemoryFiles([]);
     },
     [
+      readingFiles,
       draftTaskIds, state.sessionId, resourceReuse, state.knowledgeBases, state.resourceSelection, agentNameSet, setKBs, setPersonaSelection, setResourceSelection,
       attachments,
       bookReferencesPayload,
@@ -2082,7 +2083,6 @@ export default function ChatWorkspace() {
       notebookReferencesPayload,
       questionNotebookReferencesPayload,
       quizConfig,
-      quizPdf,
       researchConfig,
       ensureActivityPanelOpen,
       selectedAgent,
@@ -2111,49 +2111,19 @@ export default function ChatWorkspace() {
     ],
   );
 
+  const confirmResearchOutline = useResearchOutlineContinuation();
   const handleConfirmOutline = useCallback(
     (
       outline: OutlineItem[],
-      _topic: string,
+      topic: string,
       originalConfig?: Record<string, unknown> | null,
       originalSnapshot?: MessageRequestSnapshot | null,
     ) => {
-      const config: Record<string, unknown> = {
-        ...(originalConfig ?? {
-          mode: researchConfig.mode,
-          depth: researchConfig.depth,
-        }),
-        confirmed_outline: outline,
-      };
-      const requestSnapshotOverride: MessageRequestSnapshot | undefined =
-        originalSnapshot
-          ? {
-              ...originalSnapshot,
-              content: _topic,
-              capability: "deep_research",
-              config,
-            }
-          : undefined;
-      sendMessage(
-        _topic,
-        originalSnapshot?.attachments ?? [],
-        config,
-        originalSnapshot?.notebookReferences,
-        originalSnapshot?.historyReferences,
-        {
-          displayUserMessage: false,
-          persistUserMessage: false,
-          requestSnapshotOverride,
-          bookReferences: originalSnapshot?.bookReferences,
-          readingReferences: originalSnapshot?.readingReferences,
-        },
-        originalSnapshot?.questionNotebookReferences,
-        originalSnapshot?.persona,
-        originalSnapshot?.memoryReferences,
-      );
-      shouldAutoScrollRef.current = true;
+      const { mode, depth } = researchConfig;
+      if (!state.isStreaming) shouldAutoScrollRef.current = true;
+      return confirmResearchOutline(outline, topic, originalConfig ?? { mode, depth }, originalSnapshot);
     },
-    [researchConfig, sendMessage, shouldAutoScrollRef],
+    [confirmResearchOutline, researchConfig, shouldAutoScrollRef, state.isStreaming],
   );
 
   // Answering a mastery card starts the next turn rather than resuming a
@@ -2228,28 +2198,6 @@ export default function ChatWorkspace() {
     [sendMessage, shouldAutoScrollRef, state.isStreaming],
   );
 
-  const handleToggleKB = useCallback(
-    (name: string) => {
-      const current = state.knowledgeBases;
-      const providerOf = (kbName: string) => {
-        const kb = knowledgeBases.find((item) => knowledgeBaseRef(item) === kbName);
-        return kb?.metadata?.rag_provider || kb?.statistics?.rag_provider || "";
-      };
-      const selectingOss = providerOf(name) === "pageindex-oss";
-      setKBs(
-        current.includes(name)
-          ? current.filter((kb) => kb !== name)
-          : [
-              ...(selectingOss
-                ? current.filter((kb) => providerOf(kb) !== "pageindex-oss")
-                : current),
-              name,
-            ],
-      );
-    },
-    [knowledgeBases, setKBs, state.knowledgeBases],
-  );
-
   // Real knowledge bases and connected subagents render as separate composer
   // controls even though both travel through the knowledge_bases request path.
   const kbOptions = useMemo(
@@ -2266,6 +2214,11 @@ export default function ChatWorkspace() {
   const selectedKbOnly = useMemo(
     () => state.knowledgeBases.filter((n) => !agentNameSet.has(n)),
     [state.knowledgeBases, agentNameSet],
+  );
+  const handleKnowledgeBasesChange = useCallback(
+    (refs: string[]) =>
+      setKBs([...state.knowledgeBases.filter((n) => agentNameSet.has(n)), ...refs]),
+    [setKBs, state.knowledgeBases, agentNameSet],
   );
   const handleSelectAgent = useCallback(
     (name: string | null) => {
@@ -2800,6 +2753,7 @@ export default function ChatWorkspace() {
                 hasMessages={hasMessages}
                 attachments={attachments}
                 attachmentError={attachmentError}
+                readingFiles={readingFiles}
                 attachmentProcessing={attachmentProcessing}
                 activeCap={activeCap}
                 knowledgeBases={kbOptions}
@@ -2837,14 +2791,14 @@ export default function ChatWorkspace() {
                 capabilities={visibleCapabilities}
                 onSetCapMenuOpen={setCapMenuOpen}
                 onSetSpaceMenuOpen={setSpaceMenuOpen}
-                onToggleKB={handleToggleKB}
+                onKnowledgeBasesChange={handleKnowledgeBasesChange}
                 onSelectLLM={setLLMSelection}
                 taskSessionId={state.sessionId}
-                conversationId={
-                  sessionIdParam || (state.sessionId !== entrySessionId ? state.sessionId : null)
-                }
+                conversationId={conversationId}
+                draftChoices={draftChoices}
+                onRestoreDraftChoices={restoreDraftChoices}
                 draftTaskIds={draftTaskIds}
-                onDraftTaskIdsChange={ids => setDraftTaskSelections(value => ({ ...value, [state.sessionKey]: ids }))}
+                onDraftTaskIdsChange={setDraftTaskIds}
                 onTasksLinked={ensureActivityPanelOpen}
                 onSelectNotebookPicker={handleSelectNotebookPicker}
                 onSelectBookPicker={handleSelectBookPicker}
@@ -2885,7 +2839,7 @@ export default function ChatWorkspace() {
                 onDragOver={handleDragOver}
                 onDrop={handleDrop}
                 onPaste={handlePaste}
-                onAddFiles={handleAddFiles}
+                onAddFiles={addFiles}
                 onSelectCapability={handleSelectCapability}
                 onCancelStreaming={cancelStreamingTurn}
                 prefillInputRef={prefillInputRef}

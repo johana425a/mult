@@ -31,6 +31,8 @@ import stat
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+from deeptutor.services.file_io import _atomic_replace, read_text
+
 logger = logging.getLogger(__name__)
 
 #: ``${secret:<server>/<field>}`` — the only form a config may carry.
@@ -159,7 +161,7 @@ def _read_all(path: Path) -> dict[str, str]:
     if not path.exists():
         return {}
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(read_text(path))
     except (OSError, json.JSONDecodeError):
         logger.warning("Unreadable MCP secrets file %s; treating as empty", path)
         return {}
@@ -176,7 +178,7 @@ def _write_all(path: Path, values: dict[str, str]) -> None:
             handle.flush()
             os.fsync(handle.fileno())
         os.chmod(tmp, stat.S_IRUSR | stat.S_IWUSR)
-        os.replace(tmp, path)
+        _atomic_replace(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
 

@@ -70,7 +70,7 @@ ANCHORS = {
          "modelSaveVersions.current.get(key) !== modelRevision"]),
     "v1 an edit only goes to the conversation still on screen": (
         "features/chat/ChatStateAdapter.tsx",
-        ["if (stateRef.current.selectedKey !== key) return;"]),
+        ["if (generation !== runtimeGeneration.current || stateRef.current.selectedKey !== key) {"]),
     "v1 one reply delivery at a time, never racing a Stop": (
         "features/chat/ChatStateAdapter.tsx",
         ['if (existingRunner?.stopping || existingRunner?.cancelOnStart) return refuse("stopping");',

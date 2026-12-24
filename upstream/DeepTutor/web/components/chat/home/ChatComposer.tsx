@@ -42,6 +42,7 @@ import { releaseFeatureAvailable } from "@/lib/competition-profile";
 import { optionalPart } from "@/lib/optional-part";
 
 import { CoursePill } from "@/components/chat/home/CoursePill";
+import ReadingFilesLine from "@/components/chat/home/ReadingFilesLine";
 import { WorkspacePill } from "@/components/workspaces/WorkspacePill";
 import type { StudyCourse } from "@/lib/courses-api";
 import type { ChatWorkspaceRegistration } from "@/lib/workspaces-api";
@@ -53,6 +54,7 @@ import type { LLMOption } from "@/lib/llm-options";
 import ChatSpaceMenu from "@/components/chat/space/ChatSpaceMenu";
 import type { SpaceMemoryFile } from "@/lib/space-items";
 import type { SelectedBookReference } from "@/lib/book-references";
+import { unitPlaces } from "@/lib/reading-place";
 import type { SelectedReadingReference } from "@/lib/reading-references";
 import AgentSelector from "./AgentSelector";
 import PartnerSelector from "./PartnerSelector";
@@ -67,6 +69,7 @@ import ComposerResources, {
 import KnowledgeSelector from "./KnowledgeSelector";
 import ModelSelector from "./ModelSelector";
 import { useComposerDraft } from "@/hooks/useComposerDraft";
+import type { DraftChoices } from "@/lib/workspace-drafts";
 import styles from "./ChatComposer.module.css";
 import PersonaSelector from "./PersonaSelector";
 import ResourceSelector from "./ResourceSelector";
@@ -91,7 +94,7 @@ type SpaceSelectionCounts = {
 };
 import type { ContextTreeItem } from "./ContextReferenceTree";
 import SelectedResources from "./SelectedResources";
-import { knowledgeBaseName, knowledgeBaseRef } from "@/lib/knowledge-helpers";
+import { knowledgeBaseName, knowledgeBaseRef, toggleKnowledgeBase } from "@/lib/knowledge-helpers";
 import { ComposerInput, type ComposerInputHandle } from "./ComposerInput";
 import { useVoiceRecorder } from "@/hooks/useVoiceRecorder";
 import type { CapabilityDef } from "@/features/capabilities/presentation";
@@ -222,6 +225,7 @@ export default memo(function ChatComposer({
   hasMessages,
   attachments,
   attachmentError,
+  readingFiles = false,
   attachmentProcessing = [],
   activeCap,
   knowledgeBases,
@@ -258,7 +262,7 @@ export default memo(function ChatComposer({
   capabilities,
   onSetCapMenuOpen,
   onSetSpaceMenuOpen,
-  onToggleKB,
+  onKnowledgeBasesChange,
   onSelectLLM,
   onSelectNotebookPicker,
   onSelectBookPicker,
@@ -302,6 +306,8 @@ export default memo(function ChatComposer({
   onCancelStreaming,
   prefillInputRef,
   conversationId,
+  draftChoices,
+  onRestoreDraftChoices,
   inputPlaceholder,
   inputPlaceholderCompletion,
   inputHeader,
@@ -336,6 +342,8 @@ export default memo(function ChatComposer({
   hasMessages: boolean;
   attachments: PendingAttachment[];
   attachmentError: string | null;
+  /** A file is still being read; the question waits for it. */
+  readingFiles?: boolean;
   attachmentProcessing?: AttachmentProcessingItem[];
   activeCap: CapabilityDef;
   knowledgeBases: KnowledgeBase[];
@@ -385,7 +393,7 @@ export default memo(function ChatComposer({
   capabilities: CapabilityDef[];
   onSetCapMenuOpen: (open: boolean | ((prev: boolean) => boolean)) => void;
   onSetSpaceMenuOpen: (open: boolean | ((prev: boolean) => boolean)) => void;
-  onToggleKB: (name: string) => void;
+  onKnowledgeBasesChange: (refs: string[]) => void;
   onSelectLLM: (selection: LLMSelection | null) => void;
   onSelectNotebookPicker: () => void;
   onSelectBookPicker: () => void;
@@ -451,6 +459,9 @@ export default memo(function ChatComposer({
   prefillInputRef?: React.MutableRefObject<((text: string) => void) | null>;
   /** The conversation that keeps the unsent message; without one, the page does. */
   conversationId?: string | null;
+  /** What the page keeps with the unsent message besides text and files. */
+  draftChoices?: DraftChoices;
+  onRestoreDraftChoices?: (choices: DraftChoices) => void;
   /** Override the composer placeholder (e.g. quiz follow-up). */
   inputPlaceholder?: string;
   /** A line Tab accepts while the composer is empty. See ComposerInput. */
@@ -523,6 +534,8 @@ export default memo(function ChatComposer({
     textareaRef,
     attachments,
     onAddFiles,
+    choices: draftChoices,
+    onRestoreChoices: onRestoreDraftChoices,
   });
   if (lastCapMenuOpen !== capMenuOpen) {
     setLastCapMenuOpen(capMenuOpen);
@@ -613,9 +626,10 @@ export default memo(function ChatComposer({
     draftChanged();
   }, [draftChanged]);
 
+  const sendBlocked = submissionBlocked || readingFiles;
   const doSend = useCallback(
     (content: string) => {
-      if (submissionBlocked) return;
+      if (sendBlocked) return;
       onSend(content);
       setHasContent(false);
       inputHandleRef.current?.clear();
@@ -625,7 +639,7 @@ export default memo(function ChatComposer({
       // so the user can keep typing, including after switching back to the tab.
       focusTextarea();
     },
-    [draftSent, focusTextarea, onSend, submissionBlocked],
+    [draftSent, focusTextarea, onSend, sendBlocked],
   );
 
   const { board: taskBoard } = useTaskBoard();
@@ -660,11 +674,11 @@ export default memo(function ChatComposer({
   // learner with no way out at all if the card failed to render. With nothing
   // typed, the button stops the turn: a question must not be a dead end either.
   const streamingBlocksSend = awaitingUserReply ? !hasIntent : isStreaming;
-  const canSend = hasIntent && !streamingBlocksSend && !submissionBlocked;
+  const canSend = hasIntent && !streamingBlocksSend && !sendBlocked;
 
   const sendState: SendState = streamingBlocksSend
     ? "streaming"
-    : !hasIntent || submissionBlocked
+    : !hasIntent || sendBlocked
       ? "idle"
       : "ready";
 
@@ -686,10 +700,12 @@ export default memo(function ChatComposer({
     persona: selectedPersona ? 1 : 0,
     memory: selectedMemoryFiles.length,
   };
+  const toggleKB = (ref: string) =>
+    onKnowledgeBasesChange(toggleKnowledgeBase(selectedKnowledgeBases, ref, knowledgeBases));
   // One selection summary for files, references, and conversation resources.
   const contextTreeItems: ContextTreeItem[] = [
     ...attachments.map((file, index): ContextTreeItem => ({key:`file-${index}`, icon:Paperclip, kind:t("Attach files"),label:file.filename,thumbnailUrl:file.type === "image" ? file.previewUrl : undefined,onClick:()=>onPreviewAttachment?.(index),onRemove:()=>onRemoveAttachment(index)})),
-    ...selectedKnowledgeBases.map((id): ContextTreeItem => ({key:`kb-${id}`,icon:Database,kind:t("Knowledge"),label:knowledgeBases.find(kb=>knowledgeBaseRef(kb)===id)?.name || knowledgeBaseName(id),onRemove:()=>onToggleKB(id)})),
+    ...selectedKnowledgeBases.map((id): ContextTreeItem => ({key:`kb-${id}`,icon:Database,kind:t("Knowledge"),label:knowledgeBases.find(kb=>knowledgeBaseRef(kb)===id)?.name || knowledgeBaseName(id),onRemove:()=>toggleKB(id)})),
     ...(personaSelection ? [{key:"persona-scope",icon:UserRound,kind:t("Response style"),label:personaSelection,onRemove:()=>onPersonaSelectionChange?.("")}] : []),
     ...(canSelectPartner && selectedPartner ? [{ key: "partner-current", icon: UserRound, kind: t("Ask partner"), label: partnerName!, onRemove: () => onSelectPartner?.(null) }] : []),
     ...(canSelectGroup && selectedPartnerGroup ? [{ key: "partner-group-current", icon: Users, kind: t("Organize partner discussion"), label: partnerGroupName!, onRemove: () => onSelectPartnerGroup?.(null) }] : []),
@@ -708,7 +724,11 @@ export default memo(function ChatComposer({
       key: `reading-${material.materialId}-r${material.revision}`,
       icon: BookMarked,
       kind: t("Reading"),
-      label: `${material.materialTitle} (${material.units.length})`,
+      label: `${material.materialTitle} · ${unitPlaces(
+        t,
+        material.unit,
+        material.units.map((unit) => unit.locator),
+      )}`,
       onRemove: onRemoveReadingReference
         ? () => onRemoveReadingReference(material.materialId)
         : undefined,
@@ -832,7 +852,7 @@ export default memo(function ChatComposer({
       summary: selectedKnowledgeBases.length
         ? `${selectedKnowledgeBases.length} ${t("selected")}`
         : t("Default"),
-      onClear: () => [...selectedKnowledgeBases].forEach(onToggleKB),
+      onClear: () => onKnowledgeBasesChange([]),
       label: t("Knowledge"),
       icon: Database,
       count: selectedKnowledgeBases.length,
@@ -840,7 +860,7 @@ export default memo(function ChatComposer({
         <KnowledgeSelector
           knowledgeBases={knowledgeBases}
           selected={selectedKnowledgeBases}
-          onToggle={onToggleKB}
+          onToggle={toggleKB}
           embedded
         />
       ),
@@ -1016,7 +1036,7 @@ export default memo(function ChatComposer({
             textareaRef={textareaRef}
             isVisualizeMode={isVisualizeMode}
             isStreaming={streamingBlocksSend}
-            submissionBlocked={submissionBlocked}
+            submissionBlocked={sendBlocked}
             canSendEmpty={hasReferences}
             onSend={doSend}
             onInputChange={handleInputChange}
@@ -1054,10 +1074,11 @@ export default memo(function ChatComposer({
           />
 
           {attachmentError && (
-            <div className="px-4 pb-2 text-[11px] text-red-600">
+            <div role="alert" className="px-4 pb-2 text-[11px] text-red-600">
               {attachmentError}
             </div>
           )}
+          {readingFiles && <ReadingFilesLine className="px-4" />}
 
           {recorder.error && (
             <div role="alert" className="px-4 pb-2 text-[11px] text-red-600">
@@ -1285,6 +1306,7 @@ export default memo(function ChatComposer({
                   value={llmSelection}
                   loading={llmOptionsLoading}
                   error={llmOptionsError}
+                  chosenLabel={t("This conversation")}
                   onChange={onSelectLLM}
                   onRefresh={onRefreshLLMOptions}
                 />

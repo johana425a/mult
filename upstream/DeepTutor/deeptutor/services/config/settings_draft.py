@@ -33,7 +33,9 @@ import tempfile
 import threading
 from typing import Any
 
+from deeptutor.services.file_io import _atomic_replace, read_text
 from deeptutor.services.path_service import get_path_service
+from deeptutor.utils.secret_files import seal, unseal
 
 from .model_catalog import redact_catalog_secrets, restore_catalog_secrets
 
@@ -69,13 +71,14 @@ class SettingsDraftService:
         if not self.path.exists() or self.path.stat().st_size == 0:
             return _empty_draft()
         try:
-            loaded = json.loads(self.path.read_text(encoding="utf-8"))
+            loaded = json.loads(read_text(self.path))
         except Exception:
             # A corrupt draft is not worth failing a settings page over; the
             # live configuration is unaffected either way.
             return _empty_draft()
         if not isinstance(loaded, dict):
             return _empty_draft()
+        loaded = unseal(loaded)
         draft = _empty_draft()
         draft.update({key: loaded.get(key, draft[key]) for key in draft})
         if not isinstance(draft.get("extensions"), dict):
@@ -97,11 +100,11 @@ class SettingsDraftService:
             temp_path = Path(temp_name)
             try:
                 with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-                    json.dump(normalized, handle, indent=2, ensure_ascii=False)
+                    json.dump(seal(normalized), handle, indent=2, ensure_ascii=False)
                     handle.write("\n")
                     handle.flush()
                     os.fsync(handle.fileno())
-                os.replace(temp_path, self.path)
+                _atomic_replace(temp_path, self.path)
             finally:
                 temp_path.unlink(missing_ok=True)
             return normalized

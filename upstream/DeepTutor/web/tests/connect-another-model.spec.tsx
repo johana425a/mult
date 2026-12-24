@@ -84,6 +84,16 @@ async function testConnection() {
   return screen.findByRole("region", { name: "Start using a model" });
 }
 
+it("puts the test and the choice of a model right after the key", async () => {
+  await open();
+  const services = screen.getByText("settings.providerServices.title");
+  const after = Node.DOCUMENT_POSITION_FOLLOWING;
+  const test = screen.getByRole("button", { name: "Test provider" });
+  expect(screen.getByLabelText("API key").compareDocumentPosition(test) & after).toBeTruthy();
+  expect(test.compareDocumentPosition(services) & after).toBeTruthy();
+  const choose = await testConnection();
+  expect(choose.compareDocumentPosition(services) & after).toBeTruthy();
+});
 it("does not call a connection test an unsaved change", async () => {
   await open();
   await testConnection();
@@ -99,8 +109,8 @@ it("starts using a listed model right after the test, in the same place", async 
   const field = within(step).getByRole("combobox", { name: "Model" });
   fireEvent.focus(field);
   fireEvent.click(field);
-  // Only models that can hold a conversation are offered.
-  expect(within(step).getAllByRole("option").map((option) => option.textContent)).toEqual(["small", "large"]);
+  // Only models that can hold a conversation are offered, in order of their names.
+  expect(within(step).getAllByRole("option").map((option) => option.textContent)).toEqual(["large", "small"]);
   fireEvent.change(field, { target: { value: "large" } });
   await act(async () => { fireEvent.click(within(step).getByRole("button", { name: "Use this model" })); });
   expect(started[0].services.llm.profiles.at(-1)?.models[0].model).toBe("large");

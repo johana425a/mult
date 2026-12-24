@@ -174,7 +174,7 @@ export async function checkIsFirstUser(): Promise<boolean> {
 }
 
 /**
- * POST to the logout endpoint to clear the session cookie.
+ * End the session and go to the login page.
  */
 export async function logout(): Promise<void> {
   try {
@@ -185,5 +185,8 @@ export async function logout(): Promise<void> {
     // Ignore — we'll redirect regardless
   } finally {
     invalidateAuthStatusCache();
+    // A new document: whatever this page has at work, such as a book that waits
+    // for its files, would go on under the account that signs in next.
+    window.location.replace("/login");
   }
 }

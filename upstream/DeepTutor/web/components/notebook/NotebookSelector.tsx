@@ -14,6 +14,7 @@ import {
   getTypeColor,
   recordTypeLabel,
 } from "@/lib/notebook-selection-types";
+import { withFormulasAsText } from "@/lib/formula-text";
 import { useTranslation } from "react-i18next";
 
 interface NotebookSelectorProps {
@@ -34,7 +35,6 @@ interface NotebookSelectorProps {
   onDeselectAll: (notebookId: string) => void;
   onClearAll: () => void;
   onCreateSession: () => void;
-  actionLabel?: string;
 }
 
 export default function NotebookSelector({
@@ -51,7 +51,6 @@ export default function NotebookSelector({
   onDeselectAll,
   onClearAll,
   onCreateSession,
-  actionLabel,
 }: NotebookSelectorProps) {
   const { t } = useTranslation();
 
@@ -208,7 +207,7 @@ export default function NotebookSelector({
                                       </div>
                                       {record.summary && (
                                         <p className="mt-1.5 line-clamp-2 text-[11px] leading-5 text-[var(--muted-foreground)]">
-                                          {record.summary}
+                                          {withFormulasAsText(record.summary)}
                                         </p>
                                       )}
                                     </div>
@@ -241,10 +240,7 @@ export default function NotebookSelector({
               {t("Generating...")}
             </>
           ) : (
-            (actionLabel || t("Use Selected Records ({n})")).replace(
-              "{n}",
-              String(selectedRecords.size),
-            )
+            t("Use Selected Records ({{n}})", { n: selectedRecords.size })
           )}
         </button>
       </div>

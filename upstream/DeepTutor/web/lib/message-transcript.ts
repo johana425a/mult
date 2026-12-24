@@ -152,6 +152,19 @@ function cardTexts(
   return [quiz?.length ? quizText(quiz) : "", ...lesson.values()].filter(Boolean);
 }
 
+const withCards = new WeakMap<StreamEvent[], boolean>();
+
+/** Whether a message says something in a card; asked for every row that is drawn. */
+export function saysSomethingInCards(message: TranscriptMessage): boolean {
+  if (!message.events?.length) return false;
+  let found = withCards.get(message.events);
+  if (found === undefined) {
+    found = cardTexts(message, new Map()).length > 0;
+    withCards.set(message.events, found);
+  }
+  return found;
+}
+
 /** The text of every message, with its cards. */
 export function messageTranscripts(messages: TranscriptMessage[]): string[] {
   const grades = collectMasteryGrades(messages);

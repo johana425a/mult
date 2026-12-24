@@ -7,6 +7,10 @@ SQLite owns requests/results. Only an explicit Settings opt-in enables the
 separate MinerU parse lane; cached windows remain compatible when disabled.
 Waiting clients may disappear without killing a job. Explicit cancellation is
 separate and a lane only advances after its child has actually exited.
+
+A document that is read to its end behind other work takes minutes when its
+pages are scans. Those requests have a lane of their own, so that a look at
+another file, or a page that a conversation asks for, never waits behind them.
 """
 from __future__ import annotations
 
@@ -32,7 +36,7 @@ from integration import document_reading_policy
 
 ROOT = Path(__file__).resolve().parents[1]
 TERMINAL = {'ready', 'partial', 'empty', 'needs_ocr', 'failed', 'cancelled'}
-FIELDS = {'path', 'cursor', 'start_unit', 'ocr', 'max_chars', 'max_units',
+FIELDS = {'path', 'cursor', 'start_unit', 'ocr', 'max_chars', 'max_units', 'max_recognized',
           'asset_id', 'document_sha256', 'max_dimension', 'engine', 'job_id', 'tier'}
 MAX_RESULT = 24 * 1024 * 1024
 # Optional local MinerU tiers, all on this computer. adaptive (the local tier
@@ -44,6 +48,10 @@ MAX_RESULT = 24 * 1024 * 1024
 # 4-core CPU: basic ~4-11 s/page, standard ~13 s/page with a text layer and
 # ~100 s/page for scans, advanced ~105 s/page.
 MINERU_TIERS = {'adaptive', 'basic', 'standard', 'advanced'}
+# The lanes of the reads: lock, flag of the worker process, and which jobs they
+# take. A job is a ``scan`` when its caller says how many pages may be recognized.
+READ_LANES = {'read': ('worker.lock', '--drain', "kind<>'scan'"),
+              'scan': ('scan.lock', '--drain-scans', "kind='scan'")}
 DEFAULT_MINERU_TIER = 'adaptive'
 DEFAULT_AUTO_TIER = 'adaptive'
 # CPU VLM inference is slow, so VLM tiers parse smaller physical-page batches
@@ -110,12 +118,14 @@ class DocumentJobs:
         self.storage = select_storage(ROOT) if test_root is None else StoragePaths(ROOT, assert_plain_path(Path(test_root)))
         self.directory = self.storage.state_root / 'runtime/document-jobs'
         self.cache = self.storage.state_root / 'cache/document-jobs'
-        self.storage.prepare(self.directory, self.cache)
+        # What was recognized on scanned pages, for every place that has the same file.
+        self.recognized = self.cache / 'recognized'
+        self.storage.prepare(self.directory, self.cache, self.recognized)
         self.database = self.directory / 'jobs.sqlite'
         assert_plain_path(self.database)
         self.python = Path(python) if python else runtime_python()
         self.test_root = str(test_root) if test_root is not None else None
-        # Set only while this instance runs the read lane: MinerU work is then
+        # Set only while this instance runs a lane of reads: MinerU work is then
         # handed to the parse lane instead of running inline.
         self._lane = None
         with self.connect() as db:
@@ -238,8 +248,9 @@ class DocumentJobs:
                 if row['source_hash'] != digest:
                     return failure('SOURCE_CHANGED', 'The source changed and is waiting to be read again.')
                 return self._view(row)
-            db.execute('INSERT OR IGNORE INTO jobs(id,dedup,scope,source_hash,request,status,created,updated) VALUES(?,?,?,?,?,?,?,?)',
-                       (uuid.uuid4().hex, dedup, scope, digest, _dump(request), 'queued', now, now))
+            db.execute('INSERT OR IGNORE INTO jobs(id,dedup,scope,source_hash,request,status,created,updated,kind) VALUES(?,?,?,?,?,?,?,?,?)',
+                       (uuid.uuid4().hex, dedup, scope, digest, _dump(request), 'queued', now, now,
+                        'scan' if request.get('max_recognized') else 'read'))
             row = db.execute('SELECT * FROM jobs WHERE dedup=?', (dedup,)).fetchone()
             # An explicit fresh read can retry a previous failure/cancellation;
             # polling with job_id never silently restarts it.
@@ -328,7 +339,10 @@ class DocumentJobs:
         return {'ok': True, 'status': row['status'], 'retry_after_ms': 500, **common}
 
     def ensure_worker(self):
-        self._spawn('worker.lock', '--drain')
+        """Start the lanes of reads that have work; also after one stopped in the middle of it."""
+        for lock, flag, own in READ_LANES.values():
+            if self._has('jobs', f"status IN ('queued','running','waiting') AND {own}"):
+                self._spawn(lock, flag)
 
     def ensure_parse_worker(self):
         if not self.get_policy()['local_mineru_enabled']:
@@ -344,11 +358,14 @@ class DocumentJobs:
         argv = [str(self.python), '-I', '-B', str(ROOT / 'scripts/document_job_worker.py'), flag]
         if self.test_root:
             argv += ['--test-root', self.test_root]
+        # A textbook keeps the scan lane busy for a quarter of an hour. Below normal
+        # priority, which its readers inherit, the computer stays quick meanwhile.
+        flags = 0x08000000 | (0x4000 if flag == READ_LANES['scan'][1] else 0)
         # No pipes inherited from a waiting HTTP client. Losing that client
         # does not terminate the owned document queue.
         process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL, env=child_environment(), close_fds=True,
-                         **({'creationflags': 0x08000000} if os.name == 'nt' else {'start_new_session': True}))
+                         **({'creationflags': flags} if os.name == 'nt' else {'start_new_session': True}))
         threading.Thread(target=process.wait, name='document-dispatcher-reaper', daemon=True).start()
 
     def _lane_busy(self, name):
@@ -479,8 +496,8 @@ class DocumentJobs:
             return row is None or bool(row[0])
 
     @contextlib.contextmanager
-    def worker_lock(self):
-        with self._lane_lock('worker.lock') as acquired:
+    def worker_lock(self, lane='read'):
+        with self._lane_lock(READ_LANES[lane][0]) as acquired:
             yield acquired
 
     @contextlib.contextmanager
@@ -519,40 +536,42 @@ class DocumentJobs:
                     fcntl.flock(handle, fcntl.LOCK_UN)
             handle.close()
 
-    def drain(self):
-        """Read lane: quick reads, cached MinerU windows and preparation plans."""
+    def drain(self, lane='read'):
+        """A lane of reads: quick ones, cached MinerU windows and preparation plans,
+        or the pages of whole documents that have to be recognized."""
+        own = READ_LANES[lane][2]
         while True:
-            with self.worker_lock() as acquired:
+            with self.worker_lock(lane) as acquired:
                 if not acquired:
                     return
-                self._lane = 'read'
+                self._lane = lane
                 try:
-                    self._drain_reads()
+                    self._drain_reads(own)
                 finally:
                     self._lane = None
             # Work queued while this lane was exiting would otherwise wait for
             # the next client call; look once more after releasing the lock.
-            if not self._queued('jobs'):
+            if not self._has('jobs', f"status='queued' AND {own}"):
                 return
 
-    def _queued(self, table):
+    def _has(self, table, condition):
         with self.connect() as db:
-            return db.execute(f"SELECT 1 FROM {table} WHERE status='queued' LIMIT 1").fetchone() is not None
+            return db.execute(f"SELECT 1 FROM {table} WHERE {condition} LIMIT 1").fetchone() is not None
 
-    def _drain_reads(self):
+    def _drain_reads(self, own):
         now = time.time()
         with self.connect() as db:
-            # OS lock proves no former dispatcher survives. Completed
+            # OS lock proves no former dispatcher of this lane survives. Completed
             # cache entries remain; only interrupted work is resumed.
-            db.execute("UPDATE jobs SET status='queued',stage='recovering',updated=? WHERE status='running'", (now,))
+            db.execute(f"UPDATE jobs SET status='queued',stage='recovering',updated=? WHERE status='running' AND {own}", (now,))
             # A parked read whose parse is no longer pending resumes now.
-            db.execute("UPDATE jobs SET status='queued',stage='resuming',updated=? WHERE status='waiting' AND NOT EXISTS "
+            db.execute(f"UPDATE jobs SET status='queued',stage='resuming',updated=? WHERE status='waiting' AND {own} AND NOT EXISTS "
                        "(SELECT 1 FROM parses WHERE parses.key=jobs.waiting_for AND parses.status IN ('queued','running'))", (now,))
         while True:
             with self.connect() as db:
                 db.execute('BEGIN IMMEDIATE')
                 # Reads before preparation plans; otherwise first come, first served.
-                row = db.execute("SELECT * FROM jobs WHERE status='queued' ORDER BY kind='plan',created,id LIMIT 1").fetchone()
+                row = db.execute(f"SELECT * FROM jobs WHERE status='queued' AND {own} ORDER BY kind='plan',created,id LIMIT 1").fetchone()
                 if row is None:
                     return
                 db.execute("UPDATE jobs SET status='running',stage='reading',attempt=attempt+1,updated=? WHERE id=?", (time.time(), row['id']))
@@ -595,6 +614,7 @@ class DocumentJobs:
             # MinerU text replaces this pass, which only supplies units,
             # locators and page images; built-in OCR would be wasted time.
             lightweight_request['ocr'] = 'off'
+        lightweight_request['recognized_folder'] = str(self.recognized)
         value = self._run_child(row['id'], self.python, ROOT / 'scripts/workspace_document_reader.py', lightweight_request, 180)
         if not value.get('ok'):
             return value
@@ -684,7 +704,7 @@ class DocumentJobs:
         container = self.cache / ('mineru-' + cache_key)
         self.storage.prepare(container)
         manifest = container / 'normalized.json'
-        deferred = getattr(self, '_lane', None) == 'read'
+        deferred = getattr(self, '_lane', None) is not None
         if manifest.is_file():
             parsed = json.loads(assert_plain_path(manifest).read_text('utf-8'))
             destination = container
@@ -773,7 +793,7 @@ class DocumentJobs:
         (adaptive by default: small models first, the VLM only for images that
         show tables or formulas) and attached as image_analysis."""
         python, _ = mineru_runtime()
-        deferred = getattr(self, '_lane', None) == 'read'
+        deferred = getattr(self, '_lane', None) is not None
         images = self._image_sources(row, request, lightweight)
         pending = []
         for image in images:
@@ -917,7 +937,7 @@ class DocumentJobs:
                 if not acquired:
                     return
                 self._parse_lane(idle_seconds)
-            if not self._queued('parses'):
+            if not self._has('parses', "status='queued'"):
                 return
 
     def _parse_lane(self, idle_seconds):

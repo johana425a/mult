@@ -381,17 +381,25 @@ const PreviewBody = memo(function PreviewBody({
 
   // Office docs lean on extracted_text and degrade gracefully via the
   // OfficeTextPreview, even when previewUrl is missing (legacy messages).
-  if (kind === "office-text") {
+  if (kind === "office-text" || kind === "extracted-text") {
     const fallback = (
       <OfficeTextPreview
         filename={filename}
         extractedText={source.extractedText}
         extractedTextUrl={extractedTextUrl}
         url={previewUrl}
+        heading={source.heading}
       />
     );
-    if (previewUrl) {
-      return <OfficePdfPreview url={previewUrl} filename={filename} fallback={fallback} />;
+    if (previewUrl && kind === "office-text") {
+      return (
+        <OfficePdfPreview
+          url={previewUrl}
+          filename={filename}
+          page={source.page}
+          fallback={fallback}
+        />
+      );
     }
     return fallback;
   }
@@ -403,7 +411,7 @@ const PreviewBody = memo(function PreviewBody({
 
   switch (kind) {
     case "pdf":
-      return <PdfPreview url={previewUrl} filename={filename} />;
+      return <PdfPreview url={previewUrl} filename={filename} page={source.page} />;
     case "docx":
       return (
         <OfficePdfPreview
@@ -429,7 +437,7 @@ const PreviewBody = memo(function PreviewBody({
     case "markdown":
       return (
         <div className="h-full overflow-y-auto">
-          <MarkdownPreview url={previewUrl} />
+          <MarkdownPreview url={previewUrl} filename={filename} />
         </div>
       );
     case "code":

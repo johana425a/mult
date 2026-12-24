@@ -42,9 +42,11 @@ _locks = {}
 _locks_guard = threading.Lock()
 
 
-def _content_lock(directory: str):
-    # ReadingStore instances are request-local. Serialize shared media/index
-    # writes for the same retained PDF across those instances.
+def content_lock(directory: str):
+    """Serialize the writes to one retained PDF.
+
+    ReadingStore instances are request-local, so their own locks do not.
+    """
     with _locks_guard:
         return _locks.setdefault(directory, threading.RLock())
 
@@ -72,8 +74,9 @@ def page_text_layer(store, material_id: str, locator: int) -> str:
     if cached.is_file():
         return cached.read_text('utf-8')
     import pymupdf
+    from scripts.workspace_document_reader import page_text
     with pymupdf.open(store.raw_path(material_id)) as document:
-        return document[locator - 1].get_text('text') if 1 <= locator <= document.page_count else ''
+        return page_text(document[locator - 1], sort=False) if 1 <= locator <= document.page_count else ''
 
 
 def browser_pdf(store, material_id: str) -> Path:
@@ -87,7 +90,7 @@ def browser_pdf(store, material_id: str) -> Path:
     from .models import ReadingError
     from .store import RENDER_DIR, _atomic_write
     directory = store._dir(material_id)
-    with _content_lock(str(directory)):
+    with content_lock(str(directory)):
         output = directory / RENDER_DIR / 'browser.pdf'
         receipt = directory / 'pdf-browser-view.json'
         if output.is_file() and receipt.is_file():
@@ -155,7 +158,7 @@ def ingest_pdf(store, source: Path, filename: str | None = None):
         digest = hashlib.file_digest(stream, 'sha256').hexdigest()
     material_id = digest[:_ID_LENGTH]
     display_name = (filename or source.name).strip() or source.name
-    with _content_lock(str(store._dir(material_id))), store._locked(material_id):
+    with content_lock(str(store._dir(material_id))), store._locked(material_id):
         existing = store._load_manifest(material_id)
         if existing and store._is_complete(material_id, existing):
             return existing
@@ -210,7 +213,7 @@ def read_page(store, material_id: str, locator: int) -> str:
     manifest = store.manifest(material_id)
     if not 1 <= locator <= manifest.unit_count:
         raise ReadingError('Page is outside the original PDF.')
-    with _content_lock(str(store._dir(material_id))), store._locked(material_id):
+    with content_lock(str(store._dir(material_id))), store._locked(material_id):
         directory = store._dir(material_id)
         text_path = store._unit_file(directory, locator)
         evidence_path = directory / 'page-evidence' / f'{locator}.json'
@@ -232,7 +235,8 @@ def read_page(store, material_id: str, locator: int) -> str:
                 with pymupdf.open() as part:
                     part.insert_pdf(document, from_page=locator - 1, to_page=locator - 1)
                     part.save(selected, garbage=3, deflate=True)
-        result = extract_document(selected, include_assets=True)
+        # Many books have blank pages: behind the title, or between two chapters.
+        result = extract_document(selected, include_assets=True, may_be_empty=True, without=_PAGE_COPIES)
         if len(result['units']) != 1:
             raise ReadingError('Selected-page parsing returned an inconsistent page count.')
         row = result['units'][0]
@@ -245,9 +249,10 @@ def read_page(store, material_id: str, locator: int) -> str:
             (media_dir / name).write_bytes(image['data'])
             text += '\n' + marker_text(index, name)
             media.append({'name':name,'locator':locator,'mime':image['mime_type'],'bytes':len(image['data'])})
-        text += '\n' + marker_text(len(figures) + 1, picture_name)
-        media.append({'name':picture_name,'locator':locator,'mime':'image/png',
-            'bytes':(media_dir / picture_name).stat().st_size})
+        if row.get('status') != 'empty':  # Otherwise there is nothing to look at.
+            text += '\n' + marker_text(len(figures) + 1, picture_name)
+            media.append({'name':picture_name,'locator':locator,'mime':'image/png',
+                'bytes':(media_dir / picture_name).stat().st_size})
         _atomic_write(directory / MEDIA_INDEX_NAME, json.dumps(media, ensure_ascii=False))
         _atomic_write(text_path, text)
         _atomic_write(evidence_path, json.dumps({'original_page':locator,'selected_document_page':1,

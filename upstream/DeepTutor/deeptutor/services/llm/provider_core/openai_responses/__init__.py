@@ -2,6 +2,7 @@
 
 from .converters import (
     add_chat_settings,
+    conversation_body,
     convert_messages,
     convert_tool_choice,
     convert_tools,
@@ -17,10 +18,12 @@ from .parsing import (
     iter_sse,
     map_finish_reason,
     parse_response_output,
+    provider_fields,
 )
 
 __all__ = [
     "add_chat_settings",
+    "conversation_body",
     "convert_messages",
     "convert_tool_choice",
     "convert_tools",
@@ -32,6 +35,7 @@ __all__ = [
     "consume_sdk_stream",
     "map_finish_reason",
     "parse_response_output",
+    "provider_fields",
     "FINISH_REASON_MAP",
     "ToolArgsDeltaHook",
 ]

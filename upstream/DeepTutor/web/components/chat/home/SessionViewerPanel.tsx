@@ -1126,8 +1126,8 @@ function ActivityOpener({
 /* ------------------------------------------------------------------ */
 
 /** Where a file tab's bytes can be fetched: the served URL, or a data URL
- *  for a pending (un-sent) base64 attachment so download / open-in-browser
- *  still work before it is uploaded. */
+ *  for a pending (un-sent) base64 attachment so download still works before
+ *  it is uploaded. */
 function fileUrlFor(source: FilePreviewSource): string | null {
   const previewUrl = resolveSourceUrl(source, apiUrl);
   if (previewUrl) return previewUrl;
@@ -1138,8 +1138,10 @@ function fileUrlFor(source: FilePreviewSource): string | null {
   return null;
 }
 
-/** Download + open-in-browser for the focused file tab, shown in the tab
- *  bar. The tab already names the file, so these are bare icons. */
+/** Download + open in a new window for the focused file tab, shown in the tab
+ *  bar. The tab already names the file, so these are bare icons. A file that is
+ *  still held in the page has no address, and no browser opens a data URL in a
+ *  window: it can be read here and downloaded. */
 function FileTabActions({ source }: { source: FilePreviewSource }) {
   const { t } = useTranslation();
   const fileUrl = useMemo(() => fileUrlFor(source), [source]);
@@ -1158,19 +1160,18 @@ function FileTabActions({ source }: { source: FilePreviewSource }) {
           </a>
         </Tooltip>
       ) : null}
-      <Tooltip label={t("Open in browser")} side="bottom">
-        <button
-          type="button"
-          onClick={() => {
-            if (fileUrl) window.open(fileUrl, "_blank", "noopener,noreferrer");
-          }}
-          disabled={!fileUrl}
-          className={HEADER_ICON}
-          aria-label={t("Open in browser")}
-        >
-          <ExternalLink size={14} strokeWidth={1.8} />
-        </button>
-      </Tooltip>
+      {fileUrl && !fileUrl.startsWith("data:") ? (
+        <Tooltip label={t("Open in a new window")} side="bottom">
+          <button
+            type="button"
+            onClick={() => window.open(fileUrl, "_blank", "noopener,noreferrer")}
+            className={HEADER_ICON}
+            aria-label={t("Open in a new window")}
+          >
+            <ExternalLink size={14} strokeWidth={1.8} />
+          </button>
+        </Tooltip>
+      ) : null}
     </>
   );
 }
@@ -1196,7 +1197,7 @@ const PreviewBody = memo(function PreviewBody({
 }) {
   const filename = source.filename;
 
-  if (kind === "office-text") {
+  if (kind === "office-text" || kind === "extracted-text") {
     const fallback = (
       <OfficeTextPreview
         filename={filename}
@@ -1204,7 +1205,7 @@ const PreviewBody = memo(function PreviewBody({
         url={previewUrl}
       />
     );
-    if (previewUrl) {
+    if (previewUrl && kind === "office-text") {
       return (
         <OfficePdfPreview url={previewUrl} filename={filename} fallback={fallback} />
       );
@@ -1244,7 +1245,7 @@ const PreviewBody = memo(function PreviewBody({
     case "markdown":
       return (
         <div className="h-full overflow-y-auto">
-          <MarkdownPreview url={previewUrl} />
+          <MarkdownPreview url={previewUrl} filename={filename} />
         </div>
       );
     case "code":

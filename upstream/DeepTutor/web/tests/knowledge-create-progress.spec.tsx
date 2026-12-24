@@ -7,6 +7,7 @@ const fixture = vi.hoisted(() => ({
   t: (key: string) => key,
   create: vi.fn(),
   list: vi.fn(),
+  upload: vi.fn(),
 }));
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: fixture.t }) }));
@@ -18,6 +19,11 @@ vi.mock("@/features/knowledge/api/catalog", async (original) => ({
   getKnowledgeUploadPolicy: async () => {
     throw new Error("use default upload policy");
   },
+}));
+
+vi.mock("@/features/knowledge/api/files", async (original) => ({
+  ...(await original<typeof import("@/features/knowledge/api/files")>()),
+  uploadKnowledgeBaseFiles: fixture.upload,
 }));
 
 class Socket {
@@ -99,6 +105,20 @@ it("tracks creation when the server accepts an indexing task", async () => {
     taskId: "index-task",
     executing: true,
   });
+});
+
+it("begins the log of an upload with a sentence for the reader", async () => {
+  fixture.upload.mockResolvedValue({ task_id: "kb_upload_1", files: [] });
+  const { result } = renderHook(() => useKnowledgeBases());
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  await act(async () => {
+    await result.current.uploadFiles("account:kb:生化", [
+      new File(["酶"], "酶.txt"),
+    ]);
+  });
+  expect(result.current.tasksByKb["account:kb:生化"].logs).toEqual([
+    "Queued. It starts when its turn comes.",
+  ]);
 });
 
 it("subscribes without a task ID and tolerates opening a removed target", () => {

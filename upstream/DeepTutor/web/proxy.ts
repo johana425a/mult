@@ -52,6 +52,12 @@ function redirectToLogin(
 export function proxy(req: NextRequest): NextResponse {
   const { pathname, search } = req.nextUrl;
   if (!releasePathAvailable(pathname)) {
+    if (!isBackendPath(pathname)) {
+      // The desktop reopens the last page of the day, and an old chat can hold
+      // a link. An address without a route shows the app's own 404 page, which
+      // leads back; the reply for programs below leads nowhere.
+      return NextResponse.rewrite(new URL("/not-in-this-edition", req.nextUrl));
+    }
     return NextResponse.json({ code: "feature_not_in_edition", message: "This feature is not included in this edition." }, { status: 404 });
   }
 

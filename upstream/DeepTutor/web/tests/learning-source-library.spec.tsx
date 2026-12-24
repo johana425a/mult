@@ -108,3 +108,52 @@ it('says where a material comes from in words that are translated', async () => 
   const name = workspaceName({ content_workspace_id: '', content_workspace_name: 'Account library' }, inChinese)
   expect(name).toBe('默认工作区')
 })
+
+it('shows a file that was added while the form stood open, and keeps the list when looking again fails', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  const original = globalThis.fetch
+  const folders: Record<string, string[]> = { '': ['a.pdf', 'unit'], unit: ['unit/1.pdf'] }
+  let broken = false
+  const listed = vi.fn()
+  vi.mocked(apiFetch).mockImplementation(async (url, init) => {
+    const path = new URL(String(url), 'http://localhost').pathname
+    if (broken) return new Response('{}', { status: 503 })
+    const folder = path.endsWith('/documents/list') ? JSON.parse(String(init?.body)).path : undefined
+    if (path.endsWith('/source-library/books')) listed()
+    const data = folder !== undefined
+      ? { ok: true, entries: folders[folder].map(file => ({ path: file, name: file.split('/').pop(), is_dir: file === 'unit' })) }
+      : path.endsWith('/workspace/registrations')
+        ? { workspaces: [] }
+        : { items: [], unavailable_workspaces: [] }
+    return new Response(JSON.stringify(data), { status: 200, headers: { 'content-type': 'application/json' } })
+  })
+  globalThis.fetch = vi.mocked(apiFetch) as unknown as typeof fetch
+  try {
+    const { result } = renderHook(() => useTopicSourceLibrary(translate, 'ws_1'))
+    const names = () => result.current.library.workspaceFiles!.map(item => item.label)
+    await waitFor(() => expect(names()).toEqual(['a.pdf', 'unit']))
+    const unit = result.current.library.workspaceFiles![1]
+    await act(() => result.current.loadChildren(unit))
+
+    folders[''].push('b.pdf')
+    folders.unit.push('unit/2.pdf')
+    act(() => void window.dispatchEvent(new Event('focus'))) // Right after the first look.
+    await act(() => vi.advanceTimersByTimeAsync(5_000))
+    expect(listed).toHaveBeenCalledTimes(1)
+    act(() => void window.dispatchEvent(new Event('focus')))
+    expect(result.current.loading).toBe(false)
+    await waitFor(() => expect(names()).toEqual(['a.pdf', 'unit', 'b.pdf']))
+    expect(result.current.childLists[unit.key].candidates.map(item => item.label)).toEqual(['1.pdf', '2.pdf'])
+
+    broken = true
+    await act(() => vi.advanceTimersByTimeAsync(5_000))
+    act(() => void window.dispatchEvent(new Event('focus')))
+    await act(() => vi.advanceTimersByTimeAsync(60_000))
+    expect(names()).toEqual(['a.pdf', 'unit', 'b.pdf'])
+    expect(result.current.childLists[unit.key]).toMatchObject({ error: '', candidates: [{}, {}] })
+    expect(result.current.library.failures).toEqual([])
+  } finally {
+    globalThis.fetch = original
+    vi.useRealTimers()
+  }
+})

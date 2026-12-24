@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { normalizeVersionTag } from "../lib/version";
+import { normalizeVersionTag, releaseName } from "../lib/version";
 
 test("normalizeVersionTag accepts bare semver", () => {
   assert.equal(normalizeVersionTag("1.4.0"), "v1.4.0");
@@ -20,4 +20,13 @@ test("normalizeVersionTag rejects unparseable inputs", () => {
   assert.equal(normalizeVersionTag(undefined), null);
   assert.equal(normalizeVersionTag("abc1234"), null);
   assert.equal(normalizeVersionTag("v1.2.3-5-gabc1234"), null);
+});
+
+test("releaseName is what people call a version", () => {
+  assert.equal(releaseName("2026.12.23-r11.9super"), "r11.9 Super");
+  assert.equal(releaseName("2026.12.21-r11.7"), "r11.7");
+  assert.equal(releaseName("1.6.14"), null);
+  assert.equal(releaseName(undefined), null);
+  // The number that programs compare stays as it is.
+  assert.equal(normalizeVersionTag("2026.12.23-r11.9super"), "v2026.12.23-r11.9super");
 });

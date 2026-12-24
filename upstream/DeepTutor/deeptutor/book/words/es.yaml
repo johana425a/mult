@@ -1,0 +1,60 @@
+# Español: what the app itself writes into a book. See ../fixed_words.py.
+
+guide:
+  chapter_title: Cómo leer este libro
+  chapter_summary: Mapa de conceptos e índice de capítulos, creados automáticamente.
+  objectives:
+  - Ver de un vistazo todos los capítulos
+  - Entender cómo dependen unos conceptos de otros
+  - Elegir el recorrido que mejor se ajuste a tus objetivos
+  intro_title: Cómo leer este libro
+  intro_body: El esquema de abajo muestra cómo dependen unos de otros los capítulos de este libro. Después
+    viene el índice de capítulos ({chapters}). El orden recomendado es de arriba abajo, pero también puedes
+    empezar por el que más te interese.
+  untitled_book: Este libro
+  concept_map_title: Mapa de conceptos
+  chapter_index_title: Índice de capítulos
+  chapter_index_heading: '## Índice de capítulos'
+  deep_dive_title: '{topic} (en profundidad)'
+  deep_dive_objective: Profundizar en {topic}
+  deep_dive_summary: Profundiza en un tema del capítulo «{parent}».
+  sources_partly: 'Demasiado largo para leerlo entero; solo se usaron partes repartidas por todo el texto:
+    {names}.'
+  sources_unread: 'No se pudo leer y no forma parte de este libro: {names}.'
+  sources_beside: 'Documentos de las bases de conocimiento que no se leyeron enteros ({count}): {names}.'
+  sources_skimmed: 'Los capítulos se planificaron viendo solo los títulos de: {names}.'
+  sources_left_out: 'Páginas de los materiales que no se usan en ningún capítulo: {names}.'
+  sources_pictures: 'Lugares de los materiales con una imagen, una tabla o una fórmula que no se miraron:
+    {count}. Lo que el libro dice sobre ellos procede solo del texto.'
+  comma: ', '
+  pasted_text: Texto pegado
+callout:
+  key_idea: Idea clave
+  common_pitfall: Error frecuente
+  warning: Atención
+  insight: Para entenderlo mejor
+  connection: Relación
+  summary: Resumen
+  tip: Consejo
+export:
+  takeaway: Idea clave
+  answer: Respuesta
+  front: Anverso
+  back: Reverso
+  sources: Fuentes
+  general: Tus materiales no dicen nada sobre este capítulo. Es conocimiento general del modelo.
+  comma: ', '
+  chapters: Capítulos
+  note: Nota
+  untitled_book: Libro sin título
+  untitled_chapter: Capítulo sin título
+  not_generated: (Este capítulo todavía no se ha generado.)
+  separator: ': '
+  figure: figura
+  interactive: figura interactiva
+  animation: animación
+  source_code: 'Código fuente: {kind}'
+  omitted: '(Elemento que solo funciona dentro de la aplicación: {kind}.)'
+  'true': Verdadero
+  'false': Falso
+unwritten: Esta parte no se pudo escribir esta vez. Vuelve a generar el bloque para añadirla.

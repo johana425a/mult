@@ -1,0 +1,55 @@
+/** The way out to a model provider: the learner's proxy, certificates and patience (ADR 0100).
+ *
+ * The proxy belongs to one connection and never becomes the global one: reading
+ * a web page refuses to run behind a proxy that it cannot check
+ * (public_web_fetch.mjs). Node's own limit of 300 seconds is shorter than the
+ * thinking of a model at a high strength, so model_answers.mjs keeps the time.
+ */
+import { setDefaultResultOrder } from 'node:dns';
+import { readFileSync } from 'node:fs';
+import { setDefaultAutoSelectFamilyAttemptTimeout } from 'node:net';
+import { rootCertificates } from 'node:tls';
+import { Agent, ProxyAgent, fetch } from 'undici';
+import { ProviderError } from './model_failures.mjs';
+
+const CONNECT_MS = 15_000;
+/** For every connection of the Host, also those of its libraries. Node gives each address of a service 250 ms, breaks
+ * the attempt off and takes the next one. Only the last has more time, and that is mostly an IPv6 address, which many
+ * networks do not reach: where a connection takes longer, every question failed (nodejs/node issue 54359). Two seconds
+ * are enough for a far service, and for a first packet that got lost. IPv4 goes first, so that nobody waits as long for
+ * an IPv6 that leads nowhere. */
+const ATTEMPT_MS = 2_000;
+setDefaultAutoSelectFamilyAttemptTimeout(ATTEMPT_MS);
+setDefaultResultOrder('ipv4first');
+const ways = new Map();
+
+export function wayOut({ proxy = null, verify = true, ca_file = null }) {
+  const key = JSON.stringify([proxy, verify, ca_file]);
+  if (!ways.has(key)) {
+    const tls = { rejectUnauthorized: verify, ...(ca_file ? { ca: [...rootCertificates, readFileSync(ca_file, 'utf8')] } : {}) };
+    const limits = { headersTimeout: 0, bodyTimeout: 0 };
+    ways.set(key, proxy
+      ? new ProxyAgent({ ...limits, uri: proxy.replace(/^socks5h:/, 'socks5:'), requestTls: { ...tls, timeout: CONNECT_MS }, proxyTls: tls, connectTimeout: CONNECT_MS })
+      : new Agent({ ...limits, connect: { ...tls, timeout: CONNECT_MS } }));
+  }
+  return ways.get(key);
+}
+
+/** Some services refuse a text with a NUL, which PDF files and commands leave in it, and with it every later question of the
+ * conversation. Nobody can see one, so nothing is lost. */
+const withoutNul = (_key, value) => typeof value === 'string' && value.includes('\0') ? value.replaceAll('\0', '') : value;
+
+/** The provider's answer once it has begun. A refusal throws a ProviderError with its text. */
+export async function postJson(url, { headers, body, network, signal }) {
+  let response;
+  try {
+    response = await fetch(url, { method: 'POST', body: JSON.stringify(body, withoutNul), signal, dispatcher: wayOut(network ?? {}),
+      headers: { 'User-Agent': 'DeepSteam', Accept: 'application/json', ...headers, 'Content-Type': 'application/json' } });
+    if (response.ok) return response;
+  } catch (cause) {
+    if (signal?.aborted) throw signal.reason;
+    // `fetch failed` hides the reason one level down.
+    throw new ProviderError(cause.cause?.message || cause.message, { network: true, cause: cause.cause ?? cause });
+  }
+  throw new ProviderError(await response.text().catch(() => '') || response.statusText, { status: response.status, headers: response.headers });
+}

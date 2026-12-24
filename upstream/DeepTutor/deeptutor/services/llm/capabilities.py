@@ -219,32 +219,33 @@ PROVIDER_CAPABILITIES: dict[str, dict[str, object]] = {
         "supports_vision": False,
         "system_in_messages": True,
     },
-    # Local providers (generally OpenAI-compatible)
+    # Local providers (generally OpenAI-compatible). Whether a model calls tools
+    # depends on the model, and the program refuses the ones that cannot.
     "ollama": {
         "supports_response_format": True,  # Ollama supports JSON mode
         "supports_streaming": True,
-        "supports_tools": False,  # Limited tool support
+        "supports_tools": True,
         "supports_vision": False,  # Depends on model; set True via model overrides
         "system_in_messages": True,
     },
     "lm_studio": {
         "supports_response_format": True,
         "supports_streaming": True,
-        "supports_tools": False,
+        "supports_tools": True,
         "supports_vision": False,
         "system_in_messages": True,
     },
     "vllm": {
         "supports_response_format": True,
         "supports_streaming": True,
-        "supports_tools": False,
+        "supports_tools": True,
         "supports_vision": False,
         "system_in_messages": True,
     },
     "llama_cpp": {
         "supports_response_format": True,  # llama.cpp server supports JSON grammar
         "supports_streaming": True,
-        "supports_tools": False,
+        "supports_tools": True,
         "supports_vision": False,
         "system_in_messages": True,
     },
@@ -292,7 +293,9 @@ for _name, _extra in (
 DEFAULT_CAPABILITIES: dict[str, object] = {
     "supports_response_format": True,
     "supports_streaming": True,
-    "supports_tools": False,
+    # Every conversation needs tools. A wrong False here refuses each question
+    # before the service is asked; a service that has no tools says so itself.
+    "supports_tools": True,
     "supports_vision": False,
     "vision_url_supported": True,  # Most OpenAI-compat providers accept image_url URLs
     "system_in_messages": True,

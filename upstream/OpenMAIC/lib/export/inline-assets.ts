@@ -28,6 +28,7 @@ import {
   rewriteCssValue,
 } from './css-asset-parser';
 import { createLogger } from '@/lib/logger';
+import { appCopyOf } from '@/lib/utils/app-libraries';
 
 const log = createLogger('InlineAssets');
 
@@ -133,9 +134,10 @@ export function createAssetFetcher(options?: InlineOptions): FetchAsset {
     if (cached) return cached;
     const promise = (async () => {
       const MAX_ATTEMPTS = 3;
+      const copy = appCopyOf(url);
       for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
         try {
-          const res = await fetchImpl(url);
+          const res = await (copy ? fetch(copy) : fetchImpl(url));
           if (!res.ok) {
             // permanent client errors (e.g. 404, 403): don't retry
             if (res.status !== 429 && res.status < 500) return null;

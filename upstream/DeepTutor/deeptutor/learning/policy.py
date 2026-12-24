@@ -582,6 +582,7 @@ def objective_report(
         "type": kp.type.value,
         "module_id": module_id,
         "module_name": module_name,
+        "places": [place.model_dump() for place in kp.places],
         "status": objective_status(progress, kp),
         "gate": gate_kind(kp),
         "mastered": is_mastered(progress, kp),

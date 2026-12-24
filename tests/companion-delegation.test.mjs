@@ -426,12 +426,23 @@ test('a scheduler wake keeps its Stop identity while its idle parent waits for a
   }
 });
 
+/** The assistant of the workspace page. No teaching page started its session, so it may set goals (ADR 0041). */
+async function assistant(f, label) {
+  const ws = f.host.workspaces, {workspaces:[workspace]} = await ws.list();
+  const {session} = await ws.createSession({workspace_id:workspace.id});
+  await ws.turn(session.id,{text:'ROOT_ONLY_'+label});
+  return until(async () => {
+    const state = await ws.events(session.id);
+    return state.session.status==='idle' && state.events.some(e=>e.type==='turn/end') && state;
+  },f.trace);
+}
+
 test('goal and schedule tools load and allow read-only inspection of the isolated session',async t=>{
   const f = await fixture(t,({step})=>[
     load('goals'),tool('get_goal'),load('schedule'),tool('schedule_list'),text('CHECKED')
   ][step]);
-  const result = await f.settled(await f.submit('INSPECT'));
-  assert.equal(result.task.result,'CHECKED');
+  const result = await assistant(f,'INSPECT');
+  assert.equal(result.events.findLast(e=>e.type==='turn/end').outcome,'completed',JSON.stringify(f.trace()));
   for (const name of ['get_goal','create_goal','update_goal']) assert.ok(f.requests[1].tools.includes(name),name);
   for (const name of ['schedule_list','schedule_create','schedule_update','schedule_delete'])
     assert.ok(f.requests[3].tools.includes(name),name);
@@ -454,8 +465,8 @@ test('a short-lived goal can be created and completed inside the synthetic sessi
     }
     return text('GOAL_CONFIRMED');
   });
-  const result = await f.settled(await f.submit('GOAL'));
-  assert.equal(result.task.result,'GOAL_CONFIRMED');
+  const result = await assistant(f,'GOAL');
+  assert.equal(result.events.findLast(e=>e.type==='turn/end').outcome,'completed',JSON.stringify(f.trace()));
   const results = result.events.filter(e=>e.type==='tool/result');
   assert.deepEqual(results.map(item=>item.tool_name),['load_harness_tools','create_goal','get_goal','update_goal']);
   assert.equal(JSON.parse(results[2].text).goal.phase,'active');

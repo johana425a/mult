@@ -2,8 +2,6 @@
 
 import React, { useMemo } from "react";
 import ReactMarkdown from "react-markdown";
-import remarkCjkFriendly from "remark-cjk-friendly";
-import remarkGfm from "remark-gfm";
 import { findCitationAnchor } from "@/lib/markdown-anchors";
 import {
   citationAnchorIdFor,
@@ -26,6 +24,7 @@ import {
   FORM_CONTROLS,
   hasRenderableDetailsBody,
   hasRenderableMarkdownChildren as hasRenderableChildren,
+  MARKDOWN_READING,
   markdownHeadingId as headingId,
   stripLeadingMarkdownHashes as stripLeadingHashes,
 } from "./markdown-renderer-core";
@@ -88,7 +87,7 @@ export default function SimpleMarkdownRenderer({
     pre: ({ children }: any) => <>{children}</>,
     code: ({ node, children }: any) => (
       <code className="rounded bg-[var(--muted)] px-1 py-0.5 font-mono text-[0.95em] text-[var(--foreground)]">
-        {String(children).replace(/\n$/, "")}
+        {String(children ?? "").replace(/\n$/, "")}
       </code>
     ),
     img: () => null,
@@ -271,7 +270,7 @@ export default function SimpleMarkdownRenderer({
     ),
     pre: ({ children }: any) => <>{children}</>,
     code: ({ node, children, ...props }: any) => {
-      const raw = String(children).replace(/\n$/, "");
+      const raw = String(children ?? "").replace(/\n$/, "");
 
       if (raw.includes("\n")) {
         // Compatibility fallback: keep multiline code readable when rich
@@ -406,7 +405,7 @@ export default function SimpleMarkdownRenderer({
     },
     blockquote: ({ node, ...props }: any) => (
       <blockquote
-        className={`${gap} border-l-[3px] border-[var(--muted-foreground)] pl-4 italic text-[var(--muted-foreground)] [&>p]:mb-1`}
+        className={`${gap} border-l-[3px] border-[var(--muted-foreground)] pl-4 text-[var(--muted-foreground)] [&>p]:mb-1`}
         {...props}
       />
     ),
@@ -460,9 +459,7 @@ export default function SimpleMarkdownRenderer({
     [fileCtx?.files],
   );
   const remarkPlugins = useMemo(
-    () => (fileLinkPlugin
-        ? [remarkGfm, remarkCjkFriendly, fileLinkPlugin]
-        : [remarkGfm, remarkCjkFriendly]),
+    () => (fileLinkPlugin ? [...MARKDOWN_READING, fileLinkPlugin] : MARKDOWN_READING),
     [fileLinkPlugin],
   );
 
@@ -472,8 +469,10 @@ export default function SimpleMarkdownRenderer({
       ? "md-renderer prose max-w-none font-serif"
       : "md-renderer prose prose-sm max-w-none font-serif";
 
-  return (
-    <div className={`${rootClasses} ${className}`}>
+  // Reading Markdown is dear, and what is around an answer that is being
+  // written changes far more often than the text that is shown.
+  const drawn = useMemo(
+    () => (
       <ReactMarkdown
         remarkPlugins={remarkPlugins}
         components={components}
@@ -481,6 +480,9 @@ export default function SimpleMarkdownRenderer({
       >
         {normalizedContent}
       </ReactMarkdown>
-    </div>
+    ),
+    [components, normalizedContent, remarkPlugins],
   );
+
+  return <div className={`${rootClasses} ${className}`}>{drawn}</div>;
 }

@@ -19,7 +19,7 @@
 | 知識ベースの一覧（接続、索引、アップロードの処理とは別のモジュール） | `features/knowledge/api/list.ts` |
 | 回答の言語の一覧（設定画面の状態管理とは別のモジュール） | `features/settings/response-languages.ts` |
 | 本文からリンクされていないファイルの判定（Markdown の解析器が要る。使うのはパートナーの画面だけ） | `components/common/unlinked-files.ts` |
-| 協作執筆の見本の文章 | `app/(workspace)/co-writer/page.tsx` |
+| 協作執筆の見本の文章（画面の言語で。中国語の画面には中国語の見本） | `app/(workspace)/co-writer/page.tsx`、`sampleTemplate.ts` |
 | 無くても画面が使える部品の取得（一度だけ取り直し、それでも届かなければその部品だけを省く） | `lib/optional-part.ts` |
 
 ブランドのロゴは静的な SVG なので、`next/image` ではなく `img` で表示します（`next/image` は SVG を最適化しません）。予算は引き上げず、共通の外枠の予算は再発を防ぐため 390KB から 160KB に下げます。

@@ -25,8 +25,13 @@ import { getSession } from "@/lib/session-api";
 import {
   ATTACHMENT_ACCEPT,
   classifyFile,
+  unsupportedFileText,
   formatBytes,
 } from "@/lib/doc-attachments";
+import {
+  attachmentRejectionText,
+  readAttachmentFiles,
+} from "@/features/chat/controllers/pending-attachments";
 import { useAttachmentLimits } from "@/lib/attachment-limits";
 import {
   extractBase64FromDataUrl,
@@ -248,7 +253,7 @@ export default function BookChatPanel({
     for (const file of files) {
       const type = attachmentTypeFor(file);
       if (!type) {
-        setAttachmentError(t("Unsupported file type."));
+        setAttachmentError(t(unsupportedFileText(file), { name: file.name }));
         continue;
       }
       if (file.size > attachmentLimits.maxFileBytes) {
@@ -270,8 +275,9 @@ export default function BookChatPanel({
   async function addFiles(files: File[]) {
     const accepted = filterFiles(files);
     if (!accepted.length) return;
-    const next = await Promise.all(
-      accepted.map(async (file) => {
+    const { attachments: next, rejected } = await readAttachmentFiles(
+      accepted,
+      async (file) => {
         const dataUrl = await readFileAsDataUrl(file);
         return {
           type: attachmentTypeFor(file) || "file",
@@ -280,8 +286,9 @@ export default function BookChatPanel({
           mimeType: file.type || "application/octet-stream",
           size: file.size,
         } satisfies PendingAttachment;
-      }),
+      },
     );
+    if (rejected.length) setAttachmentError(attachmentRejectionText(rejected, t));
     setAttachments((prev) => [...prev, ...next]);
   }
 

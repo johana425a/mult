@@ -5,6 +5,7 @@ import pytest
 
 from deeptutor.agents._shared.json_output import extract_json_object
 from deeptutor.agents.question.pipeline import QuestionPipeline
+from deeptutor.agents.vision_solver.vision_solver_agent import VisionSolverAgent
 from deeptutor.services.llm.provider_core.tool_arguments import load_tool_arguments
 from deeptutor.services.memory.consolidator.parse import parse_action
 from deeptutor.utils.json_parser import parse_json_response
@@ -22,6 +23,7 @@ READERS = {
     'answers of every feature': lambda text: parse_json_response(text)['question'],
     'visualize and animations': lambda text: extract_json_object(text)['question'],
     'quiz questions': lambda text: QuestionPipeline._parse_quiz_payload(text)['question'],
+    'pictures of geometry': lambda text: VisionSolverAgent._extract_json(text)['question'],
     'tool arguments': lambda text: load_tool_arguments(text)['question'],
 }
 
@@ -44,6 +46,28 @@ def test_one_unescaped_formula_does_not_lose_the_other_questions():
     assert parse_json_response(text) == expected
     assert parse_json_response('下面是题目：\n' + text.strip('`json') + '\n希望有帮助') == expected
     assert extract_json_object(text) == expected
+
+
+@pytest.mark.parametrize('reader', [reader for reader in READERS if reader != 'tool arguments'])
+@pytest.mark.parametrize('before', [
+    '先看 $V_{max}$ 与 $K_{m}$ 的关系：\n',
+    '格式是 {题目, 答案}，例如 {"question": 题干, "answer": {"key": "A"}}。\n',
+])
+def test_braces_in_front_of_the_answer_do_not_hide_it(before, reader):
+    for written in ('{"question": "$K_{m}$ 是什么？"}', r'{"question": "$\sqrt{K_{m}}$ 是什么？"}'):
+        text = before + written + '\n其中 {K} 是常数。'
+        assert READERS[reader](text) == written[len('{"question": "'):-len('"}')]
+
+
+def test_a_part_of_a_reply_that_was_cut_off_is_not_the_answer():
+    with pytest.raises(json.JSONDecodeError):
+        extract_json_object('{"questions": [{"question": "一"}, {"question": "二')
+    assert QuestionPipeline._parse_quiz_payload('{"questions": [{"question": "一"}, {"question": "二') == {}
+
+
+def test_the_answer_with_maths_goes_before_a_note_behind_it():
+    text = r'{"question": "$\sqrt{x}$"}' + '\n{"note": "完"}'
+    assert extract_json_object(text) == {'question': r'$\sqrt{x}$'}
 
 
 def test_a_memory_action_with_maths_is_kept():

@@ -58,6 +58,14 @@ export type LearnerFailureKind =
   | "too_long"
   /** The selected model reads text only and the message has a picture. */
   | "image_unsupported"
+  /** The certificate of the model service was refused (clock, proxy, security software). */
+  | "unverified"
+  /** The month's cost reached the limit that the learner set. */
+  | "limit_reached"
+  /** The model's safety check stopped the answer; the same words are stopped again. */
+  | "declined"
+  /** The model, or the program that runs it, cannot call tools. */
+  | "no_tools"
   /** The message never reached the server; its text is kept as an unsent row. */
   | "unsent";
 
@@ -175,7 +183,9 @@ const CODE_KINDS: Record<string, LearnerFailureKind> = {
   native_provider_transport_budget: "connection",
   // integration/model_failures.py (Harness model calls)
   model_execution_failed: "incomplete",
-  model_tls_failed: "connection",
+  model_tls_failed: "unverified",
+  spending_limit_reached: "limit_reached",
+  model_declined: "declined",
   epipe: "connection",
   und_err_socket: "connection",
   und_err_connect_timeout: "connection",
@@ -200,7 +210,7 @@ const CODE_KINDS: Record<string, LearnerFailureKind> = {
   model_selection_required: "model_needed",
   model_selection_unavailable: "model_needed",
   model_not_allowed: "model_needed",
-  model_tools_unsupported: "model_needed",
+  model_tools_unsupported: "no_tools",
   model_json_unsupported: "rejected",
   model_execution_capacity: "busy",
   model_execution_expired: "incomplete",
@@ -213,6 +223,11 @@ const CODE_KINDS: Record<string, LearnerFailureKind> = {
   auth: "setup_needed",
   invalid_credential: "setup_needed",
   quota: "usage_limit",
+  account_quota: "usage_limit",
+  rate_limit: "busy",
+  server: "busy",
+  timeout: "connection",
+  empty_response: "incomplete",
   insufficient_quota: "usage_limit",
   insufficient_balance: "usage_limit",
   billing_hard_limit_reached: "usage_limit",
@@ -262,6 +277,10 @@ const SELF_EXPLAINED_KINDS = new Set<LearnerFailureKind>([
   "model_needed",
   "too_long",
   "image_unsupported",
+  "unverified",
+  "limit_reached",
+  "declined",
+  "no_tools",
   "usage_limit",
   "input_required",
 ]);
@@ -279,6 +298,10 @@ const SPECIFIC_SUBMISSION_KINDS = new Set<LearnerFailureKind>([
   "model_needed",
   "too_long",
   "image_unsupported",
+  "unverified",
+  "limit_reached",
+  "declined",
+  "no_tools",
   "rejected",
   "topic_changed",
   "tool_unavailable",
@@ -326,6 +349,16 @@ function kindFromProse(text: string): [string, LearnerFailureKind] | null {
   const lower = text.toLowerCase();
   if (lower.includes("rejected this request as invalid")) return ["provider_rejected", "rejected"];
   if (lower.includes("did not complete this request")) return ["provider_unavailable", "busy"];
+  // integration/model_failures.py: the Host passes on the sentence, not the code.
+  if (lower.includes("model account needs authorization")) return ["model_authentication_required", "setup_needed"];
+  if (lower.includes("reports a usage limit for this account")) return ["quota", "usage_limit"];
+  if (lower.includes("model service is busy") || lower.includes("model service is overloaded")) return ["model_overloaded", "busy"];
+  if (lower.includes("certificate could not be verified")) return ["model_tls_failed", "unverified"];
+  if (lower.includes("safety check declined")) return ["model_declined", "declined"];
+  if (lower.includes("model does not support tools")) return ["model_tools_unsupported", "no_tools"];
+  if (lower.includes("exceeds the context window")) return ["model_context_exceeded", "too_long"];
+  if (lower.includes("could not accept this request as sent")) return ["model_request_rejected", "rejected"];
+  if (lower.includes("model selection changed or expired")) return ["model_configuration_changed", "setup_changed"];
   if (
     lower.includes("material has changed") ||
     lower.includes("source changed during this answer") ||
@@ -486,8 +519,8 @@ const LEAD: Record<LearnerFailureKind, Pair> = {
     en: "There's nothing in this message to answer yet. Add a question or a readable file and send it again.",
   },
   usage_limit: {
-    zh: "模型服务这会儿到了用量上限，你的问题已经保留。可以在「设置」里看看账号额度，或者过一会儿再试。",
-    en: "The model service has reached its usage limit for now; your question is kept. Check the account in Settings, or try again a little later.",
+    zh: "这个模型账号的余额用完了，或者到了用量上限，你的问题已经保留。到服务商的网站充值或等额度恢复后再发，也可以先换一个模型。",
+    en: "This model account has run out of balance or reached its usage limit; your question is kept. Top up with the provider or wait for the limit to reset, or pick another model for now.",
   },
   setup_needed: {
     zh: "模型账号或 API 密钥没有通过验证，在「设置」里重新连接账号或检查密钥后再继续就好，你的问题已经保留。",
@@ -508,6 +541,22 @@ const LEAD: Record<LearnerFailureKind, Pair> = {
   image_unsupported: {
     zh: "当前模型只能读文字，看不了图片。换一个支持图片的模型，或者去掉图片再问就好，你的问题已经保留。",
     en: "The current model reads text only and can't see images. Pick a model that supports images, or ask without the image; your question is kept.",
+  },
+  unverified: {
+    zh: "和模型服务的安全连接没有通过验证。检查一下电脑的日期和时间，以及代理或安全软件，再继续就好，你的问题已经保留。",
+    en: "The secure connection to the model couldn't be verified. Check this computer's date and time and its proxy or security software, then continue; your question is kept.",
+  },
+  limit_reached: {
+    zh: "这个月的模型花费已经到了你设定的上限。在「设置」的用量统计里调高上限，或者换一个没有标价的模型，再继续就好，你的问题已经保留。",
+    en: "This month's model cost has reached the limit you set. Raise it under Usage statistics in Settings, or pick a model without a list price, then continue; your question is kept.",
+  },
+  declined: {
+    zh: "模型的安全检查拦下了这次回答，用同样的说法再问，多半还会被拦下。换个说法再问，或者换一个模型后重试就好，你的问题已经保留。",
+    en: "The model's safety check stopped this answer, and the same words will probably be stopped again. Word the question differently, or pick another model and try again; your question is kept.",
+  },
+  no_tools: {
+    zh: "当前模型不能调用工具，而对话要靠工具来打开资料、记录学习。换一个支持工具调用的模型再问就好，你的问题已经保留。",
+    en: "The current model can't call tools, which a conversation needs to open materials and keep your records. Pick a model that supports tool calling; your question is kept.",
   },
   unsent: {
     zh: "消息还没发出去，内容已经保留。",

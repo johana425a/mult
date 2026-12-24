@@ -233,8 +233,8 @@ export function CanvasArea({
             )}
           </AnimatePresence>
 
-          {/* Scene Number Badge */}
-          {currentScene && (
+          {/* Scene Number Badge. DeepSteam: the report of a quiz has a button in this corner. */}
+          {currentScene && currentScene.type !== 'quiz' && (
             <div className="absolute top-4 right-4 text-gray-200 dark:text-gray-700 font-black text-4xl opacity-50 pointer-events-none select-none mix-blend-multiply dark:mix-blend-screen">
               {(currentSceneIndex + 1).toString().padStart(2, '0')}
             </div>

@@ -1,5 +1,6 @@
 import { apiFetch, apiUrl } from "@/lib/api";
 import { readingActionError, readingImportError } from "@/lib/reading-notes";
+import { activeWorkspaceId, scopedUrl } from "@/lib/workspace-scope";
 
 // ── Immersive reading (materials under data/user/workspace/reading) ──
 //
@@ -550,10 +551,12 @@ export async function getReadingPosition(
 export async function saveReadingPosition(
   materialId: string,
   position: Pick<ReadingPosition, "locator" | "source_anchor"> & Partial<Pick<ReadingPosition, "percentage">>,
+  contentWorkspaceId = activeWorkspaceId(),
 ): Promise<ReadingPosition> {
+  const path = scopedUrl(`${BASE}/materials/${materialId}/position`, contentWorkspaceId);
   return parseReadingPosition(
     await unwrap(
-      await apiFetch(apiUrl(`${BASE}/materials/${materialId}/position`), {
+      await apiFetch(apiUrl(path), {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(position),

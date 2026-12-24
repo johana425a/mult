@@ -7,6 +7,8 @@ import { apiFetch, apiUrl } from '@/lib/api'
 import { useChatWorkspaces } from '@/hooks/useChatWorkspaces'
 import { activeWorkspaceId } from '@/lib/workspace-scope'
 import { interfaceLocale } from '@/lib/datetime'
+import { settingsErrorText } from '@/lib/learner-copy'
+import { serviceMessage } from '@/lib/service-message'
 
 type Feature = {
   feature: string
@@ -128,7 +130,7 @@ export default function DataMigrationSettingsSection() {
         if (alive) setDiscovery(value)
       })
       .catch(err => {
-        if (alive) setError(String(err.message))
+        if (alive) setError(settingsErrorText(err, 'load'))
       })
     request<{ operations: Operation[] }>('/operations')
       .then(value => {
@@ -156,7 +158,7 @@ export default function DataMigrationSettingsSection() {
         }
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setError(settingsErrorText(err))
     } finally {
       setBusy(false)
     }
@@ -168,7 +170,7 @@ export default function DataMigrationSettingsSection() {
       const result = await request<Operation>(`/operations/${id}/recover`, {})
       setOperations(old => old.map(row => (row.id === id ? result : row)))
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setError(settingsErrorText(err))
     } finally {
       setBusy(false)
     }
@@ -262,7 +264,7 @@ export default function DataMigrationSettingsSection() {
                     MB
                   </span>
                   <span className="mt-1 block break-all text-[11px] text-[var(--muted-foreground)]">
-                    {row.error || row.path}
+                    {row.error ? serviceMessage(row.error) : row.path}
                   </span>
                 </span>
               </label>
@@ -320,7 +322,7 @@ export default function DataMigrationSettingsSection() {
               {text('files', '个文件')} · {(preview.bytes / 1024 / 1024).toFixed(1)} MB
             </p>
             <p className="text-sm">
-              {text('Included features', '包含功能')}: {preview.features.map(label).join('、')}
+              {text('Included features', '包含功能')}: {preview.features.map(label).join(text(', ', '、'))}
             </p>
             {preview.dependencies.length ? (
               <p className="text-xs text-[var(--muted-foreground)]">
@@ -328,12 +330,12 @@ export default function DataMigrationSettingsSection() {
                   'Related source data included to preserve references',
                   '为保留引用，额外包含关联来源数据'
                 )}
-                : {preview.dependencies.map(label).join(', ')}
+                : {preview.dependencies.map(label).join(text(', ', '、'))}
               </p>
             ) : null}
             {preview.blockers.map((reason, i) => (
               <p key={i} className="text-sm text-[var(--destructive)]">
-                {reason}
+                {serviceMessage(reason)}
               </p>
             ))}
             <button
@@ -371,7 +373,7 @@ export default function DataMigrationSettingsSection() {
               <p>
                 {statusLabel(row.status)} · {new Date(row.created_at).toLocaleString(interfaceLocale())}
               </p>
-              {row.error ? <p className="text-[var(--destructive)]">{row.error}</p> : null}
+              {row.error ? <p className="text-[var(--destructive)]">{serviceMessage(row.error)}</p> : null}
               {row.download_url ? (
                 <a
                   href={apiUrl(row.download_url)}

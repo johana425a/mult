@@ -6,6 +6,7 @@ import { BookOpen, Route } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { apiFetch, apiUrl } from '@/lib/api'
 import { scopedUrl } from '@/lib/workspace-scope'
+import { bookStopReason } from '@/lib/book-errors'
 import { bookRoute } from '@/lib/learning-routes'
 import {
   masterySessionRoute,
@@ -138,16 +139,13 @@ export function LearningDashboard() {
                 {todos.books.map(book => (
                   <LearningCard
                     key={`${book.content_workspace_id}:${book.id}`}
-                    href={scopedUrl(bookRoute(book.id, null, ""), book.content_workspace_id || "")}
+                    href={scopedUrl(bookRoute(book.id, null, null), book.content_workspace_id || "")}
                     title={book.title}
                     icon={<BookOpen size={19} />}
                     subtitle={
-                      <>
-                        {book.status === 'paused' ? t('Paused') : t('Compiling')}
-                        {book.status === 'paused' && book.metadata.pause_reason
-                          ? ` · ${book.metadata.pause_reason}`
-                          : ''}
-                      </>
+                      book.status === 'paused'
+                        ? [t('Paused'), bookStopReason(book)].filter(Boolean).join(' · ')
+                        : t('Compiling')
                     }
                   />
                 ))}

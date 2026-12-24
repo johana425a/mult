@@ -29,6 +29,7 @@
   "err.driveNotReady": "A unidade de instalação não está pronta.",
   "err.needNtfs": "Escolha uma unidade NTFS. O aplicativo usa junções de pastas, e os pacotes de modelos podem ter mais de 4 GB.",
   "err.diskSpace": "Não há espaço suficiente na unidade de instalação. É preciso ter pelo menos {0} GB livres.",
+  "err.fileHeld": "Outro programa mantém um arquivo novo aberto, então a instalação não pode continuar: {0}. Normalmente é um antivírus, um backup ou um programa de pesquisa. Pause-o e depois retome a instalação.",
   "err.fileLinkInLocation": "O local de instalação contém um link de arquivo. Escolha uma pasta nova e comum.",
   "err.pathOutsideFolder": "Um caminho de arquivo do instalador sai da pasta escolhida.",
   "err.extractLength": "O tamanho de um arquivo extraído não corresponde à lista de arquivos. Baixe o instalador novamente.",

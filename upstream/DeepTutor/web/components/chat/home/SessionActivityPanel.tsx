@@ -29,7 +29,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { docIconFor, formatBytes, isSvgFilename } from "@/lib/doc-attachments";
 import type { MessageAttachment } from "@/features/chat/ChatStateAdapter";
-import { listSessions, type SessionSummary } from "@/lib/session-api";
+import { listAllSessions, type SessionSummary } from "@/lib/session-api";
 import { toolActionLabel } from "@/features/chat/trace/TracePresentation";
 import { listNotebooks, type NotebookSummary } from "@/lib/notebook-api";
 import { bookApi } from "@/lib/book-api";
@@ -78,7 +78,7 @@ function useResolvedTitles(
   useEffect(() => {
     if (!open || !needsSessions || sessions.size > 0) return;
     let cancelled = false;
-    listSessions(200)
+    listAllSessions()
       .then((rows: SessionSummary[]) => {
         if (cancelled) return;
         const map = new Map<string, string>();

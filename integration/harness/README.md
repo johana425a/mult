@@ -34,6 +34,8 @@ JSON オブジェクトやスキーマを指定した場合は、モデルへの
 
 ファイル用のツールはパスを正規化し、アプリの内部状態、プロファイル、既知の認証情報フォルダーを保護します。HTTP 経由での文書の追加や閲覧はワークスペース内に限定します。ファイル編集時には直近の読み取り結果が有効かを確認します。作業上の指示にはルートの `AGENTS.md` とファイルシステム上のスキルを利用できます。
 
+数字を求めるだけのときは、モデルは `calculate` に式を渡します。プログラムを動かさないので確認を求めません（[ADR 0088](../../docs/adr-0088-arithmetic-without-permission.md)）。
+
 PowerShell は現在の Windows ユーザーの権限で実行されます。作業ディレクトリの確認だけで OS 全体のアクセスを隔離することはできません。コマンドの対象と副作用を確認してください。既定の `authorized-task` では許可済みの通常操作に対する確認の重複を省きます。認証情報の利用や依頼範囲外の外部操作を自動で許可することはありません。取り消しは関連する子タスクと管理下のジョブにも伝わります。
 
 ## デスクトップの操作
@@ -105,10 +107,18 @@ DeepSeek Harness は [0.2.1-alpha.2](https://github.com/deepseek-ai/deepseek-har
 
 `build_runtime.py` は公開コード、依存関係、ライセンス表示を配置します。Windows 用ランナー、ripgrep、Koffi、PTY の必要なファイルが欠けていると処理を中止します。インストーラーには `harness-state`、プロファイル、認証情報、制御用トークン、セッションログを含めないでください。
 
-実行環境とテストファイルを配置した Windows 版のルートで、次のコマンドを実行します。
+Host、そのツール、デスクトップ版の外枠のテストは、GitHub の `Host and desktop suites` が Windows ですべて実行します。手元では、`runtime\python`、`runtime\node`、`runtime\harness` を配置したソースのルートで、次のコマンドを実行します。末尾にファイルやフォルダーを付けると、対象を絞れます。
 
 ```powershell
-& '.\runtime\node\node.exe' --test 'tests\harness-sidecar.test.mjs'
+& '.\runtime\python\python.exe' -B '.github\ci\backend_tests.py' node --python 'runtime\python\python.exe' --node 'runtime\node\node.exe' --out 'runtime\host-test-results'
 ```
 
-このテストは一時プロファイルと定義済みのモデル応答を使用します。実際のアカウント認証、モデル推論、有料検索は検証対象外です。
+`node --test` で一つのファイルを直接実行するときは、次の環境変数を設定します。設定しないと、文書の読み取りなど Python を使うテストは実行されません。
+
+| 環境変数 | 値 |
+| --- | --- |
+| `DEEPSTEAM_HARNESS_TEST_PYTHON` | 文書を読む Python の実行ファイル |
+| `DEEPSTEAM_HARNESS_TEST_ROOT` | 作業用のフォルダー。`runtime` の中に置きます。ほかの場所の文書は、読み取り処理が受け付けません |
+| `DEEPSTEAM_TEST_CHROMIUM` | テストで開くブラウザー。省略すると `runtime\chromium` を使います |
+
+テストは一時プロファイルと定義済みのモデル応答を使用します。実際のアカウント認証、モデル推論、有料検索は検証対象外です。

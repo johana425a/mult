@@ -93,7 +93,7 @@ def parse_document_to_workdir(
     output_base = Path(output_base)
     output_base.mkdir(parents=True, exist_ok=True)
 
-    local_runtime = _deepsteam_local_runtime()
+    local_runtime = own_runtime()
     if local_runtime is not None:
         # DeepSteam: MinerU runs only as the installation's local VLM worker.
         # The hosted mineru.net API, PATH CLIs and model downloads are not used.
@@ -119,7 +119,7 @@ def parse_document_to_workdir(
     return _parse_local(source_path, output_base, config=cfg, on_output=on_output)
 
 
-def _deepsteam_local_runtime():
+def own_runtime():
     """DeepSteam's bundled local MinerU entry, or ``None`` outside DeepSteam."""
     try:
         from integration import mineru_local

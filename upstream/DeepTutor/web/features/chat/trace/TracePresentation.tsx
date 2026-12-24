@@ -1,6 +1,10 @@
 // Modified for DeepSteam on 2026-10-10: visible branding; upstream Apache-2.0 notices retained.
 "use client";
+import { plainLine } from "@/lib/message-content";
 import { planText } from "@/lib/plan-text";
+import { isInReadersLanguage } from "@/lib/readers-language";
+import { readPages } from "@/lib/page-list";
+import { unitPlaces } from "@/lib/reading-place";
 import { isWaitingForAnswer } from "@/lib/ask-user-state";
 import { PRODUCT_NAME } from "@/lib/product-brand";
 
@@ -33,6 +37,7 @@ import {
   type DetailRow,
 } from "@/components/activity";
 import { MODE_SPEED, MODE_TO_ORB } from "./ActivityOrb";
+import { wasNotApproved } from "./approval";
 import type {
   ResearchStageCard,
   ResearchStageId,
@@ -43,6 +48,7 @@ import type {
 import {
   getCallProvider,
   getLatestToolProgress,
+  getToolName,
   getToolProvider,
   getTraceCallKind,
   getTraceGroup,
@@ -52,6 +58,7 @@ import {
   hasRenderableCallTrace as selectHasRenderableCallTrace,
   hasSettledFinalRound,
   isChatLoopAnswerContent,
+  isProgressLine,
   isRetractedRound,
   isTracePending,
   selectTraceDisplayItems,
@@ -95,27 +102,6 @@ function titleCase(value: string) {
 }
 
 /** Collapse whitespace and clip to ``max`` chars with an ellipsis. */
-/**
- * Flatten markdown-ish prose into one line of plain text for a folded row.
- *
- * Not a markdown parser — it strips the few marks that would otherwise show
- * up as literal punctuation in a preview (emphasis, headings, list bullets,
- * code fences) and collapses whitespace. Anything it misses degrades to
- * showing the raw character, which is acceptable in a one-line teaser.
- */
-function plainPreview(value: string, max = 140) {
-  const flat = value
-    .replace(/```[\s\S]*?```/g, " ")
-    .replace(/`([^`]*)`/g, "$1")
-    .replace(/^\s{0,3}#{1,6}\s+/gm, "")
-    .replace(/^\s{0,3}[-*+]\s+/gm, "")
-    .replace(/\*\*([^*]*)\*\*/g, "$1")
-    .replace(/[*_]{1,2}([^*_]*)[*_]{1,2}/g, "$1")
-    .replace(/\s+/g, " ")
-    .trim();
-  return flat.length > max ? `${flat.slice(0, max)}…` : flat;
-}
-
 function clip(value: string, max = 56) {
   const text = value.replace(/\s+/g, " ").trim();
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
@@ -138,6 +124,9 @@ type ToolDescriptor = {
   /** Render the chip in a mono face (code / paths / commands). */
   mono: boolean;
 };
+
+/** The step does not say how long the source is; no book has more pages. */
+const MOST_PAGES = 20_000;
 
 /**
  * Maps a tool call to the activity-row vocabulary: a hand-drawn glyph (the
@@ -245,13 +234,16 @@ function describeToolCall(
         mono: true,
       };
     }
-    case "read_source":
+    case "read_source": {
+      const pages = readPages(str(a.pages), MOST_PAGES);
+      const where = pages.length > 0 ? unitPlaces(t, "page", pages) : "";
       return {
         verb: t("Reading source"),
         // The id means nothing to the reader; older traces hold no name.
-        chip: str(a.source_name) || null,
+        chip: [str(a.source_name), where].filter(Boolean).join(" · ") || null,
         mono: false,
       };
+    }
     case "read_file":
       return {
         verb: t("Reading file"),
@@ -461,6 +453,8 @@ function getTraceHeader(
     title = Number.isFinite(idx)
       ? t("Question {{n}}", { n: idx + 1 })
       : t("Question");
+  } else if (role === "quiz_check") {
+    title = t("Checking question {{n}}", { n: Number(meta.question_index) + 1 });
   } else if (role === "response" || kind === "llm_final_response") {
     title = t("Response");
   } else if (role === "reflection" || kind === "tool_result_reflection") {
@@ -683,7 +677,7 @@ function ToolExchangeDetail({
   showToolName: boolean;
 }) {
   const { call, result } = exchange;
-  const toolName = (call.metadata?.tool as string | undefined) ?? undefined;
+  const toolName = getToolName(result ? [call, result] : [call]);
   const isCall = call.type === "tool_call";
 
   const niceArgs = isCall
@@ -698,18 +692,27 @@ function ToolExchangeDetail({
       ? formatTraceArgs(rawArgs)
       : "";
 
-  const resultText = result?.content?.trim() || (!isCall ? call.content : "");
+  // The Host's answer is an instruction to the model; the row's title has said it.
+  const resultText = wasNotApproved([result ?? call])
+    ? ""
+    : result?.content?.trim() || (!isCall ? call.content : "");
   const rows: DetailRow[] = [];
 
-  if (showToolName && (toolName || call.content)) {
-    rows.push({ key: "tool", value: toolName || call.content, mono: true });
+  if (showToolName && toolName) {
+    rows.push({ key: "tool", value: toolName, mono: true });
   }
   rows.push(...entries);
   if (fallback) rows.push({ key: "args", value: fallback, mono: true });
   if (resultText) {
+    // A calculation answers with one line per step, and they are no Markdown:
+    // a*b*c would lose its signs. What follows them reminds the tutor of units.
+    const steps =
+      toolName === "calculate" ? (rawArgs as { steps?: unknown[] } | undefined)?.steps : null;
+    const lines = steps ? resultText.split("\n").slice(0, steps.length).join("\n") : "";
     rows.push({
       key: "result",
-      value: <MarkdownRenderer content={resultText} variant="trace" />,
+      value: lines || <MarkdownRenderer content={resultText} variant="trace" />,
+      mono: Boolean(lines),
     });
   }
 
@@ -804,12 +807,7 @@ function TraceRowBody({
   kind: string;
   t: (key: string) => string;
 }) {
-  const progressEvents = callEvents.filter((event) => {
-    if (event.type !== "progress") return false;
-    const traceKind = String(getTraceMeta(event).trace_kind || "");
-    if (traceKind === "call_status") return false;
-    return event.content.trim().length > 0;
-  });
+  const progressEvents = callEvents.filter(isProgressLine);
   const toolEvents = callEvents.filter(
     (event) => event.type === "tool_call" || event.type === "tool_result",
   );
@@ -974,12 +972,7 @@ function hasExpandableContent(
   group: string,
   role: string,
 ) {
-  const progressEvents = callEvents.filter((event) => {
-    if (event.type !== "progress") return false;
-    const traceKind = String(getTraceMeta(event).trace_kind || "");
-    if (traceKind === "call_status") return false;
-    return event.content.trim().length > 0;
-  });
+  const progressEvents = callEvents.filter(isProgressLine);
   const toolEvents = callEvents.filter(
     (event) => event.type === "tool_call" || event.type === "tool_result",
   );
@@ -1045,7 +1038,7 @@ function TraceRowItem({
   active: boolean;
   nested: boolean;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [userOpen, setUserOpen] = useState<boolean | null>(null);
 
   const { callId, events: callEvents } = trace;
@@ -1087,30 +1080,35 @@ function TraceRowItem({
     isChatRound &&
     !retracted &&
     callEvents.some(isChatLoopAnswerContent);
+  const thoughtText = getTraceText(callEvents, ["thinking"]).trim();
+  const contentText = getTraceText(callEvents, ["content"], retracted).trim();
+  // The model's own deliberation is the one case where the substance lives at
+  // level one: a chat round's text IS the row, so an open one renders its
+  // markdown inline rather than a structured detail body.
+  const deliberation = isChatRound
+    ? [thoughtText, contentText].filter(Boolean)
+    : [thoughtText || contentText].filter(Boolean);
+  // Notes in another language than the reader's open and preview only on request.
+  const readable = deliberation.filter((text) =>
+    isInReadersLanguage(text, i18n?.language ?? ""),
+  );
   const autoOpen =
-    isThinking && !isContextExploration && !answering ? active : false;
+    isThinking &&
+    !isContextExploration &&
+    !answering &&
+    (deliberation.length === 0 || readable.length > 0)
+      ? active
+      : false;
   const open = expandable && (userOpen ?? autoOpen);
   // Every row with detail is clickable now, deliberation included — it has to
   // be, since a settled round folds itself and the text has to be reachable.
   const canToggle = expandable;
 
   const toolCallEvent = callEvents.find((event) => event.type === "tool_call");
-  const toolName = String(
-    (toolCallEvent &&
-      (getTraceMeta(toolCallEvent).tool_name ||
-        toolCallEvent.metadata?.tool)) ||
-      toolCallEvent?.content ||
-      // The server runs some tools itself (it grades a card before the tutor
-      // writes) and then only publishes the result.
-      callEvents.find((event) => event.metadata?.tool)?.metadata?.tool ||
-      "",
-  ).trim();
+  const toolName = getToolName(callEvents);
   const toolArgs = toolCallEvent?.metadata?.args as
     | Record<string, unknown>
     | undefined;
-
-  const thoughtText = getTraceText(callEvents, ["thinking"]).trim();
-  const contentText = getTraceText(callEvents, ["content"], retracted).trim();
 
   // Resolve every row into a uniform { icon, headline, chip } triple so the
   // activity feed reads consistently across pipelines. Tool calls get a human
@@ -1182,13 +1180,16 @@ function TraceRowItem({
         event.type === "tool_result" &&
         getTraceMeta(event).call_state === "error",
     );
-  if (failed) headline = t("{{action}} · failed", { action: headline });
+  // A step that the learner did not approve never ran, which is no failure.
+  const notApproved = failed && wasNotApproved(callEvents);
+  if (notApproved) headline = t("{{action}} · not approved, not run", { action: headline });
+  else if (failed) headline = t("{{action}} · failed", { action: headline });
   // What the dot has to say. Deliberately about state, not category: the
   // row's own text already names the category ("联网搜索 …", "检索", or the
   // model's own sentence), so a glyph repeating it spent the one pre-text
   // position in the row on something the reader can already see. Where the
   // step stands is the part the text never says.
-  const rowState: ActivityState = failed || callEvents.some(
+  const rowState: ActivityState = (failed && !notApproved) || callEvents.some(
     (event) => event.type === "error" && event.content.trim().length > 0,
   )
     ? "error"
@@ -1197,13 +1198,6 @@ function TraceRowItem({
       : active
         ? "running"
         : "done";
-
-  // The model's own deliberation is the one case where the substance lives at
-  // level one: a chat round's text IS the row, so an open one renders its
-  // markdown inline rather than a structured detail body.
-  const deliberation = isChatRound
-    ? [thoughtText, contentText].filter(Boolean)
-    : [thoughtText || contentText].filter(Boolean);
 
   return (
     <ActivityRow
@@ -1218,8 +1212,8 @@ function TraceRowItem({
         // An open row already shows that text in full below, so repeating its
         // opening on the title line prints the same sentence twice — which is
         // what a short deliberation looks like the whole time it streams.
-        (isThinking && deliberation.length && !open
-          ? plainPreview(deliberation[0])
+        (isThinking && readable.length && !open
+          ? plainLine(readable[0])
           : undefined)
       }
       detailMono={chip?.mono ?? false}
@@ -1569,6 +1563,19 @@ function getQuietPhaseStatusLabel(
       return meta.call_state === "running"
         ? t("Condensing the earlier conversation…")
         : null;
+    }
+    if (event.source === "attachment_parsing") {
+      const over = ["completed", "partial", "fallback", "failed"].includes(String(meta.phase));
+      return over ? null : t("Reading your materials…");
+    }
+    if (meta.trace_kind === "materials_reading") {
+      if (meta.call_state !== "running") return null;
+      const { units_read: read, unit_count: count, recognizing } = meta;
+      const pages = read && count ? t("{{read}} of {{count}} pages", { read, count }) : "";
+      const doing = recognizing
+        ? t("Recognizing the text of your materials…")
+        : t("Reading your materials…");
+      return [doing, pages].filter(Boolean).join(" ");
     }
     if (
       meta.trace_kind === "call_status" &&
@@ -2020,7 +2027,8 @@ export function AssistantActivity({
               isStreaming={isStreaming}
             />
           ) : null}
-          {loadFailed || !(hasProcess || hasTrace) ? (
+          {/* Only while open: its dot would go on moving in the closed fold. */}
+          {open && (loadFailed || !(hasProcess || hasTrace)) ? (
             <TraceLoadingRow failed={loadFailed} onRetry={() => void toggleTrace(true)} />
           ) : null}
         </ActivityFold>

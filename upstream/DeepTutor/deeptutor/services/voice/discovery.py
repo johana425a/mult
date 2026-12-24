@@ -14,6 +14,7 @@ from urllib.parse import urlsplit, urlunsplit
 import httpx
 
 from deeptutor.services.config.provider_runtime import resolve_tts_runtime_config
+from integration.host_transport import model_http_client
 
 
 class VoiceDiscoveryError(ValueError):
@@ -104,7 +105,7 @@ async def discover_voices(catalog: dict, profile_id: str, model_id: str) -> dict
     try:
         async with (
             asyncio.timeout(25),
-            httpx.AsyncClient(timeout=10, follow_redirects=False) as client,
+            model_http_client(timeout=10, follow_redirects=False) as client,
         ):
             if provider == "minimax":
                 data = await post(client, {"voice_type": "all"})

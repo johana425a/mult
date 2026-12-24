@@ -51,7 +51,9 @@ it("keeps the chapter on screen while the rest of the book is refreshed", async 
   get.mockResolvedValue(summary("compiling", 1));
   getPage.mockResolvedValue({ page: page(1, "The first text.") });
   render(<BookPage />);
-  expect(await screen.findByText("The first text.")).toBeInTheDocument();
+  // The plain text stands there until the drawn one takes its place.
+  await screen.findByText("The first text.");
+  expect(screen.getByText("The first text.")).toBeInTheDocument();
 
   // Another chapter is finished: this one did not change and is not asked for again.
   getPage.mockClear();

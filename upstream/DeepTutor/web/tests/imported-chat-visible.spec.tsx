@@ -29,3 +29,12 @@ it('recognizes all supported import sources and rejects unknown metadata',()=>{
  expect(readImportMeta({...imported,preferences:{import:{source:'unknown'}}})).toBeNull();
  expect(readImportMeta({...imported,preferences:{}})).toBeNull();
 });
+
+it('says that the list could not be read instead of claiming that nothing was imported',async()=>{
+ mocks.list.mockRejectedValueOnce(new Error('Request failed: 503'));
+ render(<MyAgentsSection/>);
+ fireEvent.click(await screen.findByRole('button',{name:'Try again'}));
+ expect(screen.queryByText('No agents yet')).toBeNull();
+ expect(await screen.findByText('ChatGPT')).toBeInTheDocument();
+ expect(screen.queryByRole('alert')).toBeNull();
+});

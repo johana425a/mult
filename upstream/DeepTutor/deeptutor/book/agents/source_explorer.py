@@ -4,27 +4,21 @@ SourceExplorer
 
 Stage 2 prep of the BookEngine pipeline.
 
-Given the user's confirmed ``BookProposal`` plus the four-source ``BookInputs``
-snapshot, ``SourceExplorer`` performs a *parallel multi-query sweep* over the
-attached knowledge bases and additional sources (notebook records, recent chat
-history, quiz entries) to produce an ``ExplorationReport``.
+Given the user's confirmed ``BookProposal`` plus the ``BookInputs`` snapshot,
+``SourceExplorer`` gathers what the book is written from and keeps it in an
+``ExplorationReport``, which drives every later stage.
 
-The report drives every subsequent stage of the pipeline:
-
-- ``SpineSynthesizer`` reads ``summary`` + ``candidate_concepts`` to draft an
-  evidence-grounded chapter spine and concept graph.
-- ``SectionArchitect`` and individual ``BlockGenerator`` instances read
-  ``chunks`` to avoid re-running RAG for the same query in later stages.
-
-Two LLM calls happen here:
+What the learner chose (files, notebooks, chats, the documents of a knowledge
+base) is read from its first page to its last, and the report has the notes on
+every page and the text (:mod:`..materials`, ADR 0099). A knowledge base that has
+more than was read is searched as well. For it there are two more LLM calls:
 
 1. Query design (``queries_system`` / ``queries_user``) — turns the proposal
-   into a small, diverse set of search queries.
+   into a small, diverse set of search queries, which run *in parallel* across
+   queries × KBs.
 2. Synthesis (``summary_system`` / ``summary_user``) — distils the retrieved
-   chunks into a short summary, candidate concepts, and notes.
-
-In between, RAG retrievals are executed *in parallel* across queries × KBs
-via ``asyncio.gather``.
+   chunks into a short summary, candidate concepts, and notes. Pages that have
+   only a picture are looked at here as well.
 """
 
 from __future__ import annotations
@@ -36,17 +30,19 @@ from typing import Any
 
 from deeptutor.agents.base_agent import BaseAgent
 from deeptutor.core.context import UnifiedContext
-from deeptutor.learning.document_pieces import text_pieces
+from deeptutor.learning.material_notes import Tell
 from deeptutor.runtime.stream_bus import StreamBus
 from deeptutor.services.llm.structured_retry import json_with_reasoning_retry
 from deeptutor.services.llm.types import StreamOutcome
 
-from ..evidence import balanced_slice, excerpt_of
+from ..evidence import PICTURE_ONLY, balanced_slice, excerpt_of, source_text
+from ..materials import BookMaterials
 from ..models import (
     BookInputs,
     BookProposal,
     ExplorationReport,
     SourceChunk,
+    is_from_base,
 )
 
 logger = logging.getLogger(__name__)
@@ -56,10 +52,6 @@ logger = logging.getLogger(__name__)
 # eight KBs against a dozen queries fired ~100 concurrent provider calls.
 RETRIEVAL_CONCURRENCY = 6
 MAX_RETRIEVAL_CALLS = 48
-#: Kept for the whole life of a book: every chapter looks for its evidence here.
-#: A cap of 96 left 4 of 5 pages of a long file out of reach.
-MAX_CHUNKS = 600
-_PICTURE_ONLY = "[Visual source; interpret the attached image, not an empty OCR result.]"
 #: Tables and formulas of the summary prompt as data, next to their text.
 _MAX_STRUCTURED_CHARS = 40_000
 
@@ -124,7 +116,7 @@ _FALLBACK_SUMMARY_USER = (
 
 
 class SourceExplorer(BaseAgent):
-    """Two-LLM-call agent that produces an ``ExplorationReport``."""
+    """Gathers the sources of a book into an ``ExplorationReport``."""
 
     def __init__(
         self,
@@ -169,20 +161,22 @@ class SourceExplorer(BaseAgent):
         book_id: str,
         proposal: BookProposal,
         inputs: BookInputs,
+        materials: BookMaterials | None = None,
         stream: StreamBus | None = None,
+        tell: Tell | None = None,
     ) -> ExplorationReport:
-        """Run the full design → retrieve → summarise pipeline."""
+        """Read the materials and search the knowledge bases; *tell* hears of the pages read."""
 
         intent = (inputs.user_intent or proposal.description or "").strip()
-        kb_list = list(inputs.knowledge_bases or [])
+        kb_list = [name for name in inputs.knowledge_bases if name not in inputs.whole_bases]
         from deeptutor.services.rag.pipelines.pageindex import (
             validate_pageindex_oss_selection,
         )
 
         validate_pageindex_oss_selection(kb_list)
 
-        # Validate/fetch selected workspace visuals before even designing
-        # queries. A text-only provider must not spend calls and then silently
+        # Validate/fetch selected workspace visuals before anything is asked of
+        # the model. A text-only provider must not spend calls and then silently
         # produce a book from the OCR fragments alone.
         from deeptutor.learning.models import TopicSource
         from deeptutor.learning.workspace_visuals import collect_workspace_visuals
@@ -192,37 +186,51 @@ class SourceExplorer(BaseAgent):
              if row.get("kind") == "workspace_file"],
             model=self.get_model(), binding=self.binding,
         )
-
-        queries = await self._design_queries(proposal=proposal, inputs=inputs)
-        if not queries:
-            queries = list(_DEFAULT_QUERIES)
-        queries = queries[: self.max_queries]
+        if materials is None:
+            materials = await asyncio.to_thread(BookMaterials, inputs, language=self.language)
+        await materials.begin()
 
         self.failed_knowledge_bases = {}
-        chunks: list[SourceChunk] = []
+        queries: list[str] = []
+        found: list[SourceChunk] = []
         if kb_list:
-            chunks.extend(await self._retrieve_kb_chunks(queries, kb_list, stream=stream))
-        searched = bool(chunks)
-
-        chunks.extend(self._collect_non_kb_chunks(inputs))
-        if self.failed_knowledge_bases and not searched and not chunks:
+            queries = await self._design_queries(
+                proposal=proposal, inputs=inputs, knowledge_bases=kb_list
+            )
+            queries = (queries or _DEFAULT_QUERIES)[: self.max_queries]
+            found = _each_once(await self._retrieve_kb_chunks(queries, kb_list, stream=stream))
+            found = _not_read_yet(found, inputs)
+        if self.failed_knowledge_bases and not found and not materials.chunks:
             # Nothing was read at all. Reported as "no relevant content", a
             # broken index produced a book that looked like it had sources.
             raise next(iter(self.failed_knowledge_bases.values()))
 
-        chunks = self._dedupe_and_clip(chunks)
-
+        # A page that is only a picture says nothing unless a model looks at it.
+        pages = [
+            chunk
+            for chunk in materials.chunks
+            if source_text(chunk) != PICTURE_ONLY or _pictured(chunk, visuals)
+        ]
+        pictured = [chunk for chunk in pages if _pictured(chunk, visuals)]
+        chunks = [*found, *pages]
         coverage: dict[str, int] = {}
         for ch in chunks:
             coverage[ch.source] = coverage.get(ch.source, 0) + 1
 
-        summary, concepts, notes = await self._summarise(
-            proposal=proposal,
-            intent=intent,
-            chunks=chunks,
-            coverage=coverage,
-            visuals=visuals,
-        )
+        # The materials have their notes. What was found in a knowledge base is
+        # summarised, and so is what the pictures show.
+        summary, concepts, notes = "", [], []
+        if found or pictured:
+            summary, concepts, notes = await self._summarise(
+                proposal=proposal,
+                intent=intent,
+                chunks=[*found, *pictured],
+                coverage=coverage,
+                visuals=visuals,
+            )
+        if visuals.unseen:
+            notes = [*notes, visuals.unseen_note()]
+        await materials.wait(tell)
 
         # Connected KBs contributed nothing because nothing could read them.
         # Say so in the report rather than letting an empty contribution look
@@ -245,6 +253,14 @@ class SourceExplorer(BaseAgent):
             candidate_concepts=concepts,
             notes=notes,
             unseen_pictures=visuals.unseen,
+            unread_knowledge_bases=[
+                name
+                for name in (*self.skipped_knowledge_bases, *self.failed_knowledge_bases)
+                if not any(chunk.kb_name == name for chunk in chunks)
+            ],
+            whole_bases=inputs.whole_bases,
+            page_notes=materials.page_notes,
+            skimmed=materials.skimmed,
         )
 
     # ------------------------------------------------------------------ #
@@ -256,6 +272,7 @@ class SourceExplorer(BaseAgent):
         *,
         proposal: BookProposal,
         inputs: BookInputs,
+        knowledge_bases: list[str],
     ) -> list[str]:
         system_prompt = self.get_prompt("queries_system") or _FALLBACK_QUERIES_SYSTEM
         # Deliberately no language directive here. These strings are matched
@@ -266,7 +283,7 @@ class SourceExplorer(BaseAgent):
         user_template = self.get_prompt("queries_user") or _FALLBACK_QUERIES_USER
 
         intent = (inputs.user_intent or proposal.description or "").strip() or "(empty)"
-        kb_list = ", ".join(inputs.knowledge_bases) or "(none)"
+        kb_list = ", ".join(knowledge_bases) or "(none)"
         proposal_block = (
             f"title: {proposal.title}\n"
             f"description: {proposal.description}\n"
@@ -559,6 +576,7 @@ class SourceExplorer(BaseAgent):
                 )
             except Exception as exc:
                 logger.warning("PageIndex SourceExplorer failed for %s: %s", kb, exc)
+                self.failed_knowledge_bases[kb] = exc
                 return None
             if not result.text:
                 return None
@@ -577,146 +595,7 @@ class SourceExplorer(BaseAgent):
         return [row for row in rows if row is not None]
 
     # ------------------------------------------------------------------ #
-    # Step 3 — non-KB sources (notebooks, chat, questions)
-    # ------------------------------------------------------------------ #
-
-    def _collect_non_kb_chunks(self, inputs: BookInputs) -> list[SourceChunk]:
-        chunks: list[SourceChunk] = []
-
-        # DeepSteam: keep document versions and physical page/slide locators
-        # attached to evidence as later book stages consume these snapshots.
-        for source in inputs.source_refs:
-            if source.get("kind") != "workspace_file" or not source.get("available"):
-                continue
-            metadata = source.get("metadata") or {}
-            for index, unit in enumerate(metadata.get("units") or []):
-                if not str(unit.get("text") or "").strip() and not unit.get("assets"):
-                    continue
-                chunks.append(
-                    SourceChunk(
-                        chunk_id=f"workspace::{source.get('id', '')}::{index}",
-                        source="workspace_file",
-                        ref=str(metadata.get("path") or source.get("source_id") or ""),
-                        text=(
-                            f"[{metadata.get('path')}; sha256={metadata.get('document_sha256')}; "
-                            f"locator={json.dumps(unit.get('locator') or {}, ensure_ascii=False)}; "
-                            f"partial={bool(metadata.get('partial'))}; extraction={unit.get('extraction', 'text')}]\n"
-                            + str(unit.get("text") or _PICTURE_ONLY)
-                        ),
-                        metadata={
-                            "workspace_id": metadata.get("workspace_id"),
-                            "content_workspace_id": metadata.get("content_workspace_id", metadata.get("workspace_id")),
-                            "path": metadata.get("path"),
-                            "document_sha256": metadata.get("document_sha256"),
-                            "locator": unit.get("locator") or {},
-                            "assets": unit.get("assets") or [],
-                            "partial": bool(metadata.get("partial")),
-                            "warnings": metadata.get("warnings") or [],
-                            "extraction": unit.get("extraction", "text"),
-                            **{key: unit[key] for key in ("coverage", "equations", "table") if key in unit},
-                        },
-                    )
-                )
-
-        # The captured text remains available when later stages run in the
-        # destination workspace; references never move the original material.
-        selected_text = (
-            inputs.grounded_source_context
-            if inputs.grounded_source_context is not None
-            else inputs.source_context
-        )
-        if selected_text and not (inputs.source_inventory and not inputs.source_refs):
-            for index, start in enumerate(range(0, len(selected_text), 3000)):
-                chunks.append(
-                    SourceChunk(
-                        chunk_id=f"selected::{index}",
-                        source="notebook",
-                        ref="Selected materials",
-                        text=selected_text[start : start + 3000],
-                    )
-                )
-
-        # Notebook records
-        try:
-            if inputs.notebook_refs:
-                from deeptutor.services.notebook import notebook_manager
-
-                records = notebook_manager.get_records_by_references(
-                    [r.model_dump() for r in inputs.notebook_refs]
-                )
-                for rec in records:
-                    # The note itself, not its summary: it is the material.
-                    text = str(
-                        rec.get("output") or rec.get("summary") or rec.get("title") or ""
-                    ).strip()
-                    rid = str(rec.get("id") or rec.get("title") or "notebook")
-                    for index, piece in enumerate(text_pieces(text)):
-                        chunks.append(
-                            SourceChunk(
-                                chunk_id=f"nb::{rid}::{index}",
-                                source="notebook",
-                                ref=rid[:200],
-                                text=piece["text"].strip(),
-                                metadata={
-                                    "notebook_name": rec.get("notebook_name") or "",
-                                    "title": rec.get("title") or "",
-                                },
-                            )
-                        )
-        except Exception as exc:
-            logger.debug(f"Notebook chunk collection skipped: {exc}")
-
-        # The conversations the book was asked for, whole answers included.
-        for number, msg in enumerate(inputs.chat_history or []):
-            text = (msg.content or "").strip()
-            if len(text) < 20:
-                continue
-            for index, piece in enumerate(text_pieces(text)):
-                chunks.append(
-                    SourceChunk(
-                        chunk_id=f"chat::{number}::{index}",
-                        source="chat",
-                        ref=msg.role or "chat",
-                        text=piece["text"].strip(),
-                        metadata={
-                            "role": msg.role,
-                            "capability": msg.capability or "",
-                        },
-                    )
-                )
-
-        return chunks
-
-    # ------------------------------------------------------------------ #
-    # Step 4 — dedupe + clip
-    # ------------------------------------------------------------------ #
-
-    @staticmethod
-    def _dedupe_and_clip(chunks: list[SourceChunk]) -> list[SourceChunk]:
-        seen: set[str] = set()
-        deduped: list[SourceChunk] = []
-        for ch in chunks:
-            key = (
-                json.dumps({"ref": ch.ref, "hash": ch.metadata.get("document_sha256"),
-                            "locator": ch.metadata.get("locator"), "assets": ch.metadata.get("assets"),
-                            "text": ch.text}, sort_keys=True, ensure_ascii=False)
-                if ch.source == "workspace_file"
-                else f"{ch.source}::{ch.ref}::{ch.text[:200]}"
-            )
-            if key in seen:
-                continue
-            seen.add(key)
-            deduped.append(ch)
-        # Source summaries may cap text chunks, but must retain a locator for
-        # every selected image that was actually sent to the model.
-        visual_chunks = [ch for ch in deduped if ch.source == "workspace_file" and ch.metadata.get("assets")]
-        kept = {id(ch) for ch in visual_chunks[:MAX_CHUNKS]}
-        rest = [ch for ch in deduped if id(ch) not in kept]
-        kept.update(id(ch) for ch in balanced_slice(rest, limit=MAX_CHUNKS - len(kept)))
-        return [ch for ch in deduped if id(ch) in kept]
-
-    # ------------------------------------------------------------------ #
-    # Step 5 — synthesis LLM call
+    # Step 3 — synthesis LLM call
     # ------------------------------------------------------------------ #
 
     async def _summarise(
@@ -726,13 +605,8 @@ class SourceExplorer(BaseAgent):
         intent: str,
         chunks: list[SourceChunk],
         coverage: dict[str, int],
-        visuals=None,
+        visuals: Any,
     ) -> tuple[str, list[str], list[str]]:
-        if not chunks:
-            return ("", [], [])
-        if visuals is not None and visuals.unseen:
-            chunks[:] = [chunk for chunk in chunks if not _only_a_picture(chunk, visuals)]
-
         from ..blocks._language import language_directive
 
         system_prompt = self.get_prompt("summary_system") or _FALLBACK_SUMMARY_SYSTEM
@@ -748,19 +622,6 @@ class SourceExplorer(BaseAgent):
             f"- [{c.source}/{c.kb_name or 'n/a'}] (q={c.query!r}) {excerpt_of(c, limit=320)}{evidence}"
             for c, evidence in zip(slice_chunks, _structured_evidence(slice_chunks))
         )
-        if visuals is None:
-            from deeptutor.learning.models import TopicSource
-            from deeptutor.learning.workspace_visuals import collect_workspace_visuals
-
-            visual_sources = [TopicSource(
-                id=c.chunk_id, kind="workspace_file", source_id=c.ref, label=c.ref, available=True,
-                metadata={**c.metadata, "path": c.ref, "grounded_for_route": True,
-                          "units": [{"locator": c.metadata.get("locator", {}), "assets": c.metadata.get("assets", [])}]},
-            ) for c in chunks if c.source == "workspace_file" and c.metadata.get("assets")]
-            visuals = await collect_workspace_visuals(
-                visual_sources, model=self.get_model() if visual_sources else None,
-                binding=self.binding if visual_sources else None,
-            )
         coverage_block = ", ".join(f"{k}={v}" for k, v in coverage.items()) or "(none)"
 
         user_prompt = user_template.format(
@@ -812,8 +673,6 @@ class SourceExplorer(BaseAgent):
         notes_raw = payload.get("notes")
         concepts = _coerce_str_list(concepts_raw, max_items=24, max_len=80)
         notes = _coerce_str_list(notes_raw, max_items=8, max_len=240)
-        if visuals.unseen:
-            notes.append(visuals.unseen_note())
         if visuals.manifest:
             # Persist source identity and the dispatch evidence, never base64.
             for chunk in chunks:
@@ -828,12 +687,34 @@ class SourceExplorer(BaseAgent):
         return summary, concepts, notes
 
 
-def _only_a_picture(chunk: SourceChunk, visuals: Any) -> bool:
-    """Whether a chunk stands for a picture that no model has looked at."""
-    if chunk.source != "workspace_file" or not chunk.text.endswith(_PICTURE_ONLY):
-        return False
-    return not any(
-        item["path"] == chunk.ref and item["locator"] == chunk.metadata.get("locator")
+def _each_once(chunks: list[SourceChunk]) -> list[SourceChunk]:
+    """What several searches have found, without the repetitions."""
+    found: dict[tuple[str, str, str], SourceChunk] = {}
+    for chunk in chunks:
+        found.setdefault((chunk.kb_name, chunk.ref, chunk.text[:200]), chunk)
+    return list(found.values())
+
+
+def _not_read_yet(found: list[SourceChunk], inputs: BookInputs) -> list[SourceChunk]:
+    """*found* without the passages of the documents that the book has whole."""
+    whole = [
+        (row["metadata"]["kb_name"], f"/{row['metadata']['path']}")
+        for row in inputs.source_refs
+        if is_from_base(row) and not row["metadata"].get("partial")
+    ]
+
+    def known(chunk: SourceChunk) -> bool:
+        place = "/" + chunk.ref.replace("\\", "/")
+        return any(chunk.kb_name == base and place.endswith(path) for base, path in whole)
+
+    return [chunk for chunk in found if not known(chunk)]
+
+
+def _pictured(chunk: SourceChunk, visuals: Any) -> bool:
+    """Whether the model gets a picture of this page."""
+    return any(
+        item["document_sha256"] == chunk.metadata.get("document_sha256")
+        and item["locator"] == chunk.metadata.get("locator")
         for item in visuals.manifest
     )
 

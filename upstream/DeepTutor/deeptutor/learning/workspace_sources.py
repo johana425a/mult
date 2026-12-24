@@ -2,30 +2,56 @@
 
 Source metadata identifies a document; it never authorizes a root or switches
 the active workspace. Text and provenance come only from the document reader.
+
+Two kinds of documents lie outside of the workspace. One with a ``material_id``
+belongs to the reading library, which :mod:`~deeptutor.learning.reading_documents`
+opens (ADR 0069). One with a ``kb_name`` belongs to a knowledge base, which
+:mod:`~deeptutor.learning.knowledge_documents` opens (ADR 0099).
 """
 
 from __future__ import annotations
 
 import asyncio
-from collections import OrderedDict
+import bisect
+from collections.abc import AsyncIterator, Callable, Collection, Sequence
+import contextlib
 import copy
+from dataclasses import replace
+from functools import partial
+import hashlib
+import itertools
 import json
-from pathlib import PurePosixPath, PureWindowsPath
+import logging
+from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
 import threading
+import time
+from types import ModuleType
 from typing import Any
 
-from deeptutor.learning import whole_documents
-from deeptutor.learning.models import TopicSource
+from deeptutor.learning import knowledge_documents, reading_documents, whole_documents
+from deeptutor.learning.models import TopicSource, TopicSourceKind
 from deeptutor.services.workspace.context import current_workspace_id
+
+logger = logging.getLogger(__name__)
 
 MAX_DOCUMENT_CHARS = 24_000
 MAX_DOCUMENT_UNITS = 8
 #: A whole textbook chapter by chapter, about 150 pages of dense print.
 MAX_WHOLE_CHARS = 400_000
-_REQUEST_CHARS = 60_000
-_MAX_REQUESTS = 40
-_KEPT_DOCUMENTS = 4
+#: As much as the reader gives at once.
+_REQUEST_CHARS = 100_000
+_REQUEST_UNITS = 40
+#: Pages whose text has to be recognized take seconds each. The learner sees the
+#: number of pages grow, and another scan gets its turn, after this many of them.
+_REQUEST_RECOGNIZED = 3
+#: Two pages that somebody chose are read with one request up to this distance.
+_NEAR_PAGES = 12
+#: The share of a request for one of them that is spent on the page itself. The
+#: rest is the start of the reader, which the pages of a longer one have in common.
+_FIRST_SHARE = 0.75
+#: The parts that stand for a document too long for one lesson.
+_PART_CHARS = 60_000
 #: What unit_header and the lines around it add to a unit.
 _HEADER_CHARS = 90
 _UNSEEN_NOTE = re.compile(r"; \d+ picture\(s\) here were not looked at(?=\]$)", re.M)
@@ -80,8 +106,15 @@ def _locator(value: Any) -> dict[str, Any]:
 
 
 def validate_workspace_source(source: TopicSource) -> dict[str, Any]:
-    """Resolve identity from the active trusted context, never source origins."""
+    """Resolve identity from the active trusted context, never source origins.
+
+    A document of the reading library or of a knowledge base may be in any
+    workspace of the account: like a notebook, it names its own, and the library
+    or the base checks it.
+    """
     metadata = source.metadata or {}
+    if elsewhere := _keeper_of(metadata):
+        return _with_version(elsewhere.identify(metadata), metadata)
     trusted = _trusted_workspace_id()
     if metadata.get("workspace_id") != trusted:
         raise ValueError("workspace_document_scope_mismatch")
@@ -98,18 +131,82 @@ def validate_workspace_source(source: TopicSource) -> dict[str, Any]:
     path = PurePosixPath(path.replace("\\", "/")).as_posix()
     if path == ".":
         raise ValueError("workspace_document_path_invalid")
+    return _with_version(
+        {
+            "workspace_id": trusted,
+            "content_workspace_id": current_workspace_id(),
+            "path": path,
+        },
+        metadata,
+    )
+
+
+def _keeper_of(metadata: dict[str, Any]) -> ModuleType | None:
+    """Who opens a document that is not a file of the workspace."""
+    if metadata.get("material_id"):
+        return reading_documents
+    return knowledge_documents if metadata.get("kb_name") else None
+
+
+def _with_version(identity: dict[str, Any], metadata: dict[str, Any]) -> dict[str, Any]:
     digest = metadata.get("document_sha256")
     if digest is not None and (
         not isinstance(digest, str) or not re.fullmatch(r"[a-fA-F0-9]{64}", digest)
     ):
         raise ValueError("workspace_document_hash_invalid")
     return {
-        "workspace_id": trusted,
-        "content_workspace_id": current_workspace_id(),
-        "path": path,
+        **identity,
         **({"document_sha256": digest.lower()} if digest else {}),
         **({"locator": _locator(metadata["locator"])} if metadata.get("locator") else {}),
     }
+
+
+def file_source(path: str, label: str) -> TopicSource:
+    """A file of the workspace that is open, for the functions below."""
+    return TopicSource(
+        id=path,
+        kind=TopicSourceKind.WORKSPACE_FILE,
+        source_id=path,
+        label=label,
+        metadata={"workspace_id": _trusted_workspace_id(), "path": path},
+    )
+
+
+def reading_source(material_id: str) -> TopicSource:
+    """A document of the reading library that is open, for the functions below."""
+    metadata = {"material_id": material_id, "content_workspace_id": _trusted_workspace_id()}
+    title = reading_documents.identify(metadata)["path"]
+    return TopicSource(
+        id=f"rd-{material_id}",
+        kind=TopicSourceKind.WORKSPACE_FILE,
+        source_id=material_id,
+        label=title[:200],
+        metadata=metadata,
+    )
+
+
+def readable_id(identity: dict[str, Any]) -> str:
+    """The id under which ``read_source`` finds this version of the document."""
+    document = whole_documents.document_key(identity)
+    key = f"{identity.get('workspace_id')}:{document}:{identity.get('document_sha256')}"
+    return "wf-" + hashlib.sha256(key.encode()).hexdigest()[:24]
+
+
+async def _ask_reader(identity: dict[str, Any], **request) -> dict[str, Any]:
+    if elsewhere := _keeper_of(identity):
+        return await elsewhere.answer(identity, "read", **request)
+    return await _read_document(identity["workspace_id"], **request)
+
+
+async def picture_of(identity: dict[str, Any], **request) -> dict[str, Any]:
+    """One picture of the document that *identity* names, as the reader gives it."""
+    if elsewhere := _keeper_of(identity):
+        return await elsewhere.answer(identity, "asset", **request)
+    from integration.workspace_documents import document_request
+
+    return await document_request(
+        identity["workspace_id"], "asset", path=identity["path"], **request
+    )
 
 
 async def _read_document(workspace_id: str, **request) -> dict[str, Any]:
@@ -166,18 +263,24 @@ async def workspace_inventory() -> dict[str, Any]:
 
 
 async def ground_workspace_source(
-    source: TopicSource, *, max_chars: int = 4_000, whole: bool = False, library: bool = False
+    source: TopicSource,
+    *,
+    max_chars: int = 4_000,
+    whole: bool = False,
+    library: bool = False,
+    wait: float = whole_documents.TURN_SECONDS,
 ) -> TopicSource:
     """Read the document that *source* names; never trust its excerpt or flags.
 
-    The plain call reads the beginning, up to *max_chars*. With *whole* it reads
-    to the end, or, when *max_chars* cannot hold the document, evenly spread
-    parts of it. A source with a locator is the place the learner picked, and
-    only that place is read.
+    The plain call reads the beginning, up to *max_chars*. With *whole* it is
+    the entire document, or, when *max_chars* cannot hold it, evenly spread
+    parts of it. A document that nobody has asked for before is read behind the
+    call: after *wait* seconds the call goes on with what has been read so far.
+    A source with a locator is the place the learner picked, and only that place
+    is read.
 
     *library* is for a caller that searches the text and never sends all of it:
-    the whole document is returned, whatever its length, once it has been read
-    behind an earlier call.
+    the whole document is returned, whatever its length.
     """
     grounded = source.model_copy(deep=True)
     grounded.excerpt = ""
@@ -185,19 +288,23 @@ async def ground_workspace_source(
     metadata: dict[str, Any] = {}
     try:
         metadata = validate_workspace_source(source)
-        grounded.source_id = metadata["path"]
+        grounded.source_id = metadata.get("material_id") or metadata["path"]
         limit = max(0, min(int(max_chars), MAX_WHOLE_CHARS if whole else MAX_DOCUMENT_CHARS))
         if limit < 512:
             raise ValueError("workspace_document_budget_exhausted")
-        document = await _read_through(metadata, limit=limit, whole=whole, library=library)
+        whole = whole and not metadata.get("locator")
+        if whole:
+            document = await _whole_document(metadata, limit=0 if library else limit, wait=wait)
+        else:
+            document = await _read_here(metadata, limit=min(limit, MAX_DOCUMENT_CHARS))
         units = document["units"]
         if any(len(unit["assets"]) > 64 for unit in units):
             raise ValueError("workspace_document_visual_limit_select_smaller_range")
-        digest, partial = document["sha256"], document["partial"]
-        excerpt = render_units(metadata["path"], digest, units, partial=partial)
-        if len(excerpt) > limit and not document.get("in_full"):
+        digest, partial_text = document["sha256"], document["partial"]
+        excerpt = render_units(metadata["path"], digest, units, partial=partial_text)
+        if len(excerpt) > limit and not (whole and library):
             excerpt = render_units(metadata["path"], digest, units, partial=True)[:limit]
-            partial = True
+            partial_text = True
         # Scanned pages/figures remain usable evidence even when OCR has no
         # reliable text. The generation entrypoints must transmit these assets
         # to a vision model, not mistake this locator header for their content.
@@ -212,28 +319,40 @@ async def ground_workspace_source(
             "document": document["document"],
             "format": document["format"],
             "units": units,
-            "partial": partial,
-            "truncated": partial,
+            "partial": partial_text,
+            "truncated": partial_text,
             "next_cursor": document["next_cursor"],
             "warnings": document["warnings"],
             "coverage": document["coverage"],
             "requires_visual_input": has_visuals,
             "grounded_for_route": grounded.available,
             "documents": [metadata["path"]],
+            **{key: document[key] for key in ("units_read", "stopped") if key in document},
         }
         if not grounded.available:
             grounded.metadata["read_error"] = "workspace_document_no_readable_text"
     except Exception as error:
-        code = str(error)
-        if not code.startswith("workspace_document_") or len(code) > 100:
-            code = "workspace_document_unavailable"
         grounded.metadata = {
             **metadata,
             "partial": True,
             "unavailable_during_generation": True,
-            "read_error": code,
+            "read_error": _told(error),
         }
     return grounded
+
+
+def _told(error: Exception) -> str:
+    """The code for the learner. The words of the system itself go to the log instead."""
+    code = failure_code(str(error))
+    if code != str(error):
+        logger.warning("A document was not opened. %s: %s", type(error).__name__, error)
+    return code
+
+
+def failure_code(message: str) -> str:
+    """What is said about a failure: a code of ours, never the words of the system."""
+    known = message.startswith("workspace_document_") and len(message) <= 100
+    return message if known else "workspace_document_unavailable"
 
 
 def render_units(path: str, digest: str, units: list[dict[str, Any]], *, partial: bool) -> str:
@@ -324,32 +443,190 @@ def _unit_of(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-#: Turns read in threads of their own, so every use holds the lock.
-_whole_documents: OrderedDict[tuple, dict[str, Any]] = OrderedDict()
-_whole_lock = threading.Lock()
+class _Text:
+    """What the reader has given of one version of a document."""
+
+    def __init__(self, metadata: dict[str, Any], *, limit: int) -> None:
+        self.metadata = metadata
+        self.sha256 = str(metadata.get("document_sha256") or "")
+        self.limit = self.room = limit
+        self.units: list[dict[str, Any]] = []
+        self.warnings: list[str] = []
+        self.answer: dict[str, Any] = {}
+        self.cut = False
+        self._places: set[str] = set()
+
+    def rest(self) -> dict[str, Any]:
+        """What another reading needs to go on with the unit where this one stopped.
+
+        Not the cursor: a later version of the reader may not understand it.
+        """
+        cut = bool(self.units and self.units[-1].get("truncated_unit"))
+        return {
+            "units": self.units[: len(self.units) - cut],
+            "start_unit": self.answer.get("next_start_unit"),
+        }
+
+    def go_on_from(self, kept: dict[str, Any]) -> dict[str, Any]:
+        """Take over what an earlier reading of this version has, and say where to go on."""
+        self.sha256 = kept["sha256"]
+        self.units = list(kept["rest"]["units"])
+        self.room -= sum(len(unit["text"]) for unit in self.units)
+        self.warnings = list(kept["warnings"])
+        start = kept["rest"]["start_unit"]
+        return {"start_unit": start} if start else {}
+
+    async def ask(self, chars: int, **position: Any) -> dict[str, Any]:
+        """One request, whose answer is the next part of the text.
+
+        An answer about another file or another version is refused.
+        """
+        path = self.metadata["path"]
+        request = {"path": path, "max_chars": chars, **position}
+        # Lines and paragraphs are not pages; there max_chars is the only limit.
+        if path.lower().endswith(_FLOWING):
+            request.pop("max_units", None)
+        if self.sha256:
+            request["document_sha256"] = self.sha256
+        answer = await _ask_reader(self.metadata, **request)
+        if not answer.get("ok"):
+            refused = ValueError(await asyncio.to_thread(_refusal, self.metadata, answer))
+            refused.retryable = bool((answer.get("error") or {}).get("retryable"))
+            raise refused
+        workspace_id = self.metadata["workspace_id"]
+        if answer.get("workspace_id", workspace_id) != workspace_id or answer.get("path") != path:
+            raise ValueError("workspace_document_identity_mismatch")
+        digest = (answer.get("document") or {}).get("sha256")
+        if not isinstance(digest, str) or not re.fullmatch(r"[a-fA-F0-9]{64}", digest):
+            raise ValueError("workspace_document_hash_unavailable")
+        if digest.lower() != (self.sha256 or digest.lower()):
+            raise ValueError("workspace_document_changed_reselect_source")
+        self.sha256 = digest.lower()
+        self.answer = answer
+        return answer
+
+    def take(self) -> int:
+        """Add the units of the last answer, as far as there is room for them."""
+        notes = self.answer.get("warnings") or []
+        self.warnings.extend(note for note in notes if note not in self.warnings)
+        taken = 0
+        for row in self.answer.get("units") or []:
+            unit = _unit_of(row)
+            text = unit["text"][: self.room]
+            last = self.units[-1] if self.units else unit
+            if row.get("char_start") and last is not unit and last["locator"] == unit["locator"]:
+                # The previous request ended inside this unit.
+                self.units[-1] = {
+                    **last,
+                    "text": last["text"] + text,
+                    "assets": last["assets"] or unit["assets"],
+                    "truncated_unit": unit.get("truncated_unit", False),
+                }
+            else:
+                place = json.dumps([unit["locator"], row.get("char_start") or 0], sort_keys=True)
+                if place in self._places:
+                    continue
+                self._places.add(place)
+                self.units.append({**unit, "text": text})
+            self.cut = self.cut or len(text) < len(unit["text"])
+            self.room -= len(text)
+            taken += 1
+        return taken
+
+    def document(self, *, start: int = 1) -> dict[str, Any]:
+        """The units so far, in pieces of a useful size, with what is known about them."""
+        from deeptutor.learning.document_pieces import pieces_of
+
+        answer = self.answer
+        about = answer["document"]
+        count = about.get("unit_count")
+        return {
+            "sha256": self.sha256,
+            "document": {
+                key: about[key] for key in ("sha256", "bytes", "unit_count") if key in about
+            },
+            "format": answer.get("format"),
+            "units": pieces_of(self.units),
+            "partial": bool(
+                self.cut
+                or answer.get("truncated")
+                or answer.get("next_cursor")
+                or answer.get("status") == "partial"
+                and not _only_pictures_missing(answer)
+                or type(count) is int
+                and count > len(self.units)
+                or start > 1
+            ),
+            "next_cursor": answer.get("next_cursor"),
+            "warnings": list(self.warnings),
+            "coverage": answer.get("coverage") or {},
+        }
 
 
-def _recalled(identity: tuple) -> dict[str, Any] | None:
-    with _whole_lock:
-        if identity in _whole_documents:
-            _whole_documents.move_to_end(identity)
-        return _whole_documents.get(identity)
+class _Pace:
+    """How long the rest of a document takes, judged by the requests so far."""
+
+    def __init__(self) -> None:
+        #: Whether the document is a scan. The reader tells with its first answer,
+        #: before it recognizes anything: a cover, or the page that a library puts
+        #: before a scan, does not.
+        self.scanned: bool | None = None
+        #: About how many units have text that must still be recognized.
+        self.to_recognize = 0
+        #: Seconds for one of them or, when there is none, for any unit.
+        self.seconds: float | None = None
+        self._of_pictures = False
+        self._measured = False
+
+    def go_on_from(self, kept: dict[str, Any]) -> None:
+        self.scanned = kept["recognized"]
+        self.to_recognize, self.seconds = kept["to_recognize"], kept["pace"]
+        self._of_pictures = bool(self.to_recognize)
+
+    def pictures(self) -> int:
+        """How many pages the next request may recognize.
+
+        None, until the reader has come to such a page: with none, a request does
+        not wait behind those that may. Then one, to tell how long the others
+        take; a first message waits for no more than that.
+        """
+        if not self.to_recognize:
+            return 0
+        return 1 if self.seconds is None else _REQUEST_RECOGNIZED
+
+    def learn(self, answer: dict[str, Any], taken: int, *, read: int, elapsed: float) -> None:
+        """An answer with *taken* more units, *read* in all, came after *elapsed* seconds."""
+        coverage = answer.get("coverage") or {}
+        count = (answer.get("document") or {}).get("unit_count") or 0
+        recognized = coverage.get("ocr_pages") or 0
+        alone = self.pictures() == 1
+        self.to_recognize = coverage.get("to_recognize", max(0, self.to_recognize - recognized))
+        if self.scanned is None:
+            self.scanned = 2 * (recognized + self.to_recognize) > count
+        if answer.get("engine") == "mineru":  # The learner's own engine looks at every page.
+            recognized, self.to_recognize = taken, max(0, count - read)
+        if self._of_pictures != bool(self.to_recognize):
+            self.seconds, self._measured = None, False
+            self._of_pictures = bool(self.to_recognize)
+        if not taken or self._of_pictures != bool(recognized):
+            return  # Pages of one kind say nothing about those of the other.
+        seconds = elapsed / (recognized or taken)
+        if alone and recognized:
+            self.seconds = seconds * _FIRST_SHARE
+            return
+        self.seconds = 0.7 * self.seconds + 0.3 * seconds if self._measured else seconds
+        self._measured = True
+
+    def known(self) -> dict[str, Any]:
+        return {
+            "recognized": bool(self.scanned),
+            "to_recognize": self.to_recognize,
+            "pace": self.seconds,
+        }
 
 
-def _remembered(identity: tuple, document: dict[str, Any]) -> dict[str, Any]:
-    """Keep *document* and return a copy that the caller may change."""
-    with _whole_lock:
-        _whole_documents[identity] = document
-        _whole_documents.move_to_end(identity)
-        while len(_whole_documents) > _KEPT_DOCUMENTS:
-            _whole_documents.popitem(last=False)
-    return copy.deepcopy(document)
-
-
-async def _read_through(
-    metadata: dict[str, Any], *, limit: int, whole: bool, library: bool = False
-) -> dict[str, Any]:
-    """Read *metadata*'s document in as many requests as its length needs."""
+async def _read_here(metadata: dict[str, Any], *, limit: int) -> dict[str, Any]:
+    """The beginning of a document, or the place that the learner picked in it."""
     requested = metadata.get("locator", {})
     start = next(
         (requested[key] for key in ("unit", "page", "slide", "line_start") if key in requested),
@@ -358,158 +635,406 @@ async def _read_through(
     # DOCX paragraphs and tables have separate counters, not page numbers.
     if requested and start is None:
         raise ValueError("workspace_document_locator_requires_unit")
-    if requested:
-        # The pages from there on, not the rest of the book.
-        whole, limit = False, min(limit, MAX_DOCUMENT_CHARS)
-    library = library and whole
-    identity = (metadata["workspace_id"], metadata["path"], limit)
-    in_full = (*identity[:2], whole_documents.MAX_LIBRARY_CHARS)
-    flowing = metadata["path"].lower().endswith(_FLOWING)
-
-    async def read(chars: int, **position: Any) -> dict[str, Any]:
-        request = {"path": metadata["path"], "max_chars": chars, **position}
-        # Lines and paragraphs are not pages; there max_chars is the only limit.
-        if not flowing:
-            request.setdefault("max_units", 40 if whole else MAX_DOCUMENT_UNITS)
-        if metadata.get("document_sha256"):
-            request["document_sha256"] = metadata["document_sha256"]
-        result = await _read_document(metadata["workspace_id"], **request)
-        if not result.get("ok"):
-            raise ValueError("workspace_document_unavailable")
-        if (
-            result.get("workspace_id", metadata["workspace_id"]) != metadata["workspace_id"]
-            or result.get("path") != metadata["path"]
-        ):
-            raise ValueError("workspace_document_identity_mismatch")
-        digest = (result.get("document") or {}).get("sha256")
-        if not isinstance(digest, str) or not re.fullmatch(r"[a-fA-F0-9]{64}", digest):
-            raise ValueError("workspace_document_hash_unavailable")
-        if metadata.get("document_sha256", digest.lower()) != digest.lower():
-            raise ValueError("workspace_document_changed_reselect_source")
-        return result
-
-    def read_the_rest(sha256: str) -> None:
-        version = {**metadata, "document_sha256": sha256}
-        whole_documents.read_behind(
-            metadata,
-            sha256,
-            lambda: _read_through(version, limit=whole_documents.MAX_LIBRARY_CHARS, whole=True),
-        )
-
-    kept = _recalled(identity) if whole else None
-    full = _recalled(in_full) if library else None
-    on_disk = library and whole_documents.may_be_kept(metadata)
-    if kept or full or on_disk:
-        # Every lesson asks for the whole document again. One short read proves
-        # that it is still the same file.
-        now = (await read(512, max_units=1))["document"]["sha256"].lower()
-        if on_disk and (full is None or full["sha256"] != now):
-            full = await asyncio.to_thread(whole_documents.load, metadata, now)
-        if full and full["sha256"] == now:
-            return _remembered(in_full, full)
-        if kept and kept["sha256"] == now:
-            if library and kept["cut"]:
-                read_the_rest(now)
-            return copy.deepcopy(kept)
-
-    begin = {"start_unit": start} if start is not None else {}
-    result = await read(min(limit, _REQUEST_CHARS), **begin)
-    sha256 = result["document"]["sha256"].lower()
-    count = result["document"].get("unit_count")
-    total = count if type(count) is int else 0
-    units: list[dict[str, Any]] = []
-    places: set[str] = set()
-    warnings: list[str] = []
-    room, omitted, skipped = limit, False, False
-
-    def take(answer: dict[str, Any]) -> int:
-        nonlocal room, omitted
-        warnings.extend(note for note in answer.get("warnings") or [] if note not in warnings)
-        taken = 0
-        for row in answer.get("units") or []:
-            unit = _unit_of(row)
-            if row.get("char_start") and units and units[-1]["locator"] == unit["locator"]:
-                # The previous request ended inside this unit.
-                text = unit["text"][:room]
-                units[-1]["text"] += text
-                units[-1]["assets"] = units[-1]["assets"] or unit["assets"]
-            else:
-                place = json.dumps([unit["locator"], row.get("char_start") or 0], sort_keys=True)
-                if place in places:
-                    continue
-                places.add(place)
-                text = unit["text"][:room]
-                units.append({**unit, "text": text})
-            omitted = omitted or len(text) < len(unit["text"])
-            room -= len(text)
-            taken += 1
-        return taken
-
-    take(result)
-    follow = result.get("next_cursor")
-    if whole and follow and total and units:
-        read_chars = limit - room
-        parts = -(-limit // _REQUEST_CHARS)
-        if read_chars / len(units) * total > limit * 1.2 and parts > 1:
-            # Too long to hold. Parts from all over it say more about it than
-            # its first chapters do.
-            units.clear(), places.clear()
-            room, skipped, follow = limit, True, None
-            share = limit // parts
-            for part in range(parts):
-                position = {"start_unit": 1 + part * total // parts}
-                take(await read(share, **position))
-                if room < 256:
-                    break
+    text = _Text(metadata, limit=limit)
+    await text.ask(limit, max_units=MAX_DOCUMENT_UNITS, **({"start_unit": start} if start else {}))
+    text.take()
     seen: set[str] = set()
-    # A place the learner picked is one place; a plain call stays short.
-    requests = max(_MAX_REQUESTS, limit // 10_000) if whole else 0 if requested else 3
-    while follow and follow not in seen and len(seen) < requests and room >= 256:
-        seen.add(follow)
-        result = await read(min(room, _REQUEST_CHARS), cursor=follow)
-        if not take(result):
+    # A place the learner picked is one place, not the rest of the book.
+    while not requested and len(seen) < 3 and text.room >= 256:
+        follow = text.answer.get("next_cursor")
+        if not follow or follow in seen:
             break
-        follow = result.get("next_cursor")
+        seen.add(follow)
+        await text.ask(text.room, max_units=MAX_DOCUMENT_UNITS, cursor=follow)
+        if not text.take():
+            break
+    document = text.document(start=start or 1)
+    _spare_pictures(document["units"])
+    return document
 
-    from deeptutor.learning.document_pieces import pieces_of
 
-    _spare_pictures(units)
-    document = {
-        "sha256": sha256,
-        "document": {
-            key: result["document"][key]
-            for key in ("sha256", "bytes", "unit_count")
-            if key in result["document"]
-        },
-        "format": result.get("format"),
-        "units": pieces_of(units),
-        "partial": bool(
-            omitted
-            or skipped
-            or result.get("truncated")
-            or result.get("next_cursor")
-            or result.get("status") == "partial"
-            and not _only_pictures_missing(result)
-            or total > len(units)
-            or start
-            and start > 1
-        ),
-        "next_cursor": result.get("next_cursor"),
-        "warnings": warnings,
-        "coverage": result.get("coverage") or {},
-        "in_full": whole and identity == in_full,
-    }
-    document["cut"] = bool(
-        omitted
-        or skipped
-        or result.get("next_cursor")
-        or limit - room + _HEADER_CHARS * len(document["units"]) > limit
+async def begin_reading(
+    sources: Sequence[TopicSource], *, goal: str = "", taught: Collection[str] = ()
+) -> None:
+    """Have the files among some materials read to their end, behind what comes next.
+
+    *goal* and *taught* say which ones of a large knowledge base are read
+    (:func:`~deeptutor.learning.knowledge_documents.files_of`).
+    """
+    await materials_progress(sources, whole=True, goal=goal, taught=taught, wait=0.0)
+
+
+async def materials_progress(
+    sources: Sequence[TopicSource],
+    *,
+    whole: bool,
+    goal: str = "",
+    taught: Collection[str] = (),
+    wait: float = whole_documents.NOTE_SECONDS,
+) -> list[whole_documents.Progress]:
+    """How far each of some materials has been read. Asking begins the reading.
+
+    What is no file has nothing to wait for and counts as ready. So does a base
+    that the learner is only looking at: nobody reads dozens of documents for that.
+    """
+    found = await asyncio.to_thread(
+        knowledge_documents.files_of, sources, goal=goal, taught=taught
     )
-    if not whole:
-        return document
-    if library and document["cut"]:
-        read_the_rest(sha256)
-    return _remembered(identity, document)
+
+    async def of(source: TopicSource, files: knowledge_documents.Files) -> Any:
+        in_base = source.kind == TopicSourceKind.KNOWLEDGE_BASE
+        if not files.documents or in_base and not whole:
+            return whole_documents.Progress("ready")
+        rows = await asyncio.gather(
+            *(reading_progress(document, whole=whole, wait=wait) for document in files.documents)
+        )
+        return _of_all(rows) if in_base else rows[0]
+
+    return list(await asyncio.gather(*map(of, sources, found)))
+
+
+def _of_all(rows: Sequence[whole_documents.Progress]) -> whole_documents.Progress:
+    """How far the documents of a base have been read. One that cannot be read is done with."""
+    under_way = [row for row in rows if row.state in {"reading", "waiting"}]
+    known = [row.seconds_left for row in under_way if row.seconds_left is not None]
+    failed = [row.error for row in rows if row.state == "failed" and not row.units_read]
+    state = "reading" if under_way else "failed" if len(failed) == len(rows) else "ready"
+    return whole_documents.Progress(
+        state,
+        units_read=len(rows) - len(under_way),
+        unit_count=len(rows),
+        format="documents",
+        recognized=any(row.recognized for row in under_way),
+        # Those that have not begun say nothing about their time yet.
+        seconds_left=sum(known) if known and len(known) == len(under_way) else None,
+        error=failed[0] if state == "failed" else "",
+    )
+
+
+async def reading_progress(
+    source: TopicSource, *, whole: bool, wait: float = whole_documents.NOTE_SECONDS
+) -> whole_documents.Progress:
+    """How far the text of *source* has been read. Asking begins the reading.
+
+    See :func:`~deeptutor.learning.whole_documents.progress_of` for *whole*.
+    """
+    try:
+        metadata = validate_workspace_source(source)
+        if metadata.get("locator"):  # One place is read when it is needed.
+            return whole_documents.Progress("ready")
+        progress = await whole_documents.progress_of(
+            *await way_to_read(metadata), whole=whole, wait=wait
+        )
+    except Exception as error:
+        progress = whole_documents.Progress("failed", error=str(error))
+    return replace(progress, error=failure_code(progress.error)) if progress.error else progress
+
+
+async def way_to_read(metadata: dict[str, Any]) -> tuple[Any, Any, Any]:
+    """What :mod:`~deeptutor.learning.whole_documents` has to know about a document."""
+    looks = await asyncio.to_thread(_looks_of, metadata)
+    return (
+        metadata,
+        lambda kept: looks["file"] is not None and kept["looks"] == looks,
+        partial(_read_on, {key: metadata[key] for key in metadata if key != "document_sha256"}),
+    )
+
+
+async def _whole_document(metadata: dict[str, Any], *, limit: int, wait: float) -> dict[str, Any]:
+    """All of a document, or evenly spread parts that fit into *limit* characters."""
+    document = await whole_documents.text_of(*await way_to_read(metadata), wait=wait)
+    if metadata.get("document_sha256", document["sha256"]) != document["sha256"]:
+        raise ValueError("workspace_document_changed_reselect_source")
+    if limit and sum(len(row["text"]) + _HEADER_CHARS for row in document["units"]) > limit:
+        document["units"], document["partial"] = _spread(document["units"], limit), True
+    _spare_pictures(document["units"])
+    return document
+
+
+async def _read_on(
+    metadata: dict[str, Any], kept: dict[str, Any] | None
+) -> AsyncIterator[dict[str, Any]]:
+    """Read a document to its end and yield all of it so far after each request.
+
+    What is *kept* of the same version is not read again, unless the learner has
+    chosen another way of reading since then. Neither is a file whose content was
+    read in another place.
+    """
+    number = next(_numbers)
+    looks = await asyncio.to_thread(_looks_of, metadata)
+    text = _Text(metadata, limit=whole_documents.MAX_LIBRARY_CHARS)
+    position: dict[str, Any] = {}
+    pace = _Pace()
+    version, form = await asyncio.to_thread(_version_of, metadata)
+    if kept and version is None:
+        about = (await text.ask(512, max_units=1, max_recognized=0))["document"]
+        version = about["sha256"].lower()
+    if kept and version != kept["sha256"]:
+        kept = None
+    if kept:
+        same_way = kept["looks"]["read"] == looks["read"]
+        if same_way or kept["complete"]:
+            yield {**kept, "looks": looks if same_way else kept["looks"]}
+        if same_way and kept["complete"]:
+            return
+        kept = kept if same_way else None
+    if form:
+        async for other in whole_documents.read_elsewhere(version + form):
+            if other["looks"]["read"] != looks["read"] or kept and not _further(other, kept):
+                continue
+            kept = {**other, "looks": looks}
+            yield kept
+            if kept["complete"]:
+                return
+    if kept:
+        position = text.go_on_from(kept)
+        pace.go_on_from(kept)
+    while True:
+        pictures = pace.pictures()
+        began = time.monotonic()
+        async with _in_turn(metadata, pictures, number):
+            await text.ask(
+                min(text.room, _REQUEST_CHARS),
+                max_units=_REQUEST_UNITS,
+                max_recognized=pictures,
+                **position,
+            )
+        elapsed = time.monotonic() - began
+        taken, follow = text.take(), {"cursor": text.answer.get("next_cursor")}
+        pace.learn(text.answer, taken, read=len(text.units), elapsed=elapsed)
+        # A request that brought nothing is repeated only if more may be recognized.
+        stuck = (follow, pace.pictures()) == (position, pictures)
+        complete = not follow["cursor"] or stuck or text.room < 256
+        position = follow
+        if complete and looks != await asyncio.to_thread(_looks_of, metadata):
+            looks = {**looks, "file": None}  # It was changed meanwhile, or is being changed.
+        so_far = {**text.document(), "complete": complete, "looks": looks}
+        so_far["content"] = text.sha256 + form if form else ""
+        if complete and follow["cursor"]:
+            # It ends here, but the document does not. Nobody may take this for all of it.
+            so_far |= {"units_read": len(text.units), "stopped": True}
+        if complete:
+            yield so_far
+            return
+        yield {**so_far, "units_read": len(text.units), "rest": text.rest(), **pace.known()}
+
+
+async def read_pages(
+    source: TopicSource, wanted: Callable[[], Sequence[int]]
+) -> AsyncIterator[tuple[dict[int, str], dict[str, Any]]]:
+    """The text of some pages of a PDF, and what :class:`_Pace` knows about the others.
+
+    Whoever chose page 250 of a scan does not wait for the 249 before it. *wanted*
+    is asked before each request which pages are still missing, in their order.
+    """
+    text, pace = _Text(validate_workspace_source(source), limit=0), _Pace()
+    while pages := wanted():
+        pictures = pace.pictures()
+        # A request takes as long as a dozen pages with a text of their own: it
+        # brings the ones between two of them along. A scanned page takes seconds.
+        near = 1 if pictures else _NEAR_PAGES
+        last = first = pages[0]
+        for page in pages[1:]:
+            if page - last > near or page - first >= _REQUEST_UNITS:
+                break
+            last = page
+        began = time.monotonic()
+        async with _in_turn({}, pictures):
+            answer = await text.ask(
+                _REQUEST_CHARS,
+                start_unit=first,
+                max_units=last - first + 1,
+                max_recognized=pictures,
+            )
+        found: dict[int, str] = {}
+        for row in answer.get("units") or []:
+            page = _locator(row.get("locator")).get("page")
+            # One that did not fit in begins the next request.
+            if page and (page == first or not row.get("truncated_unit")):
+                found[page] = str(row.get("text") or "").strip()
+        pace.learn(answer, len(found), read=last, elapsed=time.monotonic() - began)
+        if first not in found and pace.pictures() == pictures:
+            raise ValueError("workspace_document_no_readable_text")
+        yield found, pace.known()
+
+
+async def pages_read_before(source: TopicSource) -> dict[int, str]:
+    """The pages of a PDF whose text is kept already, wherever the same file was read."""
+    metadata = validate_workspace_source(source)
+    looks, (version, form) = await asyncio.gather(
+        asyncio.to_thread(_looks_of, metadata), asyncio.to_thread(_version_of, metadata)
+    )
+    kept = await asyncio.to_thread(whole_documents.kept_for, f"{version}{form}") if form else None
+    if kept is None or kept["looks"]["read"] != looks["read"]:
+        return {}
+    pages: dict[int, list[str]] = {}
+    for unit in kept["units"]:
+        if page := unit["locator"].get("page"):
+            pages.setdefault(page, []).append(unit["text"])
+    if not kept["complete"]:  # The last one may go on with the next request.
+        pages.pop(max(pages, default=0), None)
+    return {page: "\n\n".join(parts).strip() for page, parts in pages.items()}
+
+
+def _further(one: dict[str, Any], other: dict[str, Any]) -> bool:
+    return one["complete"] or one["units_read"] > other["units_read"]
+
+
+class _Queue:
+    """Lets so many through at once; whoever has the lowest number goes next."""
+
+    def __init__(self, places: int) -> None:
+        self._places = places
+        self._inside: set[tuple[int, int]] = set()
+        self._line: list[tuple[int, int]] = []
+        self._moved = threading.Condition()
+
+    def line_up(self, number: tuple[int, int]) -> None:
+        with self._moved:
+            bisect.insort(self._line, number)
+            self._move()
+
+    def wait(self, number: tuple[int, int]) -> None:
+        with self._moved:
+            self._moved.wait_for(lambda: number not in self._line)
+
+    def leave(self, number: tuple[int, int]) -> None:
+        """Out of the queue, also for one who has not been let through yet."""
+        with self._moved:
+            if number in self._line:
+                self._line.remove(number)
+            self._inside.discard(number)
+            self._move()
+
+    def _move(self) -> None:
+        while self._line and len(self._inside) < self._places:
+            self._inside.add(self._line.pop(0))
+        self._moved.notify_all()
+
+
+#: The reader recognizes for one request after the other. Scanned textbooks take
+#: turns here, because a request that waits there has a process of its own.
+_recognizing = _Queue(1)
+#: Every request is a process. The dozens of documents of a knowledge base would
+#: start as many at once, and nothing else on the computer would move.
+_opening = _Queue(2)
+_numbers = itertools.count()
+
+
+@contextlib.asynccontextmanager
+async def _in_turn(
+    metadata: dict[str, Any], pictures: int, number: int = 0
+) -> AsyncIterator[None]:
+    """Until it is the turn of a request that may recognize so many *pictures*.
+
+    What the learner chose by itself goes before the documents of a base, and
+    these are read one after the other, by the *number* that each reading has.
+    """
+    in_base = bool(metadata.get("kb_name"))
+    queue = _recognizing if pictures else _opening if in_base else None
+    if queue is None:
+        yield
+        return
+    turn = (1, number) if in_base else (0, next(_numbers))
+    queue.line_up(turn)
+    try:
+        await asyncio.to_thread(queue.wait, turn)
+        yield
+    finally:
+        queue.leave(turn)
+
+
+def _spread(units: list[dict[str, Any]], limit: int) -> list[dict[str, Any]]:
+    """Parts from all over a document say more about it than its first chapters do."""
+    parts = max(1, limit // _PART_CHARS)
+    chosen: list[dict[str, Any]] = []
+    at = 0
+    for part in range(parts):
+        at, room = max(at, part * len(units) // parts), limit // parts
+        while at < len(units) and room > _HEADER_CHARS:
+            text = units[at]["text"][: room - _HEADER_CHARS]
+            chosen.append({**units[at], "text": text})
+            room -= len(text) + _HEADER_CHARS
+            at += 1
+    return chosen
+
+
+def present_original(source: TopicSource) -> dict[str, Any]:
+    """The file itself for the file preview, whether or not its text could be read."""
+    from deeptutor.services.workspace import get_content_workspace_service
+
+    metadata = validate_workspace_source(source)
+    if metadata.get("material_id"):  # The library has a reader of its own.
+        raise ValueError("workspace_document_path_invalid")
+    if metadata.get("kb_name"):
+        return knowledge_documents.present(metadata)
+    service = get_content_workspace_service()
+    binding = service.binding_by_id(metadata["workspace_id"])
+    if not service.resolve(binding, metadata["path"]).is_file():
+        raise ValueError("workspace_document_gone")
+    return service.publish(binding, [{"path": metadata["path"]}])[0].to_dict()
+
+
+def _original(metadata: dict[str, Any]) -> Path | str:
+    """The file of a document, or the version of one that was cut up at its import."""
+    if elsewhere := _keeper_of(metadata):
+        return elsewhere.original(metadata)
+    from deeptutor.services.workspace import get_content_workspace_service
+
+    service = get_content_workspace_service()
+    return service.resolve(service.binding_by_id(metadata["workspace_id"]), metadata["path"])
+
+
+def _refusal(metadata: dict[str, Any], answer: dict[str, Any]) -> str:
+    """Why the reader does not open a document: a code for what can be done about it."""
+    from deeptutor.reading.extract import READER_REASONS
+
+    error = answer.get("error")
+    reason = READER_REASONS.get(str(error.get("code"))) if isinstance(error, dict) else None
+    if reason is None:
+        try:
+            original = _original(metadata)
+            gone = isinstance(original, Path) and not original.exists()
+        except Exception:
+            gone = True
+        reason = "gone" if gone else "unavailable"
+        # What the learner is told does not say why, so the log has to.
+        logger.warning("A document was not opened. The reader says: %s", error)
+    return f"workspace_document_{reason}"
+
+
+def _looks_of(metadata: dict[str, Any]) -> dict[str, Any]:
+    """How a document looks without opening it, and how it would be read now.
+
+    As long as both are the same, so is its text. ``file`` is ``None`` when
+    nothing can be told about it: then the reader has to be asked.
+    """
+    from integration.workspace_documents import reading_choices
+
+    try:
+        file: Any = _original(metadata)
+        if not isinstance(file, str):
+            stat = file.stat()
+            file = [stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_ino]
+    except Exception:
+        file = None
+    return {"file": file, "read": reading_choices()}
+
+
+def _version_of(metadata: dict[str, Any]) -> tuple[str | None, str]:
+    """The hash of a document as it is now, without a place in the reader's queue.
+
+    With it comes the form of the file, as the reader goes by the end of its name.
+    Two files with the same content and form have the same text.
+    """
+    try:
+        original = _original(metadata)
+        if isinstance(original, str):
+            return original, ""
+        with original.open("rb") as file:
+            return hashlib.file_digest(file, "sha256").hexdigest(), original.suffix.lower()
+    except Exception:
+        return None, ""
 
 
 def _only_pictures_missing(result: dict[str, Any]) -> bool:

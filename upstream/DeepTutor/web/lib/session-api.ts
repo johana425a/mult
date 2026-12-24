@@ -337,6 +337,12 @@ export async function getSession(
   return expectJson<SessionDetail>(response);
 }
 
+/** A question that waits for the text of an attached scan goes on with the pages that are there. */
+export async function answerNow(sessionId: string): Promise<void> {
+  const path = `/api/sessions/${encodeURIComponent(sessionId)}/answer-now`;
+  await expectJson<unknown>(await apiFetch(apiUrl(path), { method: "POST" }));
+}
+
 /** Opening an old Watching conversation is the explicit migration boundary. */
 export async function migrateWatchingSession(sessionId: string): Promise<SessionDetail> {
   return expectJson<SessionDetail>(await apiFetch(apiUrl(`/api/sessions/${encodeURIComponent(sessionId)}/migrate-watching`), { method: "POST" }));
@@ -474,17 +480,19 @@ export async function recordQuizResults(
   await expectJson<{ recorded: boolean }>(response);
 }
 
+/** Delete a question or an answer; the ids of everything that went with it. */
 export async function deleteMessage(
   sessionId: string,
   messageId: number,
-): Promise<void> {
+): Promise<number[]> {
   const response = await apiFetch(
     apiUrl(`/api/sessions/${sessionId}/messages/${messageId}`),
     {
       method: "DELETE",
     },
   );
-  await expectJson<{ deleted: boolean }>(response);
+  const result = await expectJson<{ deleted: boolean; message_ids?: number[] }>(response);
+  return result.message_ids ?? [];
 }
 
 export async function updateBranchSelection(

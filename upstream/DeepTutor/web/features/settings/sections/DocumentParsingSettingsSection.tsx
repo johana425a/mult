@@ -17,6 +17,8 @@ import {
 import { MinerUEngineSettings } from "@/components/settings/MinerUEngineSettings";
 import { Toggle } from "@/components/settings/Toggle";
 import { apiFetch, apiUrl } from "@/lib/api";
+import { calmActionError, settingsErrorText } from "@/lib/learner-copy";
+import { serviceMessage } from "@/lib/service-message";
 import { ImageDescriptionModelSetting } from "./ImageDescriptionModelSetting";
 
 type EngineMeta = {
@@ -94,7 +96,7 @@ export default function DocumentParsingSettingsPage() {
       }
       setLiveData(payload as DocumentParsingPayload);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(settingsErrorText(err));
     } finally {
       setLoading(false);
     }
@@ -157,10 +159,17 @@ export default function DocumentParsingSettingsPage() {
               </p>
             </header>
             <div className="flex flex-col gap-2">
-              {data.available_engines.map((engine) => {
+              {data.available_engines
+                // What neither runs nor can be installed here is not on offer.
+                .filter(({ id, available }) =>
+                  available || data.installable.includes(id) || id === data.engine)
+                .map((engine) => {
                 const active = engine.id === data.engine;
                 const nameKey = ENGINE_NAME_KEYS[engine.id];
-                const descriptionKey = ENGINE_DESCRIPTION_KEYS[engine.id];
+                const descriptionKey =
+                  engine.id === "mineru" && !engine.available
+                    ? "This DeepSteam comes without MinerU."
+                    : ENGINE_DESCRIPTION_KEYS[engine.id];
                 return (
                   <button
                     key={engine.id}
@@ -205,7 +214,15 @@ export default function DocumentParsingSettingsPage() {
 
           {data.engine === "text_only" && <TextOnlyPanel readiness={data.readiness.text_only} />}
 
-          {data.engine === "mineru" && <MinerUEngineSettings />}
+          {data.engine === "mineru" &&
+            (data.available_engines.find((e) => e.id === "mineru")?.available ? (
+              <MinerUEngineSettings />
+            ) : (
+              <AbsentMinerUPanel
+                busy={busy}
+                onLeave={() => putDocumentParsing({ engine: "text_only" })}
+              />
+            ))}
 
           {data.engine === "docling" && (
             <DoclingPanel
@@ -306,6 +323,40 @@ function TextOnlyPanel({ readiness }: { readiness?: Readiness }) {
   );
 }
 
+/**
+ * MinerU was chosen in a version that had it. Its settings would change
+ * nothing, and no button here can add it.
+ */
+function AbsentMinerUPanel({
+  busy,
+  onLeave,
+}: {
+  busy: boolean;
+  onLeave: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <SettingSection
+      title={t("MinerU")}
+      description={t("This DeepSteam comes without MinerU.")}
+    >
+      <SettingRow
+        title={t("The built-in reader reads your documents instead.")}
+        control={
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onLeave}
+            className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-[12px] font-medium text-[var(--foreground)] transition-opacity hover:opacity-80 disabled:opacity-40"
+          >
+            {t("Choose the built-in reader")}
+          </button>
+        }
+      />
+    </SettingSection>
+  );
+}
+
 function ReadinessBadge({ readiness }: { readiness?: Readiness }) {
   const { t } = useTranslation();
   if (!readiness) return null;
@@ -322,7 +373,7 @@ function ReadinessBadge({ readiness }: { readiness?: Readiness }) {
       ) : (
         <XCircle className="h-3.5 w-3.5 shrink-0" />
       )}
-      {readiness.ready ? t("Ready to parse.") : t(readiness.message)}
+      {readiness.ready ? t("Ready to parse.") : serviceMessage(readiness.message)}
     </span>
   );
 }
@@ -346,7 +397,7 @@ function ReadinessNotice({ readiness }: { readiness?: Readiness }) {
     <div className="py-3.5">
       <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-[12px] leading-relaxed text-amber-700 dark:text-amber-300">
         <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-        <span className="min-w-0">{t(readiness.message)}</span>
+        <span className="min-w-0">{serviceMessage(readiness.message)}</span>
       </div>
     </div>
   );
@@ -431,7 +482,7 @@ function DoclingPanel({
     } catch (err) {
       setTestResult({
         ok: false,
-        message: err instanceof Error ? err.message : String(err),
+        message: settingsErrorText(err),
       });
     } finally {
       setTesting(false);
@@ -548,7 +599,7 @@ function DoclingPanel({
                     ) : (
                       <XCircle className="h-3.5 w-3.5 shrink-0" />
                     )}
-                    {testResult.message}
+                    {serviceMessage(testResult.message)}
                   </span>
                 )}
                 <button
@@ -723,7 +774,7 @@ function TikaPanel({
     } catch (err) {
       setTestResult({
         ok: false,
-        message: err instanceof Error ? err.message : String(err),
+        message: settingsErrorText(err),
       });
     } finally {
       setTesting(false);
@@ -770,7 +821,7 @@ function TikaPanel({
                 ) : (
                   <XCircle className="h-3.5 w-3.5 shrink-0" />
                 )}
-                {testResult.message}
+                {serviceMessage(testResult.message)}
               </span>
             )}
             <button
@@ -1133,6 +1184,8 @@ function useBackgroundJob(
       }
       cursor.current = 0;
       setJob({ state: "running", kind, lines: [], message: "" });
+    } catch (err) {
+      setJob({ state: "failed", kind, lines: [], message: calmActionError(err) });
     } finally {
       setStarting(false);
     }
@@ -1185,7 +1238,7 @@ function JobLog({
           ? runningLabel
           : job.state === "done"
             ? doneLabel
-            : t(job.message || job.state)}
+            : job.message ? serviceMessage(job.message) : t(job.state)}
       </div>
       {job.lines.length > 0 && (
         <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap rounded-lg border border-[var(--border)]/60 bg-[var(--card)] px-3 py-2 font-mono text-[11px] leading-relaxed text-[var(--muted-foreground)]">
@@ -1262,7 +1315,7 @@ function NotInstalledSection({
     <SettingSection
       title={title}
       description={t(
-        "Not installed yet. Install the package to use this engine — runs on the server, no terminal needed.",
+        "Not installed yet, so the built-in reader reads your documents. Install the package to use this engine; no terminal is needed.",
       )}
     >
       <SettingRow

@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { settingsErrorText } from "@/lib/learner-copy";
 import { SettingRow, SettingSection, inputClass } from "./shared";
 import { useSettings } from "@/features/settings/store/SettingsStore";
 import { apiFetch, apiUrl } from "@/lib/api";
@@ -53,7 +54,7 @@ export default function ChatResponseTimeoutSection() {
         writeStoredChatResponseTimeout(value);
       } catch (err) {
         if (!cancelled)
-          setMessage(err instanceof Error ? err.message : String(err));
+          setMessage(settingsErrorText(err));
       }
     })();
     return () => {
@@ -83,7 +84,7 @@ export default function ChatResponseTimeoutSection() {
       setInitial(value);
       writeStoredChatResponseTimeout(value);
     } catch (err) {
-      setMessage(err instanceof Error ? err.message : String(err));
+      setMessage(settingsErrorText(err));
       throw err;
     }
   }, [t]);

@@ -43,4 +43,15 @@ describe('scene outlines from the model', () => {
     ]);
     expect(warn).toHaveBeenCalledWith('Dropped 1 scene outline(s) without a title');
   });
+
+  it.each([
+    ['refused', 'refused'],
+    ['asked', 'asked'],
+    ['open', undefined],
+    [{ questions: 4 }, undefined],
+    [undefined, undefined],
+  ])('reads what the learner wants of the closing quiz: %s', async (closingQuiz, wish) => {
+    const outlines = [{ title: '糖酵解', type: 'slide', description: '', keyPoints: [] }];
+    expect((await outlinesFrom({ closingQuiz, outlines })).data?.closingQuiz).toBe(wish);
+  });
 });

@@ -26,7 +26,7 @@ namespace DeepSteamInstaller
 {
     internal static class Program
     {
-        internal const string Version = "2026.12.23-r11.8";
+        internal const string Version = "2026.12.24-r11.9.1super";
         internal const string InstallingMarker = ".deepsteam-installing";
         internal const string InstalledMarker = ".deepsteam-installed";
 
@@ -155,7 +155,7 @@ namespace DeepSteamInstaller
                         Package.WriteBootstrap(Application.ExecutablePath, installedExe);
                     RunHeadlessScript(root, "Install-DeepSteam.ps1", true);
                     File.WriteAllText(Path.Combine(root, InstalledMarker), "DeepSteam " + Version + "\r\n" + DateTime.UtcNow.ToString("o"), new UTF8Encoding(false));
-                    File.Delete(Path.Combine(root, InstallingMarker));
+                    Package.WhenFree(delegate { File.Delete(Path.Combine(root, InstallingMarker)); });
                     UninstallRegistration.Register(root);
                     if (Array.IndexOf(args, "--shortcuts") >= 0) InstallerForm.CreateShortcuts(root);
                     Console.WriteLine("PASS DeepSteam installation: " + root);
@@ -597,6 +597,27 @@ namespace DeepSteamInstaller
             }
         }
 
+        // A virus scanner, a search index or a backup opens a file that was just written, for some
+        // hundredths of a second up to a few seconds, and Windows refuses to move or delete it
+        // meanwhile. One such file among 50,000 must not end the installation (ADR 0034).
+        internal static void WhenFree(Action act)
+        {
+            for (int waited = 0; ; waited += 50)
+            {
+                try { act(); return; }
+                catch (IOException error) { if (waited >= 10000 || !UninstallRetryQueue.SharingViolation(error)) throw; }
+                Thread.Sleep(50);
+            }
+        }
+
+        // Removes an unfinished file. Why it is unfinished matters more than a file that stays.
+        private static void Discard(string temporary)
+        {
+            try { if (File.Exists(temporary)) WhenFree(delegate { File.Delete(temporary); }); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
         // Exact-path removal of an earlier run's receipt; never a folder or a link.
         private static void RemoveExtractReceipt(string root)
         {
@@ -604,7 +625,7 @@ namespace DeepSteamInstaller
             if (!File.Exists(path)) return;
             if ((File.GetAttributes(path) & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0)
                 throw new IOException(SetupText.T("err.fileLinkInLocation"));
-            File.Delete(path);
+            WhenFree(delegate { File.Delete(path); });
         }
 
         // Extracts through a small copy of this program when this one carries the package (see
@@ -737,28 +758,18 @@ namespace DeepSteamInstaller
                                         throw new InvalidDataException(SetupText.T("err.packageIntegrity"));
                                 }
                                 string name = entry.FullName;
-                                FileStream finished = output;
-                                finisher.Add(delegate(bool keep)
+                                finisher.Add(new UnpackedFile(name, output, temporary, extendedTarget, delegate
                                 {
-                                    bool placed = false;
-                                    try
+                                    if (hashing)
                                     {
-                                        finished.Dispose();
-                                        if (!keep) return;
-                                        File.Move(temporary, extendedTarget);
-                                        placed = true;
-                                        if (hashing)
-                                        {
-                                            string line = UninstallRegistration.B64(name) + "\t" + row[0] + "\t" +
-                                                File.GetLastWriteTimeUtc(extendedTarget).ToFileTimeUtc().ToString(System.Globalization.CultureInfo.InvariantCulture) +
-                                                "\t" + row[1] + "\n";
-                                            lock (receipt) receipt.Append(line);
-                                        }
-                                        Interlocked.Increment(ref completed);
-                                        Interlocked.Add(ref bytesDone, expected);
+                                        string line = UninstallRegistration.B64(name) + "\t" + row[0] + "\t" +
+                                            File.GetLastWriteTimeUtc(extendedTarget).ToFileTimeUtc().ToString(System.Globalization.CultureInfo.InvariantCulture) +
+                                            "\t" + row[1] + "\n";
+                                        lock (receipt) receipt.Append(line);
                                     }
-                                    finally { if (!placed && File.Exists(temporary)) File.Delete(temporary); }
-                                });
+                                    Interlocked.Increment(ref completed);
+                                    Interlocked.Add(ref bytesDone, expected);
+                                }));
                                 handedOver = true;
                             }
                             finally
@@ -766,13 +777,13 @@ namespace DeepSteamInstaller
                                 if (!handedOver)
                                 {
                                     if (output != null) output.Dispose();
-                                    if (File.Exists(temporary)) File.Delete(temporary);
+                                    Discard(temporary);
                                 }
                             }
                         }
                         if (++unpacked % 50 == 0 || entry.Length >= PreallocateBytes) report(0);
                     }
-                    finisher.Complete();
+                    finisher.Complete(delegate { if (cancelled()) throw new OperationCanceledException(); report(0); });
                     report(0);
                 }
             }
@@ -789,9 +800,9 @@ namespace DeepSteamInstaller
                 try
                 {
                     File.WriteAllBytes(temporaryReceipt, new UTF8Encoding(false).GetBytes(receipt.ToString()));
-                    File.Move(temporaryReceipt, Extended(receiptPath));
+                    WhenFree(delegate { File.Move(temporaryReceipt, Extended(receiptPath)); });
                 }
-                finally { if (File.Exists(temporaryReceipt)) File.Delete(temporaryReceipt); }
+                finally { Discard(temporaryReceipt); }
             }
             log("Application files are ready: " + completed + " files" + (skipped > 0 ? "; existing files preserved: " + skipped + "." : "."));
         }
@@ -821,52 +832,131 @@ namespace DeepSteamInstaller
         }
     }
 
+    // An unpacked file on the way from its temporary name to its own.
+    internal sealed class UnpackedFile
+    {
+        internal readonly string Name, Temporary, Target;
+        internal readonly FileStream Output;
+        internal readonly Action Placed;
+        // While another program has the file open: since when, and when to try again.
+        internal long HeldSince = -1, TryAgainAt;
+
+        internal UnpackedFile(string name, FileStream output, string temporary, string target, Action placed)
+        { Name = name; Output = output; Temporary = temporary; Target = target; Placed = placed; }
+    }
+
     // Closes unpacked files and moves them into place on several threads. A virus scanner
     // reads each new file while its handle closes, so for tens of thousands of small files
     // that wait, not the disk, decides how long unpacking takes.
+    //
+    // Some scanners, search indexes and backups open a new file after that, and Windows refuses
+    // to move or delete it meanwhile (ADR 0034). Such a file joins a line of its own while the
+    // others go on: 50,000 files that are held for 0.3 seconds each would take hours one by one.
     internal sealed class FileFinisher : IDisposable
     {
-        private readonly BlockingCollection<Action<bool>> waiting = new BlockingCollection<Action<bool>>(64);
+        private const int Pause = 250;
+        // How long one file may stay open elsewhere, and how long unfinished files are waited for
+        // after a failure or a cancellation, in milliseconds.
+        internal static int LongestHold = 60000, LongestCleaning = 10000;
+        private readonly BlockingCollection<UnpackedFile> waiting = new BlockingCollection<UnpackedFile>(64);
         private readonly List<Thread> threads = new List<Thread>();
+        private readonly Queue<UnpackedFile> held = new Queue<UnpackedFile>();
+        private readonly Thread patient;
+        private readonly Stopwatch clock = Stopwatch.StartNew();
         private volatile Exception error;
         private volatile bool abandoned;
+        private long givenUpAt = -1;
+        private bool lastWasAdded;
 
         internal FileFinisher()
         {
-            for (int i = Math.Max(2, Math.Min(8, Environment.ProcessorCount)); i > 0; i--)
+            for (int i = Math.Max(2, Math.Min(8, Environment.ProcessorCount)); i > 0; i--) threads.Add(Start(FinishAll));
+            patient = Start(FinishHeld);
+        }
+
+        private static Thread Start(ThreadStart work)
+        {
+            Thread thread = new Thread(work) { IsBackground = true };
+            thread.Start();
+            return thread;
+        }
+
+        private void FinishAll()
+        {
+            foreach (UnpackedFile file in waiting.GetConsumingEnumerable()) Finish(file);
+        }
+
+        private void FinishHeld()
+        {
+            for (;;)
             {
-                Thread thread = new Thread(Run) { IsBackground = true };
-                thread.Start();
-                threads.Add(thread);
+                UnpackedFile file;
+                lock (held)
+                {
+                    while (held.Count == 0)
+                    {
+                        if (lastWasAdded) return;
+                        Monitor.Wait(held);
+                    }
+                    file = held.Dequeue();
+                }
+                int early = (int)(file.TryAgainAt - clock.ElapsedMilliseconds);
+                if (early > 0) Thread.Sleep(early);
+                Finish(file);
             }
         }
 
-        // Every accepted file is finished exactly once: kept, or removed after a failure or cancellation.
-        private void Run()
+        // Every accepted file is moved into place, or removed after a failure or cancellation.
+        private void Finish(UnpackedFile file)
         {
-            foreach (Action<bool> finish in waiting.GetConsumingEnumerable())
+            bool keep = error == null && !abandoned;
+            try
             {
-                try { finish(error == null && !abandoned); }
-                catch (Exception ex) { lock (threads) if (error == null) error = ex; }
+                file.Output.Dispose();
+                if (keep) { File.Move(file.Temporary, file.Target); file.Placed(); }
+                else File.Delete(file.Temporary);
+            }
+            catch (Exception ex)
+            {
+                IOException refusal = ex as IOException;
+                bool open = refusal != null && UninstallRetryQueue.SharingViolation(refusal);
+                if (open && WaitsAgain(file, keep) || !keep) return;
+                if (open) ex = new IOException(SetupText.F("err.fileHeld", file.Name), ex);
+                lock (threads) if (error == null) error = ex;
+                Finish(file);
             }
         }
 
-        internal void Add(Action<bool> finish)
+        private bool WaitsAgain(UnpackedFile file, bool keep)
         {
-            ThrowFirstError();
-            waiting.Add(finish);
+            long now = clock.ElapsedMilliseconds;
+            if (file.HeldSince < 0) file.HeldSince = now;
+            if (!keep) Interlocked.CompareExchange(ref givenUpAt, now, -1);
+            if (keep ? now - file.HeldSince >= LongestHold : now - Interlocked.Read(ref givenUpAt) >= LongestCleaning) return false;
+            file.TryAgainAt = now + Pause;
+            lock (held) { held.Enqueue(file); Monitor.Pulse(held); }
+            return true;
         }
 
-        internal void Complete()
+        internal void Add(UnpackedFile file)
         {
-            Stop();
+            ThrowFirstError();
+            waiting.Add(file);
+        }
+
+        // Returns when every file is in place. `meanwhile` is called several times a second and may throw.
+        internal void Complete(Action meanwhile)
+        {
+            Stop(meanwhile);
             ThrowFirstError();
         }
 
-        private void Stop()
+        private void Stop(Action meanwhile)
         {
             waiting.CompleteAdding();
-            foreach (Thread thread in threads) thread.Join();
+            foreach (Thread thread in threads) while (!thread.Join(Pause)) meanwhile();
+            lock (held) { lastWasAdded = true; Monitor.Pulse(held); }
+            while (!patient.Join(Pause)) meanwhile();
         }
 
         private void ThrowFirstError()
@@ -877,7 +967,7 @@ namespace DeepSteamInstaller
         public void Dispose()
         {
             abandoned = true;
-            Stop();
+            Stop(delegate { });
             waiting.Dispose();
         }
     }
@@ -2392,7 +2482,7 @@ namespace DeepSteamInstaller
                 if (cancelled) throw new OperationCanceledException();
                 UI(delegate { phaseLabel.Text = SetupText.T("phase.registering"); progressValue.Text = SetupText.T("progress.lastStep"); progress.Style = ProgressBarStyle.Continuous; SetOverall(4, 0); });
                 File.WriteAllText(Path.Combine(op.Root, Program.InstalledMarker), "DeepSteam " + Program.Version + "\r\n" + DateTime.UtcNow.ToString("o"), new UTF8Encoding(false));
-                if (File.Exists(Path.Combine(op.Root, Program.InstallingMarker))) File.Delete(Path.Combine(op.Root, Program.InstallingMarker));
+                if (File.Exists(Path.Combine(op.Root, Program.InstallingMarker))) Package.WhenFree(delegate { File.Delete(Path.Combine(op.Root, Program.InstallingMarker)); });
                 UninstallRegistration.Register(op.Root);
                 if (op.Shortcuts)
                 {
@@ -2789,7 +2879,8 @@ namespace DeepSteamInstaller
             string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             using (FileStream stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             { stream.Write(bytes, 0, bytes.Length); stream.Flush(true); }
-            for (int attempt = 0; ; attempt++)
+            // As long as Package.WhenFree waits. Replacing a file that is open has other reasons as well.
+            for (int waited = 0; ; waited += 50)
             {
                 try
                 {
@@ -2797,8 +2888,9 @@ namespace DeepSteamInstaller
                     else File.Move(temporary, path);
                     return;
                 }
-                catch (IOException) { if (attempt >= 11) throw; Thread.Sleep(50); }
-                catch (UnauthorizedAccessException) { if (attempt >= 11) throw; Thread.Sleep(50); }
+                catch (IOException) { if (waited >= 10000) throw; }
+                catch (UnauthorizedAccessException) { if (waited >= 10000) throw; }
+                Thread.Sleep(50);
             }
         }
         internal static string ManifestText(UninstallContext context)
@@ -2946,38 +3038,28 @@ namespace DeepSteamInstaller
         }
         internal static void CreateUninstallShortcut(string root)
         {
+            CreateUninstallShortcut(root, Environment.GetFolderPath(Environment.SpecialFolder.Programs));
+        }
+        // Written like the other shortcuts: the installation folder or the account may be
+        // named in a script that the code page of the computer lacks.
+        internal static void CreateUninstallShortcut(string root, string programs)
+        {
             string idFile = Path.Combine(root, IdName);
             if (!File.Exists(idFile)) return;
             string id = File.ReadAllText(idFile).Trim();
             if (!Regex.IsMatch(id, "^[a-f0-9]{32}$")) throw new IOException("Cannot create an uninstall entry for an unknown installation.");
-            string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "DeepSteam-" + id.Substring(0, 8));
+            string folder = Path.Combine(programs, "DeepSteam-" + id.Substring(0, 8));
             PlainPath(folder); Directory.CreateDirectory(folder);
-            object shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
-            object link = null;
-            try
+            string destination = Path.Combine(folder, "Uninstall DeepSteam.lnk"), program = Path.Combine(root, "Uninstall-DeepSteam.exe");
+            PlainPath(destination);
+            if (File.Exists(destination))
             {
-                string destination = Path.Combine(folder, "Uninstall DeepSteam.lnk");
-                PlainPath(destination);
-                link = shell.GetType().InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, new object[] { destination });
-                Type type = link.GetType();
-                if (File.Exists(destination))
-                {
-                    string existing = (string)type.InvokeMember("TargetPath", BindingFlags.GetProperty, null, link, null);
-                    if (!String.Equals(existing, Path.Combine(root, "Uninstall-DeepSteam.exe"), StringComparison.OrdinalIgnoreCase))
-                        throw new IOException("The Start menu uninstall entry points to another program. The entry was preserved.");
-                }
-                type.InvokeMember("TargetPath", BindingFlags.SetProperty, null, link, new object[] { Path.Combine(root, "Uninstall-DeepSteam.exe") });
-                type.InvokeMember("Arguments", BindingFlags.SetProperty, null, link, new object[] { "" });
-                type.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, link, new object[] { root });
-                type.InvokeMember("Description", BindingFlags.SetProperty, null, link, new object[] { "Uninstall DeepSteam; preserve learning records and user workspaces by default" });
-                type.InvokeMember("IconLocation", BindingFlags.SetProperty, null, link, new object[] { Path.Combine(root, "Uninstall-DeepSteam.ico") + ",0" });
-                type.InvokeMember("Save", BindingFlags.InvokeMethod, null, link, null);
+                string existing, arguments;
+                ShellLink.Read(destination, out existing, out arguments);
+                if (!String.Equals(existing, program, StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("The Start menu uninstall entry points to another program. The entry was preserved.");
             }
-            finally
-            {
-                if (link != null && Marshal.IsComObject(link)) Marshal.FinalReleaseComObject(link);
-                if (Marshal.IsComObject(shell)) Marshal.FinalReleaseComObject(shell);
-            }
+            ShellLink.Save(destination, program, "", root, "Uninstall DeepSteam; preserve learning records and user workspaces by default", Path.Combine(root, "Uninstall-DeepSteam.ico"));
         }
     }
 
@@ -3088,21 +3170,10 @@ namespace DeepSteamInstaller
                     throw new IOException("The Windows uninstall entry or version is out of sync.");
             string shortcut = Shortcut(context); UninstallRegistration.PlainPath(shortcut);
             if (!File.Exists(shortcut)) throw new IOException("The Start menu uninstall entry is missing.");
-            object shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")); object link = null;
-            try
-            {
-                link = shell.GetType().InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, new object[] { shortcut });
-                Type type = link.GetType();
-                string target = (string)type.InvokeMember("TargetPath", BindingFlags.GetProperty, null, link, null);
-                string arguments = (string)type.InvokeMember("Arguments", BindingFlags.GetProperty, null, link, null);
-                if (!String.Equals(target, Path.Combine(context.Root, "Uninstall-DeepSteam.exe"), StringComparison.OrdinalIgnoreCase) || arguments != "")
-                    throw new IOException("The Start menu uninstall entry points to the wrong destination.");
-            }
-            finally
-            {
-                if (link != null && Marshal.IsComObject(link)) Marshal.FinalReleaseComObject(link);
-                if (Marshal.IsComObject(shell)) Marshal.FinalReleaseComObject(shell);
-            }
+            string target, arguments;
+            ShellLink.Read(shortcut, out target, out arguments);
+            if (!String.Equals(target, Path.Combine(context.Root, "Uninstall-DeepSteam.exe"), StringComparison.OrdinalIgnoreCase) || arguments != "")
+                throw new IOException("The Start menu uninstall entry points to the wrong destination.");
             Report(report, new { passed = true, version = context.Version, root = context.Root, installation_id = context.Id,
                 registered_files = context.Files.Count, registered_links = context.Links.Count, data_roots = context.DataRoots.Count,
                 shortcut = shortcut, defaults_preserve_data = true, program_files_deleted = 0, data_files_deleted = 0,

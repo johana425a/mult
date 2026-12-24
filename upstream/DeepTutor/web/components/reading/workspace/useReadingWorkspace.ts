@@ -27,7 +27,6 @@ import { setReadingWorkspace } from "@/lib/reading-turn-state";
 import { READING_WORKSPACE_MODE } from "@/lib/workspace-mode";
 import {
   activateReadingMaterial,
-  generateMasteryPathFromReading,
   getReadingWorkspace,
   listReadingConversations,
   organizeReadingNotes,
@@ -543,26 +542,6 @@ export function useReadingWorkspace(
     }
   }, [t, workspace]);
 
-  const buildMasteryPath = useCallback(
-    async (bookId: string) => {
-      if (!workspace) return;
-      try {
-        setNotice(t("Building Mastery Path…"));
-        await generateMasteryPathFromReading(
-          workspace.workspace_id,
-          bookId.trim(),
-        );
-        setNotice(t("Mastery Path created. Open Learning Space to begin."));
-      } catch (caught) {
-        setNotice(
-          calmActionError(caught, "create"),
-        );
-        throw caught;
-      }
-    },
-    [t, workspace],
-  );
-
   const renameWorkspace = useCallback(
     async (title: string) => {
       if (!workspace) return;
@@ -606,7 +585,6 @@ export function useReadingWorkspace(
     removeMaterial,
     newConversation,
     organizeNotes,
-    buildMasteryPath,
     renameWorkspace,
     reportViewport,
   };

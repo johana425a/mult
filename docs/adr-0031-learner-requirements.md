@@ -18,7 +18,7 @@
 
 ### 1. 指示を原文のまま、順番どおりに引用する
 
-現在の分岐にある学習者の全発言から指示を取り出し、番号付きの一覧として、システムプロンプトの `learner_requirements` に毎回入れます。Harness Host では、この一覧だけを `learner_requirements` として渡し、質問の後ろに置きます。要約や履歴の上限より前の、保存済みの発言から取り出します。書き直した分岐の発言は入りません。
+現在の分岐にある学習者の全発言から指示を取り出し、番号付きの一覧として、システムプロンプトの `learner_requirements` に毎回入れます。Harness Host では、この一覧だけを `learner_requirements` として渡し、質問のすぐ前に置きます（2026-12-23 までは質問の後ろでした。理由は [ADR 0093](adr-0093-a-question-is-read-before-it-is-answered.md)）。要約や履歴の上限より前の、保存済みの発言から取り出します。書き直した分岐の発言は入りません。
 
 ```text
 numbered line   a sentence that says how to answer; still applies, the later one wins
@@ -42,13 +42,13 @@ dash line       another statement, or a limit quoted together with the one quest
 
 ### 4. 変わらない規則は一度だけ送る
 
-Host の context は、一文字でも変わると全文が会話に追加されます。そのため、変わらない規則と教え方のプロンプトは section（システムプロンプト、常に一つ）に置きます。context には、作業フォルダー、出力先、今回の制限と、指示の一覧だけを残します。実行時データと質問の間には区切りを入れます。
+Host の context は、一文字でも変わると全文が会話に追加されます。そのため、変わらない規則と教え方のプロンプトは section（システムプロンプト、常に一つ）に置きます。context には、作業フォルダー、出力先、今回の制限と、指示の一覧だけを残します。新しい context が来た後の古い context は、会話には残りますが、以後の要求では送りません（[ADR 0110](adr-0110-what-every-request-carries.md)）。実行時データと質問の間には区切りを入れます。
 
 保存側の会話の要約は、継続中のセッションには送りません。Host がすでに全文を持っているためです。新しいセッションを始めるときだけ、履歴と一緒に渡します。例外は、履歴が長すぎて一部を省略して始めたセッションです。省略した発言が後で要約に入ったら、その要約を継続中のセッションにも渡します。要約が、セッションを始める前の発言をすべて含んだ時点で終わります（`passGap`）。同じ文面の発言があるため、位置は文面ではなく学習者の発言の数で数えます（`history_position`）。
 
 ```text
 before   question + about 8,600 characters of rules, repeated every turn
-after    question + about 1,300 characters, ending with the learner's instructions
+after    about 1,300 characters, ending with the learner's instructions + question
 ```
 
 ### 5. 機械的に確かめられる指示だけを照合する

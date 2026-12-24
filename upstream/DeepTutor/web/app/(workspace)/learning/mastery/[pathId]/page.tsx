@@ -11,7 +11,6 @@ import { useTranslation } from "react-i18next";
 import {
   ArrowLeft,
   ArrowRight,
-  BookOpen,
   Compass,
   LayoutGrid,
   List,
@@ -36,15 +35,19 @@ import { LearnerProfileCard } from "@/components/space/learning/LearnerProfileCa
 import { ModuleOutline } from "@/components/space/learning/ModuleOutline";
 import { ConfirmDialog } from "@/components/space/learning/ConfirmDialog";
 import { EditTopicRouteDialog } from "@/components/space/learning/EditTopicRouteDialog";
+import { GoalMaterials } from "@/components/space/learning/GoalMaterials";
 import { LearningBoard } from "@/components/space/learning/LearningBoard";
 import {
   topicDisplayName,
+  topicGoalLine,
   type Translate,
 } from "@/components/space/learning/format";
 import { PathTitle } from "@/components/space/learning/PathTitle";
 import { ReviewTrail } from "@/components/space/learning/ReviewTrail";
 import { SessionCamp } from "@/components/space/learning/SessionCamp";
 import { useMasteryPathActivity } from "@/hooks/useMasteryPathActivity";
+import { useMaterialProgress } from "@/hooks/useMaterialProgress";
+import { useOutsideClick } from "@/hooks/use-outside-click";
 import {
   deleteProgress,
   fetchMasteryTopic,
@@ -60,6 +63,8 @@ import {
   type BoardResult,
   type TopicSession,
 } from "@/lib/learning-api";
+import { doneOrTold } from "@/lib/done-or-told";
+import { tellWhenRead } from "@/lib/goal-materials";
 import { setPendingPrompt } from "@/lib/pending-prompt";
 import { startMasteryReview, startMasteryStudy } from "@/lib/mastery-review-start";
 import { NEXT_CTA_LABELS, NEXT_LABELS } from "@/components/space/learning/next-step-copy";
@@ -89,7 +94,8 @@ export default function MasteryTopicPage() {
   const [retentionBusy, setRetentionBusy] = useState(false);
   const [retentionError, setRetentionError] = useState<string | null>(null);
   const editorTriggerRef = useRef<HTMLElement | null>(null);
-  const confirmTriggerRef = useRef<HTMLElement | null>(null);
+  const menuRef = useRef<HTMLDetailsElement>(null);
+  const menuButtonRef = useRef<HTMLElement>(null);
   const activity = useMasteryPathActivity(pathId || null);
 
   const openEditor = (trigger: HTMLButtonElement) => {
@@ -97,11 +103,11 @@ export default function MasteryTopicPage() {
     setEditorOpen(true);
   };
 
-  const openConfirmation = (
-    action: "reset" | "delete",
-    trigger: HTMLButtonElement,
-  ) => {
-    confirmTriggerRef.current = trigger;
+  const closeMenu = () => menuRef.current?.removeAttribute("open");
+  useOutsideClick(menuRef, true, closeMenu);
+
+  const openConfirmation = (action: "reset" | "delete") => {
+    closeMenu();
     setConfirmAction(action);
   };
 
@@ -166,13 +172,19 @@ export default function MasteryTopicPage() {
     if (!stillThere) setSelectedId(null);
   }, [selectedId, topic]);
 
-  const sourceLabels = useMemo(
-    () =>
-      topic?.sources.filter((source) => source.kind !== "goal").slice(0, 5) ??
-      [],
+  const materials = useMemo(
+    () => topic?.sources.map((source) => ({ key: source.id, source })) ?? [],
     [topic],
   );
+  // The lessons need all of a file, so a goal's page sees to it that it is read.
+  const materialProgress = useMaterialProgress(materials, true, pathId);
+  const stillReading = [...materialProgress.values()].some(
+    ({ state }) => state === "reading" || state === "waiting",
+  );
   const displayName = topic ? topicDisplayName(topic, t) : "";
+  useEffect(() => {
+    if (stillReading && topic) void tellWhenRead(pathId, displayName, topic.sources);
+  }, [displayName, pathId, stillReading, topic]);
 
   const refresh = async () => {
     await Promise.all([loadTopic(), loadSessions()]);
@@ -228,24 +240,20 @@ export default function MasteryTopicPage() {
 
   const handleReset = async () => {
     setMutationBusy(true);
-    try {
-      await redoProgress(pathId);
+    if (await doneOrTold(() => redoProgress(pathId))) {
       setSelectedId(null);
       await refresh();
       setConfirmAction(null);
-    } finally {
-      setMutationBusy(false);
     }
+    setMutationBusy(false);
   };
 
   const handleDelete = async () => {
     setMutationBusy(true);
-    try {
-      await deleteProgress(pathId);
+    if (await doneOrTold(() => deleteProgress(pathId), "delete")) {
       router.replace(scopedUrl(MASTERY_HOME));
-    } finally {
-      setMutationBusy(false);
     }
+    setMutationBusy(false);
   };
 
   const startBoardTutoring = async (knowledgePointName: string) => {
@@ -319,8 +327,9 @@ export default function MasteryTopicPage() {
     // what is next", and that answer stops being an answer the moment it is
     // below the fold — the review plan used to sit under a full outline, and a
     // goal with many sessions pushed everything else off balance as its list
-    // grew. So the page itself never scrolls: identity and next step are
-    // pinned, and each panel below scrolls inside its own frame.
+    // grew. So the page itself stays still: identity and next step are
+    // pinned, and each panel below scrolls inside its own frame. Only a low
+    // window scrolls: a goal told in many lines left the panels one row each.
     //
     // Under `lg` the columns stack and the page scrolls normally — a narrow
     // window has no second column to balance, and a fixed-height stack there
@@ -345,26 +354,31 @@ export default function MasteryTopicPage() {
               <PencilRuler className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">{t("Edit modules")}</span>
             </button>
-            <details data-menu className="relative">
-              <summary className="flex h-8 w-8 cursor-pointer list-none items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)] transition hover:text-[var(--foreground)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]/40">
+            <details
+              ref={menuRef}
+              data-menu
+              className="relative"
+              onKeyDown={(event) => {
+                if (event.key !== "Escape") return;
+                closeMenu();
+                menuButtonRef.current?.focus();
+              }}
+            >
+              <summary ref={menuButtonRef} className="flex h-8 w-8 cursor-pointer list-none items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)] transition hover:text-[var(--foreground)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]/40">
                 <MoreHorizontal className="h-4 w-4" />
                 <span className="sr-only">{t("More actions")}</span>
               </summary>
               <div className="absolute right-0 z-20 mt-2 w-44 rounded-xl border border-[var(--border)] bg-[var(--popover)] p-1.5 text-xs shadow-xl">
                 <button
                   type="button"
-                  onClick={(event) =>
-                    openConfirmation("reset", event.currentTarget)
-                  }
+                  onClick={() => openConfirmation("reset")}
                   className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-[var(--accent)]"
                 >
                   <RotateCcw className="h-3.5 w-3.5" /> {t("Reset progress")}
                 </button>
                 <button
                   type="button"
-                  onClick={(event) =>
-                    openConfirmation("delete", event.currentTarget)
-                  }
+                  onClick={() => openConfirmation("delete")}
                   className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-red-600 hover:bg-red-500/10"
                 >
                   <Trash2 className="h-3.5 w-3.5" /> {t("Delete topic")}
@@ -383,23 +397,19 @@ export default function MasteryTopicPage() {
                   storedName={topic.name}
                   onRename={handleRename}
                 />
-                <p className={PAGE_DESCRIPTION_CLASS}>
-                  {topic.metadata.description || topic.metadata.goal}
+                <p className={`${PAGE_DESCRIPTION_CLASS} lg:max-h-[4lh] lg:overflow-y-auto`}>
+                  {topicGoalLine(topic)}
                 </p>
               </div>
             </div>
-            {sourceLabels.length > 0 && (
-              <div className="mt-4 flex flex-wrap items-center gap-2">
-                {sourceLabels.map((source) => (
-                  <span
-                    key={source.id}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-[var(--muted)] px-2.5 py-1 text-[10px] text-[var(--muted-foreground)]"
-                  >
-                    <BookOpen className="h-3 w-3" /> {source.label}
-                  </span>
-                ))}
-              </div>
-            )}
+            <GoalMaterials
+              topic={topic}
+              progress={materialProgress}
+              onChanged={(next) => {
+                setTopic(next);
+                activity.refresh();
+              }}
+            />
             {keepingUp && (
               <p className="mt-3 text-[12px] text-[var(--muted-foreground)]">{keepingUp}</p>
             )}
@@ -424,40 +434,22 @@ export default function MasteryTopicPage() {
           </div>
         </header>
 
-        <section className="fixed bottom-3 left-4 right-4 z-20 flex flex-col gap-3 rounded-xl border border-[var(--border)] bg-[var(--popover)] p-4 backdrop-blur sm:static sm:mt-6 sm:flex-row sm:items-center sm:justify-between sm:gap-6 sm:rounded-none sm:border-0 sm:border-y sm:border-[var(--border)] sm:bg-transparent sm:px-0 sm:py-4 sm:backdrop-blur-none">
-          <div className="flex min-w-0 items-baseline gap-3">
-            <span className="shrink-0 text-[12px] text-[var(--muted-foreground)]">
-              {t("Next up")}
-            </span>
-            <div className="min-w-0">
-              <div className="truncate text-[14px] font-medium text-[var(--foreground)]">
-                {needsRouteRepair
-                  ? t("Design the outline")
-                  : topic.next.knowledge_point_name ||
-                    t("Celebrate completion")}
+        {/* Without an outline there is one next step, and the space below is all about it. */}
+        {!needsRouteRepair && (
+          <section className="fixed bottom-3 left-4 right-4 z-20 flex flex-col gap-3 rounded-xl border border-[var(--border)] bg-[var(--popover)] p-4 backdrop-blur sm:static sm:mt-6 sm:flex-row sm:items-center sm:justify-between sm:gap-6 sm:rounded-none sm:border-0 sm:border-y sm:border-[var(--border)] sm:bg-transparent sm:px-0 sm:py-4 sm:backdrop-blur-none">
+            <div className="flex min-w-0 items-baseline gap-3">
+              <span className="shrink-0 text-[12px] text-[var(--muted-foreground)]">
+                {t("Next up")}
+              </span>
+              <div className="min-w-0">
+                <div className="truncate text-[14px] font-medium text-[var(--foreground)]">
+                  {topic.next.knowledge_point_name || t("Celebrate completion")}
+                </div>
+                <p className="mt-0.5 truncate text-[12px] text-[var(--muted-foreground)]">
+                  {zh ? nextCopy.zh : nextCopy.en}
+                </p>
               </div>
-              <p className="mt-0.5 truncate text-[12px] text-[var(--muted-foreground)]">
-                {needsRouteRepair
-                  ? t(
-                      "This goal has no outline yet. Open a session and the tutor will design one with you.",
-                    )
-                  : zh
-                    ? nextCopy.zh
-                    : nextCopy.en}
-              </p>
             </div>
-          </div>
-          {needsRouteRepair ? (
-            <button
-              type="button"
-              onClick={(event) => openEditor(event.currentTarget)}
-              className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[var(--primary)] px-3.5 text-[13px] font-medium text-[var(--primary-foreground)] transition hover:opacity-90"
-            >
-              <PencilRuler className="h-4 w-4" />
-              {t("Add modules")}
-              <ArrowRight className="h-3.5 w-3.5" />
-            </button>
-          ) : (
             <button
               type="button"
               onClick={() => {
@@ -495,10 +487,10 @@ export default function MasteryTopicPage() {
                   : t("Begin first waypoint")}
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
-          )}
-        </section>
+          </section>
+        )}
 
-        <div className="mt-6 grid flex-1 grid-cols-1 items-start gap-7 lg:min-h-0 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-stretch">
+        <div className="mt-6 grid flex-1 grid-cols-1 items-start gap-7 lg:min-h-[20rem] lg:grid-cols-[minmax(0,1fr)_340px] lg:items-stretch">
           {needsRouteRepair ? (
             // A goal starts without an outline: the first session is where the
             // tutor asks about the learner and designs one with them. Writing
@@ -514,6 +506,13 @@ export default function MasteryTopicPage() {
                   ? t("Open a session and the tutor will read your materials, ask what you already know and how much time you have, then design the outline with you.")
                   : t("Open a session and the tutor will ask what you already know and how much time you have, then design the outline with you.")}
               </p>
+              {stillReading && (
+                <p role="status" className="mt-3 max-w-md text-xs leading-5 text-[var(--muted-foreground)]">
+                  {t(
+                    "Your materials are still being read, and you will be told when that is done. An outline made now covers only what has been read so far.",
+                  )}
+                </p>
+              )}
               <Link
                 onClick={() =>
                   setPendingPrompt(
@@ -676,7 +675,7 @@ export default function MasteryTopicPage() {
           confirmLabel={t("Confirm reset")}
           cancelLabel={t("Cancel")}
           busy={mutationBusy}
-          returnFocusRef={confirmTriggerRef}
+          returnFocusRef={menuButtonRef}
           onConfirm={() => void handleReset()}
           onClose={() => setConfirmAction(null)}
         />
@@ -691,7 +690,7 @@ export default function MasteryTopicPage() {
           cancelLabel={t("Cancel")}
           destructive
           busy={mutationBusy}
-          returnFocusRef={confirmTriggerRef}
+          returnFocusRef={menuButtonRef}
           onConfirm={() => void handleDelete()}
           onClose={() => setConfirmAction(null)}
         />

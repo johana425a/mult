@@ -3,8 +3,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import ReactMarkdown from "react-markdown";
-import remarkCjkFriendly from "remark-cjk-friendly";
-import remarkGfm from "remark-gfm";
 import { useTranslation } from "react-i18next";
 import "katex/dist/katex.min.css";
 import {
@@ -38,6 +36,7 @@ import {
   FORM_CONTROLS,
   hasRenderableDetailsBody,
   hasRenderableMarkdownChildren as hasRenderableChildren,
+  MARKDOWN_READING,
   markdownHeadingId as headingId,
   stripLeadingMarkdownHashes as stripLeadingHashes,
 } from "./markdown-renderer-core";
@@ -245,7 +244,7 @@ export default function RichMarkdownRenderer({
     pre: ({ children }: any) => <>{children}</>,
     code: ({ node, children }: any) => (
       <code className="rounded bg-[var(--muted)] px-1 py-0.5 font-mono text-[0.95em] text-[var(--foreground)]/90">
-        {String(children).replace(/\n$/, "")}
+        {String(children ?? "").replace(/\n$/, "")}
       </code>
     ),
     img: () => null,
@@ -441,7 +440,7 @@ export default function RichMarkdownRenderer({
     ),
     pre: ({ children }: any) => <>{children}</>,
     code: ({ node, className: blockClassName, children, ...props }: any) => {
-      const raw = String(children).replace(/\n$/, "");
+      const raw = String(children ?? "").replace(/\n$/, "");
       const langMatch = /language-([A-Za-z0-9_+#.-]+)/.exec(
         blockClassName || "",
       );
@@ -660,7 +659,7 @@ export default function RichMarkdownRenderer({
     },
     blockquote: ({ node, ...props }: any) => (
       <blockquote
-        className={`${gap} border-l-[3px] border-[var(--muted-foreground)] pl-4 italic text-[var(--muted-foreground)] [&>p]:mb-1`}
+        className={`${gap} border-l-[3px] border-[var(--muted-foreground)] pl-4 text-[var(--muted-foreground)] [&>p]:mb-1`}
         {...lineAttr(node)}
         {...props}
       />
@@ -732,10 +731,7 @@ export default function RichMarkdownRenderer({
     [fileCtx?.files],
   );
   const remarkPlugins = useMemo(() => {
-    // Without the second one, `**重点：**内容` shows its asterisks: the marker
-    // stands between a full-width mark and a letter, which plain Markdown does
-    // not accept as an end of emphasis.
-    const p: Array<any> = [remarkGfm, remarkCjkFriendly];
+    const p: Array<any> = [...MARKDOWN_READING];
     if (plugins.remarkMath) p.push(plugins.remarkMath as never);
     if (fileLinkPlugin) p.push(fileLinkPlugin as never);
     return p;
@@ -748,8 +744,10 @@ export default function RichMarkdownRenderer({
     return p;
   }, [allowHtml, enableMath, plugins.rehypeRaw, plugins.rehypeKatex]);
 
-  return (
-    <div className={`${rootClasses} ${className}`}>
+  // Reading Markdown is dear, and what is around an answer that is being
+  // written changes far more often than the text that is shown.
+  const drawn = useMemo(
+    () => (
       <ReactMarkdown
         remarkPlugins={remarkPlugins}
         rehypePlugins={rehypePlugins}
@@ -758,6 +756,9 @@ export default function RichMarkdownRenderer({
       >
         {processedContent}
       </ReactMarkdown>
-    </div>
+    ),
+    [components, processedContent, rehypePlugins, remarkPlugins],
   );
+
+  return <div className={`${rootClasses} ${className}`}>{drawn}</div>;
 }

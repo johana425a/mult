@@ -45,7 +45,7 @@ test("reference payloads are bounded before they reach the websocket", () => {
     {
       material_id: "abcdef0123456789",
       revision: 1,
-      locators: Array.from({ length: 100 }, (_, index) => index + 1),
+      locators: Array.from({ length: MAX_READING_REFERENCE_UNITS + 5 }, (_, index) => index + 1),
     },
   ]);
 

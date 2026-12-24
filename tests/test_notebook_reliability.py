@@ -17,9 +17,10 @@ sys.path.insert(0, str(ROOT))
 from deeptutor.agents.notebook import analysis_agent, summarize_agent  # noqa: E402
 from deeptutor.agents.notebook.analysis_agent import DIRECT_CHARS, NotebookAnalysisAgent  # noqa: E402
 from deeptutor.api.routers import mastery_path, notebook as notebook_router  # noqa: E402
-from deeptutor.book.agents.source_explorer import SourceExplorer  # noqa: E402
+from deeptutor.book.materials import BookMaterials  # noqa: E402
 from deeptutor.book.models import BookInputs  # noqa: E402
 from deeptutor.learning import topic_materials  # noqa: E402
+from deeptutor.learning.models import TopicSource  # noqa: E402
 from deeptutor.reading.catalog_store import ReadingCatalogStore  # noqa: E402
 from deeptutor.reading.knowledge_capture import (  # noqa: E402
     MAX_ROUTE_CHARS, mastery_source_records, organize_workspace_notes, send_workspace_to_notebook)
@@ -183,6 +184,12 @@ class SavingFromAPage(WithNotebooks):
 
 
 class TheStoredFile(WithNotebooks):
+    def test_a_notebook_named_twice_gets_the_record_once(self) -> None:
+        first, second = (self.manager.create_notebook(name)['id'] for name in ('生化', '细胞'))
+        saved = self.manager.add_record([second, first, second, 'gone', first], 'chat', 'Km', '', KM)
+        self.assertEqual(saved['added_to_notebooks'], [second, first])
+        self.assertEqual([len(self.records(notebook)) for notebook in (first, second)], [1, 1])
+
     def test_cleaning_an_old_summary_does_not_undo_a_save_in_between(self) -> None:
         notebook_id = self.manager.create_notebook('旧笔记')['id']
         self.manager.add_record([notebook_id], 'chat', '一', '', '正文', summary='x')
@@ -442,6 +449,23 @@ class NotesAsMaterial(WithNotebooks):
         self.assertIn(KM, material.full_text)
         self.assertLessEqual(len(material.full_text), 20_200)
 
+    def test_three_textbooks_leave_room_for_the_notebook_beside_them(self) -> None:
+        notebook_id = self.manager.create_notebook('生化')['id']
+        for number in range(80):
+            self.manager.add_record([notebook_id], 'chat', f'笔记{number}', '', f'{"酶。" * 1_000}\n结尾{number}。')
+        names = ('一.pdf', '二.pdf', '三.pdf')
+        sources = [TopicSource(id=name, kind='workspace_file', source_id=name, label=name, position=at)
+                   for at, name in enumerate(names)]
+        sources.append(TopicSource(id='n', kind='notebook', source_id=notebook_id, label='生化', position=3))
+        read = [source.model_copy(update={'excerpt': '糖' * 300_000, 'available': True,
+                                          'metadata': {'path': source.source_id}}) for source in sources[:3]]
+        with mock.patch('deeptutor.services.notebook.get_notebook_manager', return_value=self.manager), \
+                mock.patch.object(topic_materials, '_read_files', lambda *_: read):
+            notes = topic_materials.build_topic_materials(sources).materials[-1]
+        self.assertTrue(notes.readable)
+        for number in range(80):
+            self.assertIn(f'结尾{number}。', notes.full_text)
+
     def test_a_book_gets_the_notes_themselves_and_whole_answers(self) -> None:
         records = [{'id': f'r{n}', 'title': f'笔记{n}', 'summary': '摘要', 'output': f'{lines(120)}\n结尾{n}'}
                    for n in range(40)]
@@ -451,7 +475,7 @@ class NotesAsMaterial(WithNotebooks):
                             chat_history=[{'role': 'assistant', 'content': f'{lines(120)}\n{KM}', 'created_at': 1}])
         with mock.patch('deeptutor.services.notebook.get_notebook_manager', return_value=manager), \
                 mock.patch('deeptutor.services.notebook.notebook_manager', manager):
-            chunks = SourceExplorer._collect_non_kb_chunks(mock.Mock(), inputs)
+            chunks = BookMaterials(inputs, language='zh').chunks
         text = '\n'.join(chunk.text for chunk in chunks)
         self.assertIn('结尾39', text)
         self.assertIn(KM, text)

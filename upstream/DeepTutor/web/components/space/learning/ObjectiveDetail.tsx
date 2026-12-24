@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import InlineMarkdown from "@/components/common/InlineMarkdown";
 import type { ObjectiveReport } from "@/lib/learning-api";
 
+import { TaughtFrom } from "./TaughtFrom";
 import { formatAbsolute, formatRelative, type Translate } from "./format";
 import { reviewReason } from "@/lib/review-reason";
 
@@ -19,9 +20,11 @@ import { reviewReason } from "@/lib/review-reason";
  * far away it is.
  */
 export function ObjectiveDetail({
+  pathId,
   report,
   zh,
 }: {
+  pathId: string;
   report: ObjectiveReport;
   zh: boolean;
 }) {
@@ -31,6 +34,7 @@ export function ObjectiveDetail({
   const evidenceCount = report.evidence_count ?? evidence.length;
   return (
     <div className="mt-1 mb-2 ml-5 space-y-3 border-l border-[var(--border)] pl-3">
+      {!!report.places?.length && <TaughtFrom pathId={pathId} places={report.places} />}
       <GateBar report={report} />
 
       {report.review && (

@@ -4,14 +4,46 @@ from __future__ import annotations
 
 import hashlib
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+from deeptutor.services.llm.context_window import current_context_window
 from deeptutor.utils.model_replies import whole_number
 
+from ..context import prose_of
 from ..models import BlockType, SourceAnchor
+from ._rag_helpers import RagLookup, came_from, optional_rag_lookup
 from .base import BlockContext, BlockGenerator, GenerationFailure
 
+if TYPE_CHECKING:
+    from deeptutor.agents._shared.turn_sources import TurnSources
+
 logger = logging.getLogger(__name__)
+
+#: What an explanation calls the page and its sources, by whether the book is Chinese.
+_NAMES = {
+    True: ("本页正文", "资料原文，出处写在每段开头的方括号里"),
+    False: ("This page", "Source text, with its origin in brackets before each passage"),
+}
+
+
+def _grounds(ctx: BlockContext, found: RagLookup) -> TurnSources:
+    """What the questions are about: the page as far as it is written, and its sources.
+
+    They used to be written from the title of the chapter, and asked for things
+    that neither the page nor the textbook says.
+    """
+    from deeptutor.agents._shared.turn_sources import TurnSource, TurnSources
+
+    page, original = _NAMES[ctx.language_is_chinese]
+    sources = [
+        TurnSource("page", page, prose_of(ctx.page)),
+        TurnSource("original", original, found.text),
+    ]
+    return TurnSources(
+        [source for source in sources if source.text],
+        language=ctx.language,
+        window=current_context_window(),
+    )
 
 
 class QuizGenerator(BlockGenerator):
@@ -38,6 +70,7 @@ class QuizGenerator(BlockGenerator):
         if extra_context:
             topic = f"{topic}\n\n[Chapter context: {extra_context}]"
         topic += ctx.emphasis()
+        request = f"{topic}\n\n{ctx.wishes(brief=True)}".strip()
         question_types = [question_type] if question_type else []
 
         # Straight to QuestionPipeline. AgentCoordinator is a documented legacy
@@ -52,21 +85,22 @@ class QuizGenerator(BlockGenerator):
 
             from ..event_hub import get_book_bus
 
-            # Mirrors the facade's `_active_kb_name`: no KB when RAG is off.
-            effective_kb = ctx.primary_kb if (ctx.rag_enabled and ctx.primary_kb) else None
-            pipeline = QuestionPipeline(language=ctx.language, kb_name=effective_kb)
+            found = await optional_rag_lookup(query=ctx.about, ctx=ctx)
+            libraries = ctx.searched_bases
+            pipeline = QuestionPipeline(language=ctx.language, knowledge_bases=libraries)
             result = await pipeline.run(
                 context=UnifiedContext(
                     session_id=f"book-{ctx.book_id}",
-                    user_message=topic,
+                    user_message=request,
                     active_capability="deep_question",
-                    knowledge_bases=[effective_kb] if effective_kb else [],
+                    knowledge_bases=libraries,
                     language=ctx.language,
                 ),
-                user_message=topic,
+                user_message=request,
                 num_questions=num_questions,
                 difficulty=difficulty,
                 question_types=question_types,
+                sources=_grounds(ctx, found),
                 stream=get_book_bus(ctx.book_id),
             )
             summary = dict(result.get("summary") or {})
@@ -80,8 +114,9 @@ class QuizGenerator(BlockGenerator):
 
         return (
             {"questions": questions, "topic": topic},
-            [],
+            came_from(ctx, [found]),
             {
+                "used_rag": found.used,
                 "completed": summary.get("completed", 0),
                 "failed": summary.get("failed", 0),
                 "kb": ctx.primary_kb,

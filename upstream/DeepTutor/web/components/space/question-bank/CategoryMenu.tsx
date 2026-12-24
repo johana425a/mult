@@ -1,10 +1,9 @@
 "use client";
 
-import { calmActionError } from "@/lib/learner-copy";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, FolderPlus, Loader2, Plus } from "lucide-react";
-import { notify } from "@/lib/notifications";
+import { tellFailure } from "@/lib/done-or-told";
 import type { NotebookCategory } from "@/lib/notebook-api";
 import Tooltip from "@/shared/ui/Tooltip";
 
@@ -82,9 +81,7 @@ export default function CategoryMenu({
         // An explicit false means the caller already reported the failure.
         return (await action()) !== false;
       } catch (err) {
-        notify(calmActionError(err, "action"), {
-          tone: "error",
-        });
+        tellFailure(err, "action");
         return false;
       } finally {
         setBusy(false);

@@ -13,8 +13,9 @@ from typing import Any
 from deeptutor.utils.model_replies import first_value, passage, words
 
 from ..models import BlockType, SourceAnchor
-from ._llm_writer import llm_json
+from ._llm_writer import llm_json, metadata_of
 from ._prompts import get_book_prompt, load_book_prompts
+from ._rag_helpers import SHORT_TOKENS, came_from, optional_rag_lookup, told
 from .base import BlockContext, BlockGenerator, GenerationFailure
 
 _DATE = ("date", "time", "year", "when", "period", "日期", "时间", "年份")
@@ -50,8 +51,9 @@ class TimelineGenerator(BlockGenerator):
             chapter_title=chapter_title,
             chapter_summary=chapter_summary or none_label,
         )
+        found = await optional_rag_lookup(query=ctx.about, ctx=ctx, room=SHORT_TOKENS)
         data = await llm_json(
-            user_prompt=user_prompt + ctx.emphasis(),
+            user_prompt=ctx.request(user_prompt, told=told(found, ctx.language)),
             system_prompt=get_book_prompt(prompts, "system"),
             max_tokens=800,
             temperature=0.4,
@@ -66,8 +68,8 @@ class TimelineGenerator(BlockGenerator):
             raise GenerationFailure("LLM did not return any timeline events.")
         return (
             {"events": events},
-            [],
-            data.get("_metadata") if isinstance(data.get("_metadata"), dict) else {},
+            came_from(ctx, [found]),
+            {**metadata_of(data), "used_rag": found.used},
         )
 
 

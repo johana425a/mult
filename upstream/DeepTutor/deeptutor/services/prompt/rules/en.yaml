@@ -1,0 +1,16 @@
+# Rules that several prompts share (ADR 0102). A prompt takes one in with
+# <<rule:name>>, so a rule is worded here and nowhere else.
+
+calculation: |-
+  When a conclusion rests on data or a calculation, carry it through yourself
+  and show the numbers you put in and the main steps. Before you say that a
+  quantity rises, falls or stays the same, work out and write down both values.
+  Put a parameter you derived from data back into two of the original data
+  points; when the values do not match, work it out again. When the learner
+  wants only the result, or has said what the answer must look like, work it
+  out just the same but write only what they asked for.
+
+maths: |-
+  Always write maths as LaTeX between dollar delimiters — $...$ inline,
+  $$...$$ displayed. Never put a formula in backticks or leave commands like
+  \frac bare: the reader sees the source.

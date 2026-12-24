@@ -82,14 +82,16 @@ test('L2 same bytes at a new extraction version never inherit old completion or 
   let ledger=await createTaskLedger(profile,{resolveSource});
   await ledger.recordDocument('s','book.pdf',{ok:true,document:{sha256:'raw',unit_count:1},units:[
     {unit_index:1,char_start:0,char_end:4,total_chars:4,unit_text_sha256:'text',locator:{page:1}}]});
-  const old=(await ledger.read('s')).sources[0].path;
-  await ledger.update('s',{source_path:old,source_summary:'Version one note'});
+  assert.equal((await ledger.read('s')).sources[0].path,'book.pdf');
+  await ledger.update('s',{source_path:'book.pdf',source_summary:'Version one note'});
   assert.equal((await ledger.source('s','book.pdf')).complete,true);
   version=2;
   await ledger.recordTeaching('s',[{type:'reading',material_id:'book',material_revision:2,page:1,
     _source_binding:await resolveSource('s','book.pdf',{})}]);
   const current=await ledger.source('s','book.pdf');
   assert.equal(current.complete,false);assert.equal(current.source_summary,'');
+  assert.equal(current.earlier_versions.length,1);
+  const old=current.earlier_versions[0].source_path;
   assert.equal((await ledger.source('s',old)).complete,true);
   assert.equal((await ledger.read('s')).coverage.complete_count,0);
   ledger=await createTaskLedger(profile,{resolveSource});

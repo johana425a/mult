@@ -25,6 +25,8 @@ export interface SlideLayoutOptions {
 /** Size of the letters, and the least width at which a picture that is not very high may be shown. */
 type LayoutOptions = SlideLayoutOptions & { letters?: number; picture?: number };
 const PICTURE_WIDTHS = [420, 320] as const;
+/** How far the box a model writes for a picture may be from the picture's proportions: rounded numbers, not another shape. */
+const ROUNDED_BOX = 0.02;
 
 function validDimensions(value: ImageDimensions | undefined): value is ImageDimensions {
   return !!value && Number.isFinite(value.width) && Number.isFinite(value.height) &&
@@ -402,6 +404,28 @@ function elementBounds(element: PPTElement): Bounds {
     top: Math.min(...points.map((p) => p.y)), bottom: Math.max(...points.map((p) => p.y)) };
 }
 
+/**
+ * The part of a text box that letters can stand in: the renderer keeps 10px free on every side and
+ * leaves a gap below the last paragraph. Boxes that only touch or share these empty edges read well.
+ */
+function letterBounds(element: PPTElement): Bounds {
+  if (element.type !== 'text') return elementBounds(element);
+  const written = Math.min(element.height, textHeight(element, element.width));
+  return elementBounds({ ...element, left: element.left + 10, top: element.top + 10,
+    width: element.width - 20, height: Math.max(1, written - 20 - Math.max(5, element.paragraphSpace ?? 5)) });
+}
+
+/** Whether something was placed for the box the model wrote for this picture. In another box it would point elsewhere. */
+export function isDrawnOn(picture: PPTImageElement, elements: readonly PPTElement[]): boolean {
+  return elements.some(element => {
+    if (element === picture) return false;
+    if (picture.groupId && element.groupId === picture.groupId) return true;
+    if (element.type !== 'line') return false;
+    try { return intersects(lineBounds(element), elementBounds(picture), GENERATED_SLIDE_LAYOUT.gap); }
+    catch { return false; }
+  });
+}
+
 /** Preserve explicit groups and infer connected nodes from the native line's painted hull. */
 function layoutUnits(body: { element: PPTElement; index: number }[]): LayoutUnit[] {
   const bounds = body.map(({ element }) => elementBounds(element));
@@ -512,11 +536,14 @@ function readableDiagram(unit: LayoutUnit, options: SlideLayoutOptions): PPTElem
       return element;
     }
     if (element.type === 'image') {
-      const intrinsic = dimensionsForImage(element, options);
-      if (Math.abs(element.width / element.height - intrinsic.width / intrinsic.height) > 0.000001) {
-        throw new SlideLayoutError('SLIDE_LAYOUT_UNSUPPORTED', `Connected image ${element.id} must retain its intrinsic aspect ratio before connecting a diagram.`);
+      const intrinsic = dimensionsForImage(element, options), ratio = intrinsic.width / intrinsic.height;
+      if (!(Math.abs(element.width / element.height / ratio - 1) <= ROUNDED_BOX)) {
+        throw new SlideLayoutError('SLIDE_LAYOUT_UNSUPPORTED', `Connected image ${element.id} (left ${Math.round(element.left)}, top ${Math.round(element.top)}) must retain its intrinsic aspect ratio before connecting a diagram: with width ${Math.round(element.width)} its height is ${(element.width / ratio).toFixed(1)}.`);
       }
-      return element;
+      // Inside its box and around the same centre the picture gets its exact proportions, so a line
+      // drawn on it still meets the same place.
+      const width = Math.min(element.width, element.height * ratio), height = width / ratio;
+      return { ...element, width, height, left: element.left + (element.width - width) / 2, top: element.top + (element.height - height) / 2 };
     }
     if (element.type === 'latex') {
       const measured = sized(element, element.width, element.height, options);
@@ -537,7 +564,8 @@ function readableDiagram(unit: LayoutUnit, options: SlideLayoutOptions): PPTElem
     if ((first.type === 'image' && ['text', 'latex'].includes(second.type)) ||
       (second.type === 'image' && ['text', 'latex'].includes(first.type)) ||
       (['text', 'latex'].includes(first.type) && ['text', 'latex'].includes(second.type))) {
-      const x = elementBounds(first), y = elementBounds(second);
+      const picture = first.type === 'image' || second.type === 'image';
+      const x = picture ? elementBounds(first) : letterBounds(first), y = picture ? elementBounds(second) : letterBounds(second);
       if (Math.min(x.right, y.right) > Math.max(x.left, y.left) && Math.min(x.bottom, y.bottom) > Math.max(x.top, y.top)) {
         const label = (item: PPTElement) => item.type === 'text'
           ? textLines(item.content).join(' / ').slice(0, 120)
@@ -727,8 +755,8 @@ function pictureWithText(units: LayoutUnit[], start: number, width: number, top:
   return undefined;
 }
 
-/** Neighbours that a model placed by estimate may overlap by this much and still count as separate. */
-const TOUCH = 12;
+/** Neighbours that a model placed by estimate may overlap by this much and still count as separate: two text boxes keep 10 px free at each edge. */
+const TOUCH = 20;
 /** Parts of a page that stand below each other; within one, columns side by side that are each read downwards. */
 interface Band { rows: LayoutUnit[][][]; lefts: number[]; rights: number[] }
 
@@ -788,6 +816,20 @@ function isHeading(unit: LayoutUnit): boolean {
   return lines.length === 1 && lines[0].length <= 40 && heavy.trim().length >= lines[0].length - 1;
 }
 
+/** The units of a column line by line: short texts and formulas that were written side by side share a line. */
+function writtenLines(column: LayoutUnit[]): LayoutUnit[][] {
+  const plain = (unit: LayoutUnit) => !unit.atomic && ['text', 'latex'].includes(unit.elements[0].type);
+  const beside = ({ bounds: a }: LayoutUnit, { bounds: b }: LayoutUnit) => (a.right <= b.left + TOUCH || b.right <= a.left + TOUCH) &&
+    Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > Math.min(a.bottom - a.top, b.bottom - b.top) / 2;
+  const lines: LayoutUnit[][] = [];
+  for (const unit of column) {
+    const line = lines[lines.length - 1];
+    if (line && plain(unit) && line.every(other => plain(other) && beside(other, unit))) line.push(unit);
+    else lines.push([unit]);
+  }
+  return lines.map(line => line.sort((a, b) => a.bounds.left - b.bounds.left));
+}
+
 /**
  * One page in the arrangement it was written in: bands below each other, columns side by side, every box as
  * high as its content. Undefined when that needs more height than there is.
@@ -795,10 +837,34 @@ function isHeading(unit: LayoutUnit): boolean {
 function arrange(bands: Band[], top: number, height: number, options: LayoutOptions): { elements: PPTElement[]; height: number } | undefined {
   const { width: page, margin, gap } = GENERATED_SLIDE_LAYOUT;
   const usable = page - 2 * margin;
+  const high = (elements: PPTElement[]) => { const bounds = unionBounds(elements.map(elementBounds)); return bounds.bottom - Math.min(0, bounds.top); };
+  /** Short parts of a column that were written side by side, each as wide as it was meant to be; undefined where one of them needs the whole width. */
+  const sideBySide = (line: LayoutUnit[], width: number): PPTElement[] | undefined => {
+    const inner = width - gap * (line.length - 1), sum = line.reduce((total, { bounds }) => total + bounds.right - bounds.left, 0);
+    let left = 0;
+    try {
+      const cells = line.map(({ elements: [element], bounds }) => {
+        const wide = inner * (bounds.right - bounds.left) / sum, cell = { ...sized(element, wide, height, options), left, top: 0 };
+        left += wide + gap;
+        return cell;
+      });
+      const tallest = Math.max(...cells.map(cell => cell.height));
+      return cells.map(cell => ({ ...cell, top: (tallest - cell.height) / 2 }));
+    } catch (error) { if (!(error instanceof SlideLayoutError)) throw error; return undefined; }
+  };
   /** Units below each other in a column; a picture takes what the rest leaves. */
-  const stack = (units: LayoutUnit[], width: number, room: number, step: number): { elements: PPTElement[]; height: number; area: number } | undefined => {
+  const stack = (column: LayoutUnit[], width: number, room: number, step: number): { elements: PPTElement[]; height: number; area: number } | undefined => {
+    const joined = new Map<LayoutUnit, PPTElement[]>();
+    const units = writtenLines(column).flatMap(line => {
+      const placed = line.length > 1 ? sideBySide(line, width) : undefined;
+      if (!placed || high(placed) > line.reduce((sum, unit) => sum + sized(unit.elements[0], width, height, options).height, step * (line.length - 1))) return line;
+      joined.set(line[0], placed);
+      return [line[0]];
+    });
     const pictures = units.filter(isPicture);
     const rest = new Map(units.filter(unit => !isPicture(unit)).map(unit => {
+      const placed = joined.get(unit);
+      if (placed) return [unit, placed] as const;
       if (!unit.atomic) {
         if (unit.elements[0].type === 'table' && width < 400) throw new SlideLayoutError('SLIDE_LAYOUT_OVERFLOW', 'A table needs a wider column.');
         return [unit, [{ ...sized(unit.elements[0], width, height, options), left: 0, top: 0 }] as PPTElement[]] as const;
@@ -808,7 +874,6 @@ function arrange(bands: Band[], top: number, height: number, options: LayoutOpti
       const dx = (width - bounds.right + bounds.left) / 2 - bounds.left;
       return [unit, drawn.map(element => ({ ...element, left: element.left + dx, top: element.top - bounds.top }))] as const;
     }));
-    const high = (elements: PPTElement[]) => { const bounds = unionBounds(elements.map(elementBounds)); return bounds.bottom - Math.min(0, bounds.top); };
     const taken = [...rest.values()].reduce((sum, elements) => sum + high(elements), 0) + step * Math.max(0, units.length - 1);
     if (taken > room) return undefined;
     let cursor = 0, area = 0;
@@ -925,17 +990,65 @@ function arrangePages(bands: Band[], top: number, height: number, options: Layou
  * left-over line tears an explanation apart and makes the narration say things twice.
  */
 export function layoutGeneratedSlidePages(content: GeneratedSlideContent, options: SlideLayoutOptions = {}): GeneratedSlideContent[] {
+  const pages = layOut(content, options);
+  const corner = pages.length > 1 ? besideTitle(content.elements) : undefined;
+  if (!corner) return pages;
+  try {
+    const compact = layOut(content, options, corner);
+    return compact.length < pages.length ? compact : pages;
+  } catch (error) { if (!(error instanceof SlideLayoutError)) throw error; return pages; }
+}
+
+function titleOf(elements: PPTElement[]): number {
+  return elements.findIndex((element) => element.type === 'text' && element.top <= 130 &&
+    maximumFont(element.content) >= 28 && !elements.some((other) => other !== element &&
+      ((element.groupId && element.groupId === other.groupId) ||
+        (other.type === 'line' && intersects(elementBounds(element), lineBounds(other), GENERATED_SLIDE_LAYOUT.gap)))));
+}
+
+/** The one formula or short text that was written to the right of the title. Set below it, it needs a line of the page for itself. */
+function besideTitle(elements: PPTElement[]): PPTElement | undefined {
+  const title = elements[titleOf(elements)];
+  if (!title) return undefined;
+  const { right, top, bottom } = elementBounds(title);
+  const found = elements.filter(element => {
+    if (element === title || !['text', 'latex'].includes(element.type) || element.groupId) return false;
+    const bounds = elementBounds(element), middle = (bounds.top + bounds.bottom) / 2;
+    return bounds.left >= right - TOUCH && middle > top && middle < bottom;
+  });
+  return found.length === 1 ? found[0] : undefined;
+}
+
+/** The width at which a text still has as few lines as across the whole page. */
+function leastWidth(element: PPTTextElement, usable: number): number {
+  const readable = readableText(element), height = textHeight(readable, usable);
+  let width = usable / 3;
+  while (width < usable && textHeight(readable, width) > height) width += 10;
+  return Math.min(width, usable);
+}
+
+/** In the largest letters that its place beside the title allows. */
+function besideAt(element: PPTElement, width: number, height: number, options: SlideLayoutOptions): LaidOutElement {
+  for (const letters of LETTER_SIZES) {
+    try { return sized(structuredClone(element), width, height, { ...options, letters }); }
+    catch (error) { if (!(error instanceof SlideLayoutError) || letters === LETTER_SIZES[LETTER_SIZES.length - 1]) throw error; }
+  }
+  throw new SlideLayoutError('SLIDE_LAYOUT_OVERFLOW', `Element ${element.id} does not fit beside the title.`);
+}
+
+/** `corner` stays beside the title of the first page; everything else is the body. */
+function layOut(content: GeneratedSlideContent, options: SlideLayoutOptions, corner?: PPTElement): GeneratedSlideContent[] {
   const { width, height, margin, edge, gap } = GENERATED_SLIDE_LAYOUT;
   const usableWidth = width - 2 * margin;
   const bottom = height - edge;
-  const originals = structuredClone(content.elements);
-  const titleIndex = originals.findIndex((element) => element.type === 'text' && element.top <= 130 &&
-    maximumFont(element.content) >= 28 && !originals.some((other) => other !== element &&
-      ((element.groupId && element.groupId === other.groupId) ||
-        (other.type === 'line' && intersects(elementBounds(element), lineBounds(other), gap)))));
-  const title = titleIndex >= 0 ? sized(originals[titleIndex], usableWidth, bottom - edge, options) : undefined;
+  const originals = structuredClone(corner ? content.elements.filter(element => element !== corner) : content.elements);
+  const titleIndex = titleOf(originals);
+  const titleWidth = corner ? leastWidth(originals[titleIndex] as PPTTextElement, usableWidth) : usableWidth, cornerWidth = usableWidth - titleWidth - gap;
+  const title = titleIndex >= 0 ? sized(originals[titleIndex], titleWidth, bottom - edge, options) : undefined;
+  const beside = corner && besideAt(corner, cornerWidth, bottom - edge, options);
+  const head = Math.max(title?.height ?? 0, beside?.height ?? 0);
   // The title's own box already ends with free space.
-  const bodyTop = title ? edge + title.height + gap / 4 : edge;
+  const bodyTop = title ? edge + head + gap / 4 : edge;
   const bodyHeight = bottom - bodyTop;
   if (bodyHeight <= 0) throw new SlideLayoutError('SLIDE_LAYOUT_OVERFLOW', 'Slide title does not fit at a readable size.');
   const body = originals.map((element, index) => ({ element, index }))
@@ -944,6 +1057,7 @@ export function layoutGeneratedSlidePages(content: GeneratedSlideContent, option
   const units = layoutUnits(body);
   const titled = (pages: PPTElement[][]) => pages.map((elements, index): GeneratedSlideContent => ({ ...content, continuationSlides: undefined, elements: [
     ...(title ? [{ ...structuredClone(title), left: margin, top: edge, id: index ? `${title.id}_continued_${index + 1}` : title.id }] : []),
+    ...(beside && !index ? [{ ...beside, left: width - margin - cornerWidth, top: edge + (head - beside.height) / 2 }] : []),
     ...elements.map(element => plotOf(element) ? plotAt(element as PlottedImage) : element)] }));
   if (!units.length) return titled([[]]);
   // Keep a legible, nonoverlapping authored arrangement. Flattening an already

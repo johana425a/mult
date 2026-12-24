@@ -66,8 +66,11 @@ build frontend
 | Assemble and build installer | 実行環境を組み立て、使わない同梱ファイルを外し（[ADR 0027](adr-0027-unused-payload.md)）、実行時に読み込むパッケージがそろっていることを確かめ（[ADR 0028](adr-0028-runtime-packages.md)）、同梱の Python で `installer/build_standalone_release.py --candidate-only` を実行します。インストーラーの自己診断までをこのジョブで行います。 |
 | Installer folder choice (compiled) | インストーラーをコンパイルし、フォルダーの選択、12 言語の文言、ショートカット、署名後の構造を確認します。画面の描画結果は `installer-previews` に保存します。 |
 | Install, start, health, stop, uninstall | 新しいランナーで自己診断、空のフォルダーへの導入（`--install-to <folder> --no-launch`）、`installer/competition_self_check.py`、`Start-DeepSteam.ps1 -NoBrowser`、各サービスの応答確認、停止と再起動、機能の確認（`.github/ci/feature_probe.py`）、停止、アンインストール画面の操作を順に行います。`.github/ci/payload_trace.py` は、その間に開かれたファイルを記録します。 |
-| Upgrade from r11.6.8 / r11.7 keeps learner data | 公開中の r11.6.8 と r11.7 を、それぞれ別のランナーにインストールして合成の学習データを作り、候補版を隣に入れて起動します。データの引き継ぎと、旧版が変わっていないことを確認します。合格しないと下書きのリリースは作成されません。 |
+| Upgrade from r11.6.8 / r11.7 keeps learner data | 公開中の r11.6.8 と r11.7 を、それぞれ別のランナーにインストールして合成の学習データを作り、候補版を隣に入れて起動します。データの引き継ぎと、旧版が変わっていないことを確認します。r11.7 からは、引き継ぎを途中で止める確認も三つ行います（複製中に旧版のファイルが変わる場合、引き継ぎのプロセスが一度終了する場合、やり直しのプロセスも終了する場合）。止まった後に新しい版で記録を書き、もう一度起動して、新しい記録が残っていることを確かめます（`.github/ci/upgrade_interrupt.py`）。合格しないと下書きのリリースは作成されません。 |
 | Time two installers on one runner | `reuse_run` と `compare_run` の両方に実行 ID を指定したときだけ、このジョブを動かします。2 つのインストーラーを同じランナーに交互に入れ、導入、起動、停止の時間を `.github/ci/windows_compare.ps1` で測ります。ランナーでは止まっている Windows Defender の監視を有効にした場合も、家庭の PC に近い条件として測ります。このときは、Defender が時間をかけたファイルの一覧も記録します。ランナーの速さは実行ごとに 2 倍ほど違うため、別々の実行の時間どうしは比べません。 |
+| Upgrade from the installer of run … keeps learner data | `older_run` に実行 ID を指定したときだけ動きます。公開していない版（例：r11.8.1）のインストーラーを、その版を作った実行から受け取り、同じアップグレード検査を行います。`reuse_run` も指定すると、作り直さずに既存の候補を検査します。このときは、公開版からのアップグレード検査と導入の検査は行いません。 |
+
+導入とアップグレードの検査は、家庭の PC と同じ条件にします。GitHub のランナーは 260 文字以上のファイルの場所を受け付けますが、設定を変えていない Windows は受け付けません。そこで、検査の前に `LongPathsEnabled` を無効にします。導入の検査では、D ドライブのない PC でセットアップが選ぶ `%LOCALAPPDATA%\Programs\DeepSteam` に入れます（[ADR 0034](adr-0034-deeptutor-upstream-fixes.md)）。
 
 ビルドしたインストーラーを使うジョブは、すべて `.github/ci/installer_artifact.py` で受け取ります。GitHub が記録した SHA-256 と照合し、途中で切れていれば 3 回まで受け取り直し、それでもそろわなければ、その場で失敗します。壊れたダウンロードを、インストーラーの不具合と取り違えないためです。
 
@@ -89,7 +92,15 @@ build frontend
 
 `.github/workflows/backend-tests.yml` は、`main` へのプッシュとプルリクエストで、インストーラーと同じ Python 実行環境を使って Windows でテストを実行します。テストはファイルごとに別のプロセスで動かし、結果を `backend-test-results` に 7 日間保存します。手動実行では `paths` で対象を絞れます。
 
-同じワークフローの `Chat page suites` は、会話画面の型検査、部品とライブラリのテスト、画面とバックエンドの対応を確かめる `tests/*.test.mjs` を Linux で実行します。Harness の実行環境が必要な `.test.mjs` は対象に含めません。
+同じワークフローのほかのジョブは次のとおりです。
+
+| ジョブ | 内容 |
+| --- | --- |
+| `Host and desktop suites` | `integration/harness`、`desktop`、`tests` の `.test.mjs` と `.test.cjs` を、インストーラーと同じ Python と Harness を使って Windows で実行します。結果は `host-test-results` に 7 日間保存します |
+| `Classroom suites` | OpenMAIC の `pnpm test` を Linux で実行します |
+| `Chat page suites` | 会話画面の型検査、部品とライブラリのテスト、画面とバックエンドの対応を確かめる `tests/*.test.mjs` の 7 ファイルを Linux で実行します |
+
+`tests`、`integration`、`desktop`、`installer`、`scripts`、`reports`、`upstream/DeepTutor/deeptutor` に置いた新しいテストは、ファイル名が `test_*.py`、`*.test.mjs`、`*.test.cjs` の形なら自動的に対象になります。`tests/*.test.cjs` の 8 ファイルは、初期のビルド済み画面をファイル名のハッシュで読むため、今のビルドでは動きません。対象から外したファイルの一覧は `.github/ci/backend_tests.py` にあります。DeepSeekHarness の公式版に付属するテストは実行していません。
 
 ## 自動確認の対象外
 

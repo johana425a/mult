@@ -24,6 +24,8 @@ async function fixture({ stuck = false, hangCancel = false, cancelGraceMs = 120 
     async events(id, { after_seq = -1 } = {}) {
       if (workspaces.gate) { const wait = workspaces.gate; workspaces.gate = null; await wait; }
       const s = sessions.get(id);
+      if (!s) throw new Error('workspace_session_unknown');
+      if (s.unreadable) throw s.unreadable;
       return { session: { status: s.status }, events: s.events.filter(e => e.seq > after_seq), next_seq: s.events.length - 1 };
     },
     async turn(id, payload) {
@@ -101,6 +103,58 @@ test('a turn that failed on the learning side ends resumable, keeps its session 
     f.workspaces.finish(first.session_id);
     const done = await until(async () => { const t = (await f.tasks.get(first.id, 'learner')).task; return t.status === 'completed' && t; });
     assert.equal(done.stop_failure, undefined);
+  } finally { await f.tasks.close(); }
+});
+
+test('Continue below an answer that broke off tells the model what the page already shows', async () => {
+  const f = await fixture();
+  try {
+    const request = (turn, parent, rows = []) => ({ surface: 'chat', context_ref: 'ref-' + turn, tools: [],
+      binding_identity: { owner: 'learner', workspace: 'native-one', conversation: 'conversation-1' }, history: JSON.stringify(rows),
+      native_branch: { turn, path: 'p-' + turn, ...(parent ? { parent_turn: parent, parent_path: 'p-' + parent } : {}) } });
+    const before = [{ role: 'user', content: 'Hello' }, { role: 'assistant', content: 'EARLIER ANSWER' }];
+    const { task: first } = await f.tasks.create({ ...f.request, native_workspace_id: 'native-one', task_key: 'one', interaction: request('t1', null, before) });
+    const fail = async count => {
+      await until(() => f.turns.length === count, 'turn ' + count);
+      f.workspaces.finish(f.turns[count - 1].id, 'error');
+      await until(async () => (await f.tasks.get(first.id, 'learner')).task.status === 'failed', 'failed ' + count);
+    };
+    await fail(1);
+    // The same turn tries again: the page takes the broken text back, so the
+    // whole answer is wanted, and an earlier answer is not an unfinished one.
+    await f.tasks.resume(first.id, 'learner', request('t1', null, before));
+    await fail(2);
+    assert.doesNotMatch(f.turns[1].payload.text, /unfinished_answer|EARLIER/);
+    // The learner presses Continue, and the first try of that turn fails too.
+    const shown = [...before, { role: 'user', content: 'Build the notes' }, { role: 'assistant', content: 'First, the membrane is' }];
+    const next = request('t2', 't1', shown);
+    const { task } = await f.tasks.resume(first.id, 'learner', next);
+    assert.equal(task.unfinished_answer, undefined, 'the text is not part of the public task');
+    await fail(3);
+    await f.tasks.resume(first.id, 'learner', next);
+    await until(() => f.turns.length === 4);
+    for (const turn of f.turns.slice(2)) {
+      assert.match(turn.payload.text, /<unfinished_answer>\nFirst, the membrane is\n<\/unfinished_answer>/);
+      assert.match(turn.payload.text, /Original task:\nBuild the notes$/);
+    }
+  } finally { await f.tasks.close(); }
+});
+
+test('a very long unfinished answer reaches the model with its beginning, its end and the size of the gap', async () => {
+  const f = await fixture();
+  try {
+    const request = (turn, parent, history) => ({ surface: 'chat', context_ref: turn, tools: [], history,
+      binding_identity: { owner: 'learner', workspace: 'native-one', conversation: 'conversation-1' },
+      native_branch: { turn, path: turn, ...(parent ? { parent_turn: parent, parent_path: parent } : {}) } });
+    const { task } = await f.tasks.create({ ...f.request, native_workspace_id: 'native-one', task_key: 'one', interaction: request('t1', null, '[]') });
+    await until(() => f.turns.length === 1); f.workspaces.finish(f.turns[0].id, 'error');
+    await until(async () => (await f.tasks.get(task.id, 'learner')).task.status === 'failed');
+    const content = 'START' + 'x'.repeat(20000) + 'END';
+    await f.tasks.resume(task.id, 'learner', request('t2', 't1', JSON.stringify([{ role: 'assistant', content }])));
+    await until(() => f.turns.length === 2);
+    const { text } = f.turns[1].payload;
+    assert.match(text, /START/); assert.match(text, /END\n<\/unfinished_answer>/);
+    assert.match(text, /\[\.\.\. 8008 characters left out here \.\.\.\]/);
   } finally { await f.tasks.close(); }
 });
 
@@ -209,5 +263,116 @@ test('Continue after a Stop that gave up waiting: the old driver cannot cancel t
     assert.equal(done.error, undefined);
     await delay(60);
     assert.equal((await f.tasks.get(first.id, 'learner')).task.status, 'completed');
+  } finally { await f.tasks.close(); }
+});
+
+// ADR 0108. DeepTutor keeps the conversation; the Host's record of it can be
+// set aside by a move or damaged on the disk.
+const childOf = (turn, parent) => ({ turn, path: 'p-' + turn, ...(parent ? { parent_turn: parent, parent_path: 'p-' + parent } : {}) });
+async function converse(f, turn, parent, { finish = true, ...extra } = {}) {
+  const before = f.turns.length;
+  const { task } = await f.tasks.create({ ...f.request, task_key: turn, text: 'question ' + turn,
+    interaction: { surface: 'chat', runtime_context: 'NOW', native_branch: childOf(turn, parent), ...extra } });
+  const ended = await until(async () => {
+    const t = (await f.tasks.get(task.id, 'learner').catch(() => ({ task: {} }))).task;
+    return (f.turns.length > before || t.status === 'failed') && { ...t, id: task.id };
+  }, 'turn ' + turn);
+  if (f.turns.length === before) return { task: ended };
+  const call = f.turns.at(-1);
+  if (finish) {
+    f.workspaces.finish(call.id);
+    await until(async () => (await f.tasks.get(task.id, 'learner')).task.status === 'completed', 'end of ' + turn);
+  }
+  return { task: ended, session: call.id, text: call.payload.text, context: call.payload.task_context.interaction.runtime_context };
+}
+const said = JSON.stringify([{ role: 'user', content: 'Answer in 60 characters.' }, { role: 'assistant', content: 'Yes.' }]);
+
+test('a conversation whose stored session is gone goes on from what the learner sees', async () => {
+  for (const lose of [f => f.sessions.clear(),
+    f => { f.sessions.get('session-1').unreadable = Object.assign(new Error('session "session-1": stored log is corrupt'), { name: 'SessionPersistenceCorruptionError' }); }]) {
+    const f = await fixture();
+    try {
+      const first = await converse(f, 't1');
+      lose(f);
+      f.sessions.set('session-0', { events: [], status: 'idle' }); // another conversation, never touched
+      const second = await converse(f, 't2', 't1', { history: said, history_summary: 'OLDER' });
+      assert.notEqual(second.session, first.session);
+      assert.match(second.context, /Visible conversation before[^]*Answer in 60 characters\.[^]*Summary of the conversation before those messages:\nOLDER\n\nNOW$/);
+      assert.equal(second.text, 'question t2');
+      // The new session is the conversation's own from now on.
+      const third = await converse(f, 't3', 't2', { history: said, history_summary: 'OLDER' });
+      assert.equal(third.session, second.session);
+      assert.equal(third.context, 'NOW', 'nothing is told twice');
+    } finally { await f.tasks.close(); }
+  }
+});
+
+test('the summary meant for the lost session is not told twice', async () => {
+  const f = await fixture();
+  try {
+    const rows = JSON.stringify(Array.from({ length: 60 }, (_, n) => ({ role: n % 2 ? 'assistant' : 'user', content: `row-${n} ` + 'x'.repeat(900) })));
+    const position = { learner_messages: 40, summarised: 10 };
+    await converse(f, 't1', null, { history: rows, history_summary: 'SUMMARY-A', history_position: position });
+    f.sessions.clear();
+    f.sessions.set('session-0', { events: [], status: 'idle' });
+    const next = await converse(f, 't2', 't1', { history: rows, history_summary: 'SUMMARY-B', history_position: position });
+    assert.equal(next.context.split('SUMMARY-B').length, 2, next.context.slice(0, 200));
+    assert.match(next.context, /row-59[^]*SUMMARY-B\n\nNOW$/);
+    assert.doesNotMatch(next.context, /has not seen in full/);
+    // What this seed left out still reaches the new session later.
+    const later = await converse(f, 't3', 't2', { history: rows, history_summary: 'SUMMARY-C', history_position: { learner_messages: 42, summarised: 30 } });
+    assert.match(later.context, /has not seen in full:\nSUMMARY-C\n\nNOW$/);
+  } finally { await f.tasks.close(); }
+});
+
+test('Continue finishes a task whose stored session is gone', async () => {
+  const f = await fixture();
+  try {
+    await converse(f, 't1');
+    const second = await converse(f, 't2', 't1', { history: said, finish: false });
+    const running = await until(async () => { const t = (await f.tasks.get(second.task.id, 'learner')).task; return t.status === 'running' && t; });
+    await f.tasks.cancel(running.id, 'learner', { stop_reason: TURN_FAILED_STOP, run_id: running.run_id });
+    f.sessions.clear();
+    f.sessions.set('session-0', { events: [], status: 'idle' });
+    await f.tasks.resume(running.id, 'learner');
+    await until(() => f.turns.length === 3, 'the resumed turn');
+    const { id, payload } = f.turns.at(-1);
+    assert.notEqual(id, running.session_id);
+    assert.match(payload.text, /Resume the previous task[^]*question t2/);
+    assert.match(payload.task_context.interaction.runtime_context, /Answer in 60 characters\.[^]*NOW$/);
+    // It is lost once more: the visible conversation is still told only once.
+    const again = await until(async () => { const t = (await f.tasks.get(running.id, 'learner')).task; return t.status === 'running' && t; });
+    await f.tasks.cancel(again.id, 'learner', { stop_reason: TURN_FAILED_STOP, run_id: again.run_id });
+    f.sessions.clear();
+    f.sessions.set('session-0', { events: [], status: 'idle' }); f.sessions.set('session-00', { events: [], status: 'idle' });
+    await f.tasks.resume(running.id, 'learner');
+    await until(() => f.turns.length === 4, 'the turn resumed again');
+    assert.equal(f.turns.at(-1).payload.task_context.interaction.runtime_context.split('Answer in 60 characters').length, 2);
+  } finally { await f.tasks.close(); }
+});
+
+test('a session that is only in use, a workspace that is away and pages without a conversation keep their session', async () => {
+  const f = await fixture();
+  try {
+    const first = await converse(f, 't1');
+    const lost = f.sessions.get(first.session);
+    lost.unreadable = Object.assign(new Error('session "session-1" is already owned by an active write handle'), { name: 'SessionAlreadyOwnedError' });
+    const busy = await converse(f, 't2', 't1', { history: said });
+    assert.equal(busy.task.status, 'failed');
+    assert.equal(f.sessions.size, 1, 'no second session beside a whole one');
+    // The folder of the workspace is on a drive that is not connected.
+    f.sessions.delete(first.session);
+    const create = f.workspaces.createSession;
+    f.workspaces.createSession = async () => { throw Object.assign(new Error('ENOENT: no such file or directory'), { code: 'ENOENT' }); };
+    const { task } = await f.tasks.create({ ...f.request, conversation_id: 'conversation-2', task_key: 'other', continuation_task_id: first.task.id,
+      interaction: { surface: 'chat', history: said, native_branch: childOf('t9') } });
+    const away = await until(async () => (await f.tasks.list('learner')).tasks.find(t => t.id === task.id && t.status === 'failed'));
+    assert.equal(away.error_code, 'ENOENT');
+    assert.equal(away.session_id, first.session, 'the session is found again when the drive is back');
+    f.workspaces.createSession = create;
+    // A page that sends no conversation has nothing to begin a new session from.
+    const { task: plain } = await f.tasks.create({ ...f.request, conversation_id: 'conversation-3', task_key: 'plain', continuation_task_id: first.task.id });
+    const failed = await until(async () => (await f.tasks.list('learner')).tasks.find(t => t.id === plain.id && t.status === 'failed'));
+    assert.match(failed.error.message, /workspace_session_unknown/);
   } finally { await f.tasks.close(); }
 });

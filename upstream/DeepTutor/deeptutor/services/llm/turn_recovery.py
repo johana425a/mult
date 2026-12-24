@@ -76,6 +76,11 @@ _TRANSIENT_CODES = frozenset(
         "econnrefused",
         "epipe",
         "model_overloaded",
+        # The names of the Host's own library.
+        "rate_limit",
+        "server",
+        "timeout",
+        "empty_response",
         "server_shutdown",
         "worker_lost",
         "lease_lost",
@@ -101,9 +106,19 @@ _AUTH_CODES = frozenset(
         # The Host's names for a refused key or a missing sign-in.
         "auth",
         "invalid_credential",
+        "account_token_invalid",
+        "missing_credential",
     }
 )
-_QUOTA_CODES = frozenset({"insufficient_quota", "insufficient_balance", "billing_hard_limit_reached"})
+_QUOTA_CODES = frozenset(
+    {
+        "insufficient_quota",
+        "insufficient_balance",
+        "billing_hard_limit_reached",
+        "quota",
+        "account_quota",
+    }
+)
 
 _AUTH_MARKERS = (
     "login expired",
@@ -120,17 +135,30 @@ _AUTH_MARKERS = (
     # integration/model_failures.py; the Host passes on only its message.
     "account needs authorization",
 )
-_QUOTA_MARKERS = (
-    "insufficient quota",
-    "insufficient_quota",
-    "insufficient balance",
-    "insufficient_balance",
-    "usage quota exceeded",
-    "quota exceeded",
-    "exceeded your current quota",
-    "billing",
-    "余额不足",
-    "a usage limit for this account",
+#: An account with nothing left, or a plan that has ended, whatever the status says: Alibaba Cloud answers
+#: with 400, Volcengine, SiliconFlow and most relays with 403, GLM with the 429 of a limit that passes.
+#: The words are those of their error pages. The same as in integration/harness/model_failures.mjs.
+_USED_UP = re.compile(
+    r"insufficient[ _](?:user[ _])?(?:quota|balance|credits?|funds)|(?:balance|quota) is (?:insufficient|not enough)"
+    r"|(?<!disk )quota exceeded|exceeded_current_quota|exceeded your current quota|requires billing|credit balance|a usage limit for this account"
+    r"|overdue|arrear|in good standing|unpaid fees|free tier of the model has been exhausted"
+    r"|key limit exceeded|set usage limit|budgetlimitexceeded|free-models-per-day"
+    r"|欠费|余额不足|额度不足|额度已|额度失败|使用上限|套餐已|订阅套餐|公平使用策略"
+    r"|usage[ _]limit (?:has been )?reached|limit exhausted|(?:subscription|package) has expired|plan does not yet include|fair usage policy"
+)
+#: With the status of a limit these mean the same. Elsewhere they are too common.
+_OF_AN_ACCOUNT = re.compile(r"quota|balance|billing|余额")
+_OF_A_DAY = re.compile(r"per[ -]?day|\b[rt]pd\b|daily|每日|每天")
+#: Limits that pass by themselves although they speak of a quota: of requests at one time, of a minute
+#: (Gemini), and of Alibaba Cloud, which has the sentence of OpenAI's empty account for it.
+_PASSING = re.compile(
+    r"concurren|simultaneous|并发|同时请求|per ?minute|每分钟"
+    r"|(?<!free )(?<!hour )(?<!week )(?<!month )allocated quota exceeded"
+    r"|current quota.*(?:aliyun|alibabacloud|qwencloud)",
+    re.DOTALL,
+)
+_WAIT = re.compile(
+    r"(?:retry|try again) (?:in|after) (?:(\d+)h)?(?:(\d+)m(?!s))?(?:(\d+(?:\.\d+)?) ?(ms|s)(?:ec(?:ond)?s?)?\b)?"
 )
 _STRONG_REJECT_MARKERS = (
     "invalid_request",
@@ -244,6 +272,40 @@ _STATUS_PATTERNS = (
 # ---------------------------------------------------------------------------
 
 
+def stated_wait(words: str) -> float | None:
+    """Seconds that the text itself asks to wait: "Please retry in 34.2s", "try again after 26 seconds"."""
+    for hours, minutes, number, unit in _WAIT.findall(words):
+        if hours or minutes or number:
+            seconds = float(number or 0) / (1000 if unit == "ms" else 1)
+            return int(hours or 0) * 3600 + int(minutes or 0) * 60 + seconds
+    return None
+
+
+def is_used_up(words: str) -> bool:
+    """Whether a refused account has to be topped up, or passes by itself (lower-case *words*).
+
+    Gemini calls its limit per minute a quota too, and names a wait of half a
+    minute even when the allowance of the day is used up. Only the name of the
+    limit tells them apart; without a name, a stated wait does.
+    """
+    wait = stated_wait(words)
+    if _OF_A_DAY.search(words):
+        return wait is None or bool(_USED_UP.search(words) or _OF_AN_ACCOUNT.search(words))
+    if _PASSING.search(words) or wait is not None:
+        return False
+    return bool(_USED_UP.search(words) or _OF_AN_ACCOUNT.search(words))
+
+
+def names_used_up_account(words: str) -> bool:
+    """Whether the text alone says so, without the status of a limit."""
+    return bool(_USED_UP.search(words))
+
+
+def is_empty_account(status: int | None, words: str) -> bool:
+    """Whether a service refused because the account has nothing left (lower-case *words*)."""
+    return status == 402 or (names_used_up_account(words) or status == 429) and is_used_up(words)
+
+
 def exception_chain(exc: BaseException | None, limit: int = 8) -> list[BaseException]:
     chain: list[BaseException] = []
     current = exc
@@ -331,7 +393,7 @@ def classify_failure(
     if status is None:
         status = status_code_of(exc) or status_from_text(words)
 
-    if any(marker in words for marker in _QUOTA_MARKERS) or status == 402:
+    if is_empty_account(status, words):
         return QUOTA
     if status in _AUTH_STATUSES or any(marker in words for marker in _AUTH_MARKERS):
         return AUTH
@@ -514,9 +576,9 @@ _MESSAGES: dict[str, dict[str, str]] = {
         "ja": "モデルのアカウントまたは API キーが認証されませんでした。モデル設定でアカウントを再接続するかキーを確認してから「再試行」を押してください。質問は保存されています。",
     },
     "quota": {
-        "en": "The model service has reached its usage limit for now. Your question is saved; check the account or press Retry a little later.",
-        "zh": "模型服务暂时达到了用量上限。你的问题已经保存，请检查账号额度，或稍后点「重试」。",
-        "ja": "モデルサービスの利用上限に達しました。質問は保存されています。アカウントを確認するか、少し後で「再試行」を押してください。",
+        "en": "The model account has run out of balance or reached its usage limit. Your question is saved; top up with the provider or wait for the limit to reset, then press Retry.",
+        "zh": "这个模型账号的余额用完了，或者到了用量上限。你的问题已经保存，到服务商的网站充值或等额度恢复后，点「重试」继续。",
+        "ja": "モデルのアカウントの残高がなくなったか、利用上限に達しました。質問は保存されています。提供元のサイトで残高を補充するか、上限が戻ってから「再試行」を押してください。",
     },
     "image_unsupported": {
         "en": "The current model cannot read images. Choose a model that supports images, or send the question without the image.",
@@ -547,6 +609,10 @@ INPUT_REQUIRED = "input_required"
 CONTENT_TOO_LONG = "content_too_long"
 MODEL_NOT_FOUND = "model_not_found"
 MODEL_REQUIRED = "model_selection_required"
+CERTIFICATE_REFUSED = "model_tls_failed"
+SPENDING_LIMIT = "spending_limit_reached"
+MODEL_DECLINED = "model_declined"
+TOOLS_UNSUPPORTED = "model_tools_unsupported"
 
 CAUSE_RETRYABLE: dict[str, bool] = {
     # The material changed under the request: retrying the same request
@@ -565,6 +631,12 @@ CAUSE_RETRYABLE: dict[str, bool] = {
     MODEL_NOT_FOUND: True,
     # The learner chooses a model, then sends the same message.
     MODEL_REQUIRED: True,
+    # The learner corrects the clock or the proxy, or raises the limit, then retries.
+    CERTIFICATE_REFUSED: True,
+    SPENDING_LIMIT: True,
+    # The learner chooses another model, then retries; the same model declines again.
+    MODEL_DECLINED: True,
+    TOOLS_UNSUPPORTED: True,
 }
 CAUSE_CODES = frozenset(CAUSE_RETRYABLE)
 
@@ -585,12 +657,16 @@ _CAUSE_ALIASES: dict[str, str] = {
     INPUT_REQUIRED: INPUT_REQUIRED,
     CONTENT_TOO_LONG: CONTENT_TOO_LONG,
     "context_window_exceeded": CONTENT_TOO_LONG,
+    "model_context_exceeded": CONTENT_TOO_LONG,
     MODEL_NOT_FOUND: MODEL_NOT_FOUND,
     MODEL_REQUIRED: MODEL_REQUIRED,
     # The chosen model disappeared, or cannot run a turn, after it was admitted.
     "model_selection_unavailable": MODEL_REQUIRED,
     "model_not_allowed": MODEL_REQUIRED,
-    "model_tools_unsupported": MODEL_REQUIRED,
+    CERTIFICATE_REFUSED: CERTIFICATE_REFUSED,
+    SPENDING_LIMIT: SPENDING_LIMIT,
+    MODEL_DECLINED: MODEL_DECLINED,
+    TOOLS_UNSUPPORTED: TOOLS_UNSUPPORTED,
 }
 #: Codes whose cause may still be retried inside the turn (a Host that is
 #: briefly restarting). Every other named cause ends the attempt at once:
@@ -645,6 +721,26 @@ _CAUSE_MESSAGES: dict[str, dict[str, str]] = {
         "en": "No model is ready for this conversation. Choose a model, or connect one in Settings, then send your message again; its text is kept.",
         "zh": "这个对话还没有可用的模型。请先选择一个模型，或到「设置」里连接一个，然后重新发送；消息内容已经保留。",
         "ja": "この会話で使えるモデルがありません。モデルを選ぶか、「設定」で接続してから、もう一度送信してください。メッセージの内容は残っています。",
+    },
+    CERTIFICATE_REFUSED: {
+        "en": "The secure connection to the model could not be verified. Check this computer's date and time and its proxy or security software, then press Retry; your question is saved.",
+        "zh": "和模型服务的安全连接没有通过验证。请检查电脑的日期和时间，以及代理或安全软件，然后点「重试」；你的问题已经保存。",
+        "ja": "モデルとの安全な接続を確認できませんでした。パソコンの日付と時刻、プロキシやセキュリティソフトを確認してから「再試行」を押してください。質問は保存されています。",
+    },
+    SPENDING_LIMIT: {
+        "en": "This month's model cost has reached the limit you set. Raise the limit under Usage statistics in Settings, or choose a model without a list price, then press Retry; your question is saved.",
+        "zh": "这个月的模型花费已经到了你设定的上限。请在「设置」的用量统计里调高上限，或者换一个没有标价的模型，然后点「重试」；你的问题已经保存。",
+        "ja": "今月のモデル利用額が、設定した上限に達しました。「設定」の使用量統計で上限を上げるか、価格表にないモデルを選んでから「再試行」を押してください。質問は保存されています。",
+    },
+    MODEL_DECLINED: {
+        "en": "The model's safety check stopped this answer, and the same words will probably be stopped again. Word the question differently, or choose another model and press Retry; your question is saved.",
+        "zh": "模型的安全检查拦下了这次回答，用同样的说法再问，多半还会被拦下。换个说法再问，或者换一个模型后点「重试」；你的问题已经保存。",
+        "ja": "モデルの安全確認が、この回答を止めました。同じ言い方では、また止められる可能性が高いです。言い方を変えて質問するか、別のモデルを選んでから「再試行」を押してください。質問は保存されています。",
+    },
+    TOOLS_UNSUPPORTED: {
+        "en": "This model cannot call tools, and a conversation needs them to open materials and keep your learning records. Choose a model that supports tool calling, then press Retry; your question is saved.",
+        "zh": "这个模型不能调用工具，而对话要靠工具来打开资料、记录学习。请换一个支持工具调用的模型，然后点「重试」；你的问题已经保存。",
+        "ja": "このモデルはツールを呼び出せません。会話では、資料を開いたり学習を記録したりするためにツールを使います。ツールの呼び出しに対応したモデルを選んでから「再試行」を押してください。質問は保存されています。",
     },
 }
 _CAUSE_SAFE = frozenset(text for group in _CAUSE_MESSAGES.values() for text in group.values())
@@ -988,7 +1084,7 @@ _OPTIONAL_PARAMS = (
 )
 _REASONING_PARAMS = ("reasoning_effort", "reasoning", "thinking", "enable_thinking", "thinking_budget")
 _MISSING_MODEL = re.compile(
-    r"\bmodel\b[^\n]{0,160}?\b(?:not exist|not found|not available)\b|not found the model|模型不存在",
+    r"\bmodel\b[^\n]{0,160}?\b(?:not exist|not found|not available)\b|not found the model|\bunknown model\b|模型不存在",
     re.IGNORECASE,
 )
 
@@ -1004,6 +1100,18 @@ def is_oversized_request(text: str) -> bool:
     return "context" in hints and "image" not in hints
 
 
+#: How providers say it without the usual words: GLM, SiliconFlow, Volcengine, Alibaba Cloud, Gemini, xAI,
+#: Kimi, Claude, Groq, vLLM, llama.cpp. They speak of the text, so a picture beside it changes nothing.
+#: The same as in integration/harness/model_failures.mjs.
+_TOO_LONG = re.compile(
+    r"prompt (?:exceeds max length|超长)|(?:prompt_|total_|input)token\w*\W.{0,60}max_(?:model_)?seq_len"
+    r"|(?:prompt |input )token count.{0,40}exceeds|(?:model token|token length exceed model) limit"
+    r"|maximum (?:prompt|model|allowed input) length|range of input length|max message tokens"
+    r"|reduce the length of (?:the|your) (?:messages|prompt|input)|context (?:size|limit)|max input characters"
+    r"|(?:输入|提示词|内容)(?:超长|过长)|上下文(?:长度|窗口)?.{0,6}(?:超|过长)|超[过出].{0,12}上下文",
+    re.IGNORECASE,
+)
+
 # The wording differs per provider, and most messages also give the size of the
 # request. The first pattern that matches decides, so the exact ones come first.
 _CONTEXT_LIMITS = tuple(
@@ -1011,10 +1119,13 @@ _CONTEXT_LIMITS = tuple(
     for pattern in (
         r"maximum context length(?: of| is)?\s*\(?([\d,]+)",
         r"\bn_ctx\W{1,5}([\d,]+)",
-        r"(?:maximum prompt length|maximum allowed input length|maximum number of tokens allowed"
+        r"(?:maximum (?:prompt|model|allowed input) length|maximum number of tokens allowed|configured limit"
         r"|context (?:length|window|size)|token limit|exceeds the limit)(?: of| is|:)?\s*\(?([\d,]+)",
         r"input length should be \[\d+,\s*([\d,]+)\]",
         r"([\d,]+)(?: tokens?)? maximum\b",
+        r"_tokens\b.{0,60}max_seq_len\s*\(?([\d,]+)",
+        r"max_model_seq_len\w*, [\d,]+ vs ([\d,]+)",
+        r"context limit: [\d,]+ \+ [\d,]+ > ([\d,]+)",
     )
 )
 
@@ -1032,9 +1143,10 @@ def stated_context_limit(text: str) -> int | None:
 def request_hints(text: str) -> set[str]:
     words = (text or "").lower()
     hints: set[str] = set()
-    if any(m in words for m in ("image", "vision", "multimodal", "multi-modal", "picture")):
+    too_long = bool(_TOO_LONG.search(words))
+    if not too_long and any(m in words for m in ("image", "vision", "multimodal", "multi-modal", "picture")):
         hints.add("image")
-    if any(
+    if too_long or any(
         m in words
         for m in (
             "context length",

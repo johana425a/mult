@@ -91,6 +91,7 @@ from deeptutor.services.llm.context_window import resolve_effective_context_wind
 from deeptutor.services.prompt import get_prompt_manager, normalize_language
 from deeptutor.services.prompt.lookup import prompt_text as _prompt_text
 from deeptutor.tools.builtin import PARTNER_BUILTIN_TOOL_NAMES
+from deeptutor.tools.source_pages import page_size
 
 logger = logging.getLogger(__name__)
 
@@ -805,6 +806,8 @@ class AgenticLoopPipeline:
         )
 
     async def _pageindex_sdk_tool_bundles(self, context: UnifiedContext):
+        from fastapi import HTTPException
+
         from deeptutor.multi_user.knowledge_access import resolve_kb
         from deeptutor.services.rag.factory import PAGEINDEX_OSS_PROVIDER, PAGEINDEX_PROVIDER
         from deeptutor.services.rag.pipelines.pageindex.tools import build_sdk_tool_bundle
@@ -813,7 +816,12 @@ class AgenticLoopPipeline:
         bundles = []
         seen_providers: set[str] = set()
         for kb in self._selected_kbs(context):
-            resource = resolve_kb(kb, require_write=False)
+            try:
+                resource = resolve_kb(kb, require_write=False)
+            except HTTPException:
+                # Deleted since the conversation began. Its name used to cost
+                # the turn the tools of every other PageIndex library.
+                continue
             base_dir = str(resource.base_dir)
             provider = resolve_bound_provider(base_dir, resource.name)
             if provider not in {PAGEINDEX_PROVIDER, PAGEINDEX_OSS_PROVIDER}:
@@ -1627,7 +1635,7 @@ class AgenticLoopPipeline:
         if tool_name == "read_source":
             # DeepSteam: Harness can read this turn's sources without the
             # explorer pre-pass. Only server-bound indices may reach the tool.
-            for key in ("source_index", "_source_index", "_mastery_path_id"):
+            for key in ("source_index", "_source_index", "_page_chars", "_mastery_path_id"):
                 kwargs.pop(key, None)
         if tool_name == "execute_workspace_task" and runtime_workspace is not None:
             kwargs["_harness_task"] = {
@@ -1733,6 +1741,12 @@ class AgenticLoopPipeline:
             kwargs["_source_index"] = kwargs.pop(
                 "source_index", context.metadata.get("source_index") or {}
             )
+            llm = getattr(self, "llm_config", None)
+            window = resolve_effective_context_window(
+                context_window=getattr(llm, "context_window", None),
+                model=str(getattr(llm, "model", "") or ""),
+            )
+            kwargs["_page_chars"] = page_size(window)
         return kwargs
 
     def _retrieve_trace_metadata(

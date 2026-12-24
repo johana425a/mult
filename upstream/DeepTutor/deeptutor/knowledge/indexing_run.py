@@ -25,6 +25,7 @@ try:
 except ImportError:  # CLI-only installs need no process-monitor dependency.
     psutil = None
 
+from deeptutor.knowledge.kept_vectors import KeptVectors, forget_vectors
 from deeptutor.knowledge.unread_files import record_run
 from deeptutor.services.file_io import atomic_write_json, read_text
 
@@ -187,6 +188,14 @@ class IndexingRun:
         self._lock = None
         self._token = None
         self._source_paths: dict[str, Path] = {}
+        self._vectors: dict[object, KeptVectors] = {}
+
+    def vectors(self, model: object) -> KeptVectors:
+        """What this run and the unfinished one before it were already given by *model*."""
+        with self._mutex:
+            if model not in self._vectors:
+                self._vectors[model] = KeptVectors(self.kb_dir, model)
+            return self._vectors[model]
 
     def __enter__(self):
         return self._start()
@@ -427,6 +436,11 @@ class IndexingRun:
                 }
             )
             self._save()
+            if state in {"completed", "partial"}:
+                try:
+                    forget_vectors(self.kb_dir)
+                except OSError:
+                    pass  # Only space is lost. The next index that is published tries again.
             record_run(
                 self.kb_dir,
                 self.data["documents"],

@@ -43,3 +43,28 @@ it("shows the whole record once it has replaced its preview", () => {
   container.querySelectorAll("button[aria-expanded=false]").forEach((button) => fireEvent.click(button));
   expect(container.textContent).toContain("alpha.md2");
 });
+
+it.each([
+  ["at the end of the answer", "progress", { reading_evidence: { material_id: "a".repeat(16), locator: 12 } }],
+  ["in the steps after a card", "tool_result", { call_id: "z", tool_call_id: "z", tool: "read_material", trace_kind: "tool_result", call_kind: "tool_planning", tool_metadata: { material_id: "a".repeat(16), locators: [12] } }],
+])("links a cited page once its proof arrives %s", (_place, type, metadata) => {
+  const reply = version(1, "alpha.md", "Done.");
+  const [first, call, result, answer, done] = reply.events!;
+  const at = (kind: string, details: object, content = "") =>
+    ({ ...first, type: kind, content, metadata: details, seq: (seq += 1) }) as unknown as StreamEvent;
+  const questions = [{ id: "q0", prompt: "Which?", options: [{ label: "A" }, { label: "B" }] }];
+  const before = [
+    { ...first, content: "The membrane is on [p.12]. " } as StreamEvent, call, result,
+    at("tool_call", { call_id: "q", tool_call_id: "q", tool: "ask_user", trace_kind: "tool_call", args: { questions } }),
+    at("tool_result", { call_id: "q", tool_call_id: "q", tool: "ask_user", trace_kind: "tool_result", ask_user: { questions }, tool_metadata: { ask_user: { questions } } }),
+  ];
+  const shownWith = (events: StreamEvent[]) => (
+    <AssistantMessage msg={{ ...reply, events }} isStreaming={false}
+      researchRequestSnapshot={{ readingMaterialId: "a".repeat(16) } as never} />
+  );
+  const { rerender, container } = render(shownWith([...before, answer, done]));
+  container.querySelectorAll("button[aria-expanded=false]").forEach((button) => fireEvent.click(button));
+  expect(container.textContent).toContain("[p.12]");
+  rerender(shownWith([...before, at(type, metadata), answer, done]));
+  expect(container.querySelector("a[href*='locator-12']")).toBeTruthy();
+});

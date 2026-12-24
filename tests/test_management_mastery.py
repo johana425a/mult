@@ -45,7 +45,7 @@ async def inventory(store, fresh=(), leaf=None):
     from deeptutor.services.session.source_inventory import build_inventory, render_manifest
     return render_manifest(await build_inventory(
         store, session_id="lesson", leaf_message_id=leaf, current_turn_ordinal=1,
-        fresh_attachment_records=fresh, fresh_notebook_records=[], fresh_book_context_text="",
+        fresh_attachment_records=fresh, fresh_notebook_records=[],
         fresh_book_references=[], fresh_history_session_ids=[], fresh_question_entry_ids=[]))
 
 

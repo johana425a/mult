@@ -11,6 +11,30 @@ export function getTraceMeta(event: StreamEvent): TraceMetadata {
   return (event.metadata ?? {}) as TraceMetadata;
 }
 
+/** Progress that the line under the conversation shows, and no step has to repeat. */
+const SHOWN_AS_STATUS = new Set(["call_status", "materials_reading"]);
+
+/** Whether this event is a line of progress inside its step. */
+export function isProgressLine(event: StreamEvent): boolean {
+  return (
+    event.type === "progress" &&
+    !SHOWN_AS_STATUS.has(String(getTraceMeta(event).trace_kind || "")) &&
+    event.content.trim().length > 0
+  );
+}
+
+/** The tool behind these events. A call carries it as `tool_name` or as its text, a result as `tool`. */
+export function getToolName(events: StreamEvent[]): string {
+  const call = events.find((event) => event.type === "tool_call");
+  return String(
+    (call && (getTraceMeta(call).tool_name || call.metadata?.tool || call.content)) ||
+      // The server runs some tools itself (it grades a card before the tutor
+      // writes) and then only publishes the result.
+      events.find((event) => event.metadata?.tool)?.metadata?.tool ||
+      "",
+  ).trim();
+}
+
 export function getTraceCallKind(events: StreamEvent[]): string {
   for (const event of events) {
     const value = getTraceMeta(event).call_kind;
@@ -147,12 +171,7 @@ export function groupHasTraceSubstance(events: StreamEvent[]): boolean {
     if (event.type === "thinking" || event.type === "observation") {
       return Boolean(event.content.trim());
     }
-    if (event.type === "progress") {
-      return (
-        getTraceMeta(event).trace_kind !== "call_status" &&
-        Boolean(event.content.trim())
-      );
-    }
+    if (event.type === "progress") return isProgressLine(event);
     if (event.type === "content") {
       return (
         (retracted || !isChatLoopAnswerContent(event)) &&

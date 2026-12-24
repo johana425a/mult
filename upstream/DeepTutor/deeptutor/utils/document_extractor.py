@@ -44,7 +44,9 @@ from deeptutor.utils.document_images import (
     extract_pptx_rich,
     image_index_from_name,
     ordered_pptx_slide_members,
+    read_office_units,
 )
+from deeptutor.utils.extracted_text import CUT
 
 logger = logging.getLogger(__name__)
 
@@ -74,6 +76,8 @@ MAX_DOC_BYTES = 20 * 1024 * 1024
 MAX_TOTAL_DOC_BYTES = 25 * 1024 * 1024
 MAX_EXTRACTED_CHARS_PER_DOC = 200_000
 MAX_EXTRACTED_CHARS_TOTAL = 150_000
+#: What the page shows of a file as text: a whole textbook. It lets go of more than 8 MB.
+MAX_PREVIEW_CHARS = 2_000_000
 
 # Embedded images harvested from document attachments are emitted as extra
 # image-type records and injected into the LLM request. Per-document caps live
@@ -109,6 +113,7 @@ def _current_limits() -> tuple[int, int, int, int]:
 
 
 _PDF_MAGIC = b"%PDF-"
+_OLE_MAGIC = b"\xd0\xcf\x11\xe0"  # an old Office file, or a new one with a password
 _OOXML_MAGIC = b"PK\x03\x04"
 
 _EPUB_CONTENT_EXTENSIONS: frozenset[str] = frozenset({".xhtml", ".html", ".htm"})
@@ -149,28 +154,50 @@ _EPUB_BLOCK_TAGS: frozenset[str] = frozenset(
 )
 
 
-class DocumentExtractionError(Exception):
-    """Base class for extraction failures. ``str(exc)`` is user-friendly."""
+# What a learner reads when a file could not be read, and what to do about it.
+# The page translates these sentences (web/locales/*/standalone.json).
+PASSWORD_NOTICE = "This PDF requires a password. Decrypt a copy before reading."
+OFFICE_NOTICE = (
+    "This file has a password or is in an old Office format. Save a copy without a password "
+    "as DOCX, XLSX or PPTX and attach that."
+)
+SCAN_NOTICE = "The pages of this PDF are pictures, and no text could be recognized in them."
+UPLOAD_NOTICE = "The upload was damaged on the way. Attach the file again."
+TOGETHER_NOTICE = "The files of this message are too large together. Send them in several messages."
 
-    def __init__(self, message: str, filename: str = "") -> None:
+
+class DocumentExtractionError(Exception):
+    """Base class for extraction failures.
+
+    ``str(exc)`` tells the model what happened; ``notice`` tells the learner.
+    """
+
+    notice = ""
+
+    def __init__(self, message: str, filename: str = "", notice: str = "") -> None:
         super().__init__(message)
         self.filename = filename
+        if notice:
+            self.notice = notice
 
 
 class UnsupportedDocumentError(DocumentExtractionError):
-    pass
+    notice = "Files of this type cannot be read here. Save it as PDF, DOCX or TXT and attach that."
 
 
 class CorruptDocumentError(DocumentExtractionError):
-    pass
+    notice = (
+        "This file is damaged, or it is not what its name says. Open it in its own program, "
+        "save a new copy and attach that."
+    )
 
 
 class EmptyDocumentError(DocumentExtractionError):
-    pass
+    notice = "There is no text in this file."
 
 
 class DocumentTooLargeError(DocumentExtractionError):
-    pass
+    notice = "This file is too large to read here. Attach only the part you need."
 
 
 @dataclass(frozen=True, slots=True)
@@ -212,6 +239,24 @@ def _truncate(text: str, max_length: int) -> str:
     return text[:max_length] + f"... (truncated, {len(text)} chars total)"
 
 
+def within_quota(text: str, limit: int, note: str = "") -> tuple[str, str]:
+    """The text of a file as one message can carry it, and the notice about the rest.
+
+    Both readers are told: the model at the end of the text, the learner by the
+    notice. ``note`` is added after the text and counts towards the limit.
+    """
+    if len(text) + len(note) <= limit:
+        return text + note, ""
+    kept = max(0, limit - len(note))
+    # It may have been cut before, and says how long it was then.
+    before = CUT.search(text)
+    total = before[1] if before else len(text)
+    return (
+        text[:kept] + f"... (truncated, {total} chars total)" + note,
+        f"Only the first {kept} of {total} characters were read. Attach only the part you need.",
+    )
+
+
 def _check_magic(ext: str, data: bytes, filename: str) -> None:
     """Validate file header to catch extension spoofing.
 
@@ -229,6 +274,7 @@ def _check_magic(ext: str, data: bytes, filename: str) -> None:
             raise CorruptDocumentError(
                 f"{filename} does not look like a valid Office file (bad header)",
                 filename=filename,
+                notice=OFFICE_NOTICE if data.startswith(_OLE_MAGIC) else "",
             )
     elif ext == ".epub":
         if not data.startswith(_OOXML_MAGIC):
@@ -382,14 +428,19 @@ def _extract_pdf(data: bytes, filename: str) -> str:
             fitz = None
 
     if fitz is not None:
+        from scripts.workspace_document_reader import page_text as text_of
+
         try:
             with fitz.open(stream=data, filetype="pdf") as doc:
                 if doc.is_encrypted and not doc.authenticate(""):
                     raise CorruptDocumentError(
-                        f"{filename} is encrypted and cannot be read", filename=filename
+                        f"{filename} is encrypted and cannot be read",
+                        filename=filename,
+                        notice=PASSWORD_NOTICE,
                     )
                 pages = [
-                    f"--- Page {i} ---\n{page.get_text() or ''}" for i, page in enumerate(doc, 1)
+                    f"--- Page {i} ---\n{text_of(page, sort=False)}"
+                    for i, page in enumerate(doc, 1)
                 ]
             pdf_images = extract_pdf_images(data)
             if pdf_images.collection.images:
@@ -431,7 +482,9 @@ def _extract_pdf(data: bytes, filename: str) -> str:
         reader = PdfReader(io.BytesIO(data))
         if getattr(reader, "is_encrypted", False):
             raise CorruptDocumentError(
-                f"{filename} is encrypted and cannot be read", filename=filename
+                f"{filename} is encrypted and cannot be read",
+                filename=filename,
+                notice=PASSWORD_NOTICE,
             )
         pages = [
             f"--- Page {i} ---\n{page.extract_text() or ''}"
@@ -442,7 +495,9 @@ def _extract_pdf(data: bytes, filename: str) -> str:
         raise
     except _PypdfNotDecryptedError as exc:
         raise CorruptDocumentError(
-            f"{filename} is encrypted and cannot be read", filename=filename
+            f"{filename} is encrypted and cannot be read",
+            filename=filename,
+            notice=PASSWORD_NOTICE,
         ) from exc
     except Exception as exc:
         raise CorruptDocumentError(
@@ -456,11 +511,15 @@ def _pdf_text(pages: list[str], filename: str) -> str:
     A scan without a text layer used to pass as a readable document made of
     ``--- Page N ---`` lines, so nobody learned that its text was missing.
     """
-    text = "\n\n".join(pages)
+    from integration.whole_text import whole_text
+
+    # pypdf returns the two halves of a mathematical letter as two characters.
+    text = whole_text("\n\n".join(pages))
     if not _PAGE_HEADER_LINE.sub("", text).strip():
         raise EmptyDocumentError(
             f"{filename} has no text layer (its pages are pictures, such as a scan)",
             filename=filename,
+            notice=SCAN_NOTICE,
         )
     return text
 
@@ -526,6 +585,15 @@ def _extract_docx(data: bytes, filename: str) -> str:
 
 
 def _extract_xlsx(data: bytes, filename: str) -> str:
+    read = read_office_units(data, ".xlsx")
+    if read is not None:
+        rows_of: dict[str, list[str]] = {}
+        for place, row in read[0]:
+            rows_of.setdefault(place["sheet"], []).append(row)
+        return "\n\n".join(
+            f"--- Sheet: {title} ---\n" + "\n".join(rows) for title, rows in rows_of.items()
+        )
+
     global load_workbook
     if load_workbook is _NOT_LOADED:
         try:
@@ -1363,8 +1431,13 @@ def embedded_image_id(document_id: str, index: int) -> str:
 
 def embedded_image_source(attachment_id: str) -> str:
     """The id of the document that a picture was taken out of, or ``""``."""
-    match = re.fullmatch(r"(.+)-e\d{2,}", attachment_id or "")
-    return match.group(1) if match else ""
+    return embedded_image_mark(attachment_id)[0]
+
+
+def embedded_image_mark(attachment_id: str) -> tuple[str, int]:
+    """The document that a picture was taken out of, and the number of its mark there."""
+    match = re.fullmatch(r"(.+)-e(\d{2,})", attachment_id or "")
+    return (match.group(1), int(match.group(2))) if match else ("", 0)
 
 
 def extract_documents_from_records(
@@ -1416,12 +1489,14 @@ def extract_documents_from_records(
         if not b64:
             if not record.get("url"):
                 record["extraction_error"] = "the file is empty"
+                record["reading_notice"] = EmptyDocumentError.notice
             updated.append(record)
             continue
 
         if over_quota:
             doc_texts.append(f"[File: {filename} — skipped: total attachment quota exceeded]")
             record["extraction_error"] = "skipped: the attachments of this message are too large together"
+            record["reading_notice"] = TOGETHER_NOTICE
             record["base64"] = ""
             record["extracted_chars"] = 0
             updated.append(record)
@@ -1432,6 +1507,7 @@ def extract_documents_from_records(
         except Exception as exc:
             doc_texts.append(f"[File: {filename} — could not be read: invalid base64 ({exc})]")
             record["extraction_error"] = "the upload was damaged on the way; attach the file again"
+            record["reading_notice"] = UPLOAD_NOTICE
             record["base64"] = ""
             record["extracted_chars"] = 0
             updated.append(record)
@@ -1441,6 +1517,7 @@ def extract_documents_from_records(
             over_quota = True
             doc_texts.append(f"[File: {filename} — skipped: total attachment quota exceeded]")
             record["extraction_error"] = "skipped: the attachments of this message are too large together"
+            record["reading_notice"] = TOGETHER_NOTICE
             record["base64"] = ""
             record["extracted_chars"] = 0
             updated.append(record)
@@ -1453,31 +1530,24 @@ def extract_documents_from_records(
                 filename,
                 data,
                 max_bytes=max_file_bytes,
-                max_chars=max_chars_per_doc,
+                max_chars=None,
             )
         except DocumentExtractionError as exc:
             logger.info("Document extraction failed for %s: %s", filename, exc)
             doc_texts.append(f"[File: {filename} — could not be read: {exc}]")
             record["extraction_error"] = str(exc)
+            record["reading_notice"] = exc.notice
             record["base64"] = ""
             record["extracted_chars"] = 0
             updated.append(record)
             continue
 
-        remaining_budget = max_chars_total - total_chars
-        if remaining_budget <= 0:
-            doc_texts.append(f"[File: {filename} — skipped: total extracted-text quota exceeded]")
-            record["extraction_error"] = "skipped: the attachments of this message hold too much text together"
-            record["base64"] = ""
-            record["extracted_chars"] = 0
-            updated.append(record)
-            continue
-
-        if len(text) > remaining_budget:
-            text = (
-                text[:remaining_budget]
-                + f"... (truncated, {len(text)} chars total; turn quota hit)"
-            )
+        # A file for which there is no room keeps the mark of the cut alone. A
+        # turn that opens its sources reads all of it nevertheless.
+        remaining_budget = max(0, max_chars_total - total_chars)
+        text, notice = within_quota(text, min(max_chars_per_doc, remaining_budget))
+        if notice:
+            record["reading_notice"] = notice if remaining_budget else TOGETHER_NOTICE
 
         # Harvest embedded pictures and emit them as image-type records right
         # after the document, so vision models see what the text refers to and

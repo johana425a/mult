@@ -724,6 +724,7 @@
     "keepGoing": "¡Sigue así!",
     "needsReview": "Necesita repaso",
     "correct": "correcta",
+    "partial": "parcialmente correcta",
     "incorrect": "incorrecta",
     "answering": "En curso",
     "submitAnswers": "Enviar respuestas",
@@ -2170,6 +2171,7 @@
     }
   },
   "deepsteam": {
+    "speechNeedsService": "DeepSteam no tiene reconocimiento de voz integrado. Elige un servicio en Reconocimiento de voz, en la configuración, o escribe tu respuesta.",
     "reading": "Leyendo el modelo actual de DeepSteam…",
     "unavailable": "No se pudo leer la conexión actual. Confirma que los servicios de escritorio están en marcha e inténtalo de nuevo.",
     "routeAccount": "Inicio de sesión con cuenta",
@@ -2188,7 +2190,8 @@
     "enableNarration": "Activar la narración de esta computadora",
     "mediaHint": "La generación de imágenes y videos se elige por separado en la configuración.",
     "madeWithAi": "Hecho con ayuda de IA · Herramienta principal: Codex",
-    "localDocuments": "Los documentos se leen en esta computadora, sin API de análisis. Las páginas escaneadas usan el OCR incluido. Compara gráficos, fórmulas y diseños complejos con el original. Las notas de lectura se guardan con el resultado."
+    "localDocuments": "Los documentos se leen en esta computadora, sin API de análisis. Las páginas escaneadas usan el OCR incluido. Compara gráficos, fórmulas y diseños complejos con el original. Las notas de lectura se guardan con el resultado.",
+    "localReader": "Lector de DeepSteam"
   },
   "playerControls": {
     "toggleSidebar": "Mostrar u ocultar la lista de páginas",

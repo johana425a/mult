@@ -2,7 +2,14 @@
 
 import { calmActionError } from "@/lib/learner-copy";
 import { useEffect, useMemo, useState } from "react";
-import { BookMarked, Check, ChevronRight, Loader2, Search } from "lucide-react";
+import {
+  BookMarked,
+  Check,
+  ChevronRight,
+  Loader2,
+  Minus,
+  Search,
+} from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import PickerHeader from "@/components/common/PickerHeader";
@@ -13,14 +20,16 @@ import {
   type MaterialDetail,
   type MaterialInfo,
 } from "@/lib/reading-api";
+import { readPages, writePages } from "@/lib/page-list";
 import {
   MAX_READING_REFERENCE_MATERIALS,
   MAX_READING_REFERENCE_UNITS,
   countSelectedReadingUnits,
+  readingRows,
+  readingUnits,
   type SelectedReadingReference,
   type SelectedReadingUnit,
 } from "@/lib/reading-references";
-import { unitPlace } from "@/lib/reading-place";
 
 interface ReadingReferencePickerProps {
   open: boolean;
@@ -33,26 +42,37 @@ function materialRevision(material: MaterialInfo): number {
   return material.revision ?? 1;
 }
 
-function unitKey(
-  materialId: string,
-  revision: number,
-  locator: number,
-): string {
-  return `${materialId}:${revision}:${locator}`;
-}
+const isOf = (material: MaterialInfo) => (reference: SelectedReadingReference) =>
+  reference.materialId === material.material_id &&
+  reference.revision === materialRevision(material);
 
-function unitTitle(
-  detail: MaterialDetail,
-  locator: number,
-  fallback: string,
-): string {
-  const outlineTitle = detail.outline.find(
-    (row) => row.locator === locator && row.title.trim(),
-  )?.title;
-  const nativeTitle = detail.unit_refs.find(
-    (row) => row.locator === locator && row.title.trim(),
-  )?.title;
-  return outlineTitle?.trim() || nativeTitle?.trim() || fallback;
+/** The chosen pages of a document, which can be written as well as ticked. */
+function PagesField({
+  count,
+  pages,
+  onChange,
+}: {
+  count: number;
+  pages: number[];
+  onChange: (pages: number[]) => void;
+}) {
+  const { t } = useTranslation();
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <label className="flex items-center gap-3 text-xs text-[var(--muted-foreground)]">
+      <span className="shrink-0">{t("Pages, {{count}} in all", { count })}</span>
+      <input
+        value={draft ?? writePages(pages, t("source list separator"))}
+        placeholder={t("For example 12–30, 45")}
+        onChange={(event) => {
+          setDraft(event.target.value);
+          onChange(readPages(event.target.value, count));
+        }}
+        onBlur={() => setDraft(null)}
+        className="h-9 min-w-0 flex-1 rounded-xl border border-[var(--border)] bg-[var(--card)] px-3 text-[13px] text-[var(--foreground)] outline-none transition focus:border-[var(--primary)]/50 focus:ring-2 focus:ring-[var(--primary)]/15"
+      />
+    </label>
+  );
 }
 
 export default function ReadingReferencePicker({
@@ -146,48 +166,24 @@ export default function ReadingReferencePicker({
     ? (details[activeMaterialId] ?? null)
     : null;
   const selectedCount = countSelectedReadingUnits(selected);
-  const selectedKeys = useMemo(
-    () =>
-      new Set(
-        selected.flatMap((reference) =>
-          reference.units.map((unit) =>
-            unitKey(reference.materialId, reference.revision, unit.locator),
-          ),
-        ),
-      ),
-    [selected],
+  const units = useMemo(
+    () => (activeDetail ? readingUnits(activeDetail, t) : []),
+    [activeDetail, t],
   );
-  const activeUnits = useMemo(() => {
-    if (!activeDetail) return [];
-    return Array.from({ length: activeDetail.unit_count }, (_, index) => {
-      const locator = index + 1;
-      const fallback = unitPlace(t, activeDetail.unit, locator);
-      return {
-        locator,
-        title: unitTitle(activeDetail, locator, fallback),
-      } satisfies SelectedReadingUnit;
-    });
-  }, [activeDetail, t]);
-  const allActiveSelected =
-    Boolean(activeMaterial) &&
-    activeUnits.length > 0 &&
-    activeUnits.every((unit) =>
-      selectedKeys.has(
-        unitKey(
-          activeMaterial!.material_id,
-          materialRevision(activeMaterial!),
-          unit.locator,
-        ),
-      ),
-    );
+  const rows = useMemo(
+    () => (activeDetail ? readingRows(activeDetail, t) : []),
+    [activeDetail, t],
+  );
+  const chosen = activeMaterial
+    ? (selected.find(isOf(activeMaterial))?.units ?? [])
+    : [];
+  const chosenLocators = new Set(chosen.map((unit) => unit.locator));
+  const allChosen = units.length > 0 && chosen.length === units.length;
 
-  const addUnits = (material: MaterialInfo, units: SelectedReadingUnit[]) => {
-    const existing = selected.find(
-      (reference) =>
-        reference.materialId === material.material_id &&
-        reference.revision === materialRevision(material),
-    );
-    if (!existing && selected.length >= MAX_READING_REFERENCE_MATERIALS) {
+  /** From now on these units of the material and no others, as far as they fit. */
+  const choose = (material: MaterialInfo, wanted: SelectedReadingUnit[]) => {
+    const others = selected.filter((row) => !isOf(material)(row));
+    if (wanted.length && others.length >= MAX_READING_REFERENCE_MATERIALS) {
       setError(
         t("You can reference up to {{count}} reading materials at once.", {
           count: MAX_READING_REFERENCE_MATERIALS,
@@ -195,105 +191,36 @@ export default function ReadingReferencePicker({
       );
       return;
     }
-    const existingLocators = new Set(
-      existing?.units.map((unit) => unit.locator) ?? [],
-    );
-    const pending = units.filter((unit) => !existingLocators.has(unit.locator));
-    const remaining = MAX_READING_REFERENCE_UNITS - selectedCount;
-    const additions = pending.slice(0, Math.max(0, remaining));
-    if (!additions.length) {
-      if (pending.length) {
-        setError(
-          t("You can reference up to {{count}} reading sections at once.", {
+    const room = MAX_READING_REFERENCE_UNITS - countSelectedReadingUnits(others);
+    setError(
+      wanted.length > room
+        ? t("A message takes up to {{count}} pages or sections. The rest was not chosen.", {
             count: MAX_READING_REFERENCE_UNITS,
-          }),
-        );
-      }
-      return;
-    }
-    if (additions.length < pending.length) {
-      setError(
-        t("Only the first {{count}} available sections were selected.", {
-          count: additions.length,
-        }),
-      );
-    } else {
-      setError(null);
-    }
-    if (existing) {
-      setSelected((previous) =>
-        previous.map((reference) =>
-          reference.materialId === material.material_id &&
-          reference.revision === materialRevision(material)
-            ? { ...reference, units: [...reference.units, ...additions] }
-            : reference,
-        ),
-      );
-      return;
-    }
-    setSelected((previous) => [
-      ...previous,
-      {
-        materialId: material.material_id,
-        revision: materialRevision(material),
-        materialTitle: material.title || material.filename,
-        unit: material.unit,
-        units: additions,
-      },
-    ]);
-  };
-
-  const removeUnits = (
-    materialId: string,
-    revision: number,
-    locators: Set<number>,
-  ) => {
-    setSelected((previous) =>
-      previous
-        .map((reference) =>
-          reference.materialId === materialId && reference.revision === revision
-            ? {
-                ...reference,
-                units: reference.units.filter(
-                  (unit) => !locators.has(unit.locator),
-                ),
-              }
-            : reference,
-        )
-        .filter((reference) => reference.units.length > 0),
+          })
+        : null,
     );
-    setError(null);
+    const reference = {
+      materialId: material.material_id,
+      revision: materialRevision(material),
+      materialTitle: material.title || material.filename,
+      unit: material.unit,
+      units: wanted.slice(0, room),
+    } satisfies SelectedReadingReference;
+    const place = selected.findIndex(isOf(material));
+    const next = [...selected];
+    if (place < 0) next.push(reference);
+    else next[place] = reference;
+    setSelected(next.filter((row) => row.units.length));
   };
 
-  const toggleUnit = (unit: SelectedReadingUnit) => {
-    if (!activeMaterial) return;
-    const revision = materialRevision(activeMaterial);
-    if (
-      selectedKeys.has(
-        unitKey(activeMaterial.material_id, revision, unit.locator),
-      )
-    ) {
-      removeUnits(
-        activeMaterial.material_id,
-        revision,
-        new Set([unit.locator]),
-      );
-      return;
-    }
-    addUnits(activeMaterial, [unit]);
-  };
-
-  const toggleAllActive = () => {
-    if (!activeMaterial || !activeUnits.length) return;
-    if (allActiveSelected) {
-      removeUnits(
-        activeMaterial.material_id,
-        materialRevision(activeMaterial),
-        new Set(activeUnits.map((unit) => unit.locator)),
-      );
-      return;
-    }
-    addUnits(activeMaterial, activeUnits);
+  const toggle = (material: MaterialInfo, some: SelectedReadingUnit[]) => {
+    const these = new Set(some.map((unit) => unit.locator));
+    choose(
+      material,
+      some.every((unit) => chosenLocators.has(unit.locator))
+        ? chosen.filter((unit) => !these.has(unit.locator))
+        : [...chosen, ...some.filter((unit) => !chosenLocators.has(unit.locator))],
+    );
   };
 
   return (
@@ -304,7 +231,7 @@ export default function ReadingReferencePicker({
       className="p-4 backdrop-blur-md"
       backdropClass="bg-[var(--background)]/65"
     >
-      <div className="surface-card flex h-[78vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--card)] text-[var(--card-foreground)] shadow-[0_22px_70px_rgba(0,0,0,0.18)]">
+      <div className="surface-card flex h-[78vh] w-[min(64rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--card)] text-[var(--card-foreground)] shadow-[0_22px_70px_rgba(0,0,0,0.18)]">
         <PickerHeader
           resourceKind="reading"
           icon={BookMarked}
@@ -370,7 +297,9 @@ export default function ReadingReferencePicker({
                             {material.title || material.filename}
                           </span>
                           <span className="mt-0.5 block text-[11px] text-[var(--muted-foreground)]">
-                            {material.unit_count} {t("sections")}
+                            {material.unit === "page"
+                              ? t("{{count}} pages", { count: material.unit_count })
+                              : t("{{count}} sections", { count: material.unit_count })}
                           </span>
                         </span>
                         {count > 0 ? (
@@ -413,49 +342,58 @@ export default function ReadingReferencePicker({
                   </div>
                   <button
                     type="button"
-                    onClick={toggleAllActive}
+                    onClick={() => choose(activeMaterial, allChosen ? [] : units)}
                     className="shrink-0 rounded-xl border border-[var(--border)] px-3 py-2 text-xs font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--muted)]"
                   >
-                    {allActiveSelected ? t("Clear material") : t("Select all")}
+                    {allChosen ? t("Clear material") : t("Select all")}
                   </button>
                 </div>
+                {activeMaterial.unit === "page" ? (
+                  <PagesField
+                    key={activeMaterial.material_id}
+                    count={units.length}
+                    pages={[...chosenLocators]}
+                    onChange={(pages) =>
+                      choose(activeMaterial, pages.map((page) => units[page - 1]))
+                    }
+                  />
+                ) : null}
                 <div className="divide-y divide-[var(--border)] overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--background)]/35">
-                  {activeUnits.map((unit) => {
-                    const checked = selectedKeys.has(
-                      unitKey(
-                        activeMaterial.material_id,
-                        materialRevision(activeMaterial),
-                        unit.locator,
-                      ),
-                    );
+                  {rows.map((row) => {
+                    const count = row.units.filter((unit) => chosenLocators.has(unit.locator)).length;
+                    const checked = count === row.units.length || (count > 0 && "mixed");
+                    const Mark = checked === "mixed" ? Minus : Check;
                     return (
                       <button
                         type="button"
-                        key={unit.locator}
-                        onClick={() => toggleUnit(unit)}
-                        className={`flex w-full items-start gap-3 px-4 py-3 text-left transition-colors ${
+                        role="checkbox"
+                        aria-checked={checked}
+                        key={row.key}
+                        onClick={() => toggle(activeMaterial, row.units)}
+                        style={{ paddingLeft: `${1 + Math.min(row.depth, 4) * 1.25}rem` }}
+                        className={`flex w-full items-center gap-3 py-2.5 pr-4 text-left transition-colors ${
                           checked
                             ? "bg-[var(--primary)]/8"
                             : "hover:bg-[var(--muted)]/30"
                         }`}
                       >
                         <span
-                          className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition-colors ${
+                          className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition-colors ${
                             checked
                               ? "border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)]"
                               : "border-[var(--border)] text-transparent"
                           }`}
                         >
-                          <Check size={12} />
+                          <Mark size={12} />
                         </span>
-                        <span className="min-w-0 flex-1">
-                          <span className="block text-[13px] font-medium text-[var(--foreground)]">
-                            {unit.title}
-                          </span>
-                          <span className="mt-0.5 block text-[11px] text-[var(--muted-foreground)]">
-                            {unitPlace(t, activeMaterial.unit, unit.locator)}
-                          </span>
+                        <span className="min-w-0 flex-1 text-[13px] font-medium text-[var(--foreground)]">
+                          {row.title}
                         </span>
+                        {row.title !== row.place ? (
+                          <span className="shrink-0 text-[11px] text-[var(--muted-foreground)]">
+                            {row.place}
+                          </span>
+                        ) : null}
                       </button>
                     );
                   })}

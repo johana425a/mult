@@ -54,11 +54,13 @@ import {
 
 import { randomUuid } from "@/lib/random-uuid";
 import {
+  readsQuestionsAtMedium,
   reasoningEffortOptions,
   reasoningEffortOptionsFromSupportedLevels,
 } from "@/lib/reasoning-effort";
 import { ModelSetupStatus } from '@/components/education/ModelSetupStatus';
 import { visibleModelId } from '@/lib/model-connection';
+import { orderedModelIds } from '@/lib/model-order';
 import { isNewProvider, providerSetupOptions } from '@/lib/provider-setup-options';
 import type { CatalogConnection } from '@/lib/model-catalog-types';
 type ModelPage = "llm" | "embedding" | "search" | "voice" | "multimodal";
@@ -740,7 +742,7 @@ function ModelEditor({
               <RegistryModelIdField
                 label={t(speechProvider === "volcengine_speech" && service === "tts" ? "Model / resource ID" : "Model ID")}
                 value={visibleModelId(model, managed)}
-                options={[...new Set([...(speechOptions?.models.map(m => m.id) ?? []), ...list.map((item) => item.id)])]}
+                options={[...new Set([...(speechOptions?.models.map(m => m.id) ?? []), ...orderedModelIds(list.map((item) => item.id), service)])]}
                 disabled={managed}
                 onChange={(value) => update("model", value)}
                 placeholder={t("Choose a listed model or enter a model ID")}
@@ -964,6 +966,17 @@ function ModelParameters({
                     </option>
                   ))}
               </select>
+              {readsQuestionsAtMedium(
+                model.provider_ref?.binding || binding,
+                model.model,
+                model.reasoning_effort,
+              ) && (
+                <p className="text-[13px] leading-relaxed text-[var(--muted-foreground)]">
+                  {t(
+                    "At Low this model does not think at all while it has tools. DeepSteam therefore reads each of your questions at Medium. The steps after a tool stay at Low.",
+                  )}
+                </p>
+              )}
               {!efforts.length && (
                 <p className="text-[13px] leading-relaxed text-[var(--muted-foreground)]">
                   {t(

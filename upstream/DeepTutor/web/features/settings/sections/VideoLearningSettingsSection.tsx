@@ -12,6 +12,7 @@ import {
   testInvidious,
   type VideoLearningSettings,
 } from "@/lib/video-learning-api";
+import { settingsErrorText } from "@/lib/learner-copy";
 
 const DEFAULTS: VideoLearningSettings = {
   version: 1,
@@ -24,20 +25,18 @@ export default function VideoLearningSettingsPage() {
   const { t } = useTranslation();
   const { draftRevision } = useSettings();
   const [live, setLive] = useState(DEFAULTS);
-  const [settings, setSettings] = useStagedSettings("video-learning", live, setLive);
+  const [settings, setSettings] = useStagedSettings(
+    "video-learning",
+    live,
+    setLive,
+  );
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState("");
 
   useEffect(() => {
     void getVideoLearningSettings()
       .then(setLive)
-      .catch((error) =>
-        setMessage(
-          error instanceof Error
-            ? error.message
-            : t("Settings could not be loaded."),
-        ),
-      )
+      .catch((error) => setMessage(settingsErrorText(error, "load")))
       .finally(() => setLoading(false));
   }, [t, draftRevision]);
 
@@ -51,11 +50,17 @@ export default function VideoLearningSettingsPage() {
           : t("Invidious unavailable: {{message}}", result),
       );
     } catch (error) {
-      setMessage(
-        error instanceof Error ? error.message : t("Connection test failed."),
-      );
+      setMessage(settingsErrorText(error, "connect"));
     }
   };
+
+  // Nobody who watches on YouTube has to read past a server form; an address
+  // that was entered once stays in sight, because it is still used.
+  const showInvidious =
+    settings.default_provider === "invidious" ||
+    [live, settings].some(
+      ({ invidious }) => invidious.api_base_url || invidious.public_base_url,
+    );
 
   return (
     <div className="space-y-6">
@@ -112,52 +117,57 @@ export default function VideoLearningSettingsPage() {
             ))}
           </div>
 
-          <div className="space-y-4 rounded-xl border border-[var(--border)] p-5">
-            <h3 className="font-medium">{t("Invidious connection")}</h3>
-            <label className="block text-sm">
-              <span className="mb-1 block">{t("Backend API origin")}</span>
-              <input
-                value={settings.invidious.api_base_url}
-                onChange={(event) =>
-                  setSettings((current) => ({
-                    ...current,
-                    invidious: {
-                      ...current.invidious,
-                      api_base_url: event.target.value,
-                    },
-                  }))
-                }
-                placeholder={t("Invidious API URL")}
-                className="w-full rounded-lg border border-[var(--border)] bg-transparent px-3 py-2 font-mono"
-              />
-            </label>
-            <label className="block text-sm">
-              <span className="mb-1 block">
-                {t("Browser-facing origin (optional)")}
-              </span>
-              <input
-                value={settings.invidious.public_base_url}
-                onChange={(event) =>
-                  setSettings((current) => ({
-                    ...current,
-                    invidious: {
-                      ...current.invidious,
-                      public_base_url: event.target.value,
-                    },
-                  }))
-                }
-                placeholder={t("Defaults to the API origin")}
-                className="w-full rounded-lg border border-[var(--border)] bg-transparent px-3 py-2 font-mono"
-              />
-            </label>
-            <button
-              type="button"
-              onClick={() => void test()}
-              className="rounded-lg border border-[var(--border)] px-3 py-2 text-sm"
+          {showInvidious && (
+            <div
+              data-anim="fold"
+              className="space-y-4 rounded-xl border border-[var(--border)] p-5"
             >
-              {t("Test connection")}
-            </button>
-          </div>
+              <h3 className="font-medium">{t("Invidious connection")}</h3>
+              <label className="block text-sm">
+                <span className="mb-1 block">{t("Backend API origin")}</span>
+                <input
+                  value={settings.invidious.api_base_url}
+                  onChange={(event) =>
+                    setSettings((current) => ({
+                      ...current,
+                      invidious: {
+                        ...current.invidious,
+                        api_base_url: event.target.value,
+                      },
+                    }))
+                  }
+                  placeholder={t("Invidious API URL")}
+                  className="w-full rounded-lg border border-[var(--border)] bg-transparent px-3 py-2 font-mono"
+                />
+              </label>
+              <label className="block text-sm">
+                <span className="mb-1 block">
+                  {t("Browser-facing origin (optional)")}
+                </span>
+                <input
+                  value={settings.invidious.public_base_url}
+                  onChange={(event) =>
+                    setSettings((current) => ({
+                      ...current,
+                      invidious: {
+                        ...current.invidious,
+                        public_base_url: event.target.value,
+                      },
+                    }))
+                  }
+                  placeholder={t("Defaults to the API origin")}
+                  className="w-full rounded-lg border border-[var(--border)] bg-transparent px-3 py-2 font-mono"
+                />
+              </label>
+              <button
+                type="button"
+                onClick={() => void test()}
+                className="rounded-lg border border-[var(--border)] px-3 py-2 text-sm"
+              >
+                {t("Test connection")}
+              </button>
+            </div>
+          )}
 
           <label className="flex items-center justify-between gap-4 rounded-xl border border-[var(--border)] p-4 text-sm">
             <span>
@@ -176,8 +186,7 @@ export default function VideoLearningSettingsPage() {
                   ...current,
                   youtube: {
                     transcript_provider: event.target.value as
-                      | "youtube_transcript_api"
-                      | "none",
+                      "youtube_transcript_api" | "none",
                   },
                 }))
               }

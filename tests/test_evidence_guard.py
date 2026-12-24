@@ -59,6 +59,12 @@ class FalseClaims(unittest.TestCase):
         self.assertEqual(guard.evidence_of('exec', '{"status":"failed","exit_code":1}'), {guard.TOOL})
         self.assertIn(MATERIAL, guard.evidence_of('exec', '{"status":"completed","exit_code":0}'))
 
+    def test_a_calculation_proves_only_that_something_was_worked_out(self):
+        self.assertEqual(missing('我用计算器算过，Km 是 32.1。'), RAN)
+        self.assertEqual(missing('我用计算器算过，Km 是 32.1。', tools=['calculate']), '')
+        self.assertEqual(missing('根据你上传的讲义，Km 等于 32.1。', tools=['calculate']), MATERIAL)
+        self.assertEqual(missing('以上内容已核实。', tools=['calculate']), ANY)
+
     def test_an_unknown_extension_tool_is_not_accused(self):
         self.assertEqual(missing('我查过了，答案是 B。', tools=['mcp__library__lookup']), '')
 
@@ -347,6 +353,13 @@ class TurnContext(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.judge(self.CITES, rows=[row('deep_solve', type='file', extracted_text='长' * 5000)]), '')
         self.assertEqual(await self.judge(self.CITES, rows=[row(type='file')]), MATERIAL)
 
+    async def test_a_tool_of_an_earlier_turn_says_what_it_opened(self):
+        def row(**tool_metadata):
+            return {'role': 'assistant', 'events': [{'type': 'tool_result', 'content': '笔记',
+                    'metadata': {'tool_name': 'mastery_build', 'tool_metadata': tool_metadata}}]}
+        self.assertEqual(await self.judge(self.CITES, rows=[row(evidence_tool='read_source')]), '')
+        self.assertEqual(await self.judge(self.CITES, rows=[row(mastery_build={'status': 'built'})]), MATERIAL)
+
     async def test_the_record_read_by_the_server(self):
         question = '课程掌握情况怎么样'
         self.assertEqual(await self.judge('都掌握了。', question), record.MASTERY)
@@ -383,6 +396,36 @@ class Classroom(unittest.TestCase):
         self.assertEqual(guard.classroom_note('课件已生成，课件第 3 页介绍了米氏方程。', ['generate_scene']), '')
         self.assertTrue(guard.classroom_note('教材第 3 页介绍了米氏方程。', ['generate_scene']))
         self.assertEqual(guard.classroom_note('同学们好，今天学习酶动力学。', []), '')
+
+
+class QuizSources(unittest.TestCase):
+    """Judged only for a quiz that opened nothing and was given nothing."""
+
+    def test_a_book_in_the_preface_is_noticed(self):
+        for text in ('本轮练习以《莱宁格生物化学原理》第 6 章的酶动力学部分为参考。下面是 3 道题。', '本次題目依據第六章。',
+                     'These questions draw on chapter 6 of Lehninger. Here are 3 questions.', '题目取材于 https://example.org/enzymes 。'):
+            with self.subTest(text):
+                self.assertTrue(guard.names_a_source(text))
+        for text in ('这些题没有查资料，由模型凭自己的知识出。下面是 3 道题。', '没有查到资料，这 3 道题围绕《红楼梦》，由模型凭自己的知识出。',
+                     "Nothing was looked up for these questions; they come from the model's own knowledge.", '本轮题目围绕酶动力学。下面是 3 道题。'):
+            with self.subTest(text):
+                self.assertFalse(guard.names_a_source(text))
+
+    def test_an_explanation_loses_only_the_sentence_with_the_book(self):
+        for text, left in (
+                ('代入得 $v_0=60\\times 6.0/(3.0+6.0)=40$。参考：《莱宁格生物化学原理》第 6 章。', '代入得 $v_0=60\\times 6.0/(3.0+6.0)=40$。'),
+                ('多数酶是蛋白质。\n\n**参考来源**：《生物化学》第 9 章。', '多数酶是蛋白质。'),
+                ('多数酶是蛋白质。（参考：《生物化学》第 9 章。）所以选 A。', '多数酶是蛋白质。所以选 A。'),
+                ('Km rises. Reference: Lehninger, Chapter 6, p. 203.', 'Km rises.')):
+            with self.subTest(text):
+                self.assertEqual(guard.without_sources(text), left)
+        for text in ('依据：米氏方程 $v=V[S]/(K_m+[S])$。所以选 A。', '来源：线粒体基质。选 C。', '见图 1.5。选 B。', ''):
+            with self.subTest(text):
+                self.assertEqual(guard.without_sources(text), text)
+
+    def test_a_list_or_a_page_is_something_to_go_by(self):
+        self.assertTrue(all(map(guard.opens_a_source, ('web_search', 'web_fetch', 'rag', 'read_source', 'question_bank'))))
+        self.assertFalse(any(map(guard.opens_a_source, ('reason', 'brainstorm', 'calculate', 'todo_write', ''))))
 
 
 if __name__ == '__main__':

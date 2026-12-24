@@ -226,6 +226,12 @@ test("a known tool names what it worked on", () => {
   assert.equal(describeKnownTool("grep", { path: "notes", pattern: "ATP" }, t)?.chip, "ATP");
   assert.equal(describeKnownTool("obsidian_read", {}, t)?.verb, "Using Obsidian");
   assert.equal(describeKnownTool("mastery_quiz", { question: "?" }, t)?.chip, null);
+  assert.deepEqual(describeKnownTool("calculate", { steps: ["m = 0.31", " Km = m / 0.0096 "] }, t), {
+    verb: "Calculating",
+    chip: "Km = m / 0.0096",
+    mono: true,
+  });
+  assert.equal(describeKnownTool("calculate", { steps: [] }, t)?.chip, null);
   assert.equal(describeKnownTool("something_new", {}, t), null);
   assert.equal(describeKnownTool("constructor", {}, t), null);
 });

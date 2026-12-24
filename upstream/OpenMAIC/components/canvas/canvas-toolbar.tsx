@@ -159,8 +159,11 @@ export function CanvasToolbar({
 
   return (
     <div className={cn('flex items-center gap-2', className)}>
-      {/* ── Left: sidebar toggle + page indicator ── */}
-      <div className="flex items-center gap-1 shrink-0 pl-1">
+      {/* ── Left: sidebar toggle + page indicator ──
+          DeepSteam: both sides take the same room, so a notice on one page does not
+          move the page buttons. "Back" used to come to stand where "next" had been,
+          and a second click on the same spot turned the page back. */}
+      <div className="flex flex-1 basis-0 items-center gap-1 pl-1">
         {onToggleSidebar && (
           <button
             onClick={onToggleSidebar}
@@ -183,12 +186,11 @@ export function CanvasToolbar({
           {scenesCount}
         </span>
         <OpenPoints />
+        <CtrlDivider />
       </div>
 
-      <CtrlDivider />
-
       {/* ── Center: unified playback controls ── */}
-      <div className="flex-1 flex items-center justify-center min-w-0">
+      <div className="flex shrink-0 items-center justify-center">
         <div
           className={cn(
             'inline-flex items-center gap-0.5 px-1 h-7',
@@ -464,7 +466,7 @@ export function CanvasToolbar({
       </div>
 
       {/* ── Right: fullscreen + chat toggle ── */}
-      <div className="flex items-center justify-end gap-px shrink-0 pr-1">
+      <div className="flex flex-1 basis-0 items-center justify-end gap-px pr-1">
         <CtrlDivider />
         {onTogglePresentation && (
           <button

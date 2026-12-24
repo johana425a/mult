@@ -15,12 +15,14 @@ from deeptutor.services.codex_auth.constants import CODEX_DEFAULT_MODEL_ID, CODE
 from deeptutor.services.codex_auth.contracts import CodexToken
 from deeptutor.services.llm.exceptions import LLMProviderTransportError
 from deeptutor.services.llm.openai_http_client import disable_ssl_verify_enabled
+from deeptutor.services.llm.openai_models import effort_with_tools
 from deeptutor.services.llm.provider_core.base import LLMProvider, LLMResponse, ToolCallRequest
 from deeptutor.services.llm.provider_core.openai_responses import (
     consume_sse,
     convert_messages,
     convert_tool_choice,
     convert_tools,
+    provider_fields,
 )
 from deeptutor.services.llm.request_compat import is_transient_transport_error
 
@@ -103,6 +105,9 @@ class OpenAICodexProvider(LLMProvider):
         model_name = model or self.default_model
         model_slug = _strip_model_prefix(model_name)
         reasoning_effort = _codex_reasoning_effort(model_slug, reasoning_effort)
+        reasoning_effort = _codex_reasoning_effort(
+            model_slug, effort_with_tools(model_slug, reasoning_effort, messages, tools, tool_choice)
+        )
         system_prompt, input_items = convert_messages(messages)
 
         body: dict[str, Any] = {
@@ -124,9 +129,16 @@ class OpenAICodexProvider(LLMProvider):
 
         service = get_codex_oauth_service()
         reported_usage: dict[str, int] = {}
+        items: list[dict[str, Any]] = []
+        citations: list[dict[str, Any]] = []
+
         def provider_event(kind: str, value: dict[str, Any]) -> None:
             if kind == "usage":
                 reported_usage.update(value)
+            elif kind == "output_item":
+                items.append(value)
+            elif kind == "citation":
+                citations.append(value)
 
         async with service.inference_guard():
             try:
@@ -165,6 +177,7 @@ class OpenAICodexProvider(LLMProvider):
                     tool_calls=tool_calls,
                     finish_reason="tool_calls" if tool_calls and finish_reason == "stop" else finish_reason,
                     usage=reported_usage,
+                    provider_specific_fields=provider_fields(items, citations),
                 )
             except CodexHTTPError as exc:
                 return LLMResponse(
@@ -268,7 +281,9 @@ async def _request_codex(
     on_content_delta: Callable[[str], Awaitable[None]] | None = None,
     on_provider_event: Callable[[str, dict[str, Any]], None] | None = None,
 ) -> tuple[str, list[ToolCallRequest], str]:
-    async with httpx.AsyncClient(timeout=httpx.Timeout(60.0,connect=10.0), verify=verify) as client:
+    from integration.host_transport import model_http_client
+
+    async with model_http_client(timeout=httpx.Timeout(60.0,connect=10.0), verify=verify) as client:
         async with client.stream("POST", url, headers=headers, json=body) as response:
             if response.status_code != 200:
                 raw = await response.aread()

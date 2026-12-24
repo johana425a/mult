@@ -21,10 +21,7 @@ import { useTranslation } from "react-i18next";
 import Modal from "@/components/common/Modal";
 import Button from "@/components/ui/Button";
 import ScopePicker from "@/components/space/ScopePicker";
-import {
-  importChatHistory,
-  importChatHistoryInBatches,
-} from "@/lib/imports-api";
+import { importChatHistory } from "@/lib/imports-api";
 import { newAgentId, saveAgent } from "@/lib/chat-import/agent-store";
 import {
   buildSelectGroups,
@@ -119,7 +116,7 @@ export default function ImportWizard({
         setProgress({ stage: "parsing", done, total }),
       );
       setProgress({ stage: "saving", done: 0, total: normalized.length });
-      const res = await importChatHistoryInBatches("chatgpt", normalized, {
+      const res = await importChatHistory("chatgpt", normalized, {
         onProgress: (done, total) =>
           setProgress({ stage: "saving", done, total }),
       });
@@ -171,9 +168,11 @@ export default function ImportWizard({
       const scope = buildScope(unit, [...selectedKeys]);
       const agentId = newAgentId(scan.source);
       const agentName = name.trim() || SOURCE_LABEL[scan.source];
+      const unreadable = selectedRefs.length - normalized.length;
       const res = await importChatHistory(scan.source, normalized, {
-        id: agentId,
-        name: agentName,
+        agent: { id: agentId, name: agentName },
+        onProgress: (done, total) =>
+          setProgress({ stage: "saving", done, total }),
       });
       // Register the named, scoped agent so it can be re-synced later without
       // re-picking. Never block the success state on the registry write.
@@ -191,7 +190,7 @@ export default function ImportWizard({
       } catch {
         // registry is best-effort
       }
-      setResult({ imported: res.imported, skipped: res.skipped });
+      setResult({ imported: res.imported, skipped: res.skipped + unreadable });
       setPhase("done");
     } catch {
       setErrorCode("generic");
@@ -302,6 +301,8 @@ export default function ImportWizard({
 function IntroView() {
   const { t } = useTranslation();
   const supported = isFileSystemAccessSupported();
+  // Only the Mac picker hides folders whose name begins with a dot.
+  const isMac = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
   return (
     <div className="space-y-5">
       <div className="flex items-start gap-3.5">
@@ -335,7 +336,8 @@ function IntroView() {
         <div className="flex items-start gap-2.5 rounded-xl border border-[var(--border)] bg-[var(--muted)]/40 px-3.5 py-3 text-[12px] leading-relaxed text-[var(--foreground)]/85">
           <Eye className="mt-px h-4 w-4 shrink-0 text-[var(--muted-foreground)]" />
           <span>
-            {t(
+            {t("Claude Code and Codex keep their conversations in your user folder, in .claude and .codex. Choose one of these two folders, not the whole user folder.")}{" "}
+            {isMac && t(
               "Hidden folders like .claude won't show by default — press ⌘⇧. (Command-Shift-Period) in the picker to reveal them.",
             )}
           </span>

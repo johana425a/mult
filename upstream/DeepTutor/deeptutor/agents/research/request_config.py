@@ -22,6 +22,18 @@ class OutlineItem(BaseModel):
     overview: str = ""
 
 
+class OutlineOrigin(BaseModel):
+    """The turn that proposed an outline, and what the learner had asked it for.
+
+    DeepSteam: the page sends this back with the confirmation, as it came. A
+    learner may ask something else before they confirm, and then neither the
+    last answer nor the last question of the conversation is the right one.
+    """
+
+    turn_id: str = ""
+    request: str = ""
+
+
 class DeepResearchRequestConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -32,6 +44,7 @@ class DeepResearchRequestConfig(BaseModel):
     manual_max_iterations: int | None = None
 
     confirmed_outline: list[OutlineItem] | None = None
+    outline_origin: OutlineOrigin | None = None
 
     @field_validator("manual_subtopics")
     @classmethod
@@ -123,7 +136,6 @@ def build_research_runtime_config(
     *,
     base_config: dict[str, Any],
     request_config: DeepResearchRequestConfig,
-    kb_name: str | None,
 ) -> dict[str, Any]:
     capabilities = (
         base_config.get("capabilities", {})
@@ -143,7 +155,6 @@ def build_research_runtime_config(
         if isinstance(research_root.get("reporting"), dict)
         else {}
     )
-    rag_root: dict = {}
     policy = build_research_execution_policy(request_config=request_config)
 
     runtime_config = dict(base_config)
@@ -166,10 +177,6 @@ def build_research_runtime_config(
         **policy["reporting"],
     }
     runtime_config["queue"] = policy["queue"]
-    runtime_config["rag"] = {
-        **rag_root,
-        "kb_name": kb_name or rag_root.get("kb_name"),
-    }
     runtime_config["intent"] = policy["intent"]
 
     system_cfg = dict(runtime_config.get("system", {}) or {})
@@ -241,6 +248,7 @@ def _build_mode_policy(mode: ResearchMode, depth: ResearchDepth) -> dict[str, An
 __all__ = [
     "DeepResearchRequestConfig",
     "OutlineItem",
+    "OutlineOrigin",
     "ResearchDepth",
     "ResearchMode",
     "build_research_execution_policy",

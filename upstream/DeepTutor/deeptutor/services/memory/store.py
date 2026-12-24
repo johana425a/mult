@@ -19,7 +19,6 @@ from typing import Literal
 
 from deeptutor.services.file_io import atomic_write_text
 from deeptutor.services.memory import consolidator, paths, trace
-from deeptutor.services.memory.consolidator import ConsolidateResult, OnEvent
 from deeptutor.services.memory.document import Document, parse, serialize
 from deeptutor.services.memory.ops import AddOp, ApplyReport, EditOp, OpResult
 from deeptutor.services.memory.ops import apply as ops_apply
@@ -108,61 +107,19 @@ class MemoryStore:
     async def overwrite_doc(self, layer: Layer, key: str, md: str) -> None:
         """Direct user-driven save from the workbench editor."""
         path = self._path(layer, key)
-        async with self._lock_for(path):
+        async with self.writing(path):
             await asyncio.to_thread(atomic_write_text, path, md)
 
     async def delete_entry(self, layer: Layer, key: str, entry_id: str) -> bool:
         path = self._path(layer, key)
         if not path.exists():
             return False
-        async with self._lock_for(path):
+        async with self.writing(path):
             doc = parse(path.read_text(encoding="utf-8"))
             if not doc.remove(entry_id):
                 return False
             await asyncio.to_thread(atomic_write_text, path, serialize(doc))
             return True
-
-    # ── L2 / L3 write (consolidator paths) ────────────────────────────────
-
-    async def update_l2(
-        self,
-        surface: Surface,
-        *,
-        language: str = "en",
-        user_label: str = "anonymous",
-        on_event: OnEvent | None = None,
-        apply_ops: bool = True,
-    ) -> ConsolidateResult:
-        path = paths.l2_file(surface)
-        async with self._lock_for(path):
-            return await consolidator.consolidate_l2(
-                surface,
-                language=language,
-                user_label=user_label,
-                on_event=on_event,
-                apply_ops=apply_ops,
-            )
-
-    async def update_l3(
-        self,
-        slot: L3Slot,
-        *,
-        language: str = "en",
-        user_label: str = "anonymous",
-        on_event: OnEvent | None = None,
-        apply_ops: bool = True,
-    ) -> ConsolidateResult:
-        if slot == "preferences":
-            raise ValueError("preferences.md is not auto-consolidated")
-        path = paths.l3_file(slot)
-        async with self._lock_for(path):
-            return await consolidator.consolidate_l3(
-                slot,
-                language=language,
-                user_label=user_label,
-                on_event=on_event,
-                apply_ops=apply_ops,
-            )
 
     async def apply_ops_payload(
         self, layer: Layer, key: str, ops_payload: list[dict]
@@ -180,7 +137,7 @@ class MemoryStore:
         import json as _json
 
         ops = _parse_ops_response(_json.dumps(json_like, ensure_ascii=False))
-        async with self._lock_for(path):
+        async with self.writing(path):
             default_title = _default_title(layer, key)
             doc = (
                 parse(path.read_text(encoding="utf-8"))
@@ -206,7 +163,7 @@ class MemoryStore:
         is the only caller; ``trace_id`` is the current chat turn's L1 id
         injected by runtime."""
         path = paths.l3_file("preferences")
-        async with self._lock_for(path):
+        async with self.writing(path):
             doc = (
                 parse(path.read_text(encoding="utf-8"))
                 if path.exists()
@@ -215,7 +172,7 @@ class MemoryStore:
             section = "Preferences"
             if op == "add":
                 # Idempotent add: preferences.md is never auto-consolidated
-                # (see update_l3), so an identical bullet added again would
+                # (see tidy_work.py), so an identical bullet added again would
                 # persist forever as a duplicate. Guided-learning turns are
                 # highly tool-driven and long-running, so the model tends to
                 # re-issue the same write_memory across turns (issue #647).
@@ -317,7 +274,8 @@ class MemoryStore:
             raise ValueError(f"unknown L3 slot {key!r}")
         return paths.l3_file(key)  # type: ignore[arg-type]
 
-    def _lock_for(self, path: Path) -> asyncio.Lock:
+    def writing(self, path: Path) -> asyncio.Lock:
+        """Held by whoever reads a document in order to write it."""
         key = str(path)
         lock = self._write_locks.get(key)
         if lock is None:

@@ -1,0 +1,60 @@
+# Italiano: what the app itself writes into a book. See ../fixed_words.py.
+
+guide:
+  chapter_title: Come leggere questo libro
+  chapter_summary: Mappa dei concetti e indice dei capitoli, creati automaticamente.
+  objectives:
+  - Vedere a colpo d’occhio tutti i capitoli
+  - Capire come i concetti dipendono l’uno dall’altro
+  - Scegliere il percorso più adatto ai propri obiettivi
+  intro_title: Come leggere questo libro
+  intro_body: Lo schema qui sotto mostra come i capitoli di questo libro dipendono l’uno dall’altro. Segue
+    l’indice dei capitoli ({chapters}). L’ordine consigliato è dall’alto verso il basso, ma si può iniziare
+    anche da quello che interessa di più.
+  untitled_book: Questo libro
+  concept_map_title: Mappa dei concetti
+  chapter_index_title: Indice dei capitoli
+  chapter_index_heading: '## Indice dei capitoli'
+  deep_dive_title: '{topic} (approfondimento)'
+  deep_dive_objective: 'Approfondire: {topic}'
+  deep_dive_summary: Approfondisce un tema del capitolo «{parent}».
+  sources_partly: 'Troppo lungo per essere letto per intero; sono state usate solo parti prese da tutto
+    il testo: {names}.'
+  sources_unread: 'Non è stato possibile leggerlo e non fa parte di questo libro: {names}.'
+  sources_beside: 'Documenti delle basi di conoscenza non letti per intero ({count}): {names}.'
+  sources_skimmed: 'I capitoli sono stati pianificati solo in base ai titoli di: {names}.'
+  sources_left_out: 'Pagine dei materiali che non sono usate in nessun capitolo: {names}.'
+  sources_pictures: 'Punti dei materiali con un’immagine, una tabella o una formula che non sono stati
+    guardati: {count}. Ciò che il libro ne dice viene solo dal testo.'
+  comma: ', '
+  pasted_text: Testo incollato
+callout:
+  key_idea: Idea chiave
+  common_pitfall: Errore comune
+  warning: Attenzione
+  insight: Per capire meglio
+  connection: Collegamento
+  summary: Riepilogo
+  tip: Consiglio
+export:
+  takeaway: Idea chiave
+  answer: Risposta
+  front: Fronte
+  back: Retro
+  sources: Fonti
+  general: I tuoi materiali non dicono nulla su questo capitolo. Sono conoscenze generali del modello.
+  comma: ', '
+  chapters: Capitoli
+  note: Nota
+  untitled_book: Libro senza titolo
+  untitled_chapter: Capitolo senza titolo
+  not_generated: (Questo capitolo non è ancora stato generato.)
+  separator: ': '
+  figure: figura
+  interactive: figura interattiva
+  animation: animazione
+  source_code: 'Codice sorgente: {kind}'
+  omitted: '(Elemento che funziona solo nell’app: {kind}.)'
+  'true': Vero
+  'false': Falso
+unwritten: Questa parte non è stata scritta questa volta. Rigenera il blocco per aggiungerla.

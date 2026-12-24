@@ -1,0 +1,61 @@
+# Deutsch: what the app itself writes into a book. See ../fixed_words.py.
+
+guide:
+  chapter_title: Wie man dieses Buch liest
+  chapter_summary: Automatisch erstellte Übersicht mit Begriffskarte und Kapitelverzeichnis.
+  objectives:
+  - Alle Kapitel auf einen Blick sehen
+  - Verstehen, wie die Begriffe aufeinander aufbauen
+  - Den Leseweg wählen, der zu den eigenen Zielen passt
+  intro_title: Wie man dieses Buch liest
+  intro_body: Das Diagramm unten zeigt, wie die Kapitel dieses Buches aufeinander aufbauen. Danach folgt
+    das Kapitelverzeichnis ({chapters}). Empfohlen ist die Reihenfolge von oben nach unten; man kann aber
+    auch mit dem Kapitel beginnen, das am meisten interessiert.
+  untitled_book: Dieses Buch
+  concept_map_title: Begriffskarte
+  chapter_index_title: Kapitelverzeichnis
+  chapter_index_heading: '## Kapitelverzeichnis'
+  deep_dive_title: '{topic} (Vertiefung)'
+  deep_dive_objective: '{topic} genauer verstehen'
+  deep_dive_summary: Vertieft ein Thema aus dem Kapitel „{parent}“.
+  sources_partly: 'Zu lang, um ganz gelesen zu werden; verwendet wurden nur Teile aus dem gesamten Text:
+    {names}.'
+  sources_unread: 'Konnte nicht gelesen werden und ist nicht Teil dieses Buches: {names}.'
+  sources_beside: 'Dokumente der Wissensdatenbanken, die nicht ganz gelesen wurden ({count}): {names}.'
+  sources_skimmed: 'Die Kapitel wurden allein nach den Überschriften geplant von: {names}.'
+  sources_left_out: 'Seiten der Materialien, die in keinem Kapitel vorkommen: {names}.'
+  sources_pictures: 'Stellen in den Materialien mit einem Bild, einer Tabelle oder einer Formel, die nicht
+    angesehen wurden: {count}. Was das Buch dazu sagt, stammt nur aus dem Text.'
+  comma: ', '
+  pasted_text: Eingefügter Text
+callout:
+  key_idea: Kernidee
+  common_pitfall: Häufiger Irrtum
+  warning: Achtung
+  insight: Genauer betrachtet
+  connection: Zusammenhang
+  summary: Zusammenfassung
+  tip: Tipp
+export:
+  takeaway: Kernaussage
+  answer: Antwort
+  front: Vorderseite
+  back: Rückseite
+  sources: Quellen
+  general: Die gewählten Materialien sagen nichts zu diesem Kapitel. Es beruht auf dem allgemeinen Wissen
+    des Modells.
+  comma: ', '
+  chapters: Kapitel
+  note: Hinweis
+  untitled_book: Buch ohne Titel
+  untitled_chapter: Kapitel ohne Titel
+  not_generated: (Dieses Kapitel wurde noch nicht erstellt.)
+  separator: ': '
+  figure: Abbildung
+  interactive: Interaktive Abbildung
+  animation: Animation
+  source_code: 'Quellcode: {kind}'
+  omitted: ({kind} ausgelassen. Das funktioniert nur in der App.)
+  'true': Richtig
+  'false': Falsch
+unwritten: Dieser Teil konnte diesmal nicht geschrieben werden. Den Block neu erstellen, um ihn zu ergänzen.

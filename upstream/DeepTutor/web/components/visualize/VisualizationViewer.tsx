@@ -7,6 +7,7 @@ import { createPortal } from "react-dom";
 import { Code2, Copy, Check, Maximize2, Minimize2, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Mermaid } from "@/components/Mermaid";
+import { withFormulasAsText } from "@/lib/formula-text";
 import { prepareIframeHtml } from "@/lib/iframe-html";
 import { InlineAlert } from "@/shared/ui/InlineAlert";
 import {
@@ -14,6 +15,7 @@ import {
   type VisualizeCanvasResult,
   type VisualizeResult,
 } from "@/lib/visualize-types";
+import { copyWhatIsUsed } from "./svg-references";
 import "./svg-theme.css";
 
 const MathAnimatorViewer = dynamic(
@@ -33,10 +35,14 @@ function stripCodeFence(source: string): string {
   return fenced ? fenced[1].trim() : trimmed;
 }
 
+/** A canvas sets no formulas: "$V_{max}$" on an axis is written as "Vmax". */
+const plainLabels = (_key: string, value: unknown) =>
+  typeof value === "string" ? withFormulasAsText(value) : value;
+
 function parseChartConfig(source: string): unknown {
   const raw = stripCodeFence(source);
   try {
-    return JSON.parse(raw);
+    return JSON.parse(raw, plainLabels);
   } catch {
     const jsonish = raw
       .replace(/([{,]\s*)([A-Za-z_$][\w$]*)\s*:/g, '$1"$2":')
@@ -44,7 +50,7 @@ function parseChartConfig(source: string): unknown {
         JSON.stringify(value.replace(/\\'/g, "'")),
       )
       .replace(/,\s*([}\]])/g, "$1");
-    return JSON.parse(jsonish);
+    return JSON.parse(jsonish, plainLabels);
   }
 }
 
@@ -74,6 +80,15 @@ function ChartJsRenderer({ config }: { config: string }) {
         >[1];
 
         if (cancelled) return;
+
+        // DeepSteam: the library writes in a middle grey and draws its grid in a
+        // faint black, which a dark theme swallows. Colours in the config win.
+        const theme = getComputedStyle(canvasRef.current);
+        const { defaults } = Chart;
+        defaults.color =
+          theme.getPropertyValue("--muted-foreground").trim() || defaults.color;
+        defaults.borderColor =
+          theme.getPropertyValue("--border").trim() || defaults.borderColor;
 
         chartRef.current = new Chart(canvasRef.current, parsedConfig);
         setError(null);
@@ -308,6 +323,13 @@ function sanitizeSvg(raw: string): string {
     "handler",
   ];
   root.querySelectorAll(STRIP.join(",")).forEach((n) => n.remove());
+  // An SVG sets no formulas either.
+  root.querySelectorAll("text, tspan, textPath, title, desc").forEach((label) =>
+    label.childNodes.forEach((node) => {
+      if (node.nodeType === Node.TEXT_NODE && node.nodeValue)
+        node.nodeValue = withFormulasAsText(node.nodeValue);
+    }),
+  );
 
   const walk = (el: Element) => {
     const tag = el.nodeName.toLowerCase();
@@ -337,6 +359,7 @@ function sanitizeSvg(raw: string): string {
     Array.from(el.children).forEach((child) => walk(child));
   };
   walk(root);
+  copyWhatIsUsed(root);
 
   // Scope ids so multiple inlined SVGs on one page don't collide: marker /
   // clipPath / gradient defs are referenced via url(#id) or href="#id". A bare

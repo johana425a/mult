@@ -4,6 +4,15 @@ from __future__ import annotations
 
 import re
 
+#: Chinese, Japanese and Korean: about one token for each character.
+_DENSE = re.compile(r"[\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uffef]")
+
+
+def tokens_in(text: str) -> int:
+    """About how many tokens *text* has for a model, rather too many than too few."""
+    dense = len(_DENSE.findall(text))
+    return dense + (len(text) - dense) // 3
+
 
 def best_passage(text: str, query: str, limit: int) -> str:
     """The stretch of *text* that shares the most words with *query*."""
@@ -30,6 +39,15 @@ def best_passage(text: str, query: str, limit: int) -> str:
     return ("…" if start else "") + piece + ("…" if start + limit < len(text) else "")
 
 
+def both_ends(text: str, limit: int) -> str:
+    """The beginning and the end of a long message, with ``[… 2300 …]`` for what is left out."""
+    text = (text or "").strip()
+    if len(text) <= limit:
+        return text
+    head, tail = text[: limit // 2].rstrip(), text[-(limit // 2) :].lstrip()
+    return f"{head}\n[… {len(text) - len(head) - len(tail)} …]\n{tail}"
+
+
 def shares(lengths: list[int], limit: int) -> list[int]:
     """How much of *limit* each of several texts gets; short ones pass theirs on."""
     given = [0] * len(lengths)
@@ -42,4 +60,4 @@ def shares(lengths: list[int], limit: int) -> list[int]:
     return given
 
 
-__all__ = ["best_passage", "shares"]
+__all__ = ["best_passage", "both_ends", "shares", "tokens_in"]

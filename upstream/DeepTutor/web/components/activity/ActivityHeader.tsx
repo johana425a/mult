@@ -1,9 +1,32 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import { FoldCaret } from "./ActivityFold";
 import { ActivityOrb, type OrbState } from "./ActivityOrb";
+
+/** How long the mark goes on moving once the work is over. */
+const COMING_TO_REST_MS = 4000;
+
+/**
+ * Whether the mark of settled work stands still.
+ *
+ * It takes a few breaths after the work has ended. Going on for as long as the
+ * page is open would redraw the whole window 60 times a second for answers that
+ * were given days ago. Work that was over when the page opened does not move.
+ */
+function useAtRest(settled: boolean) {
+  const [atRest, setAtRest] = useState(settled);
+  useEffect(() => {
+    if (!settled) return;
+    const timer = window.setTimeout(() => setAtRest(true), COMING_TO_REST_MS);
+    return () => {
+      window.clearTimeout(timer);
+      setAtRest(false);
+    };
+  }, [settled]);
+  return settled && atRest;
+}
 
 /**
  * The header above a stack of activity rows: an orb, what is happening, and
@@ -47,7 +70,7 @@ export function ActivityHeader({
    * lines rather than one thing being revealed.
    */
   summary?: ReactNode;
-  /** Stop breathing the label and dim it: the work is over. */
+  /** The work is over: the label is dimmed and stands still, the orb soon. */
   settled?: boolean;
   expandable?: boolean;
   expanded?: boolean;
@@ -56,6 +79,7 @@ export function ActivityHeader({
   showOrb?: boolean;
   className?: string;
 }) {
+  const atRest = useAtRest(settled);
   const breathing = settled ? "" : "dt-breathing-text";
   const textColor = settled
     ? "text-[var(--muted-foreground)]/70"
@@ -63,7 +87,7 @@ export function ActivityHeader({
 
   const inner = (
     <>
-      {showOrb ? <ActivityOrb state={orb} speed={orbSpeed} /> : null}
+      {showOrb ? <ActivityOrb state={orb} speed={orbSpeed} paused={atRest} /> : null}
       <span className={breathing}>{label}</span>
       {duration ? (
         <span className="text-[12px] font-medium tabular-nums text-[var(--muted-foreground)]/55">

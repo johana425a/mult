@@ -11,6 +11,8 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import tracemalloc
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 import zipfile
@@ -299,13 +301,22 @@ class ReaderTests(unittest.TestCase):
         self.assertEqual(self.read("link.txt")["error"]["code"], "PATH_REPARSE_POINT")
 
     def test_simulated_windows_reparse_rejected(self):
-        class JunctionStat:
-            st_mode = stat_mode = 0o040755
-            st_file_attributes = 0x400
-        with mock.patch.object(Path, "lstat", return_value=JunctionStat()):
+        with mock.patch.object(Path, "lstat", return_value=self.marked(0xA0000003)):
             with self.assertRaises(reader.ReaderError) as raised:
                 reader._plain_ancestors(self.root)
         self.assertEqual(raised.exception.code, "PATH_REPARSE_POINT")
+
+    def test_a_file_that_onedrive_keeps_is_no_link(self):
+        """Some programs see its mark; Python then names the tag, or 0 when the file was looked through."""
+        (self.root / "source.txt").write_text("source")
+        for tag in (0x9000001A, 0x9000701A, 0x80000013, 0):
+            with self.subTest(hex(tag)), mock.patch.object(Path, "lstat", return_value=self.marked(tag)):
+                self.assertTrue(self.read("source.txt")["ok"])
+
+    @staticmethod
+    def marked(tag: int) -> SimpleNamespace:
+        """What Windows says about a folder entry that is a reparse point."""
+        return SimpleNamespace(st_mode=0o040755, st_file_attributes=0x400, st_reparse_tag=tag)
 
     def test_legacy_office_has_clear_conversion_error(self):
         for name in ["old.doc", "old.ppt", "old.xls"]:
@@ -341,6 +352,23 @@ class ReaderTests(unittest.TestCase):
         (self.root / "small.txt").write_bytes(b"x" * 257)
         with mock.patch.object(reader, "MAX_TEXT_BYTES", 256):
             self.assertEqual(self.read("small.txt")["error"]["code"], "FILE_TOO_LARGE")
+
+    def test_a_document_takes_no_more_memory_than_it_needs(self):
+        """Windows sets all of it aside at once. A small PDF once asked for 512 MB, and was called damaged without."""
+        self.pdf()
+        self.read("text.pdf")  # From here on the library is loaded.
+        tracemalloc.start()
+        self.addCleanup(tracemalloc.stop)
+        self.assertTrue(self.read("text.pdf")["ok"])
+        self.assertLess(tracemalloc.get_traced_memory()[1], 32 * 1024 * 1024)
+
+    def test_a_file_that_the_system_keeps_back_is_not_called_damaged(self):
+        for failure, code in ((MemoryError(), "NOT_ENOUGH_MEMORY"),
+                              (OSError(22, "Invalid argument"), "FILE_NOT_READABLE"),
+                              (PermissionError(13, "It is in use"), "FILE_NOT_READABLE"),
+                              (OSError("image file is truncated"), "CORRUPT_DOCUMENT")):
+            with self.subTest(str(failure)), mock.patch.object(reader, "source_bytes", side_effect=failure):
+                self.assertEqual(self.read("text.pdf")["error"]["code"], code)
 
     def test_asset_id_is_not_file_path(self):
         self.docx()

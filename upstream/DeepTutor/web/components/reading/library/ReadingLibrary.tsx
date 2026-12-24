@@ -1,7 +1,9 @@
 "use client";
 
+import { doneOrTold } from "@/lib/done-or-told";
 import { calmActionError } from "@/lib/learner-copy";
 import { learningLibrary, libraryItemKey } from "@/lib/learning-library";
+import { byNumber } from "@/lib/natural-order";
 import { activeWorkspaceId } from "@/lib/workspace-scope";
 import { useCreateRequest, useLibraryFilter, workspaceName } from "@/components/learning/LibraryWorkspace";
 
@@ -137,7 +139,7 @@ export function ReadingLibraryPage() {
     );
     sorted.sort((a, b) =>
       sort === "name"
-        ? a.title.localeCompare(b.title, i18n.language)
+        ? byNumber(a.title, b.title, i18n.language)
         : b.updated_at - a.updated_at
     );
     return sorted;
@@ -509,10 +511,10 @@ function UnsettledRow({
           disabled={retrying}
           onClick={() => {
             setRetrying(true);
-            void retryReadingMaterial(material.material_id, material.content_workspace_id ?? "")
-              .then(onRetried)
-              .catch(() => undefined)
-              .finally(() => setRetrying(false));
+            void doneOrTold(async () => {
+              await retryReadingMaterial(material.material_id, material.content_workspace_id ?? "");
+              onRetried();
+            }).then(() => setRetrying(false));
           }}
           className="shrink-0 text-[11px] font-semibold text-[var(--primary)] disabled:opacity-50"
         >

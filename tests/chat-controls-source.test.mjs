@@ -7,17 +7,19 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 register(new URL('./web-ts-hooks.mjs', import.meta.url));
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const web = (relative) => path.join(root, 'upstream/DeepTutor/web', relative);
-const controls = await import(web('features/chat/model/chat-controls.ts'));
-const access = await import(web('lib/workspace-access-views.ts'));
-const tools = await import(web('lib/chat-tool-scope.ts'));
-const consent = await import(web('components/chat/home/permission-card.ts'));
-const branches = await import(web('lib/message-branches.ts'));
+// A dynamic import takes a URL; Node refuses a bare Windows path (D:\...).
+const webModule = (relative) => pathToFileURL(web(relative)).href;
+const controls = await import(webModule('features/chat/model/chat-controls.ts'));
+const access = await import(webModule('lib/workspace-access-views.ts'));
+const tools = await import(webModule('lib/chat-tool-scope.ts'));
+const consent = await import(webModule('components/chat/home/permission-card.ts'));
+const branches = await import(webModule('lib/message-branches.ts'));
 
 function resetAccess() {
   delete globalThis.__deepSteamAccessViews;

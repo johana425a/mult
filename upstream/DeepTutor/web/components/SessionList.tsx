@@ -3,8 +3,9 @@
 import { Check, Pencil, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { tellFailure } from "@/lib/done-or-told";
 import { SESSION_TITLE_MAX, sessionWorkspaceId, type SessionSummary } from "@/lib/session-api";
-import { normalizeMessageContent, truncateText } from "@/lib/message-content";
+import { plainLine } from "@/lib/message-content";
 import {
   deriveSessionMark,
   sessionKindOf,
@@ -88,9 +89,23 @@ export default function SessionList({
       setDraftTitle("");
       return;
     }
-    await onRename(editingId, nextTitle);
+    try {
+      await onRename(editingId, nextTitle);
+    } catch (error) {
+      // The name typed so far stays in the box.
+      tellFailure(error, "save");
+      return;
+    }
     setEditingId(null);
     setDraftTitle("");
+  };
+
+  const remove = async (sessionId: string) => {
+    try {
+      await onDelete(sessionId);
+    } catch (error) {
+      tellFailure(error, "delete");
+    }
   };
 
   if (loading) {
@@ -224,7 +239,7 @@ export default function SessionList({
                 <button
                   onClick={(event) => {
                     event.stopPropagation();
-                    void onDelete(session.session_id);
+                    void remove(session.session_id);
                   }}
                   className="rounded p-0.5 text-[var(--muted-foreground)] hover:text-[var(--destructive)]"
                   aria-label={t("Delete chat")}
@@ -316,10 +331,7 @@ export default function SessionList({
                       )}
                       {!isEditing && (
                         <div className="mt-0.5 line-clamp-1 text-[11px] leading-tight text-[var(--muted-foreground)]">
-                          {truncateText(
-                            normalizeMessageContent(session.last_message),
-                            120,
-                          ) ||
+                          {plainLine(session.last_message, 120) ||
                             formatRelativeTime(
                               session.updated_at,
                               i18n.language,
@@ -354,7 +366,7 @@ export default function SessionList({
                       <button
                         onClick={(event) => {
                           event.stopPropagation();
-                          void onDelete(session.session_id);
+                          void remove(session.session_id);
                         }}
                         className="rounded p-0.5 text-[var(--muted-foreground)] hover:bg-[var(--background)] hover:text-[var(--destructive)]"
                         aria-label={t("Delete chat")}

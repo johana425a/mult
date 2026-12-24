@@ -15,6 +15,8 @@ import tempfile
 import threading
 from typing import Any, BinaryIO
 
+from deeptutor.utils.secret_files import seal, unseal
+
 from .contracts import CatalogSnapshot, CodexAuthError, CodexCredentials
 
 _SCHEMA_VERSION = 1
@@ -172,6 +174,16 @@ class CodexCredentialStore:
             )
         return state
 
+    def _read_credentials_unlocked(self) -> dict[str, Any] | None:
+        stored = self._read_json(
+            self.credentials_path,
+            code="credential_corrupt",
+            message="Stored Codex credentials are invalid.",
+        )
+        if seal(stored) != stored:  # written before sign-ins were sealed
+            _atomic_write_json(self.credentials_path, seal(stored))
+        return unseal(stored)
+
     @staticmethod
     def _generation_changed() -> CodexAuthError:
         return CodexAuthError(
@@ -201,11 +213,7 @@ class CodexCredentialStore:
     def load_credentials(self) -> CodexCredentials | None:
         with self._locked():
             state_generation = int(self._read_state_unlocked()["generation"])
-            payload = self._read_json(
-                self.credentials_path,
-                code="credential_corrupt",
-                message="Stored Codex credentials are invalid.",
-            )
+            payload = self._read_credentials_unlocked()
             if payload is None:
                 return None
             credentials = CodexCredentials.from_dict(payload)
@@ -236,7 +244,7 @@ class CodexCredentialStore:
             }
             next_state.pop("rejected_generation", None)
             _atomic_write_json(self.state_path, next_state)
-            _atomic_write_json(self.credentials_path, committed.to_dict())
+            _atomic_write_json(self.credentials_path, seal(committed.to_dict()))
             return committed
 
     def clear_credentials(self, expected_generation: int | None = None) -> int:
@@ -283,11 +291,7 @@ class CodexCredentialStore:
             generation = int(self._read_state_unlocked()["generation"])
             if generation != snapshot.generation:
                 raise self._generation_changed()
-            payload = self._read_json(
-                self.credentials_path,
-                code="credential_corrupt",
-                message="Stored Codex credentials are invalid.",
-            )
+            payload = self._read_credentials_unlocked()
             if payload is None:
                 raise self._generation_changed()
             credentials = CodexCredentials.from_dict(payload)

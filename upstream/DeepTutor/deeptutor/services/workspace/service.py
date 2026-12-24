@@ -31,6 +31,9 @@ _SETTINGS_NAME = "content_workspace"
 _DEPLOYMENT_ROOT_ENV = "DEEPTUTOR_WORKSPACE_ROOT"
 _ALLOWED_ROOTS_ENV = "DEEPTUTOR_WORKSPACE_ALLOWED_ROOTS"
 _INTERNAL_DIR = ".deeptutor"
+# DeepSteam: folders of the app itself, beside its private one: copies of delivered files
+# and the programs that it ran. No list of the learner's files names them.
+_NOT_LISTED = frozenset({_INTERNAL_DIR, ".harness-deliveries", ".deepsteam-execution"})
 _MAX_SEARCH_SCAN_ENTRIES = 10_000
 #: Files whose text only the document reader can open; a search names them.
 _DOCUMENT_SUFFIXES = frozenset({".pdf", ".docx", ".pptx", ".xlsx", ".doc", ".ppt", ".xls"})
@@ -439,28 +442,43 @@ class ContentWorkspaceService(WorkspaceCatalogMixin):
         return root
 
     @staticmethod
+    def _keeps_own_folders(binding: WorkspaceBinding, directory: Path) -> bool:
+        """DeepSteam: whether the app has a folder for every conversation or task in here."""
+
+        parts = directory.relative_to(binding.root).parts
+        return parts == ("chat", "attachments") or (len(parts) == 2 and parts[0] == "outputs")
+
+    @classmethod
     def _walk_workspace(
+        cls,
         binding: WorkspaceBinding,
         base: Path,
         *,
         max_depth: int | None,
         max_entries: int,
+        own_folders: bool = True,
     ) -> tuple[list[Path], bool]:
-        """Walk without following symlinks and stop at a hard scan budget."""
+        """Walk without following symlinks and stop at a hard scan budget.
+
+        DeepSteam: the app's own folders come after everything that the learner put
+        there, or are left closed without *own_folders*. After some hundred
+        conversations they alone used up the budget.
+        """
 
         budget = max(1, int(max_entries))
         queue: deque[tuple[Path, int]] = deque([(base, 0)])
+        last: deque[tuple[Path, int]] = deque()
         candidates: list[Path] = []
         truncated = False
-        while queue:
-            directory, directory_depth = queue.popleft()
+        while queue or last:
+            directory, directory_depth = (queue or last).popleft()
             try:
                 entries = os.scandir(directory)
             except OSError:
                 continue
             with entries:
                 for entry in entries:
-                    if entry.name == _INTERNAL_DIR or entry.is_symlink():
+                    if entry.name in _NOT_LISTED or entry.is_symlink():
                         continue
                     candidate = Path(entry.path)
                     try:
@@ -471,11 +489,15 @@ class ContentWorkspaceService(WorkspaceCatalogMixin):
                     if len(candidates) >= budget:
                         truncated = True
                         queue.clear()
+                        last.clear()
                         break
                     candidates.append(candidate)
                     candidate_depth = directory_depth + 1
                     if is_dir and (max_depth is None or candidate_depth < max_depth):
-                        queue.append((candidate, candidate_depth))
+                        if not cls._keeps_own_folders(binding, candidate):
+                            queue.append((candidate, candidate_depth))
+                        elif own_folders:
+                            last.append((candidate, candidate_depth))
         return candidates, truncated
 
     def list_entries_page(
@@ -503,23 +525,25 @@ class ContentWorkspaceService(WorkspaceCatalogMixin):
             base,
             max_depth=max_depth,
             max_entries=max_items,
+            own_folders=False,
         )
         rows: list[dict[str, Any]] = []
         for candidate in candidates:
             try:
                 stat = candidate.stat()
                 is_dir = candidate.is_dir()
-            except OSError:
-                continue
-            rows.append(
-                {
+                row = {
                     "path": self.relative_path(binding, candidate),
                     "name": candidate.name,
                     "kind": "directory" if is_dir else "file",
                     "size_bytes": stat.st_size if not is_dir else None,
                     "modified_at": stat.st_mtime,
                 }
-            )
+                if is_dir and self._keeps_own_folders(binding, candidate):
+                    row["left_closed"] = sum(1 for _ in candidate.iterdir())
+            except OSError:
+                continue
+            rows.append(row)
         return {
             "entries": rows,
             "scanned_entries": len(candidates),

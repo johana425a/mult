@@ -234,7 +234,7 @@ class BrokenStreams(unittest.TestCase):
 
     def test_a_judgment_is_shown_without_the_thoughts_behind_it(self):
         sent = self.judged('<think>漏减 1，所以错。</think>\n\n⚠️ 部分正确', False)
-        self.assertEqual([{'type': 'started'}, {'type': 'text', 'content': '⚠️ 部分正确'}, {'type': 'done'}], sent)
+        self.assertEqual([{'type': 'started'}, {'type': 'text', 'content': '⚠️ 部分正确'}, {'type': 'done', 'unseen_pictures': 0}], sent)
         self.assertEqual(['started', 'error'], [frame['type'] for frame in self.judged('<think>还在想', False)])
 
     def test_half_a_judgment_is_not_a_verdict(self):

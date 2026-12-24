@@ -69,9 +69,15 @@ it('shows what a draft was made from and creates a new proposal from the same ma
   expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ target_level: 'introductory' }))
 })
 
-it('does not start the old proposal while a new one is being written', () => {
-  render(<BookCreator loading onCreate={vi.fn()} onConfirmProposal={vi.fn()} book={draft} proposal={proposal} />)
-  expect(screen.getByText('Confirm proposal & build spine').closest('button')).toBeDisabled()
+it('does not start the old proposal while a new one is being written', async () => {
+  const create = vi.fn(() => new Promise<'made'>(() => {}))
+  render(<BookCreator onCreate={create} onConfirmProposal={vi.fn()} book={draft} proposal={proposal} inputs={{ user_intent: 'x', source_mode: 'general', language: 'en', sources: [] }} />)
+  const confirm = screen.getByText('Confirm proposal & build spine').closest('button')
+  expect(confirm).toBeEnabled()
+  fireEvent.click(screen.getByText('Edit'))
+  fireEvent.click(screen.getByText('Generate proposal'))
+  await waitFor(() => expect(create).toHaveBeenCalled())
+  expect(confirm).toBeDisabled()
 })
 
 it('opens a draft made from a topic as one made from a topic', () => {

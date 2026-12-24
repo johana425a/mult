@@ -6,6 +6,7 @@ generic OpenAI-compatible provider; omission uses the native user's selection.
 from __future__ import annotations
 import asyncio
 import hashlib
+from itertools import count
 import json
 from pathlib import Path
 from uuid import uuid4
@@ -35,14 +36,28 @@ class DeepTutorBridge:
         workspace_id = workspace.get("workspace_id") or workspace.get("id") or workspace.get("workspace", {}).get("workspace_id")
         if owner_callback:
             await owner_callback(None, workspace_id)
-        response = await self._request("POST", "/api/courses", json={"name": title[:60], "instructions": instructions, "default_capability": "chat"})
-        course = response["course"]
+        course = await self._own_course(title, instructions)
         course_id = course.get("id") or course.get("course_id")
         if owner_callback:
             await owner_callback(course_id, workspace_id)
         attached = await self._request("POST", f"/api/courses/{course_id}/resources", json={"kind": "reading_workspace", "ref_id": workspace_id, "label": title})
         course = attached.get("course", course)
         return {"course_id": course_id, "reading_workspace_id": workspace_id, "course": course}
+
+    async def _own_course(self, title, instructions):
+        """A course for this lesson alone: lessons may share a title, courses may not."""
+        name = title[:60]
+        for last_try in (False, False, True):
+            try:
+                created = await self._request("POST", "/api/courses", json={
+                    "name": name, "instructions": instructions, "default_capability": "chat"})
+                return created["course"]
+            except httpx.HTTPStatusError as error:
+                if last_try or error.response.status_code != 409:
+                    raise
+            taken = {course["name"].casefold() for course in (await self._request("GET", "/api/courses"))["courses"]}
+            numbered = (f"{title[:60 - len(ending)].rstrip()}{ending}" for ending in (f" ({number})" for number in count(2)))
+            name = next(free for free in numbered if free.casefold() not in taken)
 
     async def get_session(self, session_id):
         return await self._request("GET", f"/api/sessions/{session_id}")

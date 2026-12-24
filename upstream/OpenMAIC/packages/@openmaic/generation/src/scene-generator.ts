@@ -6,8 +6,6 @@
  */
 
 import { nanoid } from 'nanoid';
-import katex from 'katex';
-import 'katex/contrib/mhchem';
 import type {
   Action,
   PBLProject,
@@ -18,6 +16,7 @@ import type {
 } from '@openmaic/dsl';
 import { isWidgetType, normalizeElement } from '@openmaic/dsl';
 import { MAX_VISION_IMAGES } from './constants.js';
+import katex from './katex.js';
 import {
   formatImageDescription,
   formatImagePlaceholder,
@@ -57,7 +56,7 @@ import type {
 } from './pipeline-types.js';
 import { noopGenerationLogger, type GenerationLogger } from './logger.js';
 import { isAbortError } from './generation-retry.js';
-import { imageDimensionsFromDataUrl, layoutGeneratedSlidePages, SlideLayoutError } from './slide-layout.js';
+import { imageDimensionsFromDataUrl, isDrawnOn, layoutGeneratedSlidePages, SlideLayoutError } from './slide-layout.js';
 import { describePlot, drawPlots, plotOf } from './plot.js';
 import { generatePBLV2ProjectSingleCall } from './pbl/planner-single-call.js';
 import { PlannerV2Error } from './pbl/planner-core.js';
@@ -537,11 +536,20 @@ function fixElementDefaults(
         );
         return null;
       }
-
+      return normalized;
+    })
+    .filter((el) => el !== null)
+    .map((normalized, _index, all) => {
       // Fit the image box to the assigned PDF image's real aspect ratio (`src` is
       // still the img_id at this point). Producer-specific, so it lives here, not
-      // in the DSL's normalize.
-      if (normalized.type === 'image' && assignedImages && typeof normalized.src === 'string') {
+      // in the DSL's normalize. A picture that is part of a drawing keeps its box:
+      // the layout checks it together with what is drawn on it.
+      if (
+        normalized.type === 'image' &&
+        assignedImages &&
+        typeof normalized.src === 'string' &&
+        !isDrawnOn(normalized, all)
+      ) {
         const imgMeta = imageMetaById.get(normalized.src);
         if (imgMeta?.width && imgMeta?.height) {
           const knownRatio = imgMeta.width / imgMeta.height;
@@ -560,8 +568,7 @@ function fixElementDefaults(
       }
 
       return normalized;
-    })
-    .filter((el) => el !== null) as unknown as GeneratedSlideData['elements'];
+    }) as unknown as GeneratedSlideData['elements'];
 }
 
 /**

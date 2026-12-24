@@ -128,6 +128,7 @@ export function describeProviderTool(
 export const TOOL_VERBS: Record<string, string> = {
   // One-to-one learning
   mastery_status: "Checking your progress",
+  mastery_materials: "Going through all your materials",
   mastery_build: "Building the outline",
   mastery_revise: "Adjusting the outline",
   mastery_quiz: "Preparing a question",
@@ -185,6 +186,7 @@ export const TOOL_VERBS: Record<string, string> = {
   glob: "Finding files",
   grep: "Searching files",
   pwsh: "Running command",
+  calculate: "Calculating",
   present: "Handing over files",
   catalog_workspace: "Listing files",
   workspace_list: "Listing files",
@@ -224,6 +226,7 @@ export const TOOL_VERBS: Record<string, string> = {
   partner_search: "Recalling memory",
   partner_memorize: "Saving memory",
   propose_partner: "Proposing a Partner",
+  invoke_other: "Proposing a Partner follow-up",
   consult_subagent: "Consulting an assistant",
   // Setup
   load_harness_tools: "Loading tools",
@@ -259,6 +262,10 @@ export function describeKnownTool(
       ? t(TOOL_VERBS[toolName])
       : null;
   if (!verb) return null;
+  if (toolName === "calculate" && Array.isArray(args?.steps)) {
+    // The last step is what the tutor wanted to know.
+    return { verb, chip: clipLabel(String(args.steps.at(-1) ?? "").trim(), 48) || null, mono: true };
+  }
   // A pattern says more than the folder it was searched in, so order matters.
   for (const key of ["pattern", "command", "query", "file_path", "path"]) {
     const value = args?.[key];

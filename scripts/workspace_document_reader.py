@@ -3,7 +3,9 @@
 One JSON request on stdin, one JSON response on stdout. The caller authorizes
 ``root`` before spawning this helper; this module independently confines the
 relative ``path`` to that root. No shell commands, network, original-file writes,
-user-content logging, or disk cache. Run in the packaged Python with ``-I``.
+or user-content logging. Run in the packaged Python with ``-I``. The only thing it
+keeps on disk is what was recognized on scanned pages, in the folder that the
+dispatcher names (``RecognizedPages``).
 
 read: {action, root, path, cursor?, max_chars?, max_units?, ocr?: off (default)|auto}
 asset: {action, root, path, asset_id, document_sha256, max_dimension?}
@@ -15,8 +17,13 @@ Office positions are paragraphs/tables/slides, not fictitious paper pages.
 from __future__ import annotations
 
 import base64
+import codecs
+from collections import Counter
+from collections.abc import Iterator
 import contextlib
+import datetime
 import hashlib
+import importlib.metadata
 import io
 import json
 import logging
@@ -63,6 +70,8 @@ def _bounded_env_int(name: str, default: int, low: int, high: int) -> int:
 # CPU-bound and the bundled detector/recognizer models are small.
 MAX_OCR_PAGES = _bounded_env_int("EDUAGENT_DOCUMENT_OCR_PAGES", 40, 1, 500)
 MAX_OCR_SECONDS = _bounded_env_int("EDUAGENT_DOCUMENT_OCR_SECONDS", 90, 5, 600)
+OCR_MODELS = {"Det.model_path": "PP-OCRv6_det_small.onnx", "Rec.model_path": "PP-OCRv6_rec_small.onnx",
+              "Cls.model_path": "ch_ppocr_mobile_v2.0_cls_mobile.onnx"}
 OCR_RENDER_PIXELS = _bounded_env_int("EDUAGENT_DOCUMENT_OCR_PIXELS", 2000, 512, 4096)
 OCR_THREADS = _bounded_env_int("EDUAGENT_DOCUMENT_OCR_THREADS", min(8, max(2, (os.cpu_count() or 4) // 2)), 1, 16)
 # A scanned page carries almost no text layer underneath an image that fills the
@@ -70,6 +79,8 @@ OCR_THREADS = _bounded_env_int("EDUAGENT_DOCUMENT_OCR_THREADS", min(8, max(2, (o
 # wholesale on top of it.
 SCAN_NATIVE_TEXT_LIMIT = _bounded_env_int("EDUAGENT_DOCUMENT_SCAN_TEXT_LIMIT", 120, 0, 5000)
 SCAN_IMAGE_COVERAGE = 0.5
+# So many pages tell how much of a PDF is a scan.
+SCAN_SAMPLE_PAGES = 12
 # Screen captures carry the viewer's own furniture: a clock, a document title
 # bar, a page counter and a deep link. Recognition keeps them as ordinary lines,
 # but no lesson can ever teach a timestamp or a URL, so they are dropped from
@@ -90,6 +101,8 @@ _OCR_NUMERIC_CELL = re.compile(r"^[<>≤≥≈~±+\-−]?\s*\d[\d.,:%×^±\-−\
 _OCR_SIGN_CELL = re.compile(r"^[+\-−±]{1,4}$")
 _OCR_LINK = re.compile(r"\S*(?:https?://|www\.|\.(?:com|cn|net|org|edu|gov|io)(?:[/?#]|\b))\S*", re.IGNORECASE)
 OCR_SURE = 0.9
+# Upright print reaches 0.97 and more, the same print upside down 0.7 and less.
+OCR_READS_WELL = 0.8
 TEXT_FORMATS = {".md", ".markdown", ".txt", ".csv", ".tsv", ".json", ".rst", ".log"}
 OFFICE_FORMATS = {".docx": "word/document.xml", ".pptx": "ppt/presentation.xml", ".xlsx": "xl/workbook.xml"}
 IMAGE_FORMATS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tif", ".tiff"}
@@ -100,7 +113,14 @@ MAX_FLOWING_UNITS = 1000
 SUPPORTED_FORMATS = TEXT_FORMATS | set(OFFICE_FORMATS) | IMAGE_FORMATS | {".pdf"}
 MATH_NS = "http://schemas.openxmlformats.org/officeDocument/2006/math"
 WORD_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+DRAWING_NS = "http://schemas.openxmlformats.org/drawingml/2006/main"
+DIAGRAM_NS = "http://schemas.openxmlformats.org/drawingml/2006/diagram"
+CHART_NS = "http://schemas.openxmlformats.org/drawingml/2006/chart"
+COMPATIBILITY_NS = "http://schemas.openxmlformats.org/markup-compatibility/2006"
+RELATION_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 MAX_EQUATION_CHARS = 16000
+MAX_CHART_ROWS = 500
+MAX_SHEET_COLUMNS = 256
 
 
 class ScanLine(NamedTuple):
@@ -444,12 +464,16 @@ class WordOutline:
         level = self._property(paragraph, "outlineLvl")
         return int(level) + 1 if level and level.isdigit() and int(level) < 9 else 0
 
+    def list_level(self, paragraph: Any) -> int:
+        """How deep this paragraph stands in its list, from 0."""
+        level = self._property(paragraph, "numPr/ilvl")
+        return int(level) if level and level.isdigit() else 0
+
     def list_label(self, paragraph: Any) -> str:
         """Count this paragraph in its list and return the number Word shows."""
         number_id = self._property(paragraph, "numPr/numId")
         abstract_id, levels, restarts = self.numbers.get(number_id or "", ("", {}, {}))
-        level = self._property(paragraph, "numPr/ilvl")
-        level = int(level) if level and level.isdigit() else 0
+        level = self.list_level(paragraph)
         if level not in levels:
             return ""
         counters = self.counters.setdefault(abstract_id, {})
@@ -474,29 +498,442 @@ class WordOutline:
         return label + " " if label and label[-1].isascii() else label
 
 
+# The signs of the fonts Symbol and Wingdings by their code. A file keeps the code
+# or a private character made of it, which says nothing without the font: "α" is
+# read as "a", "→" as an empty box, "®" or "à".
+_SYMBOL_FROM_20 = (
+    " !∀#∃%&∋()∗+,−./0123456789:;<=>?≅ΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟΠΘΡΣΤΥςΩΞΨΖ[∴]⊥_‾"
+    "αβχδεφγηιϕκλμνοπθρστυϖωξψζ{|}∼"
+)
+_SYMBOL_FROM_A0 = (
+    "€ϒ′≤⁄∞ƒ♣♦♥♠↔←↑→↓°±″≥×∝∂•÷≠≡≈…⏐⎯↵ℵℑℜ℘⊗⊕∅∩∪⊃⊇⊄⊂⊆∈∉∠∇®©™∏√⋅¬∧∨⇔⇐⇑⇒⇓"
+    "◊⟨®©™∑⎛⎜⎝⎡⎢⎣⎧⎨⎩⎪ ⟩∫⌠⎮⌡⎞⎟⎠⎤⎥⎦⎫⎬⎭"
+)
+SYMBOL_SIGNS = {
+    **{0x20 + index: sign for index, sign in enumerate(_SYMBOL_FROM_20)},
+    **{0xA0 + index: sign for index, sign in enumerate(_SYMBOL_FROM_A0)},
+}
+WINGDINGS_SIGNS = {
+    0x46: "☞", 0x4A: "☺", 0x4B: "😐", 0x4C: "☹", 0x6C: "●", 0x6D: "❍", 0x6E: "■", 0x6F: "□",
+    0x71: "❑", 0x72: "❒", 0x73: "⬧", 0x74: "⧫", 0x75: "◆", 0x76: "❖", 0x77: "⬥", 0x78: "☒",
+    **{0x80 + number: "⓪①②③④⑤⑥⑦⑧⑨⑩"[number] for number in range(11)},
+    **{0x8B + number: "⓿❶❷❸❹❺❻❼❽❾❿"[number] for number in range(11)},
+    0x9E: "·", 0x9F: "•", 0xA1: "○", 0xA4: "◉", 0xA5: "◎", 0xA7: "▪", 0xA8: "□", 0xAB: "★",
+    0xD8: "➢", **dict(zip(range(0xDF, 0xEF), "←→↑↓↖↗↙↘" * 2)), 0xEF: "⇦", 0xF0: "⇨", 0xF1: "⇧",
+    0xF2: "⇩", 0xF3: "⇔", 0xFB: "✗", 0xFC: "✓", 0xFD: "☒", 0xFE: "☑",
+}
+
+
+def font_signs(font: str | None) -> dict[int, str]:
+    name = (font or "").rsplit("+", 1)[-1].replace(" ", "").replace("-", "").casefold()
+    if name in {"symbol", "symbolmt", "euclidsymbol"}:
+        return SYMBOL_SIGNS
+    return WINGDINGS_SIGNS if name in {"wingdings", "wingdingsregular"} else {}
+
+
+def shown_signs(text: str, font: str | None, codes: range = range(0x20, 0x100)) -> str:
+    """What the reader of the page sees for *text* in *font*.
+
+    A private character always stands for its sign; an ordinary one only when its
+    code is in *codes*.
+    """
+    signs = font_signs(font)
+    if not signs:
+        return text
+
+    def shown(character: str) -> str:
+        code = ord(character)
+        if 0xF020 <= code <= 0xF0FF:
+            return signs.get(code - 0xF000, character)
+        return signs.get(code, character) if code in codes else character
+
+    return "".join(map(shown, text))
+
+
+# "10" with a raised "6" is a million and not 106. A raised piece is marked while the
+# text is put together, because it can come in several runs ("-", "7").
+_RAISED, _LEVEL = "\ufdd0", "\ufdd1"
+_RAISED_PIECE = re.compile(f"([0-9]?)((?:{_RAISED}[^{_RAISED}{_LEVEL}]*{_LEVEL})+)(C?)")
+_EXPONENT = re.compile(r"[-−–+]?(?:[0-9]{1,3}(?:\.[0-9]+)?|[A-Za-z]|[0-9A-Za-zΑ-Ωα-ω.()Δ]+(?:\s*[-−–+/·×]\s*[0-9A-Za-zΑ-Ωα-ω.()Δ]+)+)")
+_SMALL = str.maketrans("0123456789+-−–()nixy", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻⁻⁽⁾ⁿⁱˣʸ")
+# The pieces of tall brackets have no other place than these private characters.
+_BRACKET_PIECES = {0xF8E5 + index: sign for index, sign in enumerate("‾⏐⎯®©™⎛⎜⎝⎡⎢⎣⎧⎨⎩⎪⎮⎞⎟⎠⎤⎥⎦⎫⎬⎭")}
+
+
+def raised(text: str) -> str:
+    return _RAISED + text + _LEVEL if text.strip() else text
+
+
+def with_exponents(text: str) -> str:
+    """Write an exponent as one; a charge, a unit or a note mark stays as it is."""
+
+    def shown(match: re.Match[str]) -> str:
+        base, piece, after = match[1], re.sub(f"[{_RAISED}{_LEVEL}]", "", match[2]), match[3]
+        value = piece.strip()
+        if base and after and value in {"o", "O", "0", "○", "。"}:
+            return f"{base}°C"
+        if not base or not _EXPONENT.fullmatch(value):
+            return base + piece + after
+        small = value.translate(_SMALL)
+        if any(character.isascii() or character in "−–" for character in small):
+            small = f"^({value})"
+        return base + small + after
+
+    return _RAISED_PIECE.sub(shown, text) if _RAISED in text else text
+
+
+def _exponents(spans: list[dict[str, Any]]) -> list[tuple[str, str, str, str]]:
+    """The raised pieces behind a number: the words before, as written, the words after, as seen."""
+    import pymupdf
+
+    result = []
+    for index in range(1, len(spans)):
+        base, piece = spans[index - 1], spans[index]
+        if not (piece["flags"] & pymupdf.TEXT_FONT_SUPERSCRIPT and base["text"][-1:].isdigit()
+                and piece["size"] < 0.9 * base["size"] and piece["bbox"][0] - base["bbox"][2] < 0.3 * base["size"]):
+            continue
+        written = piece["text"]
+        before, after = ("".join(span["text"] for span in part) for part in (spans[:index], spans[index + 1:]))
+        shown = with_exponents(before[-1] + raised(written) + after[:1])[1:]
+        shown = shown[:-1] if after else shown
+        # A longer form would no longer be the words that a learner copies from the page.
+        if shown != written and len(shown) == len(written):
+            result.append((before[-32:], written, after[:16], shown))
+    return result
+
+
+def page_text(page: Any, *, sort: bool = True) -> str:
+    """The text of a PDF page as it is seen, with its exponents and signs.
+
+    The plain text layer says "106" for 10⁶ and gives the letters of the font
+    Symbol as private characters.
+    """
+    import pymupdf
+
+    text = page.get_text("text", sort=sort) or ""
+    if not text.strip():
+        return text
+    signs = dict(_BRACKET_PIECES)
+    exponents: Counter[tuple[str, str, str, str]] = Counter()
+    keep = pymupdf.TEXT_PRESERVE_LIGATURES | pymupdf.TEXT_PRESERVE_WHITESPACE
+    for block in page.get_text("dict", flags=keep)["blocks"]:
+        for line in block.get("lines", ()):
+            exponents.update(_exponents(line["spans"]))
+            for span in line["spans"]:
+                for character in set(span["text"]):
+                    sign = shown_signs(character, span["font"], range(0))
+                    if sign != character:
+                        signs.setdefault(ord(character), sign)
+
+    def words(part: str) -> str:
+        return r"\s*".join(map(re.escape, "".join(part.split())))
+
+    places = []
+    for (before, written, after, shown), count in exponents.items():
+        pattern = rf"{words(before)}({words(written)})(?=\s*{words(after)})"
+        found = [match.span(1) for match in re.finditer(pattern, text)]
+        # Where the same words also stand there with a plain number, it is not clear which is raised.
+        if len(found) == count:
+            places += [(*span, shown) for span in found]
+    for start, end, shown in sorted(places, reverse=True):
+        text = text[:start] + shown + text[end:]
+    return text.translate(signs)
+
+
+def office_xml(content: bytes) -> Any:
+    from lxml import etree
+    return etree.fromstring(content, parser=etree.XMLParser(resolve_entities=False, no_network=True))
+
+
+def keep_one_version(root: Any) -> None:
+    """Where Office wrote something twice, keep the version that can be read.
+
+    PowerPoint keeps a text box with a formula as it is and, for older programs,
+    as a picture; Word keeps every text box twice. The first made the whole box
+    disappear, the second made its text appear twice.
+    """
+    readable = {f"{{{MATH_NS}}}t", f"{{{DRAWING_NS}}}t", f"{{{WORD_NS}}}t", f"{{{DRAWING_NS}}}blip",
+                f"{{{CHART_NS}}}chart", f"{{{DIAGRAM_NS}}}relIds"}
+
+    def says_something(branch: Any) -> bool:
+        return any(not str(node.tag).endswith("}t") or (node.text or "").strip() for node in branch.iter(*readable))
+
+    for alternate in list(root.iter(f"{{{COMPATIBILITY_NS}}}AlternateContent")):
+        parent = alternate.getparent()
+        if parent is None:
+            continue
+        choices = alternate.findall(f"{{{COMPATIBILITY_NS}}}Choice")
+        fallback = alternate.find(f"{{{COMPATIBILITY_NS}}}Fallback")
+        kept = next((choice for choice in choices if says_something(choice)), fallback)
+        for child in list(kept if kept is not None else ()):
+            alternate.addprevious(child)
+        parent.remove(alternate)
+
+
+def equation_text(node: Any, equations: list[dict[str, Any]]) -> str:
+    equation = omml_equation(node)
+    equations.append(equation)
+    return "\\(" + equation["text"] + "\\)"
+
+
+def word_sign(node: Any) -> str:
+    """The sign that Word keeps as a font and a code; empty when it is unknown."""
+    try:
+        code = int(node.get(f"{{{WORD_NS}}}char") or "", 16)
+    except ValueError:
+        return ""
+    signs = font_signs(node.get(f"{{{WORD_NS}}}font"))
+    if signs:
+        return signs.get(code & 0xFF, "")
+    return chr(code) if 0x20 <= code < 0xD800 or 0xF900 <= code < 0xFFFE else ""
+
+
 def word_content(element: Any, labels: dict[Any, str] | None = None) -> tuple[str, list[dict[str, Any]]]:
     equations: list[dict[str, Any]] = []
 
     def visit(node: Any) -> str:
         tag = str(node.tag)
         if tag == f"{{{MATH_NS}}}oMath":
-            equation = omml_equation(node)
-            equations.append(equation)
-            return "\\(" + equation["text"] + "\\)"
+            return equation_text(node, equations)
         if tag == f"{{{WORD_NS}}}t":
             return node.text or ""
         if tag in {f"{{{WORD_NS}}}br", f"{{{WORD_NS}}}cr"}:
             return "\n"
         if tag == f"{{{WORD_NS}}}tab":
             return "\t"
-        if tag in {f"{{{WORD_NS}}}del", f"{{{WORD_NS}}}moveFrom", f"{{{WORD_NS}}}instrText"}:
-            return ""  # current visible content, never execute fields
+        if tag == f"{{{WORD_NS}}}noBreakHyphen":
+            return "-"
+        if tag == f"{{{WORD_NS}}}sym":
+            return word_sign(node)
+        if tag in {f"{{{WORD_NS}}}del", f"{{{WORD_NS}}}moveFrom", f"{{{WORD_NS}}}instrText", f"{{{WORD_NS}}}pPr"}:
+            # Current visible content, never execute fields. The tab stops of a
+            # paragraph have the same name as the tabs in its text.
+            return ""
         text = "".join(visit(child) for child in node)
+        if tag == f"{{{WORD_NS}}}r":
+            properties = node.find(f"{{{WORD_NS}}}rPr")
+            if properties is None:
+                return text
+            fonts = properties.find(f"{{{WORD_NS}}}rFonts")
+            if fonts is not None:
+                text = shown_signs(text, fonts.get(f"{{{WORD_NS}}}ascii"))
+            place, moved, size = (properties.find(f"{{{WORD_NS}}}{name}") for name in ("vertAlign", "position", "sz"))
+            # LibreOffice writes some raised text as small letters that stand higher.
+            higher = moved is not None and size is not None and re.fullmatch(r"\+?[1-9]\d*", moved.get(f"{{{WORD_NS}}}val") or "")
+            return raised(text) if higher or place is not None and place.get(f"{{{WORD_NS}}}val") == "superscript" else text
         if tag != f"{{{WORD_NS}}}p":
             return text
         return (labels or {}).get(node, "") + text + "\n" if text.strip() else text + "\n"
 
-    return visit(element).rstrip("\n"), equations
+    return with_exponents(visit(element).rstrip("\n")), equations
+
+
+# Signs that a learner types beside an arrow; PowerPoint keeps the font of the arrow for them.
+_ORDINARY_SIGNS = frozenset(map(ord, "°±µ·×÷"))
+_SLIDE_NUMBERS = (("alphaLc", "lowerLetter"), ("alphaUc", "upperLetter"), ("romanLc", "lowerRoman"),
+                  ("romanUc", "upperRoman"), ("circle", "decimalEnclosedCircle"), ("ea1", "chineseCounting"))
+
+
+def slide_number(value: int, kind: str) -> str:
+    """The number that PowerPoint shows for a paragraph of a numbered list."""
+    style = next((style for start, style in _SLIDE_NUMBERS if kind.startswith(start)), "decimal")
+    number = list_number(value, style)
+    if kind.endswith("ParenBoth"):
+        return f"({number}) "
+    if kind.endswith("ParenR"):
+        return f"{number}) "
+    if kind.endswith("Period"):
+        return number + ("、" if style == "chineseCounting" else ". ")
+    return number + " "
+
+
+def slide_content(element: Any) -> tuple[str, list[dict[str, Any]]]:
+    """The text of a shape, a table cell or a diagram, a line for each paragraph."""
+    equations: list[dict[str, Any]] = []
+    lists: dict[int, tuple[str, int]] = {}
+
+    def run(node: Any) -> str:
+        text = "".join(item.text or "" for item in node.iter(f"{{{DRAWING_NS}}}t"))
+        properties = node.find(f"{{{DRAWING_NS}}}rPr")
+        if properties is None:
+            return text
+        latin, sign = (properties.find(f"{{{DRAWING_NS}}}{name}") for name in ("latin", "sym"))
+        if latin is not None and font_signs(latin.get("typeface")):
+            text = shown_signs(text, latin.get("typeface"))
+        elif sign is not None:
+            pieces = re.split("([" + "".join(map(chr, sorted(_ORDINARY_SIGNS))) + "])", text)
+            text = "".join(piece if index % 2 else shown_signs(piece, sign.get("typeface"), range(0x80, 0x100))
+                           for index, piece in enumerate(pieces))
+        place = re.match(r"\+?([0-9]+)", properties.get("baseline") or "")
+        return raised(text) if place and int(place[1]) else text
+
+    def number(paragraph: Any) -> str:
+        properties = paragraph.find(f"{{{DRAWING_NS}}}pPr")
+        level = int(properties.get("lvl") or 0) if properties is not None else 0
+        for deeper in [key for key in lists if key > level]:
+            del lists[deeper]
+        style = properties.find(f"{{{DRAWING_NS}}}buAutoNum") if properties is not None else None
+        if style is None:
+            lists.pop(level, None)
+            return ""
+        kind, first = style.get("type") or "arabicPeriod", int(style.get("startAt") or 1)
+        key = f"{kind}:{first}"
+        value = lists[level][1] + 1 if lists.get(level, ("", 0))[0] == key else first
+        lists[level] = (key, value)
+        return slide_number(value, kind)
+
+    def visit(node: Any) -> str:
+        tag = str(node.tag)
+        if tag == f"{{{MATH_NS}}}oMath":
+            return equation_text(node, equations)
+        if tag in {f"{{{DRAWING_NS}}}r", f"{{{DRAWING_NS}}}fld"}:
+            return run(node)
+        if tag == f"{{{DRAWING_NS}}}br":
+            return "\n"
+        return "".join(visit(child) for child in node)
+
+    lines = []
+    for paragraph in element.iter(f"{{{DRAWING_NS}}}p"):
+        text = visit(paragraph)
+        # An empty line does not end a numbered list.
+        lines.append(number(paragraph) + text if text.strip() else text)
+    return with_exponents("\n".join(lines)), equations
+
+
+def diagram_content(content: bytes) -> tuple[str, list[dict[str, Any]]]:
+    """The words of a SmartArt diagram as a list that keeps what belongs to what."""
+    root = office_xml(content)
+    points = {point.get("modelId"): point for point in root.iter(f"{{{DIAGRAM_NS}}}pt")}
+    children: dict[str, list[tuple[int, str]]] = {}
+    for link in root.iter(f"{{{DIAGRAM_NS}}}cxn"):
+        if (link.get("type") or "parOf") == "parOf":
+            children.setdefault(link.get("srcId") or "", []).append((int(link.get("srcOrd") or 0), link.get("destId") or ""))
+    equations: list[dict[str, Any]] = []
+    lines: list[str] = []
+    seen: set[str] = set()
+
+    def add(identifier: str, depth: int) -> None:
+        if identifier in seen or identifier not in points or depth > 32:
+            return
+        seen.add(identifier)
+        body = points[identifier].find(f"{{{DIAGRAM_NS}}}t")
+        text, found = slide_content(body) if body is not None else ("", [])
+        equations.extend(found)
+        if text.strip():
+            lines.append("  " * depth + "- " + " ".join(text.split()))
+        for _, child in sorted(children.get(identifier, ())):
+            add(child, depth + 1 if text.strip() else depth)
+
+    for identifier, point in points.items():
+        if point.get("type") == "doc":
+            add(identifier, 0)
+    for identifier, point in points.items():
+        if (point.get("type") or "node") in {"node", "asst"}:
+            add(identifier, 0)
+    return "\n".join(lines), equations
+
+
+def chart_content(content: bytes) -> str:
+    """The title and the numbers of a chart as a table."""
+    root = office_xml(content)
+
+    def words(node: Any) -> str:
+        if node is None:
+            return ""
+        text = "".join(item.text or "" for item in node.iter(f"{{{DRAWING_NS}}}t"))
+        return " ".join((text or "".join(item.text or "" for item in node.iter(f"{{{CHART_NS}}}v"))).split())
+
+    def number(value: str) -> str:
+        try:
+            return format(float(value), ".12g")
+        except ValueError:
+            return value
+
+    def points(node: Any) -> dict[int, str]:
+        """Values by their place; the levels of a grouped axis are joined."""
+        if node is None:
+            return {}
+        result: dict[int, str] = {}
+        for level in list(node.iter(f"{{{CHART_NS}}}lvl")) or [node]:
+            row = {int(point.get("idx") or 0): " ".join((point.findtext(f"{{{CHART_NS}}}v") or "").split())
+                   for point in level.iter(f"{{{CHART_NS}}}pt")}
+            if not result:
+                result = row
+                continue
+            group = ""
+            for index in sorted(result.keys() | row.keys()):
+                group = row.get(index, group)
+                result[index] = " ".join(filter(None, (group, result.get(index, ""))))
+        return result
+
+    def child(node: Any, *names: str) -> Any:
+        return next((found for name in names if (found := node.find(f"{{{CHART_NS}}}{name}")) is not None), None)
+
+    tables: list[tuple[dict[int, str], list[tuple[str, dict[int, str]]]]] = []
+    for position, series in enumerate(root.iter(f"{{{CHART_NS}}}ser"), 1):
+        labels = points(child(series, "cat", "xVal"))
+        column = (words(child(series, "tx")) or f"Series {position}", points(child(series, "val", "yVal")))
+        if tables and (tables[-1][0] == labels or not labels):
+            tables[-1][1].append(column)
+        else:
+            tables.append((labels, [column]))
+    title = words(root.find(f"{{{CHART_NS}}}chart/{{{CHART_NS}}}title"))
+    axes = [name for axis in ("catAx", "dateAx", "valAx", "serAx")
+            for node in root.iter(f"{{{CHART_NS}}}{axis}") if (name := words(child(node, "title")))]
+    lines = [" ".join(filter(None, ("[Chart]", title, f"({'; '.join(axes)})" if axes else "")))]
+    for labels, columns in tables:
+        lines.append("\t".join(["", *(name for name, _ in columns)]))
+        places = sorted(set(labels).union(*(values for _, values in columns)))
+        for index in places[:MAX_CHART_ROWS]:
+            lines.append("\t".join([number(labels.get(index, "")) or str(index + 1),
+                                    *(number(values.get(index, "")) for _, values in columns)]))
+        if len(places) > MAX_CHART_ROWS:
+            lines.append(f"[{len(places) - MAX_CHART_ROWS} more rows of this chart are in the original document]")
+    return "\n".join(lines) if len(lines) > 1 or title else ""
+
+
+def drawn_content(element: Any, part: Any, kind: str) -> tuple[list[str], list[dict[str, Any]], list[str]]:
+    """What the charts and diagrams in *element* say, their formulas and what could not be read."""
+    texts: list[str] = []
+    equations: list[dict[str, Any]] = []
+    unread: list[str] = []
+    for node in element.iter(f"{{{CHART_NS}}}chart", f"{{{DIAGRAM_NS}}}relIds"):
+        name = "chart" if str(node.tag).endswith("}chart") else "diagram"
+        relation = part.rels.get(node.get(f"{{{RELATION_NS}}}{'id' if name == 'chart' else 'dm'}") or "")
+        text = ""
+        try:
+            if relation is not None and not relation.is_external:
+                content = relation.target_part.blob
+                if name == "chart":
+                    text = chart_content(content)
+                else:
+                    text, found = diagram_content(content)
+                    text = "[Diagram]\n" + text if text else ""
+                    equations.extend(found)
+        except ReaderError:
+            raise
+        except Exception:  # one damaged drawing must not close the whole document
+            text = ""
+        texts.append(text) if text else unread.append(f"{kind}_object_{name}")
+    return texts, equations, unread
+
+
+def cell_text(source: Any, value: Any) -> str:
+    """A cell as the learner sees it, with its formula behind the value."""
+    if source is None:
+        return ""
+    formula = source if isinstance(source, str) else getattr(source, "text", None)
+    if isinstance(source, str):
+        computed = source.startswith("=") and source != value
+    else:
+        computed = hasattr(source, "ref")
+    if isinstance(value, float):
+        value = format(value, ".15g")
+    elif isinstance(value, datetime.datetime) and value.time() == datetime.time():
+        value = value.date()
+    if not computed:
+        return str(value if value is not None else source)
+    return " ".join(filter(None, ("" if value is None else str(value), f"({formula})" if formula and value is not None else formula)))
 
 
 class ReaderError(Exception):
@@ -534,10 +971,20 @@ def _filesystem_path(path: Path) -> Path:
     return Path("\\\\?\\" + value)
 
 
+def leads_elsewhere(info: os.stat_result) -> bool:
+    """Whether a folder entry stands for another place: a symbolic link or a junction.
+
+    Windows marks more than these as reparse points. The files and folders that
+    OneDrive keeps are what they seem, and some programs see the mark on them.
+    The bit that Windows calls "name surrogate" tells the difference.
+    """
+    marked = getattr(info, "st_file_attributes", 0) & 0x400
+    return stat.S_ISLNK(info.st_mode) or bool(marked and getattr(info, "st_reparse_tag", 0) & 0x20000000)
+
+
 def _plain_ancestors(path: Path) -> None:
     for item in [path, *path.parents]:
-        info = item.lstat()
-        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
+        if leads_elsewhere(item.lstat()):
             fail("PATH_REPARSE_POINT", "Symbolic links and junctions are not read. Select the actual workspace directory.")
 
 
@@ -606,7 +1053,9 @@ def source_bytes(request: dict[str, Any]) -> tuple[str, str, bytes, str]:
             fail("FILE_TOO_LARGE", "The document exceeds the local reading size limit. Split it.")
         if os.name == "nt" and _opened_windows_path(handle) != candidate:
             fail("PATH_CHANGED", "The file location changed. Select it again.")
-        content = handle.read(limit + 1)
+        # Not up to the limit: Windows sets so much memory aside at once, and a
+        # computer that cannot spare 512 MB would open no document at all.
+        content = handle.read(before.st_size + 1)
         after = os.fstat(handle.fileno())
         _plain_ancestors(candidate)
         now = candidate.stat()
@@ -661,6 +1110,350 @@ def asset_metadata(asset_id: str, locator: dict[str, Any]) -> dict[str, Any]:
     return {"id": asset_id, "mime_type": "image/png", "locator": locator}
 
 
+#: Left, top, right and bottom of something on a page, in points.
+Box = tuple[float, float, float, float]
+
+
+class PageLook:
+    """Tells the pages of a PDF whose text says everything from those that must be seen.
+
+    Almost every typeset page has drawings: a rule below its title, a tinted box,
+    the shapes of a slide design. Counted as pictures, they gave a lecture without
+    a single figure "104 pictures that were not looked at", and sixteen of its
+    plain pages went to the model as images.
+
+    Figures, tables and fractions do have to be seen: the text layer has their
+    words, but not how they belong together. So does a page that leaves a doubt.
+    """
+
+    def __init__(self, pdf: Any):
+        self.pdf = pdf
+        self._design: set[tuple] | None = None
+
+    def needed(self, page: Any) -> bool:
+        for image in page.get_image_info():
+            left, top, right, bottom = image["bbox"]
+            if min(right - left, bottom - top) >= 10 and self._image_key(image) not in self.design:
+                return True
+        boxes: list[Box] = []
+        lines: list[Box] = []
+        for path in page.get_drawings():
+            unseen = path.get("fill") is None and path.get("color") is None
+            if unseen or not path["items"] or self._path_key(path) in self.design:
+                continue
+            parts = self._boxes_and_lines(path)
+            if parts is None:
+                return True
+            boxes += parts[0]
+            lines += parts[1]
+        if not boxes and not lines:
+            return False
+        words = [word[:4] for word in page.get_text("words")]
+        # A page-wide box is the paper, and one that ends within a line of text marks words.
+        most = 0.85 * page.rect.width * page.rect.height
+        boxes = [box for box in boxes if (box[2] - box[0]) * (box[3] - box[1]) < most and not self._marks(box, words)]
+        return self._is_table(boxes, lines) or self._has_bars(boxes, words) or self._has_fraction(lines, words)
+
+    @property
+    def design(self) -> set[tuple]:
+        """What most pages have at the same place: a logo, a band, the line above the page number."""
+        if self._design is None:
+            count = len(self.pdf)
+            looked = min(count, SCAN_SAMPLE_PAGES)
+            seen: Counter[tuple] = Counter()
+            for number in range(looked if looked >= 3 else 0):
+                page = self.pdf[(2 * number + 1) * count // (2 * looked)]
+                seen.update({*map(self._image_key, page.get_image_info()), *map(self._path_key, page.get_drawings())})
+            self._design = {key for key, pages in seen.items() if pages >= max(3, 0.6 * looked)}
+        return self._design
+
+    @staticmethod
+    def _image_key(image: dict[str, Any]) -> tuple:
+        return (image["width"], image["height"], image["size"], *(round(edge / 2) for edge in image["bbox"]))
+
+    @staticmethod
+    def _path_key(path: dict[str, Any]) -> tuple:
+        kinds = "".join(item[0][0] for item in path["items"][:20])
+        return (kinds, len(path["items"]), *(round(edge / 2) for edge in path["rect"]))
+
+    @staticmethod
+    def _boxes_and_lines(path: dict[str, Any]) -> tuple[list[Box], list[Box]] | None:
+        """The boxes and the level or upright lines of a path; None when it draws something else."""
+        left, top, right, bottom = path["rect"]
+        width, height = right - left, bottom - top
+        first, last = path["items"][0], path["items"][-1]
+        closed = path["type"] != "s" or path.get("closePath") or first[0] in "lc" and last[0] in "lc" and abs(last[-1] - first[1]) <= 1
+
+        def on_edge(point: Any, room: float = 1) -> bool:
+            return min(abs(point[0] - left), abs(point[0] - right), abs(point[1] - top), abs(point[1] - bottom)) <= room
+
+        boxes: list[Box] = []
+        lines: list[Box] = []
+        is_round, is_outline = True, True
+        for kind, *points in path["items"]:
+            if kind == "c":
+                # Round corners and circles stay at the edge of their box, other curves cross it.
+                if not closed or not all(on_edge(point, 1 + 0.15 * min(width, height)) for point in points):
+                    return None
+                continue
+            is_round = False
+            if kind == "l":
+                (x0, y0), (x1, y1) = points
+                if min(abs(x1 - x0), abs(y1 - y0)) > 1:
+                    return None
+                lines.append((min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)))
+                is_outline = is_outline and all(map(on_edge, points))
+                continue
+            if kind == "qu" and not points[0].is_rectangular:
+                return None
+            x0, y0, x1, y1 = points[0].rect if kind == "qu" else points[0]
+            (boxes if min(x1 - x0, y1 - y0) > 5 else lines).append((x0, y0, x1, y1))
+            is_outline = False
+        if is_round:
+            # A dot or the ring around a number, but not the circle of a diagram.
+            return None if max(width, height) > 40 else ([], [])
+        if is_outline and len(lines) > 1 and min(width, height) > 5:
+            return [(left, top, right, bottom)], []
+        return boxes, lines
+
+    @staticmethod
+    def _marks(box: Box, words: list[Box]) -> bool:
+        """Whether a box is a marker's colour behind words: the text goes on beyond it or fills it."""
+        inside = [word for word in words if box[1] <= (word[1] + word[3]) / 2 <= box[3] and word[2] > box[0] + 1 and word[0] < box[2] - 1]
+        if not inside or box[3] - box[1] > 2 * max(word[3] - word[1] for word in inside):
+            return False
+        left, right = min(word[0] for word in inside) - box[0], box[2] - max(word[2] for word in inside)
+        return min(left, right) < -1 or max(left, right) <= 4
+
+    @staticmethod
+    def _is_table(boxes: list[Box], lines: list[Box]) -> bool:
+        level = [line for line in lines if line[2] - line[0] > line[3] - line[1]]
+        rows = {round(line[1] / 3) for line in level}
+        columns = {round(line[0] / 3) for line in lines if line[2] - line[0] < line[3] - line[1]}
+        if len(rows) >= 3 and len(columns) >= 3 or len(columns) >= 6:
+            return True
+        # Many tables have only level rules: two around the heading, one at the end.
+        # The lines between the sections of a text stand further apart.
+        rules: dict[tuple[int, int], list[float]] = {}
+        for left, top, right, _ in sorted(level, key=lambda line: line[1]):
+            tops = rules.setdefault((round(left / 3), round(right / 3)), [])
+            if right - left >= 60 and (not tops or top - tops[-1] >= 6):
+                tops.append(top)
+        if any(len(tops) >= 3 and min(map(float.__sub__, tops[1:], tops)) <= 40 for tops in rules.values()):
+            return True
+        # Boxes side by side: tinted cells, or the steps of a diagram.
+        beside: dict[int, set[int]] = {}
+        for left, top, *_ in boxes:
+            beside.setdefault(round(top / 6), set()).add(round(left / 6))
+        return max(map(len, beside.values()), default=0) >= 3 or sum(len(lefts) >= 2 for lefts in beside.values()) >= 2
+
+    @staticmethod
+    def _has_bars(boxes: list[Box], words: list[Box]) -> bool:
+        def empty(box: Box) -> bool:
+            return not any(box[0] <= (word[0] + word[2]) / 2 <= box[2] and box[1] <= (word[1] + word[3]) / 2 <= box[3] for word in words)
+        return sum(map(empty, boxes)) >= 3
+
+    @staticmethod
+    def _has_fraction(lines: list[Box], words: list[Box]) -> bool:
+        for left, top, right, bottom in lines:
+            if bottom - top > 3 or not 4 <= right - left <= 300:
+                continue
+            near = [word for word in words if word[2] > left and word[0] < right]
+            above = [word for word in near if -9 <= word[3] - top <= 5]
+            below = [word for word in near if -5 <= word[1] - top <= 9]
+            # Both stand within the bar. The line of text below an underlined word does not.
+            if above and below and all(left - 3 <= word[0] and word[2] <= right + 3 for word in above + below):
+                return True
+        return False
+
+
+# [text encodings: the same lines in both files]
+BYTE_ORDER_MARKS = (
+    (codecs.BOM_UTF8, "utf-8-sig"),
+    (codecs.BOM_UTF32_LE, "utf-32"),
+    (codecs.BOM_UTF32_BE, "utf-32"),
+    (codecs.BOM_UTF16_LE, "utf-16"),
+    (codecs.BOM_UTF16_BE, "utf-16"),
+)
+# A byte beyond ASCII with all that can belong to it: second bytes start at @.
+BEYOND_ASCII = re.compile(rb"[\x80-\xff][\x40-\xff]*")
+ENOUGH_TO_TELL = 20_000
+# What the languages of Western Europe have between plain letters: an accent or
+# a mark, a sign such as ± with no letter after it, or two accents or marks.
+# Their space that does not break a line may stand beside any of them.
+WESTERN = re.compile(
+    rb"\xa0|(?<![\x80-\x9f\xa1-\xff])(?:"
+    rb"[\x80\x82-\x87\x89-\x8c\x8e\x91-\x97\x99-\x9c\x9e\x9f\xaa\xab\xb0\xb5\xb7\xba\xbb\xbf-\xff]"
+    rb"|[\xa2-\xbe](?![@-~])"
+    rb"|[\x84\x85\x8b\x91-\x97\x9b\xab\xbb\xc0-\xff]{2}"
+    rb")(?![\x80-\x9f\xa1-\xff])"
+)
+
+
+def decode_text(data: bytes) -> str | None:
+    """The text of a file, or nothing if no encoding makes sense of it."""
+    for mark, encoding in BYTE_ORDER_MARKS:
+        if data.startswith(mark):
+            return data.decode(encoding, "replace")
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        pass
+    encoding = likely_encoding(data)
+    if encoding:
+        # A few damaged bytes, or an end that was cut off, spoil only themselves.
+        return data.decode(encoding, "replace")
+    try:
+        return data.decode("gb18030")
+    except UnicodeDecodeError:
+        return None
+
+
+def likely_encoding(data: bytes) -> str | None:
+    """The code page in which most of a text consists of everyday characters."""
+    pieces, size = [], 0
+    for match in BEYOND_ASCII.finditer(data):
+        pieces.append(match[0])
+        size += len(match[0])
+        if size > ENOUGH_TO_TELL:
+            break
+    if in_hangul(pieces):
+        return "cp949"
+    text = b" ".join(pieces)
+    beyond = [char for char in text.decode("utf-8", "replace") if char > "\x7f"]
+    # The first of equal ones: most files here come from a Chinese Windows.
+    shares = {
+        "utf-8": 1 - beyond.count("\ufffd") / len(beyond),
+        "gb18030": share("gb18030", pieces),
+        "cp1252": len(b"".join(WESTERN.findall(text))) / len(re.findall(rb"[\x80-\xff]", text)),
+        "cp932": share("cp932", pieces),
+        "cp950": share("cp950", pieces),
+    }
+    best = max(shares, key=shares.__getitem__)
+    return best if shares[best] > 0.6 else None
+
+
+def in_hangul(pieces: list[bytes]) -> bool:
+    """Korean syllables are common Chinese characters as well, but only half of
+    a Chinese text lies in their rows."""
+    pairs = [
+        pair
+        for piece in pieces
+        for pair, _ in characters("cp949", piece)
+        if pair[0] not in range(0xA1, 0xB0)  # signs, and the letters of other scripts
+    ]
+    syllables = [pair for pair in pairs if pair[0] in range(0xB0, 0xC9) and pair[-1] > 0xA0]
+    kinds = len(set(syllables))
+    share_of_all = len(syllables) / max(1, len(pairs))
+    return kinds > 15 and share_of_all == 1 or kinds > 39 and share_of_all > 0.9
+
+
+def share(encoding: str, pieces: list[bytes]) -> float:
+    """How much of a text suits a code page of two bytes for a character."""
+    found = [
+        fit(encoding, *pair) if len(pair) == 2 and not alone else 0.0
+        for piece in pieces
+        for pair, alone in characters(encoding, piece)
+    ]
+    return sum(found) / len(found)
+
+
+def fit(encoding: str, first: int, second: int) -> float:
+    """From 1 for an everyday character to 0 for none."""
+    if encoding == "cp932":
+        return float(first < 0x99)
+    if encoding == "cp950":
+        return float(0xA0 < first < 0xC7 and not 0x7E < second < 0xA1)
+    if first < 0xA1 or second < 0xA1:
+        return 0.5  # a rare character, or a traditional one
+    if first in (0xA4, 0xA5, 0xA7) or 0xD7 < first < 0xF8:
+        return 0.9  # kana, Cyrillic letters, and the less common half
+    return 0.0 if 0xA9 < first < 0xB0 or first > 0xF7 else 1.0
+
+
+def characters(encoding: str, piece: bytes) -> Iterator[tuple[bytes, bool]]:
+    """Every character of a piece that is not ASCII, and whether it can hardly be one.
+
+    The mark in It’s and the s after it would be one character, and so would
+    the ö of Körper and the r. Such a character stands alone. Of the real ones
+    with a plain second byte only commas, brackets and the like do.
+    """
+    marks = 0xA1 if encoding == "cp950" else 0x81
+    start, joined = 0, False
+    while start < len(piece):
+        first = piece[start]
+        single = first < 0x80 or encoding == "cp932" and 0x9F < first < 0xE0
+        size = 1 if single else 2
+        if first > 0x7F:
+            pair = piece[start : start + size]
+            after = piece[start + size : start + size + 1]
+            alone = pair[-1] < 0x80 and first != marks and not joined and after <= b"\x7f"
+            yield pair, alone
+        joined = first > 0x7F
+        start += size
+# [end of the text encodings]
+
+
+def sureness(lines: list[ScanLine]) -> float:
+    """How sure the recognizer was of what it read, a long line counting more than a short one."""
+    letters = sum(len(line.text) for line in lines)
+    return sum(line.score * len(line.text) for line in lines) / letters if letters else 0.0
+
+
+def upside_down(pixels: bytes) -> bytes:
+    from PIL import Image
+    turned = io.BytesIO()
+    with Image.open(io.BytesIO(pixels)) as picture:
+        picture.transpose(Image.Transpose.ROTATE_180).save(turned, "PNG")
+    return turned.getvalue()
+
+
+class RecognizedPages:
+    """What the recognizer found on the pages of scans, by the content of the file.
+
+    A scanned textbook takes a quarter of an hour. It lies in a folder, in a
+    knowledge base and in the messages it was attached to, and each of them asks
+    in portions of its own. Every page is recognized once for all of them. What is
+    kept is what the recognizer said, before lines are sorted out and put in
+    order, so that a better order needs no second recognition.
+
+    The dispatcher names the folder. Without one, nothing is kept.
+    """
+
+    def __init__(self, folder: Any, digest: str) -> None:
+        self.folder = Path(folder) if folder else None
+        self.digest = digest
+        try:
+            engine = "rapidocr " + importlib.metadata.version("rapidocr")
+        except importlib.metadata.PackageNotFoundError:
+            engine = "other"
+        self.way = hashlib.sha256(json.dumps([engine, OCR_MODELS, OCR_RENDER_PIXELS, "page by page"]).encode()).hexdigest()[:12]
+
+    def place(self, page: int | None, image: bytes | None) -> Path | None:
+        if self.folder is None:
+            return None
+        content = self.digest if image is None else hashlib.sha256(image).hexdigest()
+        return self.folder / content[:32] / f"{page or 0}-{self.way}.json"
+
+    def read(self, place: Path | None) -> tuple[list[ScanLine], float] | None:
+        try:
+            if place is None:
+                return None
+            kept = json.loads(place.read_text(encoding="utf-8"))
+            return [ScanLine(*line) for line in kept["lines"]], float(kept["shape"])
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
+    def keep(self, place: Path | None, lines: list[ScanLine], shape: float) -> None:
+        if place is None:
+            return
+        temporary = place.with_name(f"{place.name}.{os.getpid()}.tmp")
+        with contextlib.suppress(OSError):
+            place.parent.mkdir(exist_ok=True)
+            temporary.write_text(json.dumps({"shape": shape, "lines": lines}, ensure_ascii=False), encoding="utf-8")
+            os.replace(temporary, place)
+
+
 class Document:
     def __init__(self, content: bytes, suffix: str, ocr: str, root: str = "", relative: str = "", vision: str = "optional"):
         self.content, self.suffix, self.ocr = content, suffix, ocr
@@ -677,11 +1470,15 @@ class Document:
         self.pdf: Any = None
         self.ocr_engine: Any = None
         self.ocr_pages = 0
+        self.ocr_known = 0
+        self.recognized = RecognizedPages(None, "")
         self.ocr_filtered = 0
         self.ocr_scan: tuple[list[ScanLine], float] | None = None
         self.ocr_watermark_lines = 0
         self.ocr_started: float | None = None
         self.ocr_deferred = False
+        # Whether the next unit may still be recognized; see max_recognized.
+        self.ocr_open = True
         self.unresolved: set[str] = set()
         if suffix == ".pdf":
             if not content.startswith(b"%PDF-"):
@@ -690,6 +1487,7 @@ class Document:
             pymupdf.TOOLS.mupdf_display_errors(False)
             pymupdf.TOOLS.mupdf_display_warnings(False)
             self.pdf = pymupdf.open(stream=content, filetype="pdf")
+            self.look = PageLook(self.pdf)
             if self.pdf.needs_pass:
                 fail("ENCRYPTED_DOCUMENT", "This PDF requires a password. Decrypt a copy before reading.")
             self.count = self.pdf.page_count
@@ -726,17 +1524,8 @@ class Document:
         raw = self.content
         if raw.startswith((b"%PDF-", b"PK\x03\x04", b"\xd0\xcf\x11\xe0")):
             fail("FORMAT_MISMATCH", "Binary files cannot be read as plain text.")
-        encodings = ["utf-8-sig"]
-        if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
-            encodings.insert(0, "utf-16")
-        encodings += ["gb18030"]
-        for encoding in encodings:
-            try:
-                text = raw.decode(encoding)
-                break
-            except UnicodeDecodeError:
-                continue
-        else:
+        text = decode_text(raw)
+        if text is None:
             fail("TEXT_ENCODING", "The text encoding is unknown. Save the file as UTF-8 text.")
         if "\x00" in text or sum(ord(c) < 32 and c not in "\r\n\t\f" for c in text) > max(4, len(text) // 100):
             fail("FORMAT_MISMATCH", "The file contains binary content and cannot be read as plain text.")
@@ -834,6 +1623,7 @@ class Document:
         from docx.table import Table
 
         doc = DocxDocument(io.BytesIO(self.content))
+        keep_one_version(doc.element.body)
         outline = WordOutline(doc)
         paragraph_number, table_number = 0, 0
         def body_blocks(container: Any):
@@ -867,15 +1657,16 @@ class Document:
                 table_data = {"rows": table_rows, "merged_cells": "repeated_in_grid", "source_format": "word_table"}
                 kind = "table"
             images = self.office_images(element, doc.part, "docx-image", locator)
-            row = unit(kind, text, locator, images, equations=equations)
+            drawn, drawn_equations, unsupported = drawn_content(element, doc.part, "word")
+            text = "\n".join([*filter(None, [text]), *drawn]) if drawn else text
+            row = unit(kind, text, locator, images, equations=equations + drawn_equations)
             if table_data is not None:
                 row["table"] = table_data
             if heading_level:
                 row["heading_level"] = heading_level
-            unsupported = []
             for node in element.iter():
                 name = str(node.tag).rsplit("}", 1)[-1]
-                if name in {"OLEObject", "chart", "diagram", "smartTag", "altChunk", "sym"}:
+                if name in {"OLEObject", "altChunk"} or name == "sym" and not word_sign(node):
                     unsupported.append("word_object_" + name)
             if unsupported:
                 row["unresolved"] = sorted(set(unsupported))
@@ -894,8 +1685,8 @@ class Document:
             if name in seen_parts or not re.fullmatch(r"/word/(?:header\d+|footer\d+|footnotes|endnotes|comments)\.xml", name):
                 continue
             seen_parts.add(name)
-            from lxml import etree
-            tree = etree.fromstring(part.blob, parser=etree.XMLParser(resolve_entities=False, no_network=True))
+            tree = office_xml(part.blob)
+            keep_one_version(tree)
             locator = {"part": name, "section": "word_supplement"}
             text, equations = word_content(tree)
             images = self.office_images(tree, part, "docx-part-image:" + name.rsplit("/", 1)[-1], locator)
@@ -909,58 +1700,108 @@ class Document:
 
         doc = Presentation(io.BytesIO(self.content))
         for number, slide in enumerate(doc.slides, 1):
+            keep_one_version(slide.element)
             locator = {"slide": number}
             texts: list[str] = []
+            equations: list[dict[str, Any]] = []
+            unread: list[str] = []
+
+            def content(element: Any) -> str:
+                text, found = slide_content(element)
+                equations.extend(found)
+                return text
 
             def shapes(items: Any) -> None:
                 for shape in items:
                     if hasattr(shape, "shapes"):
                         shapes(shape.shapes)
                     elif shape.has_table:
-                        texts.append("\n".join("\t".join(cell.text for cell in row.cells) for row in shape.table.rows))
+                        # A line break inside a cell would end the row.
+                        texts.append("\n".join("\t".join(content(cell._tc).replace("\n", " ") for cell in row.cells)
+                                               for row in shape.table.rows))
                     elif shape.has_text_frame:
-                        texts.append(shape.text_frame.text)
+                        texts.append(content(shape.element))
+                    else:
+                        drawn, found, left_out = drawn_content(shape.element, slide.part, "slide")
+                        texts.extend(drawn)
+                        equations.extend(found)
+                        unread.extend(left_out)
 
             shapes(slide.shapes)
             if slide.has_notes_slide:
+                keep_one_version(slide.notes_slide.element)
                 notes = slide.notes_slide.notes_text_frame
-                if notes is not None and notes.text.strip():
-                    texts.append("[Speaker notes]\n" + notes.text)
+                said = content(notes._txBody) if notes is not None else ""
+                if said.strip():
+                    texts.append("[Speaker notes]\n" + said)
             images = self.office_images(slide.element, slide.part, f"pptx-image:{number}", locator)
-            self.append(unit("slide", "\n".join(texts), locator, images))
+            row = unit("slide", "\n".join(text for text in texts if text.strip()), locator, images, equations=equations)
+            if unread:
+                row["unresolved"] = sorted(set(unread))
+            self.append(row)
         self.warn("PPTX returns text, tables, notes, and embedded images, not a screenshot of the full slide layout.")
 
     def xlsx(self) -> None:
         from openpyxl import load_workbook
 
-        workbook = load_workbook(io.BytesIO(self.content), read_only=True, data_only=False, keep_links=False)
+        # A cell with a formula keeps the formula and the value that Excel shows.
+        written, shown = (load_workbook(io.BytesIO(self.content), read_only=True, data_only=values, keep_links=False)
+                          for values in (False, True))
         try:
-            for sheet in workbook:
-                if sheet.max_row > MAX_UNITS or sheet.max_column > 256:
-                    fail("DOCUMENT_LIMIT", "The worksheet range is too large. Split it or export the selected range.")
-                for row_number, values in enumerate(sheet.iter_rows(values_only=True), 1):
-                    text = "\t".join("" if value is None else str(value) for value in values)
-                    self.append(unit("worksheet_row", text, {"sheet": sheet.title, "row": row_number}))
+            for sheet, results in zip(written, shown):
+                # The size that a file gives for a sheet can be missing or wrong.
+                sheet.reset_dimensions()
+                results.reset_dimensions()
+                rows = zip(sheet.iter_rows(values_only=True), results.iter_rows(values_only=True))
+                for row_number, (sources, values) in enumerate(rows, 1):
+                    cells = [cell_text(source, value) for source, value in zip(sources, values)]
+                    while cells and not cells[-1]:
+                        cells.pop()
+                    if len(cells) > MAX_SHEET_COLUMNS:
+                        fail("DOCUMENT_LIMIT", "The worksheet range is too large. Split it or export the selected range.")
+                    if cells:
+                        self.append(unit("worksheet_row", "\t".join(cells), {"sheet": sheet.title, "row": row_number}))
         finally:
-            workbook.close()
+            written.close()
+            shown.close()
         self.warn("Worksheet reading returns cell values and formula text. It does not evaluate formulas or read embedded objects.")
 
     def local_ocr(self, page: Any = None, image_bytes: bytes | None = None) -> str:
         if self.ocr == "off":
             return ""
+        place = self.recognized.place(None if page is None else page.number + 1, image_bytes)
+        found = self.recognized.read(place)
+        if found:
+            self.ocr_known += 1
+        else:
+            found = self.recognize(page, image_bytes)
+            if found is None:
+                return ""
+            self.recognized.keep(place, *found)
+        lines, shape = found
+        kept = scan_content(lines, shape)
+        self.ocr_filtered += len(lines) - len(kept)
+        self.ocr_scan = (kept, shape)
+        return scan_text(*self.ocr_scan)
+
+    def recognize(self, page: Any, image_bytes: bytes | None) -> tuple[list[ScanLine], float] | None:
+        """The lines on a page or a picture and its shape, or ``None`` when it was not looked at."""
+        if not self.ocr_open:
+            self.ocr_deferred = True
+            return None
         if self.ocr_started is None:
             self.ocr_started = time.monotonic()
         if self.ocr_pages >= MAX_OCR_PAGES or time.monotonic() - self.ocr_started >= MAX_OCR_SECONDS:
             self.ocr_deferred = True
             self.warn(f"Local scan OCR stopped after {self.ocr_pages} page(s) in this request so one read stays bounded and responsive. Continue with the cursor for the next pages; every original page image stays viewable.")
-            return ""
+            return None
         self.ocr_pages += 1
         self.ocr_scan = None
         try:
             try:
                 import rapidocr as ocr_module
                 modern = True
-                filenames = {"Det.model_path": "PP-OCRv6_det_small.onnx", "Rec.model_path": "PP-OCRv6_rec_small.onnx", "Cls.model_path": "ch_ppocr_mobile_v2.0_cls_mobile.onnx"}
+                filenames = OCR_MODELS
             except ImportError:
                 import rapidocr_onnxruntime as ocr_module
                 modern = False
@@ -969,36 +1810,44 @@ class Document:
             files = {key: package / "models" / value for key, value in filenames.items()}
             if not all(value.is_file() for value in files.values()):
                 self.warn("The local OCR model is unavailable. No model was downloaded; original scan images remain viewable.")
-                return ""
+                return None
             # Optional upstream fallback downloads are disabled even if future
             # dependencies add them. Only bundled, explicit model files run.
             with mock.patch("socket.socket.connect", side_effect=RuntimeError("offline OCR")), mock.patch("socket.socket.connect_ex", side_effect=RuntimeError("offline OCR")), mock.patch("socket.create_connection", side_effect=RuntimeError("offline OCR")):
                 if self.ocr_engine is None:
                     paths = {key: str(value) for key, value in files.items()}
                     if modern:
-                        self.ocr_engine = ocr_module.RapidOCR(params={**paths, "Global.log_level": "critical", "EngineConfig.onnxruntime.intra_op_num_threads": OCR_THREADS, "EngineConfig.onnxruntime.inter_op_num_threads": 1})
+                        self.ocr_engine = ocr_module.RapidOCR(params={**paths, "Global.use_cls": False, "Global.log_level": "critical", "EngineConfig.onnxruntime.intra_op_num_threads": OCR_THREADS, "EngineConfig.onnxruntime.inter_op_num_threads": 1})
                     else:
                         self.ocr_engine = ocr_module.RapidOCR(print_verbose=False, **paths)
                 pixels = self.pdf_pixels(page, OCR_RENDER_PIXELS) if image_bytes is None else image_bytes
-                results = self.ocr_engine(pixels)
-            if modern:
-                texts, boxes, scores = results.txts or (), results.boxes, results.scores or ()
-                found = [(texts[at], boxes[at], scores[at]) for at in range(len(texts))]
-            else:
-                found = [(item[1], item[0], item[2]) for item in results[0] or [] if len(item) >= 3]
-            from PIL import Image
-            with Image.open(io.BytesIO(pixels)) as picture:
-                width, height = picture.size
-            lines = [ScanLine(str(text), min(float(point[0]) for point in box) / width, min(float(point[1]) for point in box) / height,
-                              max(float(point[0]) for point in box) / width, max(float(point[1]) for point in box) / height, float(score))
-                     for text, box, score in found]
-            kept = scan_content(lines, width / height)
-            self.ocr_filtered += len(lines) - len(kept)
-            self.ocr_scan = (kept, width / height)
-            return scan_text(*self.ocr_scan)
+                lines, shape = self.lines_in(pixels)
+                if modern and sureness(lines) < OCR_READS_WELL:
+                    # The page may lie upside down. The recognizer can judge that line by
+                    # line, but took upright lines for turned ones: one in twenty of a
+                    # slide or a screenshot came out as letters without a meaning.
+                    turned, _ = self.lines_in(upside_down(pixels))
+                    if sureness(turned) > max(sureness(lines) + 0.1, OCR_READS_WELL):
+                        lines = turned
+            return lines, shape
         except Exception:
             self.warn("Local OCR is unavailable or recognition failed. No model was downloaded; original scan images remain viewable.")
-            return ""
+            return None
+
+    def lines_in(self, pixels: bytes) -> tuple[list[ScanLine], float]:
+        results = self.ocr_engine(pixels)
+        if hasattr(results, "txts"):
+            texts, boxes, scores = results.txts or (), results.boxes, results.scores or ()
+            found = [(texts[at], boxes[at], scores[at]) for at in range(len(texts))]
+        else:
+            found = [(item[1], item[0], item[2]) for item in results[0] or [] if len(item) >= 3]
+        from PIL import Image
+        with Image.open(io.BytesIO(pixels)) as picture:
+            width, height = picture.size
+        lines = [ScanLine(str(text), min(float(point[0]) for point in box) / width, min(float(point[1]) for point in box) / height,
+                          max(float(point[0]) for point in box) / width, max(float(point[1]) for point in box) / height, float(score))
+                 for text, box, score in found]
+        return lines, width / height
 
     @staticmethod
     def line_key(line: str) -> str:
@@ -1143,6 +1992,42 @@ class Document:
         except Exception:
             return 0.0
 
+    def is_picture(self, page: Any, text: str, has_images: bool, has_visual: bool) -> bool:
+        """Whether the text of a PDF page has to be recognized in its image.
+
+        Native PDF text may coexist with an image-only scan. A page number
+        or header must not prevent OCR of the substantive scanned content,
+        while a digital page that merely carries figures keeps its own text
+        layer instead of a duplicate, error-prone page transcription.
+        """
+        scan_like = (has_images and len(text.strip()) <= SCAN_NATIVE_TEXT_LIMIT
+                     and self.image_coverage(page) >= SCAN_IMAGE_COVERAGE)
+        return scan_like or (not text.strip() and has_visual)
+
+    def to_recognize(self, start: int) -> int:
+        """About how many units from ``start`` on have text that must be recognized.
+
+        In a PDF a few pages from all over the rest stand for the others: a
+        cover, or the page that a library puts before a scan, says nothing
+        about the book.
+        """
+        left = self.count - start
+        if self.ocr == "off" or left <= 0:
+            return 0
+        if self.pdf is None:
+            looks = self.suffix in IMAGE_FORMATS or self.suffix == ".docx"
+            return sum(bool(row["assets"]) for row in self.rows[start:]) if looks else 0
+        looked = min(left, SCAN_SAMPLE_PAGES)
+        found = 0
+        for number in range(looked):
+            page = self.pdf[start + (2 * number + 1) * left // (2 * looked)]
+            text = page.get_text("text") or ""
+            has_images = bool(page.get_images(full=False))
+            has_visual = has_images or not text.strip() and bool(page.get_drawings())
+            found += (self.is_picture(page, text, has_images, has_visual)
+                      and self.recognized.read(self.recognized.place(page.number + 1, None)) is None)
+        return round(found * left / looked)
+
     def get(self, index: int) -> dict[str, Any]:
         if self.pdf is None:
             row = dict(self.rows[index])
@@ -1192,18 +2077,13 @@ class Document:
             return self.with_coverage(row)
         page = self.pdf[index]
         locator = {"page": index + 1, "page_kind": "pdf_physical"}
-        text = page.get_text("text", sort=True) or ""
+        text = page_text(page)
         assets = [asset_metadata(f"pdf-page:{index + 1}", locator)]
         result = unit("page", text, locator, assets)
         has_images = bool(page.get_images(full=False))
         has_visual = has_images or bool(page.get_drawings())
-        # Native PDF text may coexist with an image-only scan. A page number
-        # or header must not prevent OCR of the substantive scanned content,
-        # while a digital page that merely carries figures keeps its own text
-        # layer instead of a duplicate, error-prone page transcription.
-        scan_like = (has_images and len(text.strip()) <= SCAN_NATIVE_TEXT_LIMIT
-                     and self.image_coverage(page) >= SCAN_IMAGE_COVERAGE)
-        if scan_like or (not text.strip() and has_visual):
+        picture = self.is_picture(page, text, has_images, has_visual)
+        if picture:
             recognized = self.local_ocr(page) if self.ocr != "off" else ""
             if len(recognized) > MAX_UNIT_CHARS:
                 fail("DOCUMENT_LIMIT", "The recognized scan text is too long. Split the document.")
@@ -1224,7 +2104,7 @@ class Document:
             result["extraction"] = "none"
         if has_visual or text.strip():
             self.warn("Original images are retained for every read physical PDF page. Text extraction or basic OCR does not guarantee formula, table, chart, or reading-order reconstruction.")
-            result["visual_review_required"] = has_visual
+            result["visual_review_required"] = has_visual and (picture or self.look.needed(page))
         return self.with_coverage(result)
 
     def with_coverage(self, row: dict[str, Any]) -> dict[str, Any]:
@@ -1322,7 +2202,8 @@ class Document:
 # "start from the beginning", never a position, so they must not fail a read.
 NULL_TOKENS = {"", "null", "none", "undefined", "nil", "start", "begin", "beginning", "first", "0"}
 _POSITION_TEXT = re.compile(r"(?:start_unit|unit|page|slide|line|p)\s*[:=#]?\s*(\d{1,9})", re.IGNORECASE)
-_INT_LIMITS = {"start_unit": (1, MAX_UNITS), "max_chars": (256, 100000), "max_units": (1, 40), "max_dimension": (128, 2048)}
+_INT_LIMITS = {"start_unit": (1, MAX_UNITS), "max_chars": (256, 100000), "max_units": (1, 40), "max_dimension": (128, 2048),
+               "max_recognized": (0, 40)}
 _ENGINE_ALIASES = {"auto": "auto", "default": "auto", "builtin": "builtin", "native": "builtin", "fast": "builtin",
                    "quick": "builtin", "text": "builtin", "pymupdf": "builtin", "local": "builtin",
                    "mineru": "mineru", "structure": "mineru", "structured": "mineru", "advanced": "mineru", "layout": "mineru"}
@@ -1376,9 +2257,9 @@ def cursor_payload(value: Any) -> dict[str, Any] | None:
 def normalize_read_request(request: dict[str, Any]) -> dict[str, Any]:
     """Repair harmless caller mistakes before they become reading failures.
 
-    Empty placeholders ("", null, 0) become defaults and numeric strings become
-    integers; explicit out-of-range values are still rejected with the allowed
-    range. A plain page number sent as a cursor becomes ``start_unit``, and a
+    Empty placeholders ("", null, a 0 that is no value of the field) become
+    defaults and numeric strings become integers; explicit out-of-range values
+    are still rejected with the allowed range. A plain page number sent as a cursor becomes ``start_unit``, and a
     valid cursor wins over a conflicting ``start_unit``. Unknown engines, tiers
     and OCR modes (for example "cloud") are rejected: everything runs locally.
     """
@@ -1423,7 +2304,7 @@ def normalize_read_request(request: dict[str, Any]) -> dict[str, Any]:
             item = int(item)
         if key not in value:
             continue
-        if item is None or item == "" or item == 0 or (isinstance(item, str) and item.strip().lower() in NULL_TOKENS):
+        if item is None or item == "" or (item == 0 and low > 0) or (isinstance(item, str) and item.strip().lower() in NULL_TOKENS):
             value.pop(key)  # A blank placeholder means the documented default.
         elif isinstance(item, bool) or not isinstance(item, int) or item < low or item > high:
             fail("INVALID_REQUEST", f"{key} must be an integer from {low} to {high}; omit it to use the default.")
@@ -1523,6 +2404,7 @@ def handle_request(request: Any) -> dict[str, Any]:
         relative, suffix, content, digest = source_bytes(request)
         document = Document(content, suffix, ocr if action == "read" else "off", request["root"], relative,
                             vision=vision if action == "read" else "optional")
+        document.recognized = RecognizedPages(request.get("recognized_folder"), digest)
         common = {"schema_version": SCHEMA_VERSION, "ok": True, "path": relative, "format": suffix.lstrip("."), "document": {"sha256": digest, "bytes": len(content), "unit_count": document.count}, "document_sha256": digest}
         if action == "asset":
             asset_id = request.get("asset_id")
@@ -1535,6 +2417,11 @@ def handle_request(request: Any) -> dict[str, Any]:
         if suffix in FLOWING_FORMATS and (request.get("max_units") is None or max_units == 40):
             # max_chars bounds the text; the page budget still bounds pictures.
             max_units = MAX_FLOWING_UNITS
+        # Recognizing a page takes seconds, reading one takes milliseconds. Who
+        # reads a whole document says how many of the slow ones an answer may
+        # have. With none, an answer ends before the first of them, even when
+        # that is where it begins: it tells what the document is, at once.
+        max_recognized = bounded_int(request.get("max_recognized"), MAX_UNITS, 0, 40)
         index, offset = cursor_decode(request.get("cursor"), digest)
         if request.get("start_unit") is not None:
             if request.get("cursor") is not None:
@@ -1544,20 +2431,23 @@ def handle_request(request: Any) -> dict[str, Any]:
             fail("POSITION_OUT_OF_RANGE", f"The requested position is after the last unit. This document has {document.count} units; use start_unit between 1 and {max(1, document.count)}.")
         begins_document = index == 0 and offset == 0
         rows: list[dict[str, Any]] = []
-        remaining, pictured = max_chars, 0
+        remaining, pictured, recognized = max_chars, 0, 0
         while index < document.count and len(rows) < max_units and pictured < page_budget and remaining > 0:
             if rows:
                 remaining -= 2  # Joining units must also respect max_chars.
                 if remaining <= 0:
                     break
             document.ocr_deferred = False
+            document.ocr_open = recognized < max_recognized
+            pages_before = document.ocr_pages
             row = dict(document.get(index))
             # Do not advance past a page whose OCR was skipped only because
             # this request used its budget. The next cursor starts here and
             # gets a fresh budget. A single rich Office unit can itself have
             # more images than the budget; retain that unit as explicit partial.
-            if document.ocr_deferred and rows:
+            if document.ocr_deferred and (rows or not max_recognized):
                 break
+            recognized += document.ocr_pages > pages_before
             text = row["text"]
             row["unit_index"] = index + 1
             row["unit_text_sha256"] = hashlib.sha256(text.encode('utf-8')).hexdigest()
@@ -1603,15 +2493,15 @@ def handle_request(request: Any) -> dict[str, Any]:
         has_text = any(row["text"].strip() for row in rows)
         needs_ocr = any(row.get("status") == "needs_ocr" or (not row["text"].strip() and row["assets"] and row.get("status") != "empty") for row in rows)
         unresolved = document.unresolved | {code for row in rows for code in row.get("coverage", {}).get("unresolved", [])}
-        status = "partial" if has_text and (truncated or needs_ocr or unresolved) else "ready" if has_text else "needs_ocr" if needs_ocr else "partial" if unresolved else "empty"
+        status = "partial" if has_text and (truncated or needs_ocr or unresolved) else "ready" if has_text else "needs_ocr" if needs_ocr else "partial" if unresolved or truncated and not rows else "empty"
         vision_pending = [{"unit_index": row["unit_index"], "locator": row.get("locator", {}),
                            "asset_ids": list(row.get("coverage", {}).get("pending_visual_assets", [])),
                            "reason": "visual_content_requires_model"}
                           for row in rows if row.get("visual_pending")]
         if needs_ocr or vision_pending:
             document.warn("Image content is pending. Use read_document_image with the selected model; local MinerU is an optional Settings choice, never an automatic fallback.")
-        elif document.ocr_pages:
-            document.warn(f"Local OCR supplied the text of {document.ocr_pages} scanned page(s) in this result. Recognition can contain errors and formulas, tables or figures were not checked by the model; every original page image stays available to read_document_image.")
+        elif document.ocr_pages + document.ocr_known:
+            document.warn(f"Local OCR supplied the text of {document.ocr_pages + document.ocr_known} scanned page(s) in this result. Recognition can contain errors and formulas, tables or figures were not checked by the model; every original page image stays available to read_document_image.")
         ocr_units = sum(row.get("extraction") in {"ocr", "text+ocr"} for row in rows)
         coverage = {
             "scope": "returned_units", "document_fully_read": begins_document and not truncated and not vision_pending,
@@ -1636,6 +2526,9 @@ def handle_request(request: Any) -> dict[str, Any]:
             "ocr_watermark_lines": document.ocr_watermark_lines,
             "ocr_deferred": bool(document.ocr_deferred),
         }
+        if request.get("max_recognized") is not None and (begins_document or recognized or document.ocr_deferred):
+            # The page that ended the answer is certainly one of them.
+            coverage["to_recognize"] = max(document.to_recognize(index), int(document.ocr_deferred))
         next_cursor = cursor_encode(digest, index, offset) if truncated else None
         if vision_pending:
             status = "partial"
@@ -1646,11 +2539,14 @@ def handle_request(request: Any) -> dict[str, Any]:
         return {"schema_version": SCHEMA_VERSION, "ok": False, "status": "error", "error": {"code": exc.code, "message": exc.message}}
     except FileNotFoundError:
         return {"schema_version": SCHEMA_VERSION, "ok": False, "status": "error", "error": {"code": "FILE_NOT_FOUND", "message": "The workspace document does not exist or was moved."}}
-    except PermissionError:
-        return {"schema_version": SCHEMA_VERSION, "ok": False, "status": "error", "error": {"code": "FILE_NOT_READABLE", "message": "The document cannot be read. Check permissions and file locks."}}
+    except MemoryError:
+        return {"schema_version": SCHEMA_VERSION, "ok": False, "status": "error", "error": {"code": "NOT_ENOUGH_MEMORY", "message": "This computer has too little free memory to read the document. Close other programs, then try again."}}
     except ImportError:
         return {"schema_version": SCHEMA_VERSION, "ok": False, "status": "error", "error": {"code": "PARSER_UNAVAILABLE", "message": "The local document reader is missing. Repair the DeepSteam runtime."}}
-    except Exception:
+    except Exception as exc:
+        if isinstance(exc, PermissionError) or isinstance(exc, OSError) and exc.errno:
+            # The system did not hand the file over. That says nothing about what is in it.
+            return {"schema_version": SCHEMA_VERSION, "ok": False, "status": "error", "error": {"code": "FILE_NOT_READABLE", "message": "The document cannot be read. Check permissions and file locks."}}
         return {"schema_version": SCHEMA_VERSION, "ok": False, "status": "error", "error": {"code": "CORRUPT_DOCUMENT", "message": "The document could not be parsed. Check its format and integrity."}}
     finally:
         if document is not None:

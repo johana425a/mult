@@ -1,5 +1,6 @@
 "use client";
 
+import { doneOrTold, tellFailure } from "@/lib/done-or-told";
 import { calmActionError } from "@/lib/learner-copy";
 import Tooltip from "@/shared/ui/Tooltip";
 import { Dialog } from "@/shared/ui/Dialog";
@@ -220,7 +221,7 @@ export default function OrganizedSessionList({
     try {
       if (!(await openWorkspaceDirectory(row.path, row.workspace_id))) return;
     } catch (failure) {
-      notify(calmActionError(failure, "action"), { tone: "error" });
+      tellFailure(failure, "action");
     }
   };
   const moveToWorkspace = async (sessionId: string, workspaceId: string | null) => {
@@ -361,11 +362,17 @@ export default function OrganizedSessionList({
       if (next) await onRename(editingId, next);
     } catch (error) {
       // The field stays open with what was typed.
-      notify(calmActionError(error, "save"), { tone: "error" });
+      tellFailure(error, "save");
       return;
     }
     setEditingId(null);
     setDraftTitle("");
+  };
+
+  const organize = (sessionId: string, patch: SessionOrganizationPatch) => {
+    void doneOrTold(() => onOrganize(sessionId, patch));
+    setOpenMenuId(null);
+    setMenuPosition(null);
   };
 
   const toggleChildren = (sessionId: string) => {
@@ -559,22 +566,12 @@ export default function OrganizedSessionList({
                 <MenuButton
                   icon={pinned ? PinOff : Pin}
                   label={pinned ? t("Unpin") : t("Pin")}
-                  onClick={() => {
-                    void onOrganize(session.session_id, { pinned: !pinned });
-                    setOpenMenuId(null);
-                    setMenuPosition(null);
-                  }}
+                  onClick={() => organize(session.session_id, { pinned: !pinned })}
                 />
                 <MenuButton
                   icon={archived ? ArchiveRestore : Archive}
                   label={archived ? t("Restore from archive") : t("Archive")}
-                  onClick={() => {
-                    void onOrganize(session.session_id, {
-                      archived: !archived,
-                    });
-                    setOpenMenuId(null);
-                    setMenuPosition(null);
-                  }}
+                  onClick={() => organize(session.session_id, { archived: !archived })}
                 />
                 {taskLinks?.task_ids.length ? (
                   <MenuButton
@@ -601,11 +598,7 @@ export default function OrganizedSessionList({
                       icon={GraduationCap}
                       label={t("Unclassified")}
                       checked={!session.preferences?.course_id}
-                      onClick={() => {
-                        void onOrganize(session.session_id, { course_id: "" });
-                        setOpenMenuId(null);
-                        setMenuPosition(null);
-                      }}
+                      onClick={() => organize(session.session_id, { course_id: "" })}
                     />
                     <div>
                       {courses.map((course) => (
@@ -614,13 +607,7 @@ export default function OrganizedSessionList({
                           color={course.color}
                           label={course.name}
                           checked={session.preferences?.course_id === course.id}
-                          onClick={() => {
-                            void onOrganize(session.session_id, {
-                              course_id: course.id,
-                            });
-                            setOpenMenuId(null);
-                            setMenuPosition(null);
-                          }}
+                          onClick={() => organize(session.session_id, { course_id: course.id })}
                         />
                       ))}
                     </div>
@@ -696,7 +683,9 @@ export default function OrganizedSessionList({
                   onClick={() => {
                     setOpenMenuId(null);
                     setMenuPosition(null);
-                    void onDelete(session.session_id);
+                    void Promise.resolve(onDelete(session.session_id)).catch((error) =>
+                      tellFailure(error, "delete"),
+                    );
                   }}
                 />
               </div>,

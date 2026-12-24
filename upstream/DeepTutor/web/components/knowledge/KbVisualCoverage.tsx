@@ -50,9 +50,9 @@ export default function KbVisualCoverage({ kbName, sourcePath, revision }: { kbN
             <a className="underline break-words" href={apiUrl(`/api/knowledge-bases/${encodeURIComponent(kbName)}/visual-assets/${asset.asset_id}`)} target="_blank" rel="noreferrer">{asset.caption || t("Source figure")}{asset.page_number ? ` (${t("Page")} ${asset.page_number})` : ""}</a>
           </li>)}</ul>
           {data && data.total_assets > data.limit && <div className="flex items-center gap-3">
-            <button disabled={offset === 0} onClick={() => setOffset((n) => Math.max(0, n - 20))}>{t("Previous")}</button>
+            <button disabled={offset === 0} onClick={() => setOffset((n) => Math.max(0, n - 20))}>{t("Previous page")}</button>
             <span>{offset + 1}–{Math.min(offset + 20, data.total_assets)} / {data.total_assets}</span>
-            <button disabled={offset + 20 >= data.total_assets} onClick={() => setOffset((n) => n + 20)}>{t("Next")}</button>
+            <button disabled={offset + 20 >= data.total_assets} onClick={() => setOffset((n) => n + 20)}>{t("Next page")}</button>
           </div>}
         </>}
     </div>

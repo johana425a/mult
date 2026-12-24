@@ -40,10 +40,9 @@ function ResolveInner() {
           setError(
             res.status === 404
               ? t(
-                  "Entry {{id}} not found in any L2 doc — it may have been deleted.",
-                  { id },
+                  "This key point is no longer there. It may have been removed or merged with another.",
                 )
-              : t("Resolver failed ({{code}})", { code: res.status }),
+              : t("This key point could not be opened. Try again."),
           );
           return;
         }
@@ -63,7 +62,7 @@ function ResolveInner() {
     };
   }, [id, router, t]);
 
-  const message = !id ? t("Missing ?id= in URL") : error;
+  const message = !id ? t("This key point is no longer there. It may have been removed or merged with another.") : error;
 
   if (message) {
     return (
@@ -85,7 +84,7 @@ function ResolveInner() {
     <div className="grid h-full place-items-center px-6 py-10 text-[var(--muted-foreground)]">
       <div className="flex items-center gap-2 text-[13px]">
         <Loader2 className="h-4 w-4 animate-spin" />
-        <span>{t("Resolving entry…")}</span>
+        <span>{t("Opening…")}</span>
       </div>
     </div>
   );

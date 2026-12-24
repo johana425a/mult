@@ -1,7 +1,10 @@
 "use client";
 
 import { askConfirm } from "@/lib/ask-confirm";
-import { shownDescription } from "@/lib/builtin-descriptions";
+import {
+  shownDescription,
+  shownSkillTag,
+} from "@/lib/builtin-descriptions";
 import { calmActionError } from "@/lib/learner-copy";
 import { pageGridClass } from '@/components/layout/FeaturePage'
 import Tooltip from "@/shared/ui/Tooltip";
@@ -24,6 +27,8 @@ import {
   Wand2,
   X,
 } from "lucide-react";
+import { ResourceLibraryNote } from "@/components/space/ResourceLibraryNote";
+import { SkillLibraryScope } from "@/components/space/SkillLibraryScope";
 import SpaceSectionHeader from "@/components/space/SpaceSectionHeader";
 import EduHubImportModal from "@/components/space/EduHubImportModal";
 import { isValidSkillName, slugifySkillName } from "@/lib/skill-slug";
@@ -432,6 +437,9 @@ export default function SkillsSection() {
         }
       />
 
+      <ResourceLibraryNote />
+      <SkillLibraryScope />
+
       {/* Tag manager (collapsible) */}
       <section
         className={`overflow-hidden rounded-xl border transition-colors ${
@@ -496,7 +504,7 @@ export default function SkillsSection() {
                   ) : (
                     <span className="inline-flex items-center gap-1.5 text-[12px] text-[var(--foreground)]">
                       <span className="inline-flex h-1.5 w-1.5 rounded-full bg-[var(--foreground)]/40" />
-                      {tag}
+                      {shownSkillTag(tag, t)}
                       <span className="text-[var(--muted-foreground)]">
                         ({tagCounts.get(tag) ?? 0})
                       </span>
@@ -564,7 +572,7 @@ export default function SkillsSection() {
         {tagVocab.map((tag) => (
           <TagFilterChip
             key={tag}
-            label={tag}
+            label={shownSkillTag(tag, t)}
             count={tagCounts.get(tag) ?? 0}
             active={filterTag === tag}
             onClick={() => setFilterTag(tag)}
@@ -721,7 +729,7 @@ export default function SkillsSection() {
                           className="inline-flex items-center gap-1 rounded-full border border-[var(--border)]/60 bg-[var(--muted)]/40 px-2 py-0.5 text-[10.5px] font-medium text-[var(--muted-foreground)] transition-colors hover:border-[var(--foreground)]/30 hover:text-[var(--foreground)]"
                         >
                           <span className="inline-flex h-1.5 w-1.5 rounded-full bg-[var(--foreground)]/40" />
-                          {tag}
+                          {shownSkillTag(tag, t)}
                         </button>
                       ))}
                     </div>
@@ -914,7 +922,7 @@ export default function SkillsSection() {
                         ) : (
                           <span className="inline-flex h-1.5 w-1.5 rounded-full bg-current opacity-50" />
                         )}
-                        {tag}
+                        {shownSkillTag(tag, t)}
                       </button>
                     );
                   })}

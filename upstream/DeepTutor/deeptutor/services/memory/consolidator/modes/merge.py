@@ -18,28 +18,25 @@ left for this migration to do — it's a pure clean-up of pre-pivot docs.
 
 Merge is invoked either:
 
-* automatically after a successful :func:`run_update`, :func:`run_audit`,
-  or :func:`run_dedup` (controlled by the three
-  ``memory.merge.auto_after_*`` settings), or
+* automatically after an update, an audit or a dedup (controlled by the
+  three ``memory.merge.auto_after_*`` settings), or
 * explicitly via the workbench `[Merge]` button → ``mode="merge"``.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-import logging
 import re
 
 from deeptutor.services.memory import paths
 from deeptutor.services.memory.consolidator.modes._runtime import (
     OnEvent,
+    change_doc,
+    doc_path,
     emit,
-    load_doc,
-    write_doc_checkpoint,
 )
+from deeptutor.services.memory.document import Document, serialize
 from deeptutor.services.memory.ids import is_entry_id
-
-logger = logging.getLogger(__name__)
 
 # Cheap pre-write check: count footnote definitions in the on-disk text to
 # tell the workbench how many rows the merge collapsed. We do this on the
@@ -77,60 +74,25 @@ async def run_merge(
     # calls, so neither is used inside the body.
     del language, user_label
 
-    path = _path_for(layer, key)
+    path = doc_path(layer, key)
     if not path.exists():
         await emit(on_event, {"stage": "done", "no_doc": True, "rewrote": False})
         return MergeResult(
             layer=layer, key=key, footnote_rows_before=0, footnote_rows_after=0, rewrote=False
         )
 
-    raw_before = path.read_text(encoding="utf-8")
-    rows_before = len(_FOOTNOTE_DEF_RE.findall(raw_before))
-    doc = load_doc(path, default_title=_default_title(layer, key))
+    def join(doc: Document):
+        # Written only when it differs from what :func:`serialize` produces: also
+        # with as many rows as before, that renews the layout of an old document.
+        before = path.read_text(encoding="utf-8")
+        migrated = _migrate_l3_legacy_refs(doc) if layer == "L3" else 0
+        after = {ref for entry in doc.all_entries() for ref in entry.refs}
+        rewrote = before != serialize(doc)
+        return doc, rewrote, (len(_FOOTNOTE_DEF_RE.findall(before)), len(after), migrated, rewrote)
 
-    legacy_migrated = 0
-    if layer == "L3":
-        legacy_migrated = _migrate_l3_legacy_refs(doc)
-
-    # Count unique refs across the doc — this is the "after" footnote-row
-    # count once :func:`serialize` consolidates them.
-    unique_refs: set[str] = set()
-    for entry in doc.all_entries():
-        for ref in entry.refs:
-            unique_refs.add(ref)
-    rows_after = len(unique_refs)
-
-    await emit(
-        on_event,
-        {
-            "stage": "progress",
-            "mode": "merge",
-            "footnote_rows_before": rows_before,
-            "footnote_rows_after": rows_after,
-            "legacy_l3_refs_migrated": legacy_migrated,
-        },
+    rows_before, rows_after, legacy_migrated, rewrote = await change_doc(
+        layer, key, join, on_event=on_event, turn=1, label="merge", action="merge_footnotes"
     )
-
-    # We always rewrite when the doc has any entries — even when
-    # before == after, the act of re-serializing renormalizes whitespace
-    # and migrates legacy entry-keyed layouts. Skip only when the file is
-    # byte-equal to what :func:`serialize` would produce.
-    from deeptutor.services.memory.document import serialize
-
-    expected = serialize(doc)
-    rewrote = raw_before != expected
-    if rewrote:
-        await write_doc_checkpoint(
-            path,
-            doc,
-            layer=layer,
-            key=key,
-            on_event=on_event,
-            turn=1,
-            label="merge",
-            action="merge_footnotes",
-        )
-
     await emit(
         on_event,
         {
@@ -203,25 +165,6 @@ def _migrate_l3_legacy_refs(doc) -> int:
                 new_refs.append(ref)
         entry.refs = new_refs
     return migrated
-
-
-def _path_for(layer: str, key: str):
-    if layer == "L2":
-        return paths.l2_file(key)  # type: ignore[arg-type]
-    if layer == "L3":
-        return paths.l3_file(key)  # type: ignore[arg-type]
-    raise ValueError(f"unknown layer {layer!r}")
-
-
-def _default_title(layer: str, key: str) -> str:
-    if layer == "L2":
-        return f"{key} memory"
-    return {
-        "recent": "Recent summary",
-        "profile": "User profile",
-        "scope": "Knowledge scope",
-        "preferences": "Preferences",
-    }.get(key, f"{key} memory")
 
 
 __all__ = ["MergeResult", "run_merge"]

@@ -19,6 +19,7 @@
 | 時刻になった予約の実行 | `deeptutor/services/cron/executor.py` |
 | 実行を始めたことの通知 | `deeptutor/services/cron/started.py`。画面へは、アカウントごとに一つある `/api/task-board/events` で送る |
 | 画面側の接続の維持 | `web/lib/task-board-store.ts` |
+| 画面を見ていない利用者への知らせ | 画面側は `web/lib/unasked-notice.ts`、Windows 側は `desktop/learner-notice.cjs` |
 | 会話の画面では Harness 標準の予約と目標を使わない判断 | `integration/harness/workspaces.mjs` の `RUNS_WITHOUT_PAGE` と `withoutPage` |
 
 ### 実行
@@ -41,6 +42,8 @@
 
 - 会話を開いている場合は、その場に質問と回答を表示します。書きかけの文章は変わりません。
 - 別の画面にいる場合は、予約の名前と会話の題名を短く知らせ、会話の一覧を更新します。
+- ウィンドウが最小化されている、別のアプリの後ろにある、または通知領域に入っている場合は、Windows の通知領域からも同じ文を知らせ、タスクバーのボタンを点滅させます。知らせを押すとウィンドウが開きます。以前は画面の中だけに 12 秒間表示したため、戻ったときには消えていました。画面の中の知らせは、利用者が戻るまで待ってから表示します。
+- この知らせには、通知領域のアイコンの機能を使います。Electron の `Notification` は、AppUserModelID を持つスタートメニューの項目を必要とし、持ち運び用の構成では表示できないためです。
 - サーバーは 5 秒ごとに合図を送ります。画面は、16 秒間何も届かなければ接続し直します。直近 60 秒の通知は、接続し直した画面にもう一度送ります。
 
 ### Harness 標準の予約と目標
@@ -54,7 +57,8 @@
 
 ## 制限
 
-- 予約は、アプリが動いている間だけ実行します。Windows の通知は表示しません。
+- 予約は、アプリが動いている間だけ実行します。
+- Windows の知らせは、実際の Windows ではまだ確認していません（NOT RUN）。Windows の集中モードでは、表示されない場合があります。
 - PocketBase を使う構成では送信番号を保存できないため、開始と削除の間に終了すると、二度実行する場合があります。
 
 ## 確認方法
@@ -62,3 +66,4 @@
 - `tests/test_user_journeys_backend.py` の `ScheduledTaskTests`
 - `integration/harness/test/page_owned_turns.test.mjs`
 - `upstream/DeepTutor/web/tests/scheduled-turns.spec.tsx`
+- `desktop/learner-notice.test.cjs`

@@ -724,6 +724,7 @@
     "keepGoing": "继续加油！",
     "needsReview": "需要复习",
     "correct": "正确",
+    "partial": "部分正确",
     "incorrect": "错误",
     "answering": "答题中",
     "submitAnswers": "提交答案",
@@ -2170,6 +2171,7 @@
     }
   },
   "deepsteam": {
+    "speechNeedsService": "DeepSteam 里没有自带的语音识别。请在设置的“语音识别”里选择一个服务，或者直接打字。",
     "reading": "正在读取 DeepSteam 当前模型…",
     "unavailable": "暂时无法读取当前连接，请确认桌面服务已启动后重试。",
     "routeAccount": "账号登录",
@@ -2188,7 +2190,8 @@
     "enableNarration": "启用本机旁白",
     "mediaHint": "图像／视频生成接口可在设置中单独选择。",
     "madeWithAi": "本作品由AI辅助生成 · 主要工具：Codex",
-    "localDocuments": "文档在本机读取，无需配置解析 API。扫描页使用安装包内的 OCR；图表、公式及复杂排版可能需要对照原文核验，读取说明会随结果保留。"
+    "localDocuments": "文档在本机读取，无需配置解析 API。扫描页使用安装包内的 OCR；图表、公式及复杂排版可能需要对照原文核验，读取说明会随结果保留。",
+    "localReader": "DeepSteam 本机阅读"
   },
   "playerControls": {
     "toggleSidebar": "显示或隐藏页面列表",

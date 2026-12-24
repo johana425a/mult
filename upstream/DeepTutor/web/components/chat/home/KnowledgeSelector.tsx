@@ -1,6 +1,11 @@
 "use client";
 
-import { knowledgeBaseName, knowledgeBaseRef } from "@/lib/knowledge-helpers";
+import {
+  knowledgeBaseKey,
+  knowledgeBaseName,
+  knowledgeBaseRef,
+  resourcePlace,
+} from "@/lib/knowledge-helpers";
 import { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, Database } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -60,6 +65,7 @@ export default function KnowledgeSelector({
   // Close on outside click.
   useOutsideClick(rootRef, open, () => setOpen(false));
 
+  const chosen = new Set(selected.map(knowledgeBaseKey));
   const count = selected.length;
   const label =
     count === 0
@@ -141,7 +147,7 @@ export default function KnowledgeSelector({
                   kb.name.toLowerCase().includes(query.toLowerCase().trim()),
                 )
                 .map((kb) => {
-                  const active = selected.includes(knowledgeBaseRef(kb));
+                  const active = chosen.has(knowledgeBaseKey(knowledgeBaseRef(kb)));
                   return (
                     <button
                       key={knowledgeBaseRef(kb)}
@@ -167,7 +173,7 @@ export default function KnowledgeSelector({
                         {kb.name}
                         {kb.provenance_label && (
                           <span className="ml-2 opacity-60">
-                            {kb.provenance_label}
+                            {resourcePlace(kb.provenance_label, t)}
                           </span>
                         )}
                       </span>

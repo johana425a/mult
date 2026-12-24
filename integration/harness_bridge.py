@@ -23,6 +23,7 @@ import httpx
 import certifi
 from portal.storage import identifier, now
 from integration.model_limits import managed_model_limits
+from integration.whole_text import load_json
 
 GATEWAY = 'http://127.0.0.1:3796'
 GUIDE = {
@@ -122,7 +123,7 @@ class HarnessTransport:
                 response = await client.request(method, GATEWAY + path,
                     headers={'Authorization': 'Bearer ' + self.token()}, json=body)
             if response.status_code >= 400:
-                data = response.json() if response.headers.get('content-type', '').startswith('application/json') else {}
+                data = load_json(response.content) if response.headers.get('content-type', '').startswith('application/json') else {}
                 diagnostic = data.get('error') if isinstance(data.get('error'), dict) else {}
                 code = safe_code(data.get('code') or diagnostic.get('code') or ('unauthorized' if response.status_code == 401 else 'upstream_error'))
                 message = {'workspace_busy': 'This workspace has a running task, pending confirmation, or background command. Stop it before managing the workspace.',
@@ -138,7 +139,8 @@ class HarnessTransport:
                 if isinstance(reason, str) and reason.strip() and reason.strip() != code:
                     message = re.sub(r'Bearer\s+\S+', 'Bearer [redacted]', reason)[:2400]
                 raise HarnessError(code, message, response.status_code, diagnostic)
-            return response.json()
+            # A preview that the Host cut can end inside a character.
+            return load_json(response.content)
         except HarnessError:
             raise
         except (httpx.HTTPError, ValueError):
@@ -1276,6 +1278,9 @@ class HarnessBridge:
         else:
             dispatch = {'route_id': selected['execution_id'], 'provider': 'deepsteam-custom',
                         'model': provider['model'], 'base_url': provider['base_url'], 'api_key': provider['api_key']}
+            if 'host_connection' in selected:
+                # The Host calls the provider itself (ADR 0100). It holds keys: memory only.
+                dispatch['connection'] = selected['host_connection']
         return {**dispatch, 'resolved_model': public, 'llm_selection': selected.get('selection', llm_selection),
                 'vision_verified': public.get('capabilities', {}).get('vision_verified') is True,
                 'vision_supported': public.get('capabilities', {}).get('vision') is True,

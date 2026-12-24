@@ -24,6 +24,7 @@ class FixtureProvider(LLMProvider):
         self.cancelled = False
         self.mode = 'success'
         self.usage = {'prompt_tokens': 8, 'completion_tokens': 4}
+        self.items = []
 
     def get_default_model(self):
         return 'actual-model-a'
@@ -48,7 +49,8 @@ class FixtureProvider(LLMProvider):
         if self.mode == 'fail':
             raise RuntimeError('HTTP 503 fixture-private-key https://private.invalid')
         return LLMResponse('fixture answer', [ToolCallRequest('tool-1', 'read_file', {'path': 'fixture.txt'})],
-            finish_reason='tool_calls', usage=dict(self.usage), reasoning_content='fixture reasoning')
+            finish_reason='tool_calls', usage=dict(self.usage), reasoning_content='fixture reasoning',
+            provider_specific_fields={'native_output_items': self.items})
 
 
 @pytest.fixture
@@ -142,6 +144,31 @@ def test_public_default_updates_only_reference_and_keeps_running_client(runtime)
     reset.assert_not_called()
 
 
+def frozen(provider, **capabilities):
+    config = LLMConfig(model='some-model', api_key='k', base_url='https://fixture.invalid/v1', provider_name=provider,
+        binding=provider, max_output_tokens=200, capabilities=capabilities or None)
+    broker = UnifiedModelRuntime(resolver=lambda selection: (config, {'profile_id': 'p', 'model_id': 'm'},
+        resolved_model_snapshot(config, selection)), provider_factory=lambda config: FixtureProvider())
+    return broker.freeze(surface='workspace')
+
+
+def test_a_model_from_every_service_of_the_settings_takes_a_question():
+    """Ollama, LM Studio, AiHubMix and 22 others were refused before the service was asked."""
+    from deeptutor.services.provider_registry import PROVIDERS
+    # Sonar models search the web on their own and call no tools.
+    refused = {spec.name for spec in PROVIDERS if spec.name != 'perplexity'
+               and not resolved_model_snapshot(LLMConfig(model='some-model', binding=spec.name, provider_name=spec.name,
+                                                         api_key='k'))['capabilities']['tools']}
+    assert refused == set()
+    assert frozen('ollama')['resolved_model']['capabilities']['tools'] is True
+
+
+def test_what_the_learner_says_about_a_model_counts():
+    with pytest.raises(HTTPException) as error:
+        frozen('ollama', tools=False)
+    assert error.value.detail['code'] == 'model_tools_unsupported'
+
+
 def test_oauth_factory_selects_native_adapter_without_copying_credentials():
     from deeptutor.services.llm.provider_factory import _build_runtime_provider
     provider = SimpleNamespace()
@@ -219,6 +246,22 @@ async def test_the_rules_of_the_host_reach_every_adapter_as_system_text(runtime)
 
 
 @pytest.mark.anyio
+async def test_the_model_finds_its_thought_beside_the_result_of_its_tool(runtime):
+    """The Host cannot write such a thought down, so it never sees one (ADR 0093)."""
+    broker, provider, _ = runtime
+    items = [{'type': 'reasoning', 'id': 'rs_1', 'summary': [], 'encrypted_content': 'sealed thought'},
+             {'type': 'function_call', 'id': 'fc_1', 'call_id': 'tool-1', 'name': 'read_file', 'arguments': '{}'}]
+    provider.items = items
+    execution = broker.freeze()
+    first = await broker.completion(body(execution), authorization(execution))
+    assert b'sealed thought' not in first.body
+    message = json.loads(first.body)['choices'][0]['message']
+    await broker.completion(body(execution, messages=[{'role': 'user', 'content': 'fixture'}, message,
+        {'role': 'tool', 'tool_call_id': 'tool-1', 'content': 'fixture text'}]), authorization(execution))
+    assert provider.calls[1]['messages'][1]['_provider_response_state'] == {'responses_output_items': items}
+
+
+@pytest.mark.anyio
 async def test_cancelling_consumer_cancels_provider(runtime):
     broker, provider, _ = runtime
     provider.mode = 'cancel'
@@ -233,6 +276,42 @@ async def test_cancelling_consumer_cancels_provider(runtime):
         await anext(iterator)
         await iterator.aclose()
     assert provider.cancelled
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('hangs_up', [True, False])
+async def test_an_answer_sent_whole_ends_with_the_caller(runtime, hangs_up):
+    """A deleted lesson used to have its page written to the end, and paid for."""
+    from fastapi import FastAPI
+    broker, provider, _ = runtime
+    provider.mode = 'cancel' if hangs_up else 'success'
+    execution = broker.freeze()
+    app = FastAPI()
+    install_unified_model_routes(app, lambda request: None, runtime=broker)
+    incoming, sent = asyncio.Queue(), []
+    await incoming.put({'type': 'http.request', 'body': json.dumps(body(execution)).encode(), 'more_body': False})
+    async def send(message):
+        sent.append(message)
+    async def measure(call, **kwargs):
+        kwargs.pop('provider')
+        return await call(**kwargs)
+    path = '/api/contest/internal/model/v1/chat/completions'
+    with patch('deeptutor.services.llm.metrics.measure_provider_call', measure):
+        call = asyncio.create_task(app({'type': 'http', 'asgi': {'version': '3.0'}, 'http_version': '1.1',
+            'method': 'POST', 'scheme': 'http', 'path': path, 'raw_path': path.encode(), 'query_string': b'',
+            'root_path': '', 'server': ('127.0.0.1', 3791), 'client': ('127.0.0.1', 50000),
+            'headers': [(b'authorization', authorization(execution).encode())]}, incoming.get, send))
+        if hangs_up:
+            while not provider.calls:
+                await asyncio.sleep(0.01)
+            assert not call.done()
+            await incoming.put({'type': 'http.disconnect'})
+        await asyncio.wait_for(call, 5)
+    assert provider.cancelled is hangs_up
+    if not hangs_up:
+        assert sent[0]['status'] == 200
+        answer = json.loads(b''.join(part.get('body', b'') for part in sent[1:]))
+        assert answer['choices'][0]['message']['content'] == 'fixture answer'
 
 
 @pytest.mark.anyio
@@ -316,6 +395,23 @@ async def test_parallel_models_use_separate_scope_and_one_usage_record_each(runt
     assert {record['resolved_model_id'] for record, _ in records} == {'actual-first', 'actual-second'}
     assert {meta['source'] for _, meta in records} == {'deepsteam-classroom', 'deepsteam-workspace'}
     assert len({record['call_id'] for record, _ in records}) == 2
+
+
+@pytest.mark.anyio
+async def test_a_call_of_the_host_is_left_to_the_hosts_own_record(runtime, tmp_path):
+    # Its id is the one in the history of the turn. A record here had another,
+    # and every answer over such a connection counted twice (ADR 0101).
+    broker, _, _ = runtime
+    execution = broker.freeze(surface='workspace', prefer_harness=True)
+    path = tmp_path / 'fixture.sqlite'
+    from integration.model_usage import record_host_calls
+    with patch('deeptutor.services.llm.usage_ledger.ledger_path', return_value=path):
+        await broker.completion(body(execution), authorization(execution))
+        assert not path.exists()
+        call = {'call_id': 'stream', 'started_at': 1.0, 'execution_id': execution['execution_id'], 'model': 'actual-model-a'}
+        with patch('integration.execution_workspace_binding.native_execution_owner', side_effect=AssertionError('the lease names the account')):
+            assert record_host_calls([call], broker) == {'recorded': 1}
+        assert path.exists()
 
 
 @pytest.mark.anyio

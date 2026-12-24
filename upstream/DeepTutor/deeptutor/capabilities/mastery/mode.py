@@ -57,6 +57,7 @@ DEFAULT_MODE = STUDY
 #: * **Examining the learner** belongs to ``study`` and ``review``. An outline
 #:   sitting has nothing agreed to examine on yet.
 TOOL_MODES: dict[str, frozenset[str]] = {
+    "mastery_materials": frozenset({OUTLINE}),
     "mastery_build": frozenset({OUTLINE}),
     "mastery_revise": frozenset({OUTLINE}),
     "mastery_quiz": frozenset({STUDY, REVIEW}),

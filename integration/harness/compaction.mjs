@@ -19,6 +19,9 @@
  * - how large the window really is. The declared size may only be a default, so
  *   what a provider refused is remembered for the next requests to that model.
  *
+ * What a request leaves out, because a later message replaces it
+ * (superseded_context.mjs), counts for nothing here and is not summarized.
+ *
  * Each summary also carries the learner's own messages word for word, so a
  * requirement from the first turn does not depend on the summary (ADR 0036).
  */
@@ -26,6 +29,7 @@ import BasicCompaction from '@deepseek-ai/dsh-compaction-basic';
 import { toolPairingBalancedBefore } from '@deepseek-ai/dsh-compaction';
 import { PRUNE_MARKER } from '@deepseek-ai/dsh-compaction-tool-result-pruner';
 import { CONTEXT_WINDOW_EXCEEDED_CODE, freezeMessage } from '@deepseek-ai/dsh-llm';
+import { shareSent, withoutSuperseded } from './superseded_context.mjs';
 
 const THRESHOLD_RATIO = 0.8;
 const RETAIN_RATIO = 0.16;
@@ -199,7 +203,8 @@ export function sessionCompaction({ routeFor, outputTokens, userText }) {
       const key = JSON.stringify([provider, model, declared]);
       const output = outputTokens(route) ?? info.defaultMaxTokens;
       const stated = statedWindow(reason);
-      const window = Math.min(declared, windows.get(key) ?? Infinity, stated, size);
+      // An estimate has a fraction: only a part of some messages is sent. A budget is in whole tokens.
+      const window = Math.floor(Math.min(declared, windows.get(key) ?? Infinity, stated, size));
       if (Number.isFinite(size)) windows.set(key, window);
       const budget = contextBudget(window, output);
       // Without a stated size, the window may be much smaller than what was refused.
@@ -325,6 +330,7 @@ export function sessionCompaction({ routeFor, outputTokens, userText }) {
       const state = this.work.get(agent);
       const route = state?.route ?? await routeFor(agent, signal);
       const { question } = state ?? {};
+      input = { ...input, messages: withoutSuperseded(input.messages) };
       // A replacement must be smaller than what it replaces.
       const space = Math.floor((state?.chars ?? Infinity) / 4);
       // The question that is being answered stays in the history itself.
@@ -361,16 +367,17 @@ export function sessionCompaction({ routeFor, outputTokens, userText }) {
       const reported = measured.baseline.kind === 'usage';
       const known = this.corrections.get(session) ?? new Map();
       this.corrections.set(session, known);
-      const nodes = [];
+      const nodes = [], events = measured.nodes.map(node => session.eventAt(node.seq));
+      const messages = events.map(event => session.deriveEventMessage(event)), sent = shareSent(messages);
       let extra = 0, fixed = Math.ceil(JSON.stringify(session.requestHeader()?.tools ?? '').length / 4);
       for (const [index, node] of measured.nodes.entries()) {
-        const event = session.eventAt(node.seq);
-        if (!known.has(node.seq)) known.set(node.seq, denseTokens(textOf(session.deriveEventMessage(event)?.content)));
-        const more = known.get(node.seq);
+        const event = events[index];
+        if (!known.has(node.seq)) known.set(node.seq, denseTokens(textOf(messages[index]?.content)));
+        const more = known.get(node.seq), tokens = (node.tokens + more) * sent[index];
         // Reported usage already contains the exact size up to the last answer.
-        extra = reported && event.type === 'assistant/message' ? 0 : extra + more;
-        if (index === 0 && event.type === 'system/message') fixed += node.tokens + more;
-        else nodes.push({ seq: node.seq, event, tokens: node.tokens + more, heuristic: node.heuristicTokens });
+        extra = reported ? event.type === 'assistant/message' ? 0 : extra + more : extra + tokens - node.tokens;
+        if (index === 0 && event.type === 'system/message') fixed += tokens;
+        else nodes.push({ seq: node.seq, event, tokens, heuristic: node.heuristicTokens });
       }
       const size = measured.totalTokens + extra;
       const scale = reported && nodes.length ? Math.min(4, Math.max(0.5, (size - fixed) / total(nodes))) : 1;

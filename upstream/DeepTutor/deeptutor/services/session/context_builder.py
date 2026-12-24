@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 import json
 import logging
@@ -16,12 +17,14 @@ from deeptutor.services.llm.context_window import (
     resolve_effective_context_window,
 )
 from deeptutor.services.llm.image_replay import deduplicate_user_images
+from deeptutor.services.llm.turn_recovery import stated_context_limit
 from deeptutor.services.llm.utils import clean_thinking_tags
 from deeptutor.services.prompt.language import language_label
 
 from .ask_user_trace import (
     extract_ask_user_clarification_blocks,
     extract_lesson_cards,
+    extract_quiz,
     extract_unanswered_question,
 )
 from .model_history import history_groups, model_turn, replay_history
@@ -43,6 +46,15 @@ TRUNCATION_GUARD_RATIO = 0.95
 MAX_HISTORY_PLAN_TOKENS = 65_536
 MAX_SUMMARY_OUTPUT_TOKENS = 8_192
 MAX_RAW_REBUILD_TOKENS = 65_536
+# DeepSteam: one request carries at most this much of the older conversation. An
+# imported one, or one whose summary went with a deleted question, can be longer
+# than any window. The request was refused then, again before every answer, and
+# the model never heard of the older part.
+MAX_SUMMARY_SOURCE_TOKENS = 131_072
+#: A message that is shortened to less than this tells nothing any more. The note
+#: that something is left out takes a part of it.
+MIN_MESSAGE_TOKENS = 64
+LEFT_OUT_NOTE_TOKENS = 24
 
 
 # Planning allowance per image, not provider-reported usage. Counting encoded
@@ -63,7 +75,9 @@ def count_tokens(text: str) -> int:
         encoding = tiktoken.get_encoding("cl100k_base")
         return len(encoding.encode(text))
     except Exception:
-        return max(1, len(text) // 4)
+        # The table can be missing or damaged. A Chinese character is about one
+        # token: four characters for one would plan far more than a model reads.
+        return max(1, len(text.encode("utf-8", "replace")) // 3)
 
 
 def _count_model_context_tokens(value: Any) -> int:
@@ -127,9 +141,8 @@ def expand_message_context(message: dict[str, Any]) -> list[dict[str, Any]]:
     blocks = extract_ask_user_clarification_blocks(message)
     asked = ""
     if role == "assistant":
-        asked = "\n\n".join(
-            filter(None, (extract_lesson_cards(message), extract_unanswered_question(message)))
-        )
+        cards = (extract_lesson_cards, extract_quiz, extract_unanswered_question)
+        asked = "\n\n".join(filter(None, (card(message) for card in cards)))
     if role != "assistant" or not (blocks or asked):
         return [{"role": role, "content": content}] if content.strip() else []
 
@@ -150,18 +163,62 @@ def expand_message_context(message: dict[str, Any]) -> list[dict[str, Any]]:
     return expanded
 
 
-def format_messages_as_transcript(messages: list[dict[str, Any]]) -> str:
-    lines: list[str] = []
+def _transcript_rows(messages: list[dict[str, Any]]) -> list[str]:
     role_map = {
         "user": "User",
         "assistant": "Assistant",
         "system": "System",
     }
-    for item in messages:
-        for expanded in expand_message_context(item):
-            content = expanded["content"].strip()
-            role = role_map.get(expanded["role"], "User")
-            lines.append(f"{role}: {content}")
+    return [
+        f"{role_map.get(expanded['role'], 'User')}: {expanded['content'].strip()}"
+        for item in messages
+        for expanded in expand_message_context(item)
+    ]
+
+
+def format_messages_as_transcript(messages: list[dict[str, Any]]) -> str:
+    return "\n\n".join(_transcript_rows(messages))
+
+
+def _fair_share(sizes: list[int], limit: int) -> int:
+    """The largest share with which all ``sizes``, cut down to it, fit into ``limit``."""
+    left, count = limit, len(sizes)
+    for size in sorted(sizes):
+        if size * count > left:
+            return left // count
+        left -= size
+        count -= 1
+    return limit
+
+
+def shortened_transcript(messages: list[dict[str, Any]], limit: int) -> str:
+    """The transcript in about ``limit`` tokens.
+
+    Short messages stay whole, and with them what the learner asked for; long
+    ones lose their middle. Of thousands of messages the oldest are left out.
+    """
+    rows = _transcript_rows(messages)
+    sizes = [count_tokens(row) + 4 for row in rows]
+    if sum(sizes) <= limit:
+        return "\n\n".join(rows)
+    first, last = 0, len(rows) - 1
+    while first < last:
+        middle = (first + last) // 2
+        if _fair_share(sizes[middle:], limit) >= MIN_MESSAGE_TOKENS:
+            last = middle
+        else:
+            first = middle + 1
+    share = _fair_share(sizes[first:], limit)
+    lines = [f"[... {first} earlier messages left out here ...]"] if first else []
+    for row, size in zip(rows[first:], sizes[first:]):
+        if size > share:
+            kept = len(row) * max(0, share - LEFT_OUT_NOTE_TOKENS) // size
+            tail = kept // 3
+            row = (
+                f"{row[: kept - tail]}\n[... {len(row) - kept} characters left out here ...]\n"
+                f"{row[len(row) - tail :]}"
+            )
+        lines.append(row)
     return "\n\n".join(lines)
 
 
@@ -269,6 +326,11 @@ class ContextBuilder:
         # leaves almost no headroom before the next compaction.
         return max(128, int(budget * (1 - self.summary_target_ratio)))
 
+    @staticmethod
+    def _summary_room(window: int, summary_budget: int) -> int:
+        """What one request for a summary may carry besides its instructions and its answer."""
+        return max(1024, min(MAX_SUMMARY_SOURCE_TOKENS, int((window - summary_budget) * 0.85)))
+
     def _rebuild_source_budget(self, llm_config: LLMConfig) -> int:
         # A raw prefix is eligible for drift-free rebuild up to this threshold;
         # beyond it we degrade to fold-in (existing summary + new turns).
@@ -355,6 +417,76 @@ class ContextBuilder:
             total += tokens
         cutoff = len(messages) - len(selected)
         return messages[:cutoff], selected
+
+    def _fitting_tail(
+        self,
+        messages: list[dict[str, Any]],
+        summary: str,
+        route: dict[str, str] | None,
+        budget: int,
+    ) -> list[dict[str, Any]]:
+        """The longest end of ``messages`` that fits, at least the newest whole turn.
+
+        Dropping one turn after the other and counting all the rest each time
+        stopped the program for half a minute in a conversation of 400 messages.
+        """
+        groups = history_groups(messages)
+        first, last = 0, len(groups) - 1
+        while first < last:
+            middle = (first + last) // 2
+            tail = [row for group in groups[middle:] for row in group]
+            if self._model_tokens(tail, summary, route) <= budget:
+                last = middle
+            else:
+                first = middle + 1
+        return [row for group in groups[first:] for row in group]
+
+    def _summary_material(
+        self,
+        *,
+        older: list[dict[str, Any]],
+        prefix: list[dict[str, Any]],
+        summary: str,
+        previous: dict[str, Any] | None,
+        route: dict[str, str] | None,
+        room: int,
+        rebuild_budget: int,
+    ) -> dict[str, Any]:
+        """What one request for a summary carries: never more than ``room``.
+
+        ``prefix`` is everything that is not retained verbatim, ``older`` the
+        part of it that ``summary`` does not cover yet.
+        """
+        # Anti-drift: while the raw prefix still fits the rebuild budget,
+        # re-summarize from the original messages instead of folding the
+        # previous summary into itself — summary-of-summary loses detail
+        # monotonically. Only beyond that budget degrade to fold-in.
+        raw = format_messages_as_transcript(prefix)
+        if raw and count_tokens(raw) <= min(rebuild_budget, room):
+            parts = [f"Conversation history to summarize:\n{raw}"]
+        else:
+            known = f"Existing summary:\n{summary}" if summary else ""
+            newer = shortened_transcript(older, max(1024, room - count_tokens(known)))
+            parts = [known, f"Older turns to fold in:\n{newer}" if newer else ""]
+        material: dict[str, Any] = {"source_text": "\n\n".join(filter(None, parts))}
+        if previous and older and isinstance(previous.get("system"), str):
+            # The current retained prefix is authoritative once model turns
+            # exist; legacy sessions keep their raw-transcript rebuild path.
+            replay = {
+                "messages": [
+                    {"role": "system", "content": previous["system"]},
+                    *[
+                        {key: value for key, value in message.items() if key != "_context_snapshot"}
+                        for message in replay_history(older, summary, route)
+                    ],
+                ],
+                "tools": previous.get("tools"),
+            }
+            carried = _count_projected_model_tokens(replay["messages"])
+            carried += count_tokens(json.dumps(replay["tools"] or [], ensure_ascii=False))
+            if carried <= room:
+                material["replay_request"] = replay
+        return material
 
     def _model_tokens(
         self,
@@ -592,10 +724,11 @@ class ContextBuilder:
         stored_summary = str(session.get("compressed_summary", "") or "").strip()
         summary_up_to_msg_id = int(session.get("summary_up_to_msg_id", 0) or 0)
         # Branch guard: the watermark must sit on this turn's ancestor chain.
-        # After an edit-branch switch it may point into a sibling branch — the
-        # stored summary would then carry content this branch never saw.
+        # After an edit-branch switch it may point into a sibling branch, and a
+        # deleted turn sets it to 0 — the stored summary would then carry
+        # content that this conversation does not hold (any more).
         # Discard both and rebuild from this branch's own messages.
-        if summary_up_to_msg_id > 0 and not any(
+        if not summary_up_to_msg_id or not any(
             int(item.get("id", 0) or 0) == summary_up_to_msg_id for item in messages
         ):
             stored_summary = ""
@@ -608,13 +741,16 @@ class ContextBuilder:
         route = (
             {"provider": binding, "model": llm_config.model} if isinstance(binding, str) else None
         )
-        current_history = self._build_history(stored_summary, unsummarized)
-        current_tokens = self._model_tokens(unsummarized, stored_summary, route)
+        # Counting a long conversation takes a while: never on the event loop.
+        current_tokens = await asyncio.to_thread(
+            self._model_tokens, unsummarized, stored_summary, route
+        )
         previous_model_turn = next(
             (record for row in reversed(messages) if (record := model_turn(row)) is not None),
             None,
         )
         if current_tokens <= budget:
+            current_history = self._build_history(stored_summary, unsummarized)
             return ContextBuildResult(
                 conversation_history=current_history,
                 conversation_summary=stored_summary,
@@ -628,88 +764,63 @@ class ContextBuilder:
                 summary_covers=self._covered(messages, summary_up_to_msg_id),
             )
 
-        older_unsummarized, recent_messages = self._select_recent_messages(
-            unsummarized, recent_budget, route=route
+        older_unsummarized, recent_messages = await asyncio.to_thread(
+            self._select_recent_messages, unsummarized, recent_budget, route
         )
-        # Everything not retained verbatim: previously summarized messages
-        # plus the older unsummarized turns.
-        prefix_messages = messages[: len(messages) - len(recent_messages)]
-        prefix_transcript = format_messages_as_transcript(prefix_messages)
+        # The newest exchange can be longer than the budget on its own. Then no
+        # turn is left out and there is nothing to summarize: the model was
+        # asked again before every answer, and the summary of an exchange that
+        # is sent whole anyway went into the other branches as well.
+        left_out_up_to = int(older_unsummarized[-1].get("id", 0) or 0) if older_unsummarized else 0
+        new_summary = ""
+        events: list[StreamEvent] = []
+        from integration.model_failures import failure_details
 
-        # Anti-drift: while the raw prefix still fits the rebuild budget,
-        # re-summarize from the original messages instead of folding the
-        # previous summary into itself — summary-of-summary loses detail
-        # monotonically. Only beyond that budget degrade to fold-in.
-        rebuild_from_raw = bool(prefix_transcript) and count_tokens(
-            prefix_transcript
-        ) <= self._rebuild_source_budget(llm_config)
-        merge_parts: list[str] = []
-        if rebuild_from_raw:
-            merge_parts.append(f"Conversation history to summarize:\n{prefix_transcript}")
-        else:
-            if stored_summary:
-                merge_parts.append(f"Existing summary:\n{stored_summary}")
-            older_transcript = format_messages_as_transcript(older_unsummarized)
-            if older_transcript:
-                merge_parts.append(f"Older turns to fold in:\n{older_transcript}")
-        if not merge_parts and recent_messages:
-            merge_parts.append(format_messages_as_transcript(recent_messages))
+        room = self._summary_room(self._effective_context_window(llm_config), summary_budget)
+        for smaller in (False, True) if left_out_up_to else ():
+            try:
+                material = await asyncio.to_thread(
+                    self._summary_material,
+                    older=older_unsummarized,
+                    prefix=messages[: len(messages) - len(recent_messages)],
+                    summary=stored_summary,
+                    previous=previous_model_turn,
+                    route=route,
+                    room=room,
+                    rebuild_budget=self._rebuild_source_budget(llm_config),
+                )
+                new_summary, events = await self._summarize(
+                    session_id=session_id,
+                    language=language,
+                    summary_budget=summary_budget,
+                    on_event=on_event,
+                    **material,
+                )
+                break
+            except Exception as exc:
+                logger.warning("The older turns could not be summarized: %s", type(exc).__name__)
+                refusal = failure_details(exc)
+                if smaller or refusal["code"] != "model_context_exceeded":
+                    break
+                # The window is smaller than the settings say. The refusal may name it.
+                window = stated_context_limit(refusal["message"]) or room
+                room = min(room // 3, self._summary_room(window, summary_budget))
 
-        summarize_ok = True
-        replay_request = None
-        if (
-            previous_model_turn
-            and older_unsummarized
-            and isinstance(previous_model_turn.get("system"), str)
-        ):
-            # The current retained prefix is authoritative once model turns
-            # exist; legacy sessions keep their raw-transcript rebuild path.
-            replay_request = {
-                "messages": [
-                    {"role": "system", "content": previous_model_turn["system"]},
-                    *[
-                        {key: value for key, value in message.items() if key != "_context_snapshot"}
-                        for message in replay_history(older_unsummarized, stored_summary, route)
-                    ],
-                ],
-                "tools": previous_model_turn.get("tools"),
-            }
-        try:
-            new_summary, events = await self._summarize(
-                session_id=session_id,
-                language=language,
-                source_text="\n\n".join(part for part in merge_parts if part.strip()),
-                summary_budget=summary_budget,
-                on_event=on_event,
-                **({"replay_request": replay_request} if replay_request else {}),
-            )
-        except Exception:
-            summarize_ok = False
-            new_summary = ""
-            events = []
-
-        if summarize_ok and new_summary:
+        if new_summary:
             # Advance the watermark only on a successful summarize — never
             # past turns that were not actually folded in.
-            up_to_msg_id = summary_up_to_msg_id
-            if prefix_messages:
-                up_to_msg_id = max(summary_up_to_msg_id, int(prefix_messages[-1].get("id", 0) or 0))
-            await self.store.update_summary(session_id, new_summary, up_to_msg_id)
+            await self.store.update_summary(session_id, new_summary, left_out_up_to)
             stored_summary = new_summary
-            summary_up_to_msg_id = up_to_msg_id
+            summary_up_to_msg_id = left_out_up_to
             retained_rows = recent_messages
         else:
             # Degrade for this turn only: keep the stale summary and as many
             # unsummarized turns as fit; nothing is marked as summarized, so
             # the next turn retries with the full material.
             retained_rows = unsummarized
-        retained_groups = history_groups(retained_rows)
-        while (
-            len(retained_groups) > 1
-            and self._model_tokens(retained_rows, stored_summary, route) > budget
-        ):
-            retained_groups.pop(0)
-            retained_rows = [row for group in retained_groups for row in group]
+        retained_rows = await asyncio.to_thread(
+            self._fitting_tail, retained_rows, stored_summary, route, budget
+        )
         final_history = self._build_history(stored_summary, retained_rows)
 
         final_text = build_history_text(final_history)
@@ -718,7 +829,9 @@ class ContextBuilder:
             conversation_summary=stored_summary,
             context_text=final_text,
             events=events,
-            token_count=self._model_tokens(retained_rows, stored_summary, route),
+            token_count=await asyncio.to_thread(
+                self._model_tokens, retained_rows, stored_summary, route
+            ),
             budget=budget,
             model_history=replay_history(retained_rows, stored_summary, route),
             previous_model_turn=previous_model_turn,
@@ -734,5 +847,6 @@ __all__ = [
     "build_history_text",
     "count_tokens",
     "format_messages_as_transcript",
+    "shortened_transcript",
     "trim_incomplete_tail",
 ]

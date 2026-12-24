@@ -12,6 +12,9 @@ import logging
 from pathlib import Path
 from typing import List
 
+from deeptutor.utils.document_validator import DocumentValidator
+from deeptutor.utils.text_encoding import decode_text
+
 logger = logging.getLogger(__name__)
 
 
@@ -179,6 +182,13 @@ class FileTypeRouter:
 
     IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tiff", ".tif"}
 
+    # Documents that a person expects to be read. Without an engine for them they
+    # still come along from a linked folder, to be named with the reason.
+    EXPECTED_EXTENSIONS = frozenset(
+        ".doc .docm .dot .dotx .rtf .odt .wpd .pages .ppt .pptm .pps .ppsx .pot .potx .odp .key "
+        ".xls .xlsm .xlsb .ods .numbers .mobi .chm .xps .oxps .hwp .hwpx .ipynb".split()
+    )
+
     @classmethod
     def get_document_type(cls, file_path: str) -> DocumentType:
         """Classify a single file by its type."""
@@ -216,12 +226,8 @@ class FileTypeRouter:
             with open(file_path, "rb") as f:
                 chunk = f.read(sample_size)
 
-            if b"\x00" in chunk:
-                return False
-
-            chunk.decode("utf-8")
-            return True
-        except (UnicodeDecodeError, IOError, OSError):
+            return b"\x00" not in chunk and decode_text(chunk) is not None
+        except OSError:
             return False
 
     @classmethod
@@ -264,44 +270,20 @@ class FileTypeRouter:
             unsupported=unsupported,
         )
 
-    TEXT_DECODING_CANDIDATES = (
-        "utf-8",
-        "utf-8-sig",
-        "gbk",
-        "gb2312",
-        "gb18030",
-        "latin-1",
-        "cp1252",
-    )
-
     @classmethod
     def decode_bytes(cls, data: bytes) -> str:
-        """Decode raw bytes using the same fallback chain as read_text_file.
+        """The text of a file in whatever encoding it was saved.
 
-        Used by the chat-attachment extractor so path-based and bytes-based
-        callers share one source of truth for supported encodings.
+        Chat attachments, materials to read and knowledge bases all come here.
         """
-        for encoding in cls.TEXT_DECODING_CANDIDATES:
-            try:
-                return data.decode(encoding)
-            except UnicodeDecodeError:
-                continue
-        return data.decode("utf-8", errors="replace")
+        text = decode_text(data)
+        return data.decode("latin-1") if text is None else text
 
     @classmethod
     async def read_text_file(cls, file_path: str) -> str:
         """Read a text file with automatic encoding detection."""
-        for encoding in cls.TEXT_DECODING_CANDIDATES:
-            try:
-                with open(file_path, "r", encoding=encoding) as f:
-                    text = f.read()
-                break
-            except UnicodeDecodeError:
-                continue
-
-        else:
-            with open(file_path, "rb") as f:
-                text = f.read().decode("utf-8", errors="replace")
+        text = cls.decode_bytes(Path(file_path).read_bytes())
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
 
         if Path(file_path).suffix.lower() == ".bib":
             from deeptutor.utils.bibtex_converter import bibtex_to_markdown
@@ -331,20 +313,30 @@ class FileTypeRouter:
 
     @classmethod
     def get_supported_extensions(cls) -> set[str]:
-        """Get the set of all supported file extensions."""
+        """The extensions that can be read here, so that an upload may hold them."""
         return cls.get_parser_extensions() | cls.TEXT_EXTENSIONS | cls.IMAGE_EXTENSIONS
 
     @classmethod
     def get_parser_extensions(cls) -> set[str]:
-        """Parser-backed formats accepted by the knowledge-base pipeline.
+        """Formats that a parser of this computer reads for a knowledge base.
 
         The built-in set remains separate because ``document_extractor`` uses
-        it for text-only parsing. Lightweight format helpers contribute every
-        adapter's current upstream list without importing optional engines.
+        it for text-only parsing.
+        """
+        from deeptutor.services.parsing.service import readable_formats
+
+        return cls.PARSER_EXTENSIONS | readable_formats()
+
+    @classmethod
+    def get_known_extensions(cls) -> set[str]:
+        """Every extension that is a document to some engine, installed here or not.
+
+        A folder is searched for these. What cannot be read here is then named
+        in the list of files with the reason, and is not passed over in silence.
         """
         from deeptutor.services.parsing.engines.formats import known_parser_formats
 
-        return cls.PARSER_EXTENSIONS | set(known_parser_formats())
+        return cls.get_supported_extensions() | known_parser_formats()
 
     @classmethod
     def active_parser_accepts_any_format(cls) -> bool:
@@ -364,36 +356,48 @@ class FileTypeRouter:
     ) -> str:
         """Return the longest recognized suffix, including compound suffixes."""
         name = Path(file_path).name.lower()
-        candidates = extensions if extensions is not None else cls.get_supported_extensions()
+        candidates = extensions if extensions is not None else cls.get_known_extensions()
         matches = [
             extension.lower() for extension in candidates if name.endswith(extension.lower())
         ]
         return max(matches, key=len) if matches else Path(file_path).suffix.lower()
 
     @classmethod
-    def has_supported_extension(cls, file_path: str | Path) -> bool:
-        """Return True when ``file_path`` has a supported extension.
-
-        The check is case-insensitive so files such as ``Report.PDF`` are
-        discovered consistently across upload, CLI, folder sync, and reindex.
-        """
-        if cls.active_parser_accepts_any_format():
-            return True
-        supported = cls.get_supported_extensions()
-        return cls.get_extension(file_path, supported) in supported
-
-    @classmethod
     def collect_supported_files(cls, directory: str | Path, recursive: bool = False) -> list[Path]:
-        """Collect supported files from a directory with case-insensitive suffix matching."""
+        """The documents of a folder, by extension in any case, without system files."""
         root = Path(directory)
         if not root.exists() or not root.is_dir():
             return []
 
+        any_format = cls.active_parser_accepts_any_format()
+        known = cls.get_known_extensions()
         paths = root.rglob("*") if recursive else root.iterdir()
         return sorted(
-            (path for path in paths if path.is_file() and cls.has_supported_extension(path)),
+            (
+                path
+                for path in paths
+                if not DocumentValidator.left_by_a_program(path.relative_to(root).as_posix())
+                and (any_format or cls.get_extension(path, known) in known)
+                and path.is_file()
+            ),
             key=lambda path: str(path).lower(),
         )
+
+    @classmethod
+    def collect_linked_files(cls, directory: str | Path) -> list[Path]:
+        """What a linked folder brings along: every file of it is copied.
+
+        A course folder also holds recordings, archives and programs, often many
+        gigabytes. Nothing here reads them, so they stay where they are.
+        """
+        if cls.active_parser_accepts_any_format():
+            return cls.collect_supported_files(directory, recursive=True)
+        wanted = cls.get_supported_extensions() | cls.EXPECTED_EXTENSIONS
+        return [
+            path
+            for path in cls.collect_supported_files(directory, recursive=True)
+            if cls.get_extension(path, wanted) in wanted
+        ]
 
     @classmethod
     def get_glob_patterns(cls) -> list[str]:

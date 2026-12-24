@@ -1,6 +1,7 @@
 import type { LearningOrigin } from "@/lib/learning-library";
 import { apiUrl, apiFetch } from "./api";
 import { scopedUrl } from './workspace-scope';
+import type { PlaceInMaterial } from "./reading-place";
 
 export interface ModuleInit {
   id: string;
@@ -286,6 +287,11 @@ export interface ObjectiveErrorRecord {
   created_at: number;
 }
 
+/** What of a material a knowledge point is taught from. */
+export interface ObjectivePlace extends PlaceInMaterial {
+  source: Omit<TopicSource, "excerpt">;
+}
+
 export interface ObjectiveReport {
   id: string;
   name: string;
@@ -312,6 +318,7 @@ export interface ObjectiveReport {
   evidence?: LearningEvidence[];
   evidence_count?: number;
   errors: ObjectiveErrorRecord[];
+  places?: ObjectivePlace[];
 }
 
 export async function fetchObjectiveReport(
@@ -878,6 +885,25 @@ export function createMasteryTopic(
       body: JSON.stringify(input),
     },
     "create topic",
+  );
+}
+
+/** Materials of one goal; the server counts the row that states the goal too. */
+export const MAX_GOAL_MATERIALS = 31;
+
+/** Give a goal other materials. Its outline and what was learned stay. */
+export function changeTopicSources(
+  pathId: string,
+  change: { add: TopicSourceInput[]; remove: string[] },
+): Promise<MasteryTopic> {
+  return masteryJson(
+    `/api/mastery-paths/topics/${encodeURIComponent(pathId)}/sources`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(change),
+    },
+    "change materials",
   );
 }
 

@@ -36,7 +36,7 @@ function allLearningActivity(sources: LearningSources): LearningActivity[] {
       key: `book:${book.content_workspace_id || ""}:${book.id}`,
       kind: 'books' as const,
       title: book.title,
-      href: scopedUrl(bookRoute(book.id, null, ""), book.content_workspace_id || ""),
+      href: scopedUrl(bookRoute(book.id, null, null), book.content_workspace_id || ""),
       updatedAt: book.updated_at,
       workspaceName: book.content_workspace_name,
       progress: (book.reading?.percent ?? 0) / 100,
@@ -47,7 +47,7 @@ function allLearningActivity(sources: LearningSources): LearningActivity[] {
         key: `topic:${topic.content_workspace_id || ""}:${topic.path_id}`,
         kind: 'mastery' as const,
         title: topic.name || topic.metadata.goal,
-        href: scopedUrl(masteryTopicRoute(topic.path_id, ""), topic.content_workspace_id || ""),
+        href: scopedUrl(masteryTopicRoute(topic.path_id, null), topic.content_workspace_id || ""),
         updatedAt: topic.updated_at,
         workspaceName: topic.content_workspace_name,
         progress: topic.map.counts.total ? topic.map.counts.mastered / topic.map.counts.total : 0,
@@ -56,7 +56,7 @@ function allLearningActivity(sources: LearningSources): LearningActivity[] {
       key: `reading:${workspace.content_workspace_id || ""}:${workspace.workspace_id}`,
       kind: 'reading' as const,
       title: workspace.title,
-      href: scopedUrl(readingCollectionRoute(workspace.workspace_id, ""), workspace.content_workspace_id || ""),
+      href: scopedUrl(readingCollectionRoute(workspace.workspace_id, null), workspace.content_workspace_id || ""),
       updatedAt: workspace.updated_at,
       workspaceName: workspace.content_workspace_name,
     })),
@@ -100,7 +100,12 @@ export function learningTodos(sources: LearningSources) {
       topic => topic.metadata.status === 'active' && topic.reviews.some(review => review.due)
     ),
     books: sources.books
-      .filter(book => book.status === 'paused' || book.status === 'compiling')
+      // A book that is written chapter by chapter as it is opened stays
+      // "compiling" for good. While it rests nothing is at work, and nothing waits.
+      .filter(
+        book =>
+          book.status === 'paused' || (book.status === 'compiling' && !book.generation?.on_demand)
+      )
       .sort(
         (a, b) =>
           Number(b.status === 'paused') - Number(a.status === 'paused') ||

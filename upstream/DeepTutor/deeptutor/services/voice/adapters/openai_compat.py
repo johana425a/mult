@@ -29,6 +29,7 @@ from deeptutor.services.voice.base import (
     normalize_stt_content_type,
 )
 from deeptutor.services.voice.config import STT_BASE64_JSON, STTConfig, TTSConfig
+from integration.host_transport import model_http_client
 
 logger = logging.getLogger(__name__)
 
@@ -144,7 +145,7 @@ class OpenAICompatTTSAdapter(BaseTTSAdapter):
             len(text),
         )
         try:
-            async with httpx.AsyncClient(timeout=config.request_timeout) as client:
+            async with model_http_client(timeout=config.request_timeout) as client:
                 resp = await client.post(url, headers=headers, json=payload)
         except httpx.HTTPError as exc:
             raise VoiceProviderError(f"TTS request error: {exc}") from exc
@@ -235,7 +236,7 @@ class OpenRouterTTSAdapter(BaseTTSAdapter):
         )
         audio_chunks: list[str] = []
         try:
-            async with httpx.AsyncClient(timeout=config.request_timeout) as client:
+            async with model_http_client(timeout=config.request_timeout) as client:
                 resp = await client.post(url, headers=headers, json=payload)
             _raise_for_provider(resp, "OpenRouter chat audio synthesis")
             for line in (resp.text or "").splitlines():
@@ -318,7 +319,7 @@ class OpenAICompatSTTAdapter(BaseSTTAdapter):
         auth = build_auth_headers(config.auth_style, config.api_key)
 
         try:
-            async with httpx.AsyncClient(timeout=config.request_timeout) as client:
+            async with model_http_client(timeout=config.request_timeout) as client:
                 if config.request_style == STT_BASE64_JSON:
                     resp = await self._post_base64(client, url, auth, audio, filename, config)
                 else:
@@ -355,7 +356,7 @@ class OpenAICompatSTTAdapter(BaseSTTAdapter):
         url = join_audio_path(config.base_url, "audio/transcriptions")
         auth = build_auth_headers(config.auth_style, config.api_key)
         try:
-            async with httpx.AsyncClient(timeout=config.request_timeout) as client:
+            async with model_http_client(timeout=config.request_timeout) as client:
                 resp = await self._post_multipart(
                     client,
                     url,
@@ -400,7 +401,9 @@ class OpenAICompatSTTAdapter(BaseSTTAdapter):
         }
         data: dict[str, str] = {"model": config.model, "response_format": response_format}
         if config.language:
-            data["language"] = config.language
+            # OpenAI's newer model takes a list, and refuses the field of the older ones.
+            newer = config.model.rpartition("/")[2].startswith("gpt-transcribe")
+            data["languages[]" if newer else "language"] = config.language
         headers = {**auth, **(config.extra_headers or {})}
         return await client.post(url, headers=headers, files=files, data=data)
 

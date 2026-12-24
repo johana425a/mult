@@ -9,7 +9,7 @@ create / confirm / compile / read / delete + a per-book event stream.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 import hashlib
 import logging
@@ -23,6 +23,7 @@ from deeptutor.api.utils.http_headers import content_disposition
 from deeptutor.book import progress as progress_ops
 from deeptutor.book.errors import BookPausedError
 from deeptutor.book.export import export_filename, render_book_markdown
+from deeptutor.book.failures import model_failure
 from deeptutor.book.models import (
     BlockType,
     BookProposal,
@@ -31,6 +32,7 @@ from deeptutor.book.models import (
     LearningCapture,
     LearningCaptureStatus,
     Spine,
+    is_from_base,
 )
 from deeptutor.book.storage import get_book_storage
 from deeptutor.book.streaming import SOURCE as BOOK_SOURCE
@@ -49,6 +51,8 @@ router = APIRouter()
 ws_router = APIRouter()
 logger = logging.getLogger(__name__)
 
+_ALIVE_SECONDS = 30.0
+
 
 def get_book_engine():
     """Resolve the large compilation engine only when a book route uses it."""
@@ -63,6 +67,20 @@ def _book_paused_http(exc: BookPausedError) -> HTTPException:
         status_code=409,
         detail={"code": "book_paused", "message": str(exc)},
     )
+
+
+def _action_failed(action: str, exc: Exception) -> HTTPException:
+    """The answer to a request that could not be carried out.
+
+    A failed model call is told by its name, with a sentence the page translates.
+    """
+    logger.error(f"{action} failed: {exc}", exc_info=True)
+    if failure := model_failure(exc):
+        # Always 502: the page reads a 401 as its own session having ended.
+        return HTTPException(
+            status_code=502, detail={"code": failure.code, "message": failure.message}
+        )
+    return HTTPException(status_code=500, detail=str(exc))
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -335,13 +353,15 @@ def _draft_inputs(engine: Any, book: Any, resolved: ResolvedBook) -> dict[str, A
         return None
     sources = []
     for source in inputs.source_refs:
+        if is_from_base(source):
+            continue
         metadata = dict(source.get("metadata") or {})
         row = {key: source.get(key) for key in ("kind", "source_id", "label", "excerpt")}
         row["available"] = bool(source.get("available", True))
         row["partial"] = bool(metadata.get("partial") and not metadata.get("locator"))
         if row["kind"] == "workspace_file":
             row["excerpt"] = ""
-            address = ("workspace_id", "content_workspace_id", "path", "locator")
+            address = ("workspace_id", "content_workspace_id", "material_id", "path", "locator")
             metadata = {key: metadata[key] for key in address if key in metadata}
         sources.append({**row, "metadata": metadata})
     return {
@@ -635,17 +655,21 @@ async def health_check() -> dict[str, str]:
 
 
 @router.get("/books/estimate-basis")
-async def estimate_basis(depth: str = "standard") -> dict[str, Any]:
+async def estimate_basis(
+    depth: str = "standard", language: str = "en", chapter_length: str = ""
+) -> dict[str, Any]:
     """Per-chapter generation cost, keyed by content type.
 
     The spine editor sums this over whatever chapters currently exist, so the
     estimate stays live while the user edits without a request per keystroke —
     and stays honest, because the numbers come from the same templates the
-    architect plans from.
+    architect plans from. *chapter_length* is the one of the proposal, "600-800".
     """
     from deeptutor.book.estimate import chapter_basis
+    from deeptutor.book.lengths import Length
 
-    return {"depth": depth, "basis": chapter_basis(depth)}
+    basis = chapter_basis(depth, language=language, length=Length.read(chapter_length))
+    return {"depth": depth, "basis": basis}
 
 
 @router.get("/books/block-types")
@@ -883,6 +907,41 @@ async def get_page(book_id: str, page_id: str) -> dict[str, Any]:
     }
 
 
+@router.post("/books/{book_id}/sources/{source_id}/open")
+async def open_book_source(book_id: str, source_id: str) -> dict[str, Any]:
+    """The original of a material: a file for the preview, or a document of the reading library.
+
+    DeepSteam: a page of the book names the pages that it is written from, and
+    the reader looks there. The materials stay with whoever made the book, so a
+    shared one has none to open.
+    """
+    from deeptutor.learning.models import TopicSource
+    from deeptutor.learning.workspace_sources import failure_code, present_original
+
+    resolved = _resolve_book_or_404(book_id)
+    inputs = None
+    if not resolved.is_shared:
+        inputs = await asyncio.to_thread(resolved.engine.storage.load_inputs, book_id)
+    for row in inputs.source_refs if inputs else []:
+        if row.get("id") == source_id and row.get("kind") == "workspace_file":
+            break
+    else:
+        raise HTTPException(status_code=404, detail="Material not found")
+    metadata = row.get("metadata") or {}
+    if metadata.get("material_id"):
+        return {
+            "reading": {
+                "material_id": metadata["material_id"],
+                "title": row.get("label") or "",
+                "workspace_id": metadata.get("content_workspace_id") or "",
+            }
+        }
+    try:
+        return {"item": await asyncio.to_thread(present_original, TopicSource.model_validate(row))}
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=404, detail={"code": failure_code(str(exc))}) from exc
+
+
 @router.delete("/books/{book_id}")
 async def delete_book(book_id: str) -> dict[str, Any]:
     resolved = _resolve_book_or_404(book_id, delete=True)
@@ -931,8 +990,7 @@ async def create_book(req: CreateBookRequest) -> dict[str, Any]:
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:  # noqa: BLE001
-        logger.error(f"create_book failed: {exc}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(exc))
+        raise _action_failed("create_book", exc) from exc
     return {
         "book": book.model_dump(mode="json"),
         "proposal": proposal.model_dump(mode="json"),
@@ -961,26 +1019,25 @@ async def confirm_proposal(req: ConfirmProposalRequest) -> dict[str, Any]:
     """Stage 2: user confirms (and possibly edits) the proposal → SpineAgent."""
     resolved = _resolve_book_or_404(req.book_id, edit=True)
     engine = resolved.engine
-    revision = _claim_content_mutation(
-        resolved,
-        req.book_id,
-        req.expected_revision,
-        "confirm_proposal",
-    )
     edited: BookProposal | None = None
     if req.proposal:
         try:
             edited = BookProposal.model_validate(req.proposal)
         except Exception as exc:
             raise HTTPException(status_code=400, detail=f"Invalid proposal: {exc}")
+    revision = _claim_content_mutation(
+        resolved,
+        req.book_id,
+        req.expected_revision,
+        "confirm_proposal",
+    )
     try:
         with _claim_returned_on_failure(resolved, req.book_id, revision):
             book, spine = await engine.confirm_proposal(book_id=req.book_id, edited_proposal=edited)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     except Exception as exc:  # noqa: BLE001
-        logger.error(f"confirm_proposal failed: {exc}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(exc))
+        raise _action_failed("confirm_proposal", exc) from exc
     return {
         "book": book.model_dump(mode="json"),
         "spine": spine.model_dump(mode="json"),
@@ -993,18 +1050,18 @@ async def confirm_spine(req: ConfirmSpineRequest) -> dict[str, Any]:
     """Stage 3: user confirms the spine → create pending page shells."""
     resolved = _resolve_book_or_404(req.book_id, edit=True)
     engine = resolved.engine
-    revision = _claim_content_mutation(
-        resolved,
-        req.book_id,
-        req.expected_revision,
-        "confirm_spine",
-    )
     edited: Spine | None = None
     if req.spine:
         try:
             edited = Spine.model_validate(req.spine)
         except Exception as exc:
             raise HTTPException(status_code=400, detail=f"Invalid spine: {exc}")
+    revision = _claim_content_mutation(
+        resolved,
+        req.book_id,
+        req.expected_revision,
+        "confirm_spine",
+    )
     _persist_requested_block_types(resolved, req.book_id, req.block_types)
     try:
         with _claim_returned_on_failure(resolved, req.book_id, revision):
@@ -1016,8 +1073,7 @@ async def confirm_spine(req: ConfirmSpineRequest) -> dict[str, Any]:
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     except Exception as exc:  # noqa: BLE001
-        logger.error(f"confirm_spine failed: {exc}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(exc))
+        raise _action_failed("confirm_spine", exc) from exc
     return {"pages": [p.model_dump(mode="json") for p in pages], "book_revision": revision}
 
 
@@ -1042,8 +1098,7 @@ async def compile_page(req: CompilePageRequest) -> dict[str, Any]:
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     except Exception as exc:  # noqa: BLE001
-        logger.error(f"compile_page failed: {exc}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(exc))
+        raise _action_failed("compile_page", exc) from exc
     return {"page": page.model_dump(mode="json"), "book_revision": revision}
 
 
@@ -1069,8 +1124,7 @@ async def regenerate_block(req: RegenerateBlockRequest) -> dict[str, Any]:
     except BookPausedError as exc:
         raise _book_paused_http(exc)
     except Exception as exc:  # noqa: BLE001
-        logger.error(f"regenerate_block failed: {exc}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(exc))
+        raise _action_failed("regenerate_block", exc) from exc
     if block is None:
         raise HTTPException(status_code=404, detail="Block not found")
     return {"block": block.model_dump(mode="json"), "book_revision": revision}
@@ -1115,8 +1169,7 @@ async def insert_block(req: InsertBlockRequest) -> dict[str, Any]:
     except BookPausedError as exc:
         raise _book_paused_http(exc)
     except Exception as exc:  # noqa: BLE001
-        logger.error(f"insert_block failed: {exc}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(exc))
+        raise _action_failed("insert_block", exc) from exc
     if block is None:
         raise HTTPException(status_code=404, detail="Page or chapter not found")
     return {"block": block.model_dump(mode="json"), "book_revision": revision}
@@ -1185,8 +1238,7 @@ async def change_block_type(req: ChangeBlockTypeRequest) -> dict[str, Any]:
     except BookPausedError as exc:
         raise _book_paused_http(exc)
     except Exception as exc:  # noqa: BLE001
-        logger.error(f"change_block_type failed: {exc}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(exc))
+        raise _action_failed("change_block_type", exc) from exc
     if block is None:
         raise HTTPException(status_code=404, detail="Block not found")
     return {"block": block.model_dump(mode="json"), "book_revision": revision}
@@ -1216,8 +1268,7 @@ async def deep_dive(req: DeepDiveRequest) -> dict[str, Any]:
     except BookPausedError as exc:
         raise _book_paused_http(exc)
     except Exception as exc:  # noqa: BLE001
-        logger.error(f"deep_dive failed: {exc}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(exc))
+        raise _action_failed("deep_dive", exc) from exc
     if page is None:
         raise HTTPException(status_code=404, detail="Parent page not found")
     return {"page": page.model_dump(mode="json"), "book_revision": revision}
@@ -1499,8 +1550,7 @@ async def supplement(req: SupplementRequest) -> dict[str, Any]:
     except BookPausedError as exc:
         raise _book_paused_http(exc)
     except Exception as exc:  # noqa: BLE001
-        logger.error(f"supplement failed: {exc}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(exc))
+        raise _action_failed("supplement", exc) from exc
     if block is None:
         raise HTTPException(status_code=404, detail="Page not found")
     return {"block": block.model_dump(mode="json"), "book_revision": revision}
@@ -1547,8 +1597,7 @@ async def resume_book(req: ResumeBookRequest) -> dict[str, Any]:
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     except Exception as exc:  # noqa: BLE001
-        logger.error(f"resume_book failed: {exc}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(exc))
+        raise _action_failed("resume_book", exc) from exc
     return {"pages": [p.model_dump(mode="json") for p in pages], "book_revision": revision}
 
 
@@ -1569,8 +1618,7 @@ async def pause_book(req: PauseBookRequest) -> dict[str, Any]:
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     except Exception as exc:  # noqa: BLE001
-        logger.error(f"pause_book failed: {exc}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(exc))
+        raise _action_failed("pause_book", exc) from exc
     return {"pages": [p.model_dump(mode="json") for p in pages], "book_revision": revision}
 
 
@@ -1591,8 +1639,7 @@ async def rebuild_book(req: RebuildBookRequest) -> dict[str, Any]:
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     except Exception as exc:  # noqa: BLE001
-        logger.error(f"rebuild_book failed: {exc}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(exc))
+        raise _action_failed("rebuild_book", exc) from exc
     return {"pages": [p.model_dump(mode="json") for p in pages], "book_revision": revision}
 
 
@@ -1651,6 +1698,18 @@ class _SocketFanout:
             except (asyncio.CancelledError, Exception):
                 pass
         self._tasks.clear()
+
+
+async def _signs_of_life(send: Callable[[dict[str, Any]], Awaitable[None]]) -> None:
+    """Tell the page from time to time that its action is still running.
+
+    DeepSteam: the page takes five silent minutes for a broken connection, and a
+    model that thinks about the outline of a long textbook can need more than
+    that for a single answer.
+    """
+    while True:
+        await asyncio.sleep(_ALIVE_SECONDS)
+        await send({"type": "working"})
 
 
 @ws_router.websocket("/books")
@@ -1729,6 +1788,7 @@ async def book_websocket(ws: WebSocket) -> None:
                     continue
 
             activity = None
+            alive = asyncio.create_task(_signs_of_life(send))
             try:
                 from deeptutor.services.workspace.activity import acquire_activity
                 from deeptutor.services.workspace.context import (
@@ -1806,19 +1866,20 @@ async def book_websocket(ws: WebSocket) -> None:
                     engine = resolved.engine
                     action_bus = get_book_bus(book_id)
                     fanout.attach(action_bus, after_seq=action_bus.latest_seq)
+                    edited: BookProposal | None = None
+                    if data.get("proposal"):
+                        edited = BookProposal.model_validate(data["proposal"])
                     revision = _claim_content_mutation(
                         resolved,
                         book_id,
                         data.get("expected_revision"),
                         "confirm_proposal",
                     )
-                    edited: BookProposal | None = None
-                    if data.get("proposal"):
-                        edited = BookProposal.model_validate(data["proposal"])
-                    book, spine = await engine.confirm_proposal(
-                        book_id=book_id,
-                        edited_proposal=edited,
-                    )
+                    with _claim_returned_on_failure(resolved, book_id, revision):
+                        book, spine = await engine.confirm_proposal(
+                            book_id=book_id,
+                            edited_proposal=edited,
+                        )
                     await send(
                         {
                             "type": "confirm_proposal_result",
@@ -1834,20 +1895,21 @@ async def book_websocket(ws: WebSocket) -> None:
                     engine = resolved.engine
                     action_bus = get_book_bus(book_id)
                     fanout.attach(action_bus, after_seq=action_bus.latest_seq)
+                    edited_spine: Spine | None = None
+                    if data.get("spine"):
+                        edited_spine = Spine.model_validate(data["spine"])
                     revision = _claim_content_mutation(
                         resolved,
                         book_id,
                         data.get("expected_revision"),
                         "confirm_spine",
                     )
-                    edited_spine: Spine | None = None
-                    if data.get("spine"):
-                        edited_spine = Spine.model_validate(data["spine"])
-                    pages = await engine.confirm_spine(
-                        book_id=book_id,
-                        edited_spine=edited_spine,
-                        auto_compile=bool(data.get("auto_compile", True)),
-                    )
+                    with _claim_returned_on_failure(resolved, book_id, revision):
+                        pages = await engine.confirm_spine(
+                            book_id=book_id,
+                            edited_spine=edited_spine,
+                            auto_compile=bool(data.get("auto_compile", True)),
+                        )
                     await send(
                         {
                             "type": "confirm_spine_result",
@@ -1899,12 +1961,13 @@ async def book_websocket(ws: WebSocket) -> None:
                             "block_id": str(data.get("block_id") or ""),
                         },
                     )
-                    block = await engine.regenerate_block(
-                        book_id=book_id,
-                        page_id=str(data.get("page_id") or ""),
-                        block_id=str(data.get("block_id") or ""),
-                        params_override=data.get("params_override"),
-                    )
+                    with _claim_returned_on_failure(resolved, book_id, revision):
+                        block = await engine.regenerate_block(
+                            book_id=book_id,
+                            page_id=str(data.get("page_id") or ""),
+                            block_id=str(data.get("block_id") or ""),
+                            params_override=data.get("params_override"),
+                        )
                     await send(
                         {
                             "type": "regenerate_block_result",
@@ -1951,8 +2014,19 @@ async def book_websocket(ws: WebSocket) -> None:
                 )
             except Exception as exc:
                 logger.error(f"book ws action {msg_type} failed: {exc}", exc_info=True)
-                await send({"type": "error", "content": str(exc)})
+                failure = model_failure(exc)
+                await send(
+                    {
+                        "type": "error",
+                        "content": failure.message,
+                        "status": 502,
+                        "code": failure.code,
+                    }
+                    if failure
+                    else {"type": "error", "content": str(exc)}
+                )
             finally:
+                alive.cancel()
                 if activity is not None:
                     activity.close()
 

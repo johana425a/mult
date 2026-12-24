@@ -24,6 +24,7 @@ vi.mock('../lib/audio/wav-utils', () => ({
     fileName: 'fixture.webm',
   }),
 }));
+vi.mock('../lib/i18n/config', () => ({ default: { t: (key: string) => key } }));
 import { useAudioRecorder } from '../lib/hooks/use-audio-recorder';
 
 function deferred<T>() {

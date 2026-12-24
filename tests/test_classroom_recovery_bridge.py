@@ -98,6 +98,20 @@ class RecoveryContracts(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('fake-secret', json.dumps(args[2]))
         self.assertNotIn('x-api-key', args[3])
 
+    async def test_every_header_of_a_lesson_is_read_by_the_classroom(self):
+        # An update of the classroom once lost the header that names the chosen
+        # model: every lesson came from the app's default model, whatever its page said.
+        narration = {'tts_enabled': True, 'tts_provider': 'openai-tts', 'tts_api_key': 'fake',
+                     'tts_base_url': 'https://voice.example/v1'}
+        chosen = {'model': 'mock-only', 'model_snapshot': {'model': 'mock-only'}, 'execution_id': 'dsexec_1'}
+        own = {'model': 'mock-only', 'api_key': 'fake', 'base_url': 'https://model.example/v1'}
+        sent = {*OpenMAICBridge._headers({**chosen, **narration}), *OpenMAICBridge._headers({**own, **narration})}
+        self.assertIn('x-deepsteam-model-snapshot', sent)
+        reader = (_ROOT / 'upstream/OpenMAIC/lib/server/contest-provider.ts').read_text(encoding='utf-8')
+        for name in sorted(sent - {'Content-Type'}):
+            with self.subTest(header=name):
+                self.assertIn(f"read('{name}')", reader)
+
     async def test_completed_task_rejects_retry(self):
         api.store.update('lessons', 'lesson_fixture', status='ready')
         with self.assertRaises(api.HTTPException):

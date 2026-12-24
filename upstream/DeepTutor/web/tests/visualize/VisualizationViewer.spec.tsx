@@ -18,7 +18,7 @@ const fixture = vi.hoisted(() => ({
         )
       : key,
   mermaidRender: vi.fn(),
-  chartInstances: [] as Array<{ config: Record<string, unknown> }>,
+  chartInstances: [] as Array<{ config: Record<string, unknown>; ink: string[] }>,
   destroyedCharts: 0,
 }));
 
@@ -36,8 +36,10 @@ vi.mock("mermaid", () => ({
 vi.mock("chart.js/auto", async () => {
   return {
     default: class MockChart {
+      static defaults = { color: "#666", borderColor: "rgba(0,0,0,0.1)" };
       constructor(_el: unknown, config: Record<string, unknown>) {
-        fixture.chartInstances.push({ config });
+        const { color, borderColor } = MockChart.defaults;
+        fixture.chartInstances.push({ config, ink: [color, borderColor] });
       }
       destroy() {
         fixture.destroyedCharts += 1;
@@ -352,6 +354,10 @@ it("splits concatenated svg blocks into separate figures", () => {
 
 it("renders a chartjs chart from a parsed JSON config", async () => {
   const config = { type: "bar", data: { labels: ["a"], datasets: [] } };
+  // A dark theme: the library's own grey and black could not be seen on it.
+  const theme = document.documentElement.style;
+  theme.setProperty("--muted-foreground", "#a6998a");
+  theme.setProperty("--border", "#3c3329");
   render(
     <VisualizationViewer
       result={canvasResult({
@@ -378,7 +384,51 @@ it("renders a chartjs chart from a parsed JSON config", async () => {
 
   await waitFor(() => expect(fixture.chartInstances).toHaveLength(1));
   expect(fixture.chartInstances[0].config).toEqual(config);
+  expect(fixture.chartInstances[0].ink).toEqual(["#a6998a", "#3c3329"]);
+  theme.removeProperty("--muted-foreground");
+  theme.removeProperty("--border");
   expect(screen.getByText("Chart.js · bar")).toBeInTheDocument();
+});
+
+it("writes the formulas of an axis and of a drawing as a person would", async () => {
+  const native = (kind: string) => ({
+    id: kind, version: "1.0.0", target: "native" as const, native_renderer: kind, entry_url: "",
+  });
+  render(
+    <VisualizationViewer
+      result={canvasResult({
+        render_type: "chartjs",
+        renderer: native("chartjs"),
+        code: {
+          language: "json",
+          content: JSON.stringify({
+            type: "line",
+            data: { labels: ["$K_m$", "$5"], datasets: [{ label: "$V_{max}$", data: [1, 2] }] },
+          }),
+        },
+      })}
+    />,
+  );
+  await waitFor(() => expect(fixture.chartInstances).toHaveLength(1));
+  expect(fixture.chartInstances[0].config.data).toEqual({
+    labels: ["Km", "$5"],
+    datasets: [{ label: "Vmax", data: [1, 2] }],
+  });
+
+  const { container } = render(
+    <VisualizationViewer
+      result={canvasResult({
+        render_type: "svg",
+        renderer: native("svg"),
+        code: {
+          language: "svg",
+          content:
+            '<svg xmlns="http://www.w3.org/2000/svg"><text>$\\Delta G &lt; 0$ 时 <tspan>$k_{cat}$</tspan></text></svg>',
+        },
+      })}
+    />,
+  );
+  expect(container.querySelector(".dt-svg-root text")?.textContent).toBe("ΔG < 0 时 kcat");
 });
 
 it("strips markdown fences before parsing a chartjs config", async () => {

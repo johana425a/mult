@@ -5,6 +5,7 @@ The real pipeline indexes and searches; only the embedding service is scripted.
 import asyncio
 import importlib
 import json
+import logging
 from pathlib import Path
 import re
 
@@ -91,6 +92,11 @@ def test_an_index_with_the_old_word_rule_is_not_used(index, tmp_path):
 
 # --- the embedding service --------------------------------------------------
 
+# Alibaba Cloud's limit per minute has the sentence of OpenAI's empty account.
+PER_MINUTE = (
+    "You exceeded your current quota, please check your plan and billing details. "
+    "For details, see: https://help.aliyun.com/zh/model-studio/error-code#token-limit"
+)
 
 @pytest.mark.parametrize(
     "error, code",
@@ -99,6 +105,10 @@ def test_an_index_with_the_old_word_rule_is_not_used(index, tmp_path):
         (refused(429), "embedding_rate_limited"),
         (refused(429, "You exceeded your current quota"), "embedding_quota"),
         (refused(402), "embedding_quota"),
+        # SiliconFlow and Alibaba Cloud say it with the status of a wrong key or a wrong model.
+        (refused(403, "Sorry, your account balance is insufficient"), "embedding_quota"),
+        (refused(400, "Arrearage: please make sure your account is in good standing"), "embedding_quota"),
+        (refused(429, PER_MINUTE), "embedding_rate_limited"),
         (refused(404), "embedding_model_unavailable"),
         (refused(400, "maximum context length is 512 tokens"), "embedding_input_too_long"),
         (refused(503), "embedding_unreachable"),
@@ -127,6 +137,7 @@ def test_only_passing_faults_are_repeated():
     assert passing_fault(httpx.ReadTimeout("slow"))
     assert passing_fault(refused(401)) is None
     assert passing_fault(refused(429, "insufficient_quota")) is None
+    assert passing_fault(refused(429, PER_MINUTE))
 
 
 def test_waiting_follows_the_service_and_never_a_whole_day():
@@ -367,6 +378,51 @@ def test_technical_text_never_reaches_the_learner(tmp_path):
     assert str(failures.explain(secret)) == failures.UNKNOWN
 
 
+def test_the_page_reads_what_is_done_with_the_files_and_no_library_lines(
+    upload, caplog, monkeypatch
+):
+    from deeptutor.api.utils.task_log_stream import get_task_stream_manager
+    from deeptutor.knowledge import progress_events
+
+    caplog.set_level(logging.INFO)
+    # The server connects the two when it starts.
+    monkeypatch.setattr(progress_events, "_emit_task_event", get_task_stream_manager().emit)
+
+    def outcome(name):
+        logging.getLogger("faiss.loader").info("ModuleNotFoundError(\"No module named 'x'\")")
+        logging.getLogger("deeptutor.services.rag").warning("Adding 1 documents")
+        return True
+
+    async def shown():
+        return get_task_stream_manager().subscribe("t")[1]
+
+    before = len(asyncio.run(shown()))
+    upload(["一.md"], outcome)
+    assert "ModuleNotFoundError" in caplog.text
+    events = [(item["event"], item["payload"].get("message_key")) for item in asyncio.run(shown())]
+    assert events[before:] == [
+        ("progress", "Validating {{count}} file(s)..."),
+        ("progress", "Staged {{count}} new file(s)"),
+        ("progress", "Indexing {{name}}"),
+        ("progress", "Indexed {{name}}"),
+        ("progress", "Saving metadata..."),
+        ("progress", "Successfully processed {{count}} files!"),
+        ("complete", None),
+    ]
+
+
+def test_every_progress_line_is_translated():
+    package = WEB.parent / "deeptutor"
+    keys = set()
+    for path in [*package.glob("knowledge/*.py"), package / "api/routers/knowledge.py"]:
+        text = path.read_text(encoding="utf-8")
+        keys.update(re.findall(r'message_key"?\s*[:=]\s*"([^"]+)"', text))
+        keys.update(re.findall(r'\.notice\(\s*"([^"]+)"', text))
+    assert len(keys) > 20
+    chinese = json.loads((WEB / "locales/zh/app.json").read_text(encoding="utf-8"))
+    assert [key for key in sorted(keys) if not re.search("[\u4e00-\u9fff]", chinese.get(key, ""))] == []
+
+
 # --- names and words of the interface ----------------------------------------
 
 
@@ -587,3 +643,77 @@ def test_a_failed_search_never_becomes_source_material(monkeypatch):
     source = TopicSource(id="s", kind=TopicSourceKind.KNOWLEDGE_BASE, source_id="生化", label="生化")
     grounded = asyncio.run(topic_generation._ground_knowledge_base_source(source, query="糖酵解"))
     assert grounded.available and not grounded.excerpt
+
+
+def test_the_list_of_users_of_a_model_names_only_the_learners_own_workspaces(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+
+    import deeptutor.services.config as config
+    from deeptutor.services.rag import embedding_binding
+
+    monkeypatch.setattr(config, "load_config_with_main", lambda *args, **kwargs: {})
+    knowledge = importlib.import_module("deeptutor.api.routers.knowledge")
+    place = {"folder": "account"}
+
+    @contextmanager
+    def inside(workspace_id):
+        place["folder"] = workspace_id
+        yield
+
+    folder = lambda: SimpleNamespace(get_knowledge_bases_root=lambda: tmp_path / place["folder"])
+    monkeypatch.setattr(knowledge, "_current_kb_base_dir", lambda: tmp_path / "account")
+    monkeypatch.setattr("deeptutor.multi_user.paths.get_account_path_service", folder)
+    monkeypatch.setattr("deeptutor.services.path_service.get_path_service", folder)
+    monkeypatch.setattr("deeptutor.services.workspace.context.workspace_context", inside)
+    monkeypatch.setattr(
+        "deeptutor.services.workspace.get_content_workspace_service",
+        lambda: SimpleNamespace(
+            list_workspaces=lambda: [
+                {"workspace_id": "ws_g", "kind": "general", "status": "ready", "display_name": "General workspace"},
+                {"workspace_id": "ws_1", "kind": "workspace", "status": "ready", "display_name": "生化"},
+            ]
+        ),
+    )
+    monkeypatch.setattr(embedding_binding, "load_catalog", dict)
+    monkeypatch.setattr(embedding_binding, "migrate_binding", lambda *_: None)
+    monkeypatch.setattr(embedding_binding, "uses_bound_embedding", lambda _: True)
+    for name in ("ws_g", "ws_1"):
+        (tmp_path / name).mkdir()
+        entry = {"embedding_selection": {"profile_id": "p", "model_id": "m"}}
+        (tmp_path / name / "kb_config.json").write_text(
+            json.dumps({"knowledge_bases": {f"库 {name}": entry}}), encoding="utf-8"
+        )
+
+    usage = asyncio.run(knowledge.get_embedding_usage())["knowledge_bases"]
+    assert [(row["name"], row["workspace_name"]) for row in usage] == [("库 ws_g", ""), ("库 ws_1", "生化")]
+
+
+# --- what the page of the running state says --------------------------------
+
+
+@pytest.mark.parametrize("size, detail", [(0, "m-small"), (1536, "m-small · 1536d"), (None, "")])
+def test_a_working_base_is_not_reported_as_incomplete(monkeypatch, size, detail):
+    """The size of the embedding model is optional, so an unset one is no fault."""
+    from types import SimpleNamespace
+
+    from deeptutor.services import embedding
+    from deeptutor.services.config.readiness import knowledge_base_rows
+    from deeptutor.services.rag.preflight import engine_preflight
+
+    def config():
+        if size is None:
+            raise ValueError("Embedding model not set.")
+        return SimpleNamespace(model="m-small", dim=size)
+
+    monkeypatch.setattr(embedding, "get_embedding_config", config)
+    report = engine_preflight("llamaindex")
+    check = next(row for row in report["checks"] if row["key"] == "embedding")
+    assert report["ok"] is (size is not None)
+    assert check["detail"] == detail or size is None
+    [row] = knowledge_base_rows(
+        [{"label": "讲义库", "status": "ready", "prerequisites_ready": report["ok"]}]
+    )
+    assert row["detail_code"] == (
+        "rag_prerequisite_missing" if size is None else "knowledge_base_ready"
+    )

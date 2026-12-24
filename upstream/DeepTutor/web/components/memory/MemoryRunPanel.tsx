@@ -1,25 +1,24 @@
 "use client";
 
+import { tellFailure } from "@/lib/done-or-told";
 import { askConfirm } from "@/lib/ask-confirm";
-import { notify } from "@/lib/notifications";
 import { calmActionError } from "@/lib/learner-copy";
 import Tooltip from "@/shared/ui/Tooltip";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   Bot,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
-  CircleSlash,
-  GitBranch,
+  GitMerge,
   Loader2,
-  Octagon,
-  PlayCircle,
+  Play,
   RotateCcw,
   ScanSearch,
-  Send,
   Sparkles,
+  Square,
   Trash2,
   Undo2,
   type LucideIcon,
@@ -34,15 +33,20 @@ import {
 } from "@/lib/llm-options";
 import type { LLMSelection } from "@/features/chat/model/protocol";
 import { apiFetch, apiUrl } from "@/lib/api";
+import { useMemoryRun, type RunMode } from "@/components/memory/useMemoryRun";
 import {
-  useMemoryRun,
-  type RunEvent,
-  type RunMode,
-} from "@/components/memory/useMemoryRun";
+  describeRun,
+  partTitle,
+  type RunNote,
+  type RunPart,
+} from "@/components/memory/memory-run-lines";
 
 interface MemoryRunPanelProps {
   layer: "L2" | "L3";
   docKey: string;
+  /** The text is open for editing: a run would write over it. */
+  editing?: boolean;
+  onRunningChange?: (running: boolean) => void;
   onRunComplete?: () => void;
   onDocUpdated?: () => void;
 }
@@ -53,15 +57,46 @@ interface MemorySettingsDTO {
   dedup: { iterations: number; auto_after_update: boolean };
 }
 
-const MODE_META: { key: RunMode; icon: LucideIcon; tKey: string }[] = [
-  { key: "update", icon: Sparkles, tKey: "Update memory" },
-  { key: "audit", icon: ScanSearch, tKey: "Audit memory" },
-  { key: "dedup", icon: GitBranch, tKey: "Dedup" },
+const MODE_META: {
+  key: RunMode;
+  icon: LucideIcon;
+  tKey: string;
+  about: Record<"L2" | "L3", string>;
+}[] = [
+  {
+    key: "update",
+    icon: Sparkles,
+    tKey: "Update memory",
+    about: {
+      L2: "Reads the study records it has not read yet and notes what is worth keeping.",
+      L3: "Reads the new key points and updates what is known about you.",
+    },
+  },
+  {
+    key: "audit",
+    icon: ScanSearch,
+    tKey: "Audit memory",
+    about: {
+      L2: "Compares each point with the record it comes from and corrects mistakes.",
+      L3: "Compares each point with the key points it comes from and corrects mistakes.",
+    },
+  },
+  {
+    key: "dedup",
+    icon: GitMerge,
+    tKey: "Dedup",
+    about: {
+      L2: "Merges points that say the same thing.",
+      L3: "Merges points that say the same thing.",
+    },
+  },
 ];
 
 export default function MemoryRunPanel({
   layer,
   docKey,
+  editing = false,
+  onRunningChange,
   onRunComplete,
   onDocUpdated,
 }: MemoryRunPanelProps) {
@@ -70,6 +105,9 @@ export default function MemoryRunPanel({
     useMemoryRun(layer, docKey);
 
   const [mode, setMode] = useState<RunMode>("update");
+  useEffect(() => {
+    onRunningChange?.(isRunning);
+  }, [isRunning, onRunningChange]);
   // Per-mode overrides keep typed values stable while the user flips between
   // modes — each mode has its own input value, defaulting to the settings
   // value when no override exists. Avoids setState-in-effect entirely.
@@ -141,7 +179,7 @@ export default function MemoryRunPanel({
     [selection, activeDefault],
   );
   const handleRun = useCallback(() => {
-    if (isRunning) return;
+    if (isRunning || editing) return;
     const llmSelection = effectiveSelection
       ? {
           profile_id: effectiveSelection.profile_id,
@@ -165,6 +203,7 @@ export default function MemoryRunPanel({
     }
   }, [
     isRunning,
+    editing,
     mode,
     iterations,
     budget,
@@ -221,12 +260,12 @@ export default function MemoryRunPanel({
   }, [events, run?.undo_count]);
 
   const handleUndo = useCallback(() => {
-    if (isRunning || undoDepth <= 0) return;
+    if (isRunning || editing || undoDepth <= 0) return;
     void undo();
-  }, [isRunning, undo, undoDepth]);
+  }, [isRunning, editing, undo, undoDepth]);
 
   const handleReset = useCallback(async () => {
-    if (isRunning) return;
+    if (isRunning || editing) return;
     const sure = await askConfirm(
       `${t("Reset this memory?")} ${t("This deletes the file and the record of what has been read. The next update reads everything again from the start.")}`,
       t("Reset"),
@@ -248,71 +287,52 @@ export default function MemoryRunPanel({
       clear();
       onDocUpdated?.();
     } catch (e) {
-      notify(calmActionError(e, "action"), { tone: "error" });
+      tellFailure(e, "action");
     }
-  }, [isRunning, t, layer, docKey, clear, onDocUpdated]);
+  }, [isRunning, editing, t, layer, docKey, clear, onDocUpdated]);
 
-  const turns = useMemo(() => groupByTurn(events), [events]);
+  const lines = useMemo(
+    () => describeRun(events, run?.mode ?? mode, layer),
+    [events, run?.mode, mode, layer],
+  );
+  const reading = lines.some(
+    (line) => line.kind === "part" && line.state === "reading",
+  );
+  const about = MODE_META.find(({ key }) => key === mode)!.about[layer];
 
   return (
     <div className="flex h-full min-h-0 flex-col rounded-2xl border border-[var(--border)] bg-[var(--card)]">
-      {/* Header */}
       <header className="flex items-center justify-between gap-2 border-b border-[var(--border)] px-3 py-2">
-        <div className="flex items-center gap-1.5 text-[12.5px] font-semibold text-[var(--foreground)]">
-          <Bot className="h-3.5 w-3.5 text-[var(--muted-foreground)]" />
-          {t("LLM workspace")}
-        </div>
-        <div className="flex items-center gap-1">
-          {run && events.length > 0 && (
-            <>
-              <Tooltip label={t("Undo last memory edit")} side="top">
-                <button
-                  type="button"
-                  onClick={handleUndo}
-                  disabled={isRunning || undoDepth <= 0}
-                  className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)] disabled:opacity-40"
-                  aria-label={t("Undo last memory edit")}
-                >
-                  <Undo2 className="h-3 w-3" />
-                  {undoDepth > 0 && <span>{undoDepth}</span>}
-                </button>
-              </Tooltip>
-              <Tooltip label={t("Clear trace")} side="top">
-                <button
-                  type="button"
-                  onClick={clear}
-                  disabled={isRunning}
-                  className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)] disabled:opacity-40"
-                  aria-label={t("Clear trace")}
-                >
-                  <Trash2 className="h-3 w-3" />
-                </button>
-              </Tooltip>
-            </>
+        <h2 className="flex items-center gap-1.5 text-[12.5px] font-semibold text-[var(--foreground)]">
+          <Sparkles className="h-3.5 w-3.5 text-[var(--muted-foreground)]" />
+          {t("Tidy memory")}
+        </h2>
+        <Tooltip
+          label={t(
+            "Empties this memory. The next update reads all records again.",
           )}
-          <Tooltip label={t("Reset memory (delete md + seen-id state)")} side="top">
-            <button
-              type="button"
-              onClick={() => void handleReset()}
-              disabled={isRunning}
-              className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-700 hover:bg-amber-500/20 hover:text-amber-800 disabled:opacity-40 dark:text-amber-300 dark:hover:text-amber-200"
-              aria-label={t("Reset memory (delete md + seen-id state)")}
-            >
-              <RotateCcw className="h-3 w-3" />
-              <span>{t("Reset")}</span>
-            </button>
-          </Tooltip>
-        </div>
+          side="top"
+        >
+          <button
+            type="button"
+            onClick={() => void handleReset()}
+            disabled={isRunning || editing}
+            className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)] disabled:opacity-40"
+          >
+            <RotateCcw className="h-3 w-3" />
+            <span>{t("Reset")}</span>
+          </button>
+        </Tooltip>
       </header>
 
-      {/* Composer — two evenly-distributed rows pinned at the top */}
-      <div className="space-y-2 border-b border-[var(--border)] bg-[var(--background)]/40 px-3 py-2.5">
+      <div className="space-y-2.5 border-b border-[var(--border)] bg-[var(--background)]/40 px-3 py-3">
         <div className="grid grid-cols-3 gap-1.5">
           {MODE_META.map(({ key, icon: Icon, tKey }) => (
             <button
               key={key}
               type="button"
               disabled={isRunning}
+              aria-pressed={mode === key}
               onClick={() => setMode(key)}
               className={
                 "inline-flex min-w-0 items-center justify-center gap-1 rounded-full border border-[var(--border)] px-2 py-1 text-[11.5px] transition disabled:opacity-50 " +
@@ -326,28 +346,10 @@ export default function MemoryRunPanel({
             </button>
           ))}
         </div>
-        <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-1.5">
-          {mode === "dedup" ? (
-            <NumberInput
-              value={iterations}
-              setValue={(v) => setIterationsOverride(v === "" ? null : v)}
-              label={t("Iter")}
-              min={1}
-              max={20}
-              disabled={isRunning}
-              fullWidth
-            />
-          ) : (
-            <NumberInput
-              value={budget}
-              setValue={(v) => setBudgetOverride(v === "" ? null : v)}
-              label={t("Budget")}
-              min={1}
-              max={200}
-              disabled={isRunning}
-              fullWidth
-            />
-          )}
+        <p className="text-[12px] leading-relaxed text-[var(--muted-foreground)]">
+          {t(about)}
+        </p>
+        <div className="grid grid-cols-2 gap-1.5">
           <ModelPill
             options={modelOptions}
             value={selection ?? activeDefault}
@@ -357,422 +359,204 @@ export default function MemoryRunPanel({
             onChange={(next) => setSelection(next)}
             t={t}
           />
-          {isRunning ? (
-            <Tooltip label={t("Cancel")} side="top">
-              <button
-                type="button"
-                onClick={() => void cancel()}
-                className="inline-flex h-7 w-9 items-center justify-center rounded-full bg-[var(--muted)] text-[var(--foreground)] transition hover:opacity-90"
-                aria-label={t("Cancel")}
-              >
-                <Octagon className="h-3.5 w-3.5" />
-              </button>
-            </Tooltip>
+          {mode === "dedup" ? (
+            <NumberInput
+              value={iterations}
+              setValue={(v) => setIterationsOverride(v === "" ? null : v)}
+              label={t("Times at most")}
+              min={1}
+              max={20}
+              disabled={isRunning}
+            />
           ) : (
-            <Tooltip label={t("Run")} side="top">
-              <button
-                type="button"
-                onClick={handleRun}
-                className="inline-flex h-7 w-9 items-center justify-center rounded-full bg-[var(--primary)] text-[var(--primary-foreground)] transition hover:opacity-90"
-                aria-label={t("Run")}
-              >
-                <Send className="h-3.5 w-3.5" />
-              </button>
-            </Tooltip>
+            <NumberInput
+              value={budget}
+              setValue={(v) => setBudgetOverride(v === "" ? null : v)}
+              label={t("Parts at most")}
+              min={1}
+              max={200}
+              disabled={isRunning}
+            />
           )}
         </div>
+        {isRunning ? (
+          <button
+            type="button"
+            onClick={() => void cancel()}
+            className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] text-[12.5px] font-medium text-[var(--foreground)] transition hover:bg-[var(--muted)]"
+          >
+            <Square className="h-3 w-3" />
+            {t("Stop")}
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={handleRun}
+            disabled={editing}
+            className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--primary)] text-[12.5px] font-medium text-[var(--primary-foreground)] transition hover:opacity-90 disabled:opacity-50"
+          >
+            <Play className="h-3 w-3" />
+            {t("Start tidying")}
+          </button>
+        )}
+        {editing && (
+          <p
+            data-anim="view"
+            className="text-[11.5px] text-[var(--muted-foreground)]"
+          >
+            {t("Save or cancel your changes first.")}
+          </p>
+        )}
       </div>
 
-      {/* Stream */}
       <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
         {events.length === 0 && status === "idle" ? (
-          <EmptyTrace t={t} />
+          <p className="px-1 text-[12px] leading-relaxed text-[var(--muted-foreground)]">
+            {t("What is read and what is noted appears here, step by step.")}
+          </p>
         ) : (
-          <ol className="space-y-2">
-            {turns.map((turn) => (
-              <TurnCard key={`${turn.kind}-${turn.id}`} turn={turn} t={t} />
-            ))}
-            {isRunning && (
-              <li className="flex items-center gap-2 rounded-md bg-[var(--muted)]/40 px-2.5 py-1.5 text-[11.5px] text-[var(--muted-foreground)]">
-                <Loader2 className="h-3 w-3 animate-spin" />
+          <ol className="space-y-1.5" aria-live="polite">
+            {lines.map((line) =>
+              line.kind === "part" ? (
+                <PartRow key={line.id} part={line} t={t} />
+              ) : (
+                <NoteRow key={line.id} note={line} t={t} />
+              ),
+            )}
+            {isRunning && !reading && (
+              <li className="flex items-center gap-2 px-1 py-1 text-[12px] text-[var(--muted-foreground)]">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 {t("Working…")}
               </li>
             )}
             {error && (
-              <li className="flex items-start gap-2 rounded-md border border-red-500/30 bg-red-500/5 px-2.5 py-1.5 text-[11.5px] text-red-500">
+              <li className="flex items-start gap-2 rounded-md border border-red-500/30 bg-red-500/5 px-2.5 py-1.5 text-[12px] text-red-500">
                 <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                 {error}
               </li>
             )}
           </ol>
         )}
+        {run && events.length > 0 && !isRunning && (
+          <div
+            data-anim="view"
+            className="mt-3 flex flex-wrap items-center gap-1.5"
+          >
+            {undoDepth > 0 && (
+              <button
+                type="button"
+                onClick={handleUndo}
+                disabled={editing}
+                className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] px-2 py-1 text-[11.5px] text-[var(--foreground)] transition hover:bg-[var(--muted)] disabled:opacity-40"
+              >
+                <Undo2 className="h-3 w-3" />
+                {t("Undo last memory edit")}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={clear}
+              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11.5px] text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
+            >
+              <Trash2 className="h-3 w-3" />
+              {t("Clear these steps")}
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
 }
 
-// ── Trace pieces ─────────────────────────────────────────────────────
+// ── What the run says ────────────────────────────────────────────────
 
-type Turn =
-  | { kind: "system"; id: string; ts: string; payload: RunEvent["payload"] }
-  | {
-      kind: "llm";
-      id: string;
-      ts: string;
-      turn: number;
-      chunkIndex: number | null;
-      system_prompt: string;
-      user_prompt: string;
-      response: string;
-      error: string | null;
-      label: string | null;
-    };
+type Translate = (key: string, values?: Record<string, unknown>) => string;
 
-function groupByTurn(events: RunEvent[]): Turn[] {
-  const out: Turn[] = [];
-  const pending: Record<string, Turn & { kind: "llm" }> = {};
-  for (const ev of events) {
-    const p = ev.payload as Record<string, unknown>;
-    const stage = String(p.stage || "");
-    if (stage === "llm_io_start") {
-      const turn = typeof p.turn === "number" ? p.turn : 0;
-      const chunkIndex =
-        typeof p.chunk_index === "number" ? (p.chunk_index as number) : null;
-      const key = `${turn}:${chunkIndex}:${ev.seq}`;
-      const card: Turn & { kind: "llm" } = {
-        kind: "llm",
-        id: key,
-        ts: ev.ts,
-        turn,
-        chunkIndex,
-        system_prompt: String(p.system_prompt || ""),
-        user_prompt: String(p.user_prompt || ""),
-        response: "",
-        error: null,
-        label: typeof p.label === "string" ? p.label : null,
-      };
-      pending[`${turn}:${chunkIndex}`] = card;
-      out.push(card);
-      continue;
-    }
-    if (stage === "llm_io_end") {
-      const turn = typeof p.turn === "number" ? p.turn : 0;
-      const chunkIndex =
-        typeof p.chunk_index === "number" ? (p.chunk_index as number) : null;
-      const card = pending[`${turn}:${chunkIndex}`];
-      if (card) {
-        card.response = String(p.response || "");
-        card.error = typeof p.error === "string" ? p.error : null;
-        delete pending[`${turn}:${chunkIndex}`];
-      }
-      continue;
-    }
-    if (stage === "llm_io_delta") {
-      const turn = typeof p.turn === "number" ? p.turn : 0;
-      const chunkIndex =
-        typeof p.chunk_index === "number" ? (p.chunk_index as number) : null;
-      const card = pending[`${turn}:${chunkIndex}`];
-      if (card) {
-        card.response += String(p.delta || "");
-      }
-      continue;
-    }
-    out.push({
-      kind: "system",
-      id: `sys-${ev.seq}`,
-      ts: ev.ts,
-      payload: ev.payload,
-    });
-  }
-  return out;
-}
+const NOTE_LOOK: Record<
+  RunNote["tone"],
+  { icon: LucideIcon; className: string }
+> = {
+  ok: {
+    icon: CheckCircle2,
+    className: "text-emerald-600 dark:text-emerald-400",
+  },
+  warn: { icon: AlertCircle, className: "text-amber-600 dark:text-amber-400" },
+  muted: { icon: Check, className: "text-[var(--muted-foreground)]" },
+};
 
-function TurnCard({ turn, t }: { turn: Turn; t: (k: string) => string }) {
-  if (turn.kind === "system") {
-    return <SystemEventRow event={turn.payload} t={t} />;
-  }
-  return <LLMTurnCard turn={turn} t={t} />;
-}
-
-function SystemEventRow({
-  event,
-  t,
-}: {
-  event: RunEvent["payload"];
-  t: (k: string) => string;
-}) {
-  const stage = String(event.stage || "");
-  const display = systemEventDisplay(stage, event, t);
-  if (!display) return null;
+function NoteRow({ note, t }: { note: RunNote; t: Translate }) {
+  const { icon: Icon, className } = NOTE_LOOK[note.tone];
   return (
-    <li
-      className={
-        "flex items-start gap-2 rounded-md px-2 py-1.5 text-[11.5px] " +
-        (display.tone === "ok"
-          ? "border border-emerald-500/30 bg-emerald-500/5 text-emerald-700 dark:text-emerald-300"
-          : display.tone === "warn"
-            ? "border border-amber-500/30 bg-amber-500/5 text-amber-700 dark:text-amber-300"
-            : "bg-[var(--muted)]/40 text-[var(--muted-foreground)]")
-      }
-    >
-      <display.icon className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-      <div className="min-w-0">
-        <div className="font-mono text-[10.5px] uppercase tracking-wide">
-          {display.title}
-        </div>
-        {display.detail && (
-          <div className="mt-0.5 break-words leading-snug">
-            {display.detail}
-          </div>
+    <li className="flex items-start gap-2 px-1 py-0.5 text-[12px] leading-relaxed text-[var(--foreground)]">
+      <Icon className={`mt-[3px] h-3.5 w-3.5 shrink-0 ${className}`} />
+      <div className="min-w-0 break-words">
+        {note.problem && (
+          <p>{calmActionError(new Error(note.problem), "action")}</p>
         )}
+        <p>{t(note.text, note.values)}</p>
       </div>
     </li>
   );
 }
 
-function systemEventDisplay(
-  stage: string,
-  event: RunEvent["payload"],
-  t: (k: string) => string,
-): {
-  icon: LucideIcon;
-  title: string;
-  detail: string;
-  tone: "ok" | "warn" | "muted";
-} | null {
-  const num = (k: string) =>
-    typeof event[k] === "number" ? String(event[k]) : null;
-  const str = (k: string) =>
-    typeof event[k] === "string" ? String(event[k]) : null;
-  switch (stage) {
-    case "run_started":
-      return {
-        icon: PlayCircle,
-        title: t("Run started"),
-        detail: `${event.mode}`,
-        tone: "muted",
-      };
-    case "trace_loaded": {
-      const total = num("total") ?? num("total_l2_entries");
-      const fresh = num("new") ?? num("new_l2_entries");
-      const parts = [
-        total ? `total=${total}` : null,
-        fresh ? `new=${fresh}` : null,
-      ].filter(Boolean);
-      return {
-        icon: PlayCircle,
-        title: t("Traces loaded"),
-        detail: parts.join(" · "),
-        tone: "muted",
-      };
-    }
-    case "chunked":
-      return {
-        icon: PlayCircle,
-        title: t("Chunked"),
-        detail: [
-          num("chunks") ? `chunks=${num("chunks")}` : null,
-          num("budget") ? `budget=${num("budget")}` : null,
-          num("chars") ? `chars=${num("chars")}` : null,
-        ]
-          .filter(Boolean)
-          .join(" · "),
-        tone: "muted",
-      };
-    case "progress": {
-      const turn = num("turn");
-      const total = num("total");
-      return {
-        icon: PlayCircle,
-        title: t("Progress"),
-        detail: turn && total ? `${turn}/${total}` : "",
-        tone: "muted",
-      };
-    }
-    case "facts_extracted":
-      return {
-        icon: CheckCircle2,
-        title: t("Facts extracted"),
-        detail: [
-          num("kept") ? `kept=${num("kept")}` : null,
-          num("added") ? `added=${num("added")}` : null,
-        ]
-          .filter(Boolean)
-          .join(" · "),
-        tone: "ok",
-      };
-    case "refs_dropped":
-      return {
-        icon: CircleSlash,
-        title: t("Ref dropped"),
-        detail: `${str("reason") || "?"} :: ${str("text") || ""}`,
-        tone: "warn",
-      };
-    case "op_applied":
-      return {
-        icon: CheckCircle2,
-        title: t("Edit applied"),
-        detail: [str("op"), str("detail")].filter(Boolean).join(" · "),
-        tone: "ok",
-      };
-    case "op_rejected":
-      return {
-        icon: CircleSlash,
-        title: t("Edit rejected"),
-        detail: [str("op"), str("detail")].filter(Boolean).join(" · "),
-        tone: "warn",
-      };
-    case "doc_updated":
-      return {
-        icon: CheckCircle2,
-        title: t("Markdown updated"),
-        detail: [
-          str("action"),
-          num("turn") ? `turn=${num("turn")}` : null,
-          num("undo_depth") ? `undo=${num("undo_depth")}` : null,
-        ]
-          .filter(Boolean)
-          .join(" · "),
-        tone: "ok",
-      };
-    case "undo_applied":
-      return {
-        icon: Undo2,
-        title: t("Undo applied"),
-        detail: [
-          str("action"),
-          num("undo_depth") ? `remaining=${num("undo_depth")}` : "remaining=0",
-        ]
-          .filter(Boolean)
-          .join(" · "),
-        tone: "warn",
-      };
-    case "done":
-      return {
-        icon: CheckCircle2,
-        title: t("Done"),
-        detail: [
-          num("facts_added") ? `+${num("facts_added")} facts` : null,
-          num("edits_applied") ? `+${num("edits_applied")} edits` : null,
-          num("refs_dropped") ? `dropped=${num("refs_dropped")}` : null,
-        ]
-          .filter(Boolean)
-          .join(" · "),
-        tone: "ok",
-      };
-    case "run_ended":
-      return {
-        icon: CheckCircle2,
-        title: t("Run ended"),
-        detail: str("status") || "",
-        tone: "muted",
-      };
-    case "cancelled":
-      return {
-        icon: CircleSlash,
-        title: t("Cancelled"),
-        detail: "",
-        tone: "warn",
-      };
-    case "error":
-      return {
-        icon: AlertCircle,
-        title: t("Error"),
-        detail: str("message") || "",
-        tone: "warn",
-      };
-    default:
-      return null;
-  }
-}
-
-function LLMTurnCard({
-  turn,
-  t,
-}: {
-  turn: Extract<Turn, { kind: "llm" }>;
-  t: (k: string) => string;
-}) {
-  const [systemOpen, setSystemOpen] = useState(false);
-  const [userOpen, setUserOpen] = useState(false);
-  const tag =
-    turn.chunkIndex !== null
-      ? `t${turn.turn} · chunk ${turn.chunkIndex + 1}`
-      : `t${turn.turn}`;
+function PartRow({ part, t }: { part: RunPart; t: Translate }) {
+  const [open, setOpen] = useState(false);
+  const title = partTitle(part);
   return (
-    <li className="space-y-1.5 rounded-md border border-[var(--border)] bg-[var(--background)] px-2.5 py-2">
-      <div className="flex items-center gap-2 text-[10.5px] uppercase tracking-wide text-[var(--muted-foreground)]">
-        <Bot className="h-3 w-3" />
-        <span>{turn.label || "llm"}</span>
-        <span>·</span>
-        <span>{tag}</span>
-      </div>
-
-      <Disclosure
-        open={systemOpen}
-        setOpen={setSystemOpen}
-        label={t("System prompt")}
-        body={turn.system_prompt}
-      />
-      <Disclosure
-        open={userOpen}
-        setOpen={setUserOpen}
-        label={t("User prompt")}
-        body={turn.user_prompt}
-      />
-
-      <div className="text-[12px] text-[var(--foreground)]">
-        {turn.response ? (
-          <pre className="whitespace-pre-wrap break-words font-mono text-[11.5px] leading-relaxed">
-            {turn.response}
-          </pre>
-        ) : turn.error ? (
-          <div className="rounded border border-red-500/30 bg-red-500/5 px-2 py-1 text-[11px] text-red-500">
-            {turn.error}
-          </div>
-        ) : (
-          <div className="flex items-center gap-1.5 text-[11.5px] text-[var(--muted-foreground)]">
-            <Loader2 className="h-3 w-3 animate-spin" />
-            {t("Streaming…")}
-          </div>
-        )}
-      </div>
-    </li>
-  );
-}
-
-function Disclosure({
-  open,
-  setOpen,
-  label,
-  body,
-}: {
-  open: boolean;
-  setOpen: (v: boolean) => void;
-  label: string;
-  body: string;
-}) {
-  if (!body) return null;
-  return (
-    <div className="text-[11px] text-[var(--muted-foreground)]">
+    <li className="rounded-md bg-[var(--muted)]/40 text-[12px]">
       <button
         type="button"
+        aria-expanded={open}
         onClick={() => setOpen(!open)}
-        className="inline-flex items-center gap-1 rounded px-1 py-0.5 hover:bg-[var(--muted)]/60 hover:text-[var(--foreground)]"
+        className="flex w-full items-center gap-2 rounded-md px-1 py-1 text-left text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
       >
-        {open ? (
-          <ChevronDown className="h-3 w-3" />
+        {part.state === "reading" ? (
+          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+        ) : part.state === "failed" ? (
+          <AlertCircle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
         ) : (
-          <ChevronRight className="h-3 w-3" />
+          <Check className="h-3.5 w-3.5 shrink-0" />
         )}
-        {label}
-        <span className="opacity-60">·&nbsp;{body.length}</span>
+        <span className="min-w-0 flex-1 text-[var(--foreground)]">
+          {t(title.text, title.values)}
+          {part.again && (
+            <span className="ml-1.5 text-[var(--muted-foreground)]">
+              {t("asked once more")}
+            </span>
+          )}
+        </span>
+        <span className="shrink-0 text-[11px]">{t("Details")}</span>
+        {open ? (
+          <ChevronDown className="h-3 w-3 shrink-0" />
+        ) : (
+          <ChevronRight className="h-3 w-3 shrink-0" />
+        )}
       </button>
       {open && (
-        <pre data-anim="fold" className="mt-1 max-h-60 overflow-y-auto whitespace-pre-wrap break-words rounded bg-[var(--muted)]/40 px-2 py-1.5 font-mono text-[10.5px] text-[var(--foreground)]">
-          {body}
-        </pre>
+        <div data-anim="fold" className="space-y-2 px-2 pb-2 pt-1">
+          <PartText
+            label={t("What the model is asked to do")}
+            body={part.systemPrompt}
+          />
+          <PartText
+            label={t("What it was given to read")}
+            body={part.userPrompt}
+          />
+          <PartText label={t("What it answered")} body={part.response} />
+        </div>
       )}
+    </li>
+  );
+}
+
+function PartText({ label, body }: { label: string; body: string }) {
+  if (!body) return null;
+  return (
+    <div>
+      <p className="mb-1 text-[11px] text-[var(--muted-foreground)]">{label}</p>
+      <pre className="max-h-48 overflow-y-auto whitespace-pre-wrap break-words rounded bg-[var(--background)] px-2 py-1.5 font-mono text-[10.5px] text-[var(--foreground)]">
+        {body}
+      </pre>
     </div>
   );
 }
@@ -786,7 +570,6 @@ function NumberInput({
   min,
   max,
   disabled,
-  fullWidth = false,
 }: {
   value: number | "";
   setValue: (n: number | "") => void;
@@ -794,16 +577,10 @@ function NumberInput({
   min: number;
   max: number;
   disabled: boolean;
-  fullWidth?: boolean;
 }) {
   return (
-    <label
-      className={
-        "flex items-center justify-between gap-1 rounded-full border border-[var(--border)] bg-[var(--background)] px-2.5 py-1 text-[11.5px] text-[var(--muted-foreground)] " +
-        (fullWidth ? "w-full" : "")
-      }
-    >
-      <span>{label}</span>
+    <label className="flex w-full items-center justify-between gap-1 rounded-full border border-[var(--border)] bg-[var(--background)] px-2.5 py-1 text-[11.5px] text-[var(--muted-foreground)]">
+      <span className="truncate">{label}</span>
       <input
         type="number"
         value={value}
@@ -816,7 +593,7 @@ function NumberInput({
           const n = parseInt(v, 10);
           if (!Number.isNaN(n)) setValue(Math.max(min, Math.min(max, n)));
         }}
-        className="w-14 bg-transparent text-right text-[11.5px] text-[var(--foreground)] outline-none"
+        className="w-10 shrink-0 bg-transparent text-right text-[11.5px] text-[var(--foreground)] outline-none"
       />
     </label>
   );
@@ -866,11 +643,14 @@ function ModelPill({
 
   return (
     <div ref={rootRef} className="relative w-full min-w-0 [&>span]:w-full">
-      <Tooltip label={
+      <Tooltip
+        label={
           selectedOption
             ? `${selectedOption.profile_name} | ${selectedOption.provider}`
             : label
-        } side="top">
+        }
+        side="top"
+      >
         <button
           type="button"
           disabled={inactive}
@@ -887,7 +667,10 @@ function ModelPill({
       </Tooltip>
 
       {open && !inactive && (
-        <div data-anim="pop" className="absolute right-0 top-full z-30 mt-1 max-h-72 w-[min(320px,calc(100vw-32px))] overflow-y-auto rounded-xl border border-[var(--border)] bg-[var(--card)] p-1 shadow-lg">
+        <div
+          data-anim="pop"
+          className="absolute right-0 top-full z-30 mt-1 max-h-72 w-[min(320px,calc(100vw-32px))] overflow-y-auto rounded-xl border border-[var(--border)] bg-[var(--card)] p-1 shadow-lg"
+        >
           {options.map((opt) => {
             const active = sameLLMSelection(opt, value);
             return (
@@ -926,21 +709,6 @@ function ModelPill({
           })}
         </div>
       )}
-    </div>
-  );
-}
-
-function EmptyTrace({ t }: { t: (k: string) => string }) {
-  return (
-    <div className="grid h-full place-items-center text-center text-[12.5px] text-[var(--muted-foreground)]">
-      <div className="max-w-xs space-y-1.5">
-        <Bot className="mx-auto h-6 w-6 opacity-60" />
-        <p>
-          {t(
-            "Pick a mode and click Run. The LLM trace — system prompt, user prompt, response — appears here, turn by turn.",
-          )}
-        </p>
-      </div>
     </div>
   );
 }

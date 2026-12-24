@@ -33,6 +33,16 @@ test('post upload body, range and application Origin/Referer reach only their ex
   assert.equal(await response.text(), 'nge');
 });
 
+test('a part of a film says how long it is, so that the player can jump inside it', async () => {
+  const ask = (status, headers) => forwardRequest(new Request('deepsteam://app/api/reading/materials/a/raw', { headers: { Range: 'bytes=0-' } }),
+    async () => new Response('0123456789', { status, headers }));
+  const part = await ask(206, { 'content-type': 'video/mp4', 'accept-ranges': 'bytes', 'content-range': 'bytes 0-9/10' });
+  assert.equal(part.headers.get('content-length'), '10');
+  assert.equal(await part.text(), '0123456789');
+  // The body of any other answer may have been unpacked on the way: its old length would be wrong.
+  assert.equal((await ask(200, { 'content-length': '4', 'content-encoding': 'gzip' })).headers.get('content-length'), null);
+});
+
 test('untrusted Origin and referrer never reach a service', async () => {
   for (const headers of [{ Origin: 'https://evil.test' }, { Origin: 'null' }, { Origin: 'deepsteam://app/extra' }, { Referer: 'https://evil.test/' }]) {
     const response = await forwardRequest(new Request('deepsteam://portal/api/test', { headers }), () => { throw new Error('must not run'); });
@@ -152,9 +162,13 @@ test('a figure in a sandboxed frame may load the libraries the app ships, and no
     resourceType: 'script', requestHeaders: { Accept: '*/*', Cookie: 'injected=wrong', Referer: 'deepsteam://app/chat' } };
   assert.equal(allowApplicationRequest(request, owner), true);
   assert.equal(allowApplicationRequest({ ...request, url: 'deepsteam://app/figure-kit/katex.min.css', resourceType: 'stylesheet' }, owner), true);
+  for (const name of ['three/three.module.min.js', 'three/addons/controls/OrbitControls.js', 'three/addons/libs/lil-gui.module.min.js']) {
+    assert.equal(allowApplicationRequest({ ...request, url: `deepsteam://app/figure-kit/${name}` }, owner), true, name);
+  }
   const refused = [{ webContentsId: 8 }, { method: 'POST' }, { resourceType: 'xhr' }, { resourceType: 'subFrame' },
     ...['deepsteam://portal/figure-kit/chart.min.js', 'deepsteam://app/figure-kit/../api/v1/settings.js', 'deepsteam://app/figure-kit/%2e%2e/api/v1/settings.js',
-      'deepsteam://app/figure-kit/a/b.js', 'deepsteam://app/figure-kit/index.html', 'deepsteam://app/api/v1/settings'].map(url => ({ url }))];
+      'deepsteam://app/figure-kit/a/b.js', 'deepsteam://app/figure-kit/three/addons/a/b/c.js', 'deepsteam://app/figure-kit/three/../../api/v1/settings.js',
+      'deepsteam://app/figure-kit/index.html', 'deepsteam://app/api/v1/settings'].map(url => ({ url }))];
   for (const patch of refused) {
     assert.equal(allowApplicationRequest({ ...request, ...patch }, owner), false, JSON.stringify(patch));
     assert.equal(applicationHeaders({ ...request, ...patch }, owner).cancel, true, JSON.stringify(patch));

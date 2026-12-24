@@ -14,6 +14,9 @@
 
 import type { MessageItem } from "@/features/chat/ChatStateAdapter";
 import { buildVisiblePath } from "@/lib/message-branches";
+import { plainTextPreview } from "@/lib/plain-text-preview";
+
+export { plainTextPreview };
 
 /**
  * Backend grounding the user never typed (quiz scoring hand-off). It is
@@ -59,39 +62,6 @@ export function turnAnchorKey(
   index: number,
 ): string {
   return message.id != null ? `m${message.id}` : `i${index}`;
-}
-
-/**
- * Flatten markdown to a single line of readable prose.
- *
- * This is a preview, not a renderer: fenced code, images, tables and
- * link targets carry no signal at 12 px in a 300 px card, so they are
- * dropped rather than escaped. Order matters — block constructs are
- * removed before inline ones so their markers don't survive as debris.
- */
-export function plainTextPreview(markdown: string, maxLength = 160): string {
-  if (!markdown) return "";
-  let text = markdown;
-  // Block level.
-  text = text.replace(/```[\s\S]*?(?:```|$)/g, " ");
-  text = text.replace(/~~~[\s\S]*?(?:~~~|$)/g, " ");
-  text = text.replace(/^\s{0,3}(?:[-*_]\s*){3,}$/gm, " ");
-  text = text.replace(/^\s{0,3}>+\s?/gm, "");
-  text = text.replace(/^\s{0,3}#{1,6}\s+/gm, "");
-  text = text.replace(/^\s{0,3}(?:[-*+]|\d+[.)])\s+/gm, "");
-  // Inline.
-  text = text.replace(/!\[[^\]]*\]\([^)]*\)/g, " ");
-  text = text.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1");
-  text = text.replace(/<[^>\n]{1,120}>/g, " ");
-  text = text.replace(/`([^`]*)`/g, "$1");
-  text = text.replace(/(\*\*|__|~~)(.*?)\1/g, "$2");
-  text = text.replace(/(?<![\w*])\*(?!\s)([^*\n]+?)(?<!\s)\*(?![\w*])/g, "$1");
-  // Artifact / citation annotations the renderer consumes invisibly.
-  text = text.replace(/\[\^[^\]]*\]/g, " ");
-  text = text.replace(/\{\{[^}]*\}\}/g, " ");
-  text = text.replace(/\s+/g, " ").trim();
-  if (text.length <= maxLength) return text;
-  return `${text.slice(0, maxLength).trimEnd()}…`;
 }
 
 /**
@@ -154,6 +124,31 @@ export function buildChatOutline(
     }
   }
   return entries;
+}
+
+/**
+ * The last of *keys* whose bubble starts above *line* pixels in the scrollport.
+ * It runs with every frame of a scroll. Bubbles stand in the order of the page,
+ * so it finds them once and halves them; a search for each key read the whole
+ * page 150 times in a conversation of 150 questions.
+ */
+export function turnAtLine(
+  container: HTMLElement,
+  keys: ReadonlySet<string>,
+  line: number,
+): string | null {
+  const bubbles = Array.from(
+    container.querySelectorAll<HTMLElement>("[data-turn-key]"),
+  ).filter((bubble) => keys.has(bubble.dataset.turnKey ?? ""));
+  const limit = container.getBoundingClientRect().top + line;
+  let above = 0;
+  let below = bubbles.length;
+  while (above < below) {
+    const middle = (above + below) >> 1;
+    if (bubbles[middle].getBoundingClientRect().top <= limit) above = middle + 1;
+    else below = middle;
+  }
+  return bubbles[above - 1]?.dataset.turnKey ?? null;
 }
 
 /**

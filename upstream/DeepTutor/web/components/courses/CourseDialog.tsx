@@ -1,7 +1,7 @@
 "use client";
 
 import { calmActionError } from "@/lib/learner-copy";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { BookOpen } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import Modal from "@/components/common/Modal";
@@ -49,7 +49,12 @@ export default function CourseDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
+  // Filled in when the form opens. The page may read the course again behind
+  // it, and what is being typed must not go back to what is stored.
+  const filled = useRef(false);
   useEffect(() => {
+    if (filled.current === open) return;
+    filled.current = open;
     if (!open) return;
     setName(course?.name ?? "");
     setDescription(course?.description ?? "");

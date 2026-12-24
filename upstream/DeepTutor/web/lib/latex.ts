@@ -12,7 +12,7 @@ import {
   hasInlineMathCandidate,
   normalizeMathMarkup,
 } from "./latex-normalize";
-import { mapMarkdownProse, maskCodeBlocks } from "./markdown-code";
+import { maskCodeBlocks } from "./markdown-code";
 
 /**
  * Detect Markdown/LaTeX math that needs the rich KaTeX renderer.
@@ -52,109 +52,6 @@ export function convertLatexDelimiters(content: string): string {
   // Rewrites insert blank lines around promoted display math; collapse the
   // runs so a formula does not tear its paragraph in half.
   return normalizeMathMarkup(String(content)).replace(/\n{3,}/g, "\n\n");
-}
-
-const LIKELY_LATEX_BLOCK_RE = /\\[A-Za-z]+|\\\\|[_^&]/;
-
-function looksLikeLatexBlock(lines: string[]): boolean {
-  const block = lines
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .join("\n");
-
-  return block.length > 0 && LIKELY_LATEX_BLOCK_RE.test(block);
-}
-
-function countFences(line: string): number {
-  return line.match(/\$\$/g)?.length ?? 0;
-}
-
-/**
- * The line that closes a display block opened above `start`: the next line
- * with a single `$$`, at its end. A blank line or a line that opens another
- * block first means there is nothing to close.
- */
-function findDisplayClose(lines: string[], start: number): number {
-  for (let j = start; j < lines.length; j++) {
-    const trimmed = lines[j].trim();
-    if (!trimmed) return -1;
-    const fences = countFences(trimmed);
-    if (fences === 0) continue;
-    return fences === 1 && trimmed.endsWith("$$") ? j : -1;
-  }
-  return -1;
-}
-
-function normalizeEditorMdInlineMath(content: string): string {
-  return mapMarkdownProse(content, normalizeEditorMdInlineMathInProse);
-}
-
-function normalizeEditorMdInlineMathInProse(content: string): string {
-  const lines = content.split("\n");
-  const result: string[] = [];
-
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    const trimmed = line.trim();
-
-    if (trimmed === "$" && i + 1 < lines.length) {
-      let endIdx = -1;
-      for (let j = i + 1; j < lines.length; j++) {
-        if (lines[j].trim() === "$") {
-          endIdx = j;
-          break;
-        }
-      }
-
-      if (endIdx > i + 1 && looksLikeLatexBlock(lines.slice(i + 1, endIdx))) {
-        result.push("$$");
-        for (let j = i + 1; j < endIdx; j++) {
-          result.push(lines[j]);
-        }
-        result.push("$$");
-        i = endIdx;
-        continue;
-      }
-    }
-
-    // `$$` hugging a formula that spans several lines, e.g.
-    // `$$a = b\\` / `c = d$$` (#1623). remark-math only reads a multi-line
-    // display block with each fence on its own line, so move them there.
-    if (trimmed.startsWith("$$") && countFences(trimmed) === 1) {
-      const endIdx = findDisplayClose(lines, i + 1);
-      const first = trimmed.slice(2).trim();
-      const last = endIdx === -1 ? "" : lines[endIdx].trim().slice(0, -2).trim();
-      if (endIdx !== -1 && (first || last)) {
-        result.push("$$");
-        if (first) result.push(first);
-        for (let j = i + 1; j < endIdx; j++) {
-          result.push(lines[j]);
-        }
-        if (last) result.push(last);
-        result.push("$$");
-        i = endIdx;
-        continue;
-      }
-    }
-
-    if (
-      /^\$\$[\s\S]+\$\$$/.test(trimmed) &&
-      (trimmed.match(/\$\$/g)?.length ?? 0) === 2
-    ) {
-      const inner = trimmed.slice(2, -2).trim();
-      result.push(`$$\n${inner}\n$$`);
-      continue;
-    }
-
-    // editor.md commonly uses $...$ for inline math.
-    result.push(
-      line.replace(/\$\$([^$\n]+?)\$\$/g, (_match, expr: string) => {
-        return `$${expr.trim()}$`;
-      }),
-    );
-  }
-
-  return result.join("\n");
 }
 
 type HeadingEntry = {
@@ -382,18 +279,15 @@ function convertEditorMdFences(content: string): string {
 
 /**
  * Process content for ReactMarkdown rendering with proper LaTeX support
- * This is a convenience wrapper that applies all necessary transformations.
+ *
+ * For texts that share their line with others, such as the question on a card:
+ * a formula stays in its line instead of getting lines of its own.
  *
  * @param content - The raw content to process
  * @returns Processed content ready for ReactMarkdown with remark-math
  */
 export function processLatexContent(content: string): string {
-  if (!content) return "";
-
-  // Convert to string if not already
-  const str = String(content);
-
-  return normalizeMathMarkup(str);
+  return content ? normalizeMathMarkup(String(content), { keepLines: true }) : "";
 }
 
 export function processMarkdownContent(content: string): string {
@@ -401,7 +295,6 @@ export function processMarkdownContent(content: string): string {
 
   let result = String(content);
   result = normalizeAtxHeadings(result);
-  result = normalizeEditorMdInlineMath(result);
   result = convertEditorMdFences(result);
   const code = maskCodeBlocks(result);
   result = injectEditorMdTableOfContents(code.masked);

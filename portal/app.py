@@ -24,6 +24,8 @@ from portal import material_sources
 from portal.desktop_auth import DesktopUiGuard
 from integration.harness_bridge import HarnessBridge, HarnessError, GUIDE
 from integration.harness_recovery import HostRecovery
+from integration.refused_requests import tell_refused_requests
+from integration.whole_text import WholeTextMiddleware
 from integration.workspace_management import WorkspaceManager
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -143,6 +145,8 @@ async def lifespan(app):
 
 
 app = FastAPI(title='DeepSteam', lifespan=lifespan)
+tell_refused_requests(app)
+app.add_middleware(WholeTextMiddleware)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=['127.0.0.1', 'localhost', 'testserver'])
 app.add_middleware(CORSMiddleware, allow_origins=['http://127.0.0.1:3792'],
                    allow_methods=['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
@@ -196,10 +200,15 @@ async def healthy(url):
         return False
 
 
+# A filmed lesson that only some builds carry; the page offers it only where it is.
+DEMO_VIDEO = ROOT / 'reports' / 'demo-lesson-video.mp4'
+
+
 @app.get('/api/status')
 async def status():
     dt, om = await asyncio.gather(healthy(DT_URL + '/api/auth/status'), healthy(OM_URL + '/api/health'))
-    return {'services': {'deeptutor': {'ok': dt, 'entry': 'learning'}, 'openmaic': {'ok': om, 'entry': 'classroom'}}, 'counts': {table: len(store.list(table)) for table in ('materials', 'lessons', 'attempts')}}
+    return {'services': {'deeptutor': {'ok': dt, 'entry': 'learning'}, 'openmaic': {'ok': om, 'entry': 'classroom'}}, 'counts': store.counts(),
+            'example_video': DEMO_VIDEO.is_file()}
 
 
 def material_public(item, full=False):
@@ -548,10 +557,9 @@ async def demo_material():
 
 @app.get('/api/demo-video')
 async def demo_video():
-    path = ROOT / 'reports' / 'demo-lesson-video.mp4'
-    if not path.is_file():
+    if not DEMO_VIDEO.is_file():
         raise HTTPException(404, 'The demo video has not been generated yet.')
-    return FileResponse(path, media_type='video/mp4', headers={'Content-Disposition': 'inline; filename="demo-lesson-video.mp4"'})
+    return FileResponse(DEMO_VIDEO, media_type='video/mp4', headers={'Content-Disposition': 'inline; filename="demo-lesson-video.mp4"'})
 
 
 @app.get('/api/settings')
@@ -678,6 +686,20 @@ async def harness_workspace_search_status(request: Request):
     authenticate_service(request)
     body = await workspace_input(request, {'llm_selection'})
     return await harness_bridge().workspace_search_status(**body)
+
+
+@app.post('/api/harness/internal/model-read-calls')
+async def harness_model_read_calls(request: Request):
+    authenticate_service(request)
+    body = await workspace_input(request, {'text', 'tools', 'calls'}, limit=TASK_BODY_LIMIT)
+    return await harness_bridge().transport.native_service('POST', 'model-read-calls', body)
+
+
+@app.post('/api/harness/internal/model-calls')
+async def harness_model_calls(request: Request):
+    authenticate_service(request)
+    body = await workspace_input(request, {'calls'}, limit=TASK_BODY_LIMIT)
+    return await harness_bridge().transport.native_service('POST', 'model-calls', body)
 
 
 @app.post('/api/harness/internal/web-search')
@@ -1280,7 +1302,7 @@ def lesson_request(item, source, parsed):
              f"Material: {source['filename']}" + (f' ({scope})' if scope else ''),
              'Cover only the attached selected scope; do not claim full-book coverage.',
              'Write the lesson in Chinese unless the goal asks for another language.',
-             'Close with questions that check the goal.']
+             'Close with questions that check the goal, unless the goal says otherwise.']
     if parsed.get('pictures_left_out'):
         lines.append(f"The material also holds pictures ({parsed['pictures_left_out']}) that are not supplied, because the learner chose a lesson from its text. "
                      'Say so once at the beginning. Never describe these pictures; where the text refers to one, name it and send the learner to the material.')

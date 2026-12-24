@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -21,7 +22,7 @@ from deeptutor.reading.store import ReadingStore
 from deeptutor.reading.study_guidance import StudyGuidanceExtension
 from deeptutor.reading.translation import TranslationExtension
 from deeptutor.reading.vocabulary import VocabularyExtension
-from deeptutor.services.llm.exceptions import LLMTimeoutError
+from deeptutor.services.llm.exceptions import LLMAPIError, LLMTimeoutError
 
 PASSAGE = "**酶** 是生物催化剂。Km 是半最大速度时的底物浓度；\nVmax 是最大速度。"
 
@@ -243,6 +244,43 @@ class OnThePage(unittest.TestCase):
         response = self.post("\n[图片 1: original-page-1.png]", "read_aloud", "read")
         self.assertEqual(response.status_code, 422)
         self.assertEqual(response.json()["detail"]["code"], "reading_page_without_text")
+
+    def test_an_empty_account_is_named(self):
+        async def refused(**_call):
+            raise LLMAPIError("Error: HTTP 402: {'message': 'Insufficient Balance'}", status_code=402)
+
+        with patch("deeptutor.reading.vocabulary.complete", refused):
+            response = self.post(PASSAGE, "vocabulary", "explain", selection="Km")
+        self.assertEqual((503, "reading_action_model"), (response.status_code, response.json()["detail"]["code"]))
+        self.assertIn("usage limit for this account", response.json()["detail"]["message"])
+
+    def test_the_server_goes_on_while_a_page_is_read(self):
+        """The first look at a page of a PDF reads it, which takes seconds."""
+        async def spoken(_text):
+            return b"RIFF", "audio/wav"
+
+        read, threads = self.store.unit_text, {}
+
+        def page(material, locator):
+            threads["page"] = threading.get_ident()
+            return read(material, locator)
+
+        def request(_material):
+            threads["server"] = threading.get_ident()
+
+        asks = {
+            "a button": lambda: self.post(PASSAGE, "read_aloud", "read"),
+            "the voice": lambda: self.client.post(
+                f"/r/materials/{'cd' * 8}/read-aloud", json={"locator": 1}),
+        }
+        with (patch.object(self.store, "unit_text", page),
+              patch.object(reading_extensions, "assert_learning_material", request),
+              patch.object(reading_extensions, "synthesize_speech", spoken)):
+            for name, ask in asks.items():
+                with self.subTest(name):
+                    threads.clear()
+                    self.assertEqual(ask().status_code, 200)
+                    self.assertNotEqual(threads["page"], threads["server"])
 
     def test_every_stop_has_a_sentence_on_the_page(self):
         root = Path(__file__).resolve().parents[1] / "upstream/DeepTutor"

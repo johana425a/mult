@@ -63,6 +63,9 @@ class TurnRuntimeContext:
     partner_discussion_group_id: str | None = None
     min_loop_rounds: int = 0
     workspace: WorkspaceRuntimeContext | None = None
+    # DeepSteam (ADR 0098): reads the finished answer once more. It runs after
+    # DONE and gives the text to put below the answer, or nothing.
+    second_reading: Callable[[], Awaitable[str | None]] | None = None
 
 
 @dataclass

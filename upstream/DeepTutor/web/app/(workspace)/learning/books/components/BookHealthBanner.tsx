@@ -5,6 +5,7 @@ import { AlertTriangle, RefreshCcw, X, ScrollText } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { learnerActionErrorText } from "@/lib/learner-failure";
 import { bookApi } from "@/lib/book-api";
+import { knowledgeBaseName } from "@/lib/knowledge-helpers";
 import type { GenerationSummary } from "@/lib/book-types";
 import Tooltip from "@/shared/ui/Tooltip";
 
@@ -17,6 +18,8 @@ export interface BookHealthBannerProps {
   /** Retrieval failed while this book was planned — it was written from the
    *  proposal alone, with none of the selected sources behind it. */
   explorationFailed?: boolean;
+  /** The banner of a stopped book already says why, and what to do about it. */
+  failuresExplained?: boolean;
 }
 
 interface KbDrift {
@@ -45,6 +48,8 @@ interface LogHealth {
   repeated_failures?: { signature: string; count: number }[];
 }
 
+const names = (refs: string[]) => refs.map(knowledgeBaseName).join(", ");
+
 export default function BookHealthBanner({
   bookId,
   refreshKey,
@@ -52,6 +57,7 @@ export default function BookHealthBanner({
   onRevisionChange,
   onRecompile,
   explorationFailed = false,
+  failuresExplained = false,
 }: BookHealthBannerProps) {
   const { t, i18n } = useTranslation();
   const [kbDrift, setKbDrift] = useState<KbDrift | null>(null);
@@ -114,9 +120,10 @@ export default function BookHealthBanner({
   const failedPages = generation?.failed_pages ?? 0;
   const failedBlocksFromPages = generation?.failed_blocks || 0;
   const hasGenerationIssues =
-    failedPages > 0 ||
-    failedBlocksFromPages > 0 ||
-    Object.keys(generation?.failure_categories || {}).length > 0;
+    !failuresExplained &&
+    (failedPages > 0 ||
+      failedBlocksFromPages > 0 ||
+      Object.keys(generation?.failure_categories || {}).length > 0);
 
   /**
    * Why generation failed, said in words.
@@ -192,7 +199,7 @@ export default function BookHealthBanner({
                 {/* The server's warnings are English log lines. */}
                 {sourceQuality?.missing_kbs.length
                   ? t("Missing: {{sources}}.", {
-                      sources: sourceQuality.missing_kbs.join(", "),
+                      sources: names(sourceQuality.missing_kbs),
                     })
                   : t("Nothing usable was found in the selected sources.")}
               </span>
@@ -228,7 +235,7 @@ export default function BookHealthBanner({
                   <>
                     {t("Newly added")}:{" "}
                     <code className="rounded bg-white/40 px-1 text-[11px] dark:bg-white/10">
-                      {kbDrift.new_kbs.join(", ")}
+                      {names(kbDrift.new_kbs)}
                     </code>
                     .{" "}
                   </>
@@ -237,7 +244,7 @@ export default function BookHealthBanner({
                   <>
                     {t("Updated")}:{" "}
                     <code className="rounded bg-white/40 px-1 text-[11px] dark:bg-white/10">
-                      {kbDrift.changed_kbs.join(", ")}
+                      {names(kbDrift.changed_kbs)}
                     </code>
                     .{" "}
                   </>
@@ -246,7 +253,7 @@ export default function BookHealthBanner({
                   <>
                     {t("Removed")}:{" "}
                     <code className="rounded bg-white/40 px-1 text-[11px] dark:bg-white/10">
-                      {kbDrift.removed_kbs.join(", ")}
+                      {names(kbDrift.removed_kbs)}
                     </code>
                     .{" "}
                   </>

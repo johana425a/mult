@@ -289,10 +289,27 @@ class LearningTransaction:
                 now,
             ),
         )
-        self._conn.execute(
-            "DELETE FROM mastery_topic_sources WHERE path_id = ?",
-            (metadata.path_id,),
+        self._write_sources(sources)
+        self.touch()
+        self.emit(
+            "topic.updated",
+            {"source_count": len(sources), "status": metadata.status},
         )
+
+    def put_topic_sources(self, sources: list[TopicSource]) -> None:
+        """Replace the source set of a topic that exists already."""
+
+        self._conn.execute(
+            "UPDATE mastery_topic_meta SET updated_at = ? WHERE path_id = ?",
+            (time.time(), self.progress.book_id),
+        )
+        self._write_sources(sources)
+        self.touch()
+        self.emit("topic.sources_changed", {"source_count": len(sources)})
+
+    def _write_sources(self, sources: list[TopicSource]) -> None:
+        path_id = self.progress.book_id
+        self._conn.execute("DELETE FROM mastery_topic_sources WHERE path_id = ?", (path_id,))
         for position, source in enumerate(sorted(sources, key=lambda item: item.position)):
             self._conn.execute(
                 """
@@ -303,7 +320,7 @@ class LearningTransaction:
                 """,
                 (
                     source.id,
-                    metadata.path_id,
+                    path_id,
                     source.kind.value,
                     source.source_id,
                     source.label,
@@ -314,11 +331,6 @@ class LearningTransaction:
                     source.created_at,
                 ),
             )
-        self.touch()
-        self.emit(
-            "topic.updated",
-            {"source_count": len(sources), "status": metadata.status},
-        )
 
     def topic_sources(self) -> list[TopicSource]:
         """Read this path's source set on the transaction connection."""

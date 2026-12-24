@@ -34,6 +34,18 @@ export interface QuoteRange {
 /** Punctuation that commonly differs between a PDF and a copied quote. */
 const SOFT_PUNCTUATION = /\p{P}/u;
 
+/**
+ * DeepSteam: the model reads and quotes an exponent as one ("10⁻⁷"); the page
+ * draws it as plain, smaller characters ("10", "−7").
+ */
+const RAISED = "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁽⁾ⁿⁱˣʸ−–";
+const PLAIN = "0123456789+-()nixy--";
+
+function plainExponent(char: string): string {
+  const at = RAISED.indexOf(char);
+  return at < 0 ? char : PLAIN[at];
+}
+
 interface Projection {
   text: string;
   /** For each character in `text`, where it came from. */
@@ -66,7 +78,7 @@ function project(segments: string[], options: ProjectOptions): Projection {
     if (joinWithSpace && segment > 0 && text.length > 0) pendingSpace = true;
     const value = segments[segment] ?? "";
     for (let offset = 0; offset < value.length; offset += 1) {
-      const char = value[offset];
+      const char = plainExponent(value[offset]);
       if (/\s/.test(char)) {
         // Collapse any whitespace run to a single space, emitted lazily so a
         // trailing run never appears in the projection.

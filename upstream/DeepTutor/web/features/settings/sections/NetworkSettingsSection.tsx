@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { settingsErrorText } from "@/lib/learner-copy";
 import {
   SettingRow,
   SettingSection,
@@ -33,7 +34,7 @@ type NetworkSettingsPayload = {
     frontend_url: string;
     browser_api_base: string;
     api_base_source: string;
-    cors_mode: "explicit" | "permissive";
+    cors_mode: "own_pages" | "explicit" | "permissive";
     cors_origins: string[];
     allow_remote_http_origins: boolean;
   };
@@ -132,7 +133,7 @@ export default function NetworkSettingsPage() {
         setCorsText((resolved.cors_origins || []).join("\n"));
       } catch (err) {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : String(err));
+          setError(settingsErrorText(err));
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -189,7 +190,7 @@ export default function NetworkSettingsPage() {
       setDraft(normalizeDraft(next));
       setCorsText((next.settings.cors_origins || []).join("\n"));
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(settingsErrorText(err));
       throw err;
     }
   }, [t]);
@@ -273,13 +274,13 @@ export default function NetworkSettingsPage() {
             <DetailTile
               label={t("CORS mode")}
               value={
-                payload.effective.cors_mode === "permissive"
-                  ? t("Permissive until auth is enabled")
-                  : t("Explicit origins required")
+                payload.effective.cors_mode === "own_pages"
+                  ? t("Only DeepSteam's own pages")
+                  : payload.effective.cors_mode === "permissive"
+                    ? t("Permissive until auth is enabled")
+                    : t("Explicit origins required")
               }
-              tone={
-                payload.effective.cors_mode === "permissive" ? "ok" : "warn"
-              }
+              tone={payload.effective.cors_mode === "explicit" ? "warn" : "ok"}
             />
             <DetailTile
               label={t("Auth cookie")}

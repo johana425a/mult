@@ -10,7 +10,16 @@ import {
   progressMessage,
   resolveProgressPercent,
   type KnowledgeBase,
+  type ProgressInfo,
 } from "@/lib/knowledge-helpers";
+
+/** How far the phase is, or nothing while its size is not known. */
+function phasePercent(progress?: ProgressInfo): number | undefined {
+  const percent = resolveProgressPercent(progress);
+  // The service sends zero until it has counted what there is to do.
+  if (!percent && !progress?.total) return undefined;
+  return Math.max(0, Math.min(100, percent));
+}
 
 /** Shared by all detail tabs so processing logs are visible on arrival. */
 export default function KbTaskLogs({
@@ -26,10 +35,7 @@ export default function KbTaskLogs({
   const logs = task?.logs.length ? task.logs : message ? [message] : [];
   if (!task && !executing) return null;
   if (!executing && !logs.length && !task?.error) return null;
-  const percent = Math.max(
-    0,
-    Math.min(100, resolveProgressPercent(kb.progress)),
-  );
+  const percent = phasePercent(kb.progress);
 
   return (
     <section
@@ -40,7 +46,6 @@ export default function KbTaskLogs({
         logs={logs}
         executing={executing}
         title={t("Process Logs")}
-        emptyMessage={t("Waiting for output...")}
       />
       {executing && (
         <div className="flex items-center gap-3">
@@ -52,13 +57,17 @@ export default function KbTaskLogs({
             aria-valuenow={percent}
             className="h-1.5 flex-1 overflow-hidden rounded-full bg-[var(--border)]/70"
           >
-            <div
-              className="h-full rounded-full bg-[var(--primary)] transition-all duration-300"
-              style={{ width: `${Math.max(percent, 4)}%` }}
-            />
+            {percent !== undefined && (
+              <div
+                className="h-full rounded-full bg-[var(--primary)] transition-all duration-300"
+                style={{ width: `${percent}%` }}
+              />
+            )}
           </div>
           <span className="text-[11px] text-[var(--muted-foreground)]">
-            {t("Current phase")}: {percent}%
+            {percent === undefined
+              ? t("Phase progress is indeterminate.")
+              : `${t("Current phase")}: ${percent}%`}
           </span>
         </div>
       )}

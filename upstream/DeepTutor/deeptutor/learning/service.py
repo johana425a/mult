@@ -36,6 +36,7 @@ from deeptutor.learning.models import (
     RetryAttempt,
     TopicMetadata,
     TopicSource,
+    TopicSourceKind,
 )
 from deeptutor.learning.objective_relations import (
     ObjectiveRelationError,
@@ -69,6 +70,18 @@ _LEARNER_PROFILE_FIELDS: tuple[str, ...] = (
     "teaching_strategy",
     "notes",
 )
+
+
+def _material_of(source: TopicSource) -> tuple[str, ...]:
+    """What a source is, whatever it was called when it was chosen."""
+    metadata = source.metadata or {}
+    return (
+        source.kind.value,
+        source.source_id,
+        str(metadata.get("content_workspace_id") or ""),
+        str(metadata.get("kb_name") or ""),
+        str(metadata.get("material_id") or metadata.get("path") or ""),
+    )
 
 
 def _objective_fingerprint(kp: KnowledgePoint) -> tuple[str, str]:
@@ -1449,6 +1462,50 @@ class LearningService:
             )
 
         progress, _ = self._store.mutate(book_id, create, create=True)
+        return progress
+
+    def change_topic_sources(
+        self,
+        path_id: str,
+        *,
+        add: list[TopicSource],
+        remove: list[str],
+        limit: int,
+    ) -> LearningProgress:
+        """Give a topic more materials and take others out.
+
+        The outline and everything learned stay. An objective that named a
+        removed material only loses that name.
+        """
+        gone = set(remove)
+
+        def change(tx):
+            before = tx.topic_sources()
+            sources = [
+                source
+                for source in before
+                if source.kind is TopicSourceKind.GOAL or source.id not in gone
+            ]
+            known = {_material_of(source) for source in sources}
+            for source in add:
+                if source.kind is TopicSourceKind.GOAL or _material_of(source) in known:
+                    continue
+                known.add(_material_of(source))
+                sources.append(source)
+            if len(sources) > limit:
+                raise ValueError(f"A learning goal holds up to {limit - 1} materials")
+            if [source.id for source in sources] == [source.id for source in before]:
+                return
+            for position, source in enumerate(sources):
+                source.position = position
+            ids = {source.id for source in sources}
+            for module in tx.progress.modules:
+                for point in module.knowledge_points:
+                    point.topic_source_ids = [ref for ref in point.topic_source_ids if ref in ids]
+                    point.places = [place for place in point.places if place.source_id in ids]
+            tx.put_topic_sources(sources)
+
+        progress, _ = self._store.mutate(path_id, change)
         return progress
 
     def rename_path(self, book_id: str, name: str) -> LearningProgress:

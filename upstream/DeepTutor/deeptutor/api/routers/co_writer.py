@@ -782,12 +782,12 @@ async def import_docx(file: UploadFile = File(...)) -> DocumentResponse:
             raise HTTPException(
                 status_code=400,
                 detail=(
-                    f"{filename} exceeds the {_MAX_DOCX_UPLOAD_BYTES // (1024 * 1024)} MB limit."
+                    f'"{filename}" exceeds the {_MAX_DOCX_UPLOAD_BYTES // (1024 * 1024)} MB limit.'
                 ),
             )
         chunks.append(chunk)
     if written == 0:
-        raise HTTPException(status_code=400, detail=f"{filename} is empty.")
+        raise HTTPException(status_code=400, detail=f'"{filename}" is empty.')
 
     data = b"".join(chunks)
     try:

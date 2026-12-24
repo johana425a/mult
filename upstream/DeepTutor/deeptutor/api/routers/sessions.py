@@ -131,6 +131,15 @@ async def cancel_session_turns(session_id: str):
     return {"session_id": session_id, "cancelled": cancelled}
 
 
+@router.post("/{session_id}/answer-now")
+async def answer_now(session_id: str):
+    """Stop waiting for the rest of an attached scan and answer with the pages that are there."""
+    from deeptutor.services.session import attachment_reading
+
+    waiting = bool(await get_session_store().list_active_turns(session_id))
+    return {"session_id": session_id, "ended": waiting and attachment_reading.answer_now(session_id)}
+
+
 @router.post("/{session_id}/diagnostics")
 async def upload_session_diagnostics(session_id: str, payload: dict) -> dict[str, Any]:
     """Persist an in-app report and optional screenshot under the workspace."""

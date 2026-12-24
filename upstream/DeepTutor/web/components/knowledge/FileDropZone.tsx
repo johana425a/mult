@@ -6,8 +6,11 @@ import { useTranslation } from "react-i18next";
 import { AlertTriangle, CheckCircle2, FileText, Files, X } from "lucide-react";
 import type { KnowledgeUploadPolicy } from "@/features/knowledge/model/types";
 import {
+  SHOWN_BUT_NOT_TAKEN,
   formatFileSize,
+  leftByAProgram,
   mergeSelectedFiles,
+  pickedPath,
   selectionFileId,
   validateFiles,
   type ValidatedFileSelection,
@@ -234,7 +237,10 @@ export default function FileDropZone({
         type="file"
         multiple
         className="hidden"
-        accept={uploadPolicy.accept}
+        accept={
+          uploadPolicy.accept &&
+          [uploadPolicy.accept, ...SHOWN_BUT_NOT_TAKEN].join(",")
+        }
         onChange={(event) => {
           const picked = Array.from(event.target.files || []);
           event.target.value = "";
@@ -250,7 +256,9 @@ export default function FileDropZone({
         multiple
         className="hidden"
         onChange={(event) => {
-          const picked = Array.from(event.target.files || []);
+          const picked = Array.from(event.target.files || []).filter(
+            (file) => !leftByAProgram(pickedPath(file)),
+          );
           event.target.value = "";
           onChange(mergeSelectedFiles(files, picked));
         }}
@@ -341,7 +349,7 @@ function SelectionSummary({
             </div>
             <div className="min-w-0 flex-1">
               <div className="truncate text-[12px] font-medium text-[var(--foreground)]">
-                {item.file.name}
+                {pickedPath(item.file)}
               </div>
               <div className="mt-1 flex flex-wrap items-center gap-2 text-[10px] uppercase tracking-[0.12em] text-[var(--muted-foreground)]">
                 <span>{item.extension}</span>

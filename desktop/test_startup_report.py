@@ -104,6 +104,27 @@ class BuildReportTests(ReportFixture):
         self.assertEqual(report["services"][0]["holder_kind"], "deepsteam")
         self.assertEqual(report["services"][0]["holder"], "python.exe")
 
+    def test_another_version_that_is_still_open_is_called_deepsteam(self):
+        portal = {"startup": {"ready": False, "reason": "unverified_listener", "missing": [{"service": "portal", "port": 3791}]}}
+        with tempfile.TemporaryDirectory() as folder:
+            older = Path(folder, "DeepSteam-r11.7")
+            for file in ("scripts/portal_runtime.py", "portal/app.py", "runtime/python/python.exe"):
+                (older / file).parent.mkdir(parents=True, exist_ok=True)
+                (older / file).write_text("")
+            program = str(older / "runtime" / "python" / "python.exe")
+            self.psutil(alive={5: 1.0}, listeners=[(3791, 5)], names={5: "python.exe"}, commands={5: [program, "-c", "pass"]})
+            self.assertEqual(runtime.build_report(portal, 1)["services"][0]["holder_kind"], "deepsteam")
+            (older / "portal" / "app.py").unlink()
+            self.assertEqual(runtime.build_report(portal, 1)["services"][0]["holder_kind"], "other", "any other Python")
+
+    def test_a_port_that_windows_set_aside_is_no_question_of_a_folder(self):
+        portal = {"startup": {"ready": False, "reason": "service_exited", "exited": [3796],
+                              "missing": [{"service": "portal", "port": 3791}, {"service": "harness", "port": 3796}]}}
+        with patch.object(runtime, "missing_runtime_file", return_value=None):
+            report = runtime.build_report(portal, 1, log_signals={"harness": ("port_in_use", "LOG_PORT_IN_USE")})
+        self.assertEqual((report["reason"], report["codes"]), ("port_in_use", ["LOG_PORT_IN_USE"]))
+        self.assertEqual(report["services"], [{"service": "harness", "port": 3796, "state": "port_in_use"}])
+
     def test_exited_service_with_a_lock_signal_reports_file_locked(self):
         portal = {"startup": {"ready": False, "reason": "service_exited", "exited": [8011],
                               "missing": [{"service": "deeptutor_api", "port": 8011}, {"service": "deeptutor_ui", "port": 3792}]}}
@@ -161,6 +182,19 @@ class LogSignalTests(ReportFixture):
         marks = runtime._log_marks()
         (logs / "harness.log").write_bytes(b"listen EADDRINUSE: address already in use 127.0.0.1:3796\n")
         self.assertEqual(runtime._log_signals(marks), {"harness": ("port_in_use", "LOG_PORT_IN_USE")})
+
+
+    def test_the_words_of_windows_for_a_port_it_keeps(self):
+        logs = self.state / "logs"
+        logs.mkdir()
+        for said in ("Error: listen EACCES: permission denied 127.0.0.1:3796",
+                     "PermissionError: [WinError 10013] 以一种访问权限不允许的方式做了一个访问套接字的尝试。",
+                     ("ERROR:    [Errno 13] error while attempting to bind on address ('127.0.0.1', 3791): "
+                      "[winerror 10013] an attempt was made to access a socket in a way forbidden by its access permissions")):
+            (logs / "harness.log").write_text(said + "\n", encoding="utf-8")
+            self.assertEqual(runtime._log_signals({}), {"harness": ("port_in_use", "LOG_PORT_IN_USE")}, said)
+        (logs / "harness.log").write_text("Error: EACCES: permission denied, mkdir 'C:/x'\n", encoding="utf-8")
+        self.assertEqual(runtime._log_signals({}), {"harness": ("permission_denied", "LOG_PERMISSION")})
 
 
 class MissingFileTests(unittest.TestCase):

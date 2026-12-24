@@ -10,6 +10,7 @@ import threading
 from typing import Any
 from uuid import uuid4
 
+from deeptutor.services.file_io import _atomic_replace, read_text
 from deeptutor.services.path_service import get_path_service
 from deeptutor.services.provider_registry import (
     api_format_for_provider,
@@ -18,6 +19,7 @@ from deeptutor.services.provider_registry import (
     wire_api_for_provider,
     wire_api_from_api_format,
 )
+from deeptutor.utils.secret_files import seal, unseal
 
 from .embedding_endpoint import (
     is_gemini_native_embedding_endpoint,
@@ -267,15 +269,16 @@ class ModelCatalogService:
         return cls._instances[key]
 
     def load(self) -> dict[str, Any]:
-        loaded = self._read_existing_catalog()
-        if loaded:
+        stored = self._read_existing_catalog()
+        if stored:
+            loaded = unseal(stored)
             catalog = _default_catalog()
             catalog.update({k: v for k, v in loaded.items() if k != "services"})
             catalog["services"].update(loaded.get("services", {}))
             merged_defaults = catalog != loaded
             before = deepcopy(catalog)
             self._normalize(catalog)
-            if merged_defaults or catalog != before:
+            if merged_defaults or catalog != before or seal(stored) != stored:
                 self.save(catalog)
             return catalog
 
@@ -288,7 +291,7 @@ class ModelCatalogService:
         if not self.path.exists() or self.path.stat().st_size == 0:
             return {}
         try:
-            loaded = json.loads(self.path.read_text(encoding="utf-8"))
+            loaded = json.loads(read_text(self.path))
         except (json.JSONDecodeError, UnicodeDecodeError):
             return {}
         return loaded if isinstance(loaded, dict) else {}
@@ -306,11 +309,12 @@ class ModelCatalogService:
             temp_path = Path(temp_name)
             try:
                 with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-                    json.dump(normalized, handle, indent=2, ensure_ascii=False)
+                    json.dump(seal(normalized), handle, indent=2, ensure_ascii=False)
                     handle.write("\n")
                     handle.flush()
                     os.fsync(handle.fileno())
-                os.replace(temp_path, self.path)
+                # Windows refuses it while an answer that begins reads the file.
+                _atomic_replace(temp_path, self.path)
             finally:
                 temp_path.unlink(missing_ok=True)
             return normalized

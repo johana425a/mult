@@ -22,8 +22,9 @@ from deeptutor.agents.research.request_config import (
     build_research_execution_policy,
 )
 from deeptutor.agents.research.utils.citation_manager import CitationManager
-from deeptutor.agents.research.utils.file_sources import shown_name, tidy_markers
-from deeptutor.core.context import UnifiedContext
+from deeptutor.agents.research.utils.citation_markers import tidy_markers
+from deeptutor.agents.research.utils.readings import Reading
+from deeptutor.core.context import Attachment, UnifiedContext
 from deeptutor.core.tool_protocol import ToolResult
 from deeptutor.runtime.agentic import LABEL_UNKNOWN, LabeledStepResult
 from deeptutor.runtime.agentic.labels import classify_label
@@ -221,24 +222,87 @@ async def test_only_text_written_for_the_learner_reaches_the_answer(pipeline, ow
     assert text_of(stream).startswith('\n\n')  # never glued to what stood there before
 
 
-@pytest.mark.parametrize('config,message,said', [
-    ({'mode': 'mimic'}, '照这份试卷出题', '试卷'),
-    ({'mode': 'mimic'}, '[Attached Documents]\n[File: 试卷.pdf - could not be read: EOF marker]\n\n[User Question]\n照这份试卷出题', '没能读出来'),
-    ({'mode': 'custom', 'topic': ''}, '', '想练习的内容')])
-async def test_a_request_to_change_first_is_answered_in_the_conversation(monkeypatch, config, message, said):
+def attached(**files):
+    """What the turn knows of the files of a message: name=text, or name=None when nobody could read it."""
+    rows = [{'id': f'at-{name}', 'name': f'{name}.pdf', 'age': 0, 'note': '' if text else 'could not be read: EOF marker'}
+            for name, text in files.items()]
+    return {'source_entries': rows, 'source_index': {f'at-{name}': text for name, text in files.items() if text}}
+
+
+async def ask_for_a_quiz(monkeypatch, tmp_path, config, message, metadata, made={'response': '题目'}, **more):
     monkeypatch.setattr('deeptutor.services.llm.config.get_llm_config', lambda: LLM)
     monkeypatch.setattr('deeptutor.services.config.load_config_with_main', lambda _name: {})
+    asked = []
+
+    async def run(self, **kwargs):
+        asked.append(kwargs)
+        return made
+    monkeypatch.setattr(quiz.QuestionPipeline, 'run', run)
     stream = StreamBus()
-    context = UnifiedContext(session_id='s', user_message=message, language='zh', config_overrides=config,
-                             runtime=NS(workspace=NS(output_dir='.', temp_dir='.')))
+    context = UnifiedContext(session_id='s', user_message=message, language='zh', config_overrides=config, metadata=metadata,
+                             runtime=NS(workspace=NS(output_dir=str(tmp_path), temp_dir=str(tmp_path))), **more)
     await quiz_capability.DeepQuestionCapability().run(context, stream)
-    assert said in text_of(stream)
+    return stream, asked
 
 
-async def test_a_paper_that_was_partly_read_is_still_used():
-    unreadable = '[File: a.pdf — could not be read: password]'
-    assert quiz_capability._only_unreadable_documents(f'[Attached Documents]\n{unreadable}\n\n[User Question]\nx')
-    assert not quiz_capability._only_unreadable_documents(f'[Attached Documents]\n{unreadable}\n\n[File: b.pdf]\n第一题\n\n[User Question]\nx')
+@pytest.mark.parametrize('config,message,files,said', [
+    ({'mode': 'mimic'}, '', {}, '请附上试卷'),
+    ({'mode': 'mimic'}, '照这份试卷出题', {'试卷': None}, '没能读出来'),
+    ({'mode': 'custom', 'topic': ''}, '', {}, '想练习的内容'),
+    # Whatever a quiz without the handout asks, the learner has not learnt it from there.
+    ({'mode': 'custom'}, '根据这份讲义出 5 道题', {'讲义': None}, '《讲义.pdf》没能读出来'),
+    ({'mode': 'custom'}, '', {'讲义': None}, '所以没有出题')])
+async def test_a_request_to_change_first_is_answered_in_the_conversation(monkeypatch, tmp_path, config, message, files, said):
+    stream, asked = await ask_for_a_quiz(monkeypatch, tmp_path, config, message, attached(**files))
+    assert said in text_of(stream) and not asked
+
+
+async def test_a_paper_that_was_partly_read_is_still_used(monkeypatch, tmp_path):
+    files = attached(封面=None, 试卷='第 1 题：酶的本质是什么？')
+    stream, [asked] = await ask_for_a_quiz(monkeypatch, tmp_path, {'mode': 'mimic', 'max_questions': 4}, '照这份试卷出题', files)
+    assert asked['imitate'] and asked['num_questions'] == 4 and not text_of(stream)
+    assert [source.name for source in asked['sources'].main] == ['试卷.pdf']
+
+
+async def test_photos_of_a_paper_are_a_paper(monkeypatch, tmp_path):
+    photo = Attachment(type='image', filename='试卷.png', base64='AA==')
+    _, [asked] = await ask_for_a_quiz(monkeypatch, tmp_path, {'mode': 'mimic'}, '', attached(), attachments=[photo])
+    assert asked['imitate'] and asked['attachments'] == [photo] and asked['user_message'] == '仿照这份试卷出题。'
+
+
+@pytest.mark.parametrize('message', ['再仿一套，只要选择题', '换成关于糖酵解的，仿照它出 3 道'])
+async def test_one_more_set_follows_the_paper_of_an_earlier_message(monkeypatch, tmp_path, message):
+    files = attached(试卷='第 1 题：酶的本质是什么？')
+    files['source_entries'][0]['age'] = 2
+    files['mastery_topic_source_index'] = {'课本.pdf': '酶是蛋白质。'}
+    stream, [asked] = await ask_for_a_quiz(monkeypatch, tmp_path, {'mode': 'mimic'}, message, files)
+    assert asked['imitate'] and [source.name for source in asked['sources'].main] == ['试卷.pdf'] and not text_of(stream)
+
+
+@pytest.mark.parametrize('age', [None, 1])
+async def test_questions_can_be_pasted_instead_of_a_paper(monkeypatch, tmp_path, age):
+    """"Paste the questions into the message" is what the learner hears when a paper cannot be read."""
+    files = attached(**({} if age is None else {'试卷': None}))
+    for row in files['source_entries']:
+        row['age'] = age
+    pasted = '仿照这道题出题：酶的本质是什么？'
+    stream, [asked] = await ask_for_a_quiz(monkeypatch, tmp_path, {'mode': 'mimic'}, pasted, {**files, 'conversation_context_text': '之前聊过的'})
+    assert asked['imitate'] and asked['user_message'] == pasted and asked['sources'] is None and not text_of(stream)
+    assert asked['conversation_context'] == '之前聊过的'
+    # The model found no question to follow, neither there nor in the conversation.
+    stream, _ = await ask_for_a_quiz(monkeypatch, tmp_path, {'mode': 'mimic'}, '仿照试卷出题', files, made={})
+    assert '把题目直接粘贴到消息里' in text_of(stream)
+
+
+@pytest.mark.parametrize('message,files,more', [
+    ('关于竞争性抑制出 3 道题', {'讲义': None}, {}),  # The subject is known without the file.
+    ('出 3 道题', {'讲义': None}, {'knowledge_bases': ['生化']}),
+    ('', {'讲义': '酶是蛋白质。'}, {})])
+async def test_a_quiz_is_made_when_there_is_something_to_go_by(monkeypatch, tmp_path, message, files, more):
+    _, [asked] = await ask_for_a_quiz(monkeypatch, tmp_path, {'mode': 'custom', 'num_questions': 3}, message, attached(**files), **more)
+    assert asked['num_questions'] == 3 and [source.name for source in asked['sources'].all] == ['讲义.pdf']
+    # Files that were sent without a word are the request.
+    assert asked['user_message'] == (message or '根据我提供的资料出题。')
 
 
 # --- one refused call -------------------------------------------------------
@@ -319,11 +383,11 @@ async def test_sub_topics_that_the_learner_added_are_researched(monkeypatch):
 PROSE = '酶依靠活性中心结合底物，再经过过渡态转化为产物，因此降低反应的活化能，速率显著提高，并受温度和酸碱度的影响。' * 2
 
 
-async def write_part(*replies, title='引言'):
+async def write_part(*replies, title='引言', share=None):
     model, stream = Model(*replies), StreamBus()
     body = await report_pipeline()._stream_report_step(
         system_prompt='s', user_prompt='u', protocol=research._PROTOCOL_REPORT_INTRO, stream=stream, client=model, label='x',
-        call_id_root='x', max_tokens=1000, expected_section_number=1, expected_title=title)
+        call_id_root='x', max_tokens=1000, expected_section_number=1, expected_title=title, share=share)
     assert text_of(stream) == body
     return body, model
 
@@ -368,6 +432,33 @@ async def test_a_part_that_stays_very_short_is_kept_in_the_end():
     assert body == '## 1. 引言\n\n证据不足。' and len(model.requests) == research.DEFAULT_REPORT_STEP_MAX_ATTEMPTS
     with pytest.raises(research.ReportPartError):
         await write_part('``INTRO``\n## 1. 引言\n')
+
+
+LONG, SHORT = '## 1. 引言\n\n' + PROSE, '## 1. 引言\n\n竞争性抑制使 Km 增大，Vmax 不变 [CIT-1-01]；非竞争性抑制使 Vmax 减小。'
+
+
+@pytest.mark.parametrize('second,kept', [
+    (SHORT, SHORT), ('## 1. 引言\n\n' + PROSE * 2, LONG), (('## 1. 引言\n\n竞争性抑制使', 'length'), LONG), ('', LONG), (ProviderError(400), LONG)])
+async def test_a_part_far_above_its_share_is_shortened_once(second, kept):
+    def reply(said):
+        return f'``INTRO``\n{said}' if isinstance(said, str) else said
+    body, model = await write_part(reply(LONG), reply(second), share=60)
+    assert body == kept
+    assert len(model.requests) == 2
+    before, asked = model.requests[1]['messages'][2:]
+    assert before['content'].endswith(LONG) and re.findall('约 ([0-9]+) 字', asked['content']) == ['98', '60']
+
+
+async def test_only_a_part_that_is_far_too_long_is_written_again():
+    for share in (None, 80, 100, 500):
+        assert (await write_part('``INTRO``\n' + LONG, share=share))[0] == LONG
+        assert len((await write_part('``INTRO``\n' + LONG, share=share))[1].requests) == 1
+
+
+@pytest.mark.parametrize('text,length', [
+    ('竞争性抑制使 Km 增大 [CIT-1-01, p3]。', 9), ('Km rises 3.5 fold (https://example.org/a-b).', 5), ('- **酶** | `x`', 2), ('', 0)])
+def test_a_length_is_counted_as_the_learner_counts_it(text, length):
+    assert research._word_count(text) == length
 
 
 async def test_the_conclusion_is_written_from_what_the_sections_say():
@@ -478,35 +569,36 @@ async def read_in_two_parts(tmp_path, *results, path='第一讲.pdf'):
 
 
 async def test_a_lecture_that_was_read_is_a_source_down_to_the_page(tmp_path):
-    read = ToolResult(content='{"ok": true}', metadata={'workspace_document': {'ok': True, 'path': '第一讲.pdf', 'units': PAGES}})
+    read = ToolResult(content='{"ok": true}', metadata={'workspace_document': {'ok': True, 'units': PAGES}}, sources=[{'path': '第一讲.pdf'}])
     pipeline, citations, blocks, outcome = await read_in_two_parts(tmp_path, read, read)
-    assert list(citations.get_all_citations()) == ['CIT-1-01']  # one lecture, one line in the list
-    assert outcome.tool_messages[0]['content'].startswith('[CIT-1-01] ')
+    assert list(citations.get_all_citations()) == ['CIT-0-01', 'CIT-0-02']  # one number for a page, whoever reads it
+    assert outcome.tool_messages[0]['content'].startswith('[CIT-0-01] 《第一讲.pdf》第 3 页\n[CIT-0-02] 《第一讲.pdf》第 4 页\n')
     section = research.ReportSectionPlan('S1', '抑制', '', tuple(rb.block.block_id for rb in blocks))
     evidence = pipeline._render_section_evidence(section=section, blocks=blocks, citations=citations)
-    assert evidence.count('[第 4 页]\n竞争性抑制：Km 增大') == 1 and '[CIT-1-01]' in evidence
+    assert evidence.count('[CIT-0-02] 《第一讲.pdf》第 4 页\n竞争性抑制：Km 增大') == 1
 
     async def outline(**_kwargs):
         return research.ReportOutline(title='酶', sections=(section,))
 
     async def step(*, expected_section_number, expected_title, **_kwargs):
-        return f'## {expected_section_number}. {expected_title}\n\n竞争性抑制使 Km 增大 [CIT-1-01 p4]。{PROSE}[CIT-1]'
+        return f'## {expected_section_number}. {expected_title}\n\n竞争性抑制使 Km 增大 [CIT-0-02 p4]。{PROSE}[CIT-1]'
     pipeline._gen_report_outline, pipeline._stream_report_step = outline, step
     text = await pipeline._write_report(topic='酶', blocks=blocks, citations=citations, stream=StreamBus(), client=None)
-    assert 'Km 增大 [1](#ref-cit-1-01 "citation")（第 4 页）。' in text
+    assert 'Km 增大 [1](#ref-cit-0-02 "citation")。' in text
     assert '未经查证' not in text and '[CIT-' not in text
-    assert re.findall(r'<li id="ref-cit-1-01".*?>第一讲\.pdf<', text)
-    # A report that goes on after an interruption keeps the number of the file.
-    assert await CitationManager('r', cache_dir=tmp_path).file_citation_id_async('block_7', '第一讲.pdf') == 'CIT-1-01'
+    assert re.findall(r'<li id="ref-cit-0-02".*?>《第一讲\.pdf》第 4 页<', text)
+    # A report that goes on after an interruption keeps the numbers.
+    page = Reading('第一讲.pdf', '第一讲.pdf', ('page', '4'), '')
+    assert await CitationManager('r', cache_dir=tmp_path).cite_place_async(page) == 'CIT-0-02'
 
 
 async def test_a_note_is_cited_and_a_file_that_is_still_being_read_is_not(tmp_path):
     pending = ToolResult(content='{"status": "pending"}', metadata={'workspace_document': {'ok': True, 'status': 'running', 'job_id': 'j'}})
     _, citations, _, outcome = await read_in_two_parts(tmp_path, pending, pending)
     assert not citations.get_all_citations() and 'CIT-' not in outcome.tool_messages[0]['content']
-    note = ToolResult(content='Km 增大。', metadata={'workspace_read': {'path': '笔记.md'}})
+    note = ToolResult(content='Km 增大。', metadata={'workspace_read': {'path': 'chat/attachments/s_1/d4c4521650fa_笔记.md'}})
     _, citations, blocks, _ = await read_in_two_parts(tmp_path, note, pending)
-    assert citations.format_citation_for_report('CIT-1-01') == '笔记.md' == shown_name('chat/attachments/s_1/d4c4521650fa_笔记.md')
+    assert citations.format_citation_for_report('CIT-0-01', 'zh') == '《笔记.md》'
     assert blocks[0].block.tool_traces[0].summary == 'Km 增大。'
 
 
@@ -520,17 +612,34 @@ def test_a_marker_is_read_however_a_model_writes_it(written, shown):
     assert tidy_markers('rises [CIT-1-01, pp. 3-4].', {'CIT-1-01'}.__contains__, chinese=False) == 'rises [CIT-1-01] (pp. 3–4).'
 
 
+@pytest.mark.parametrize('written,shown', [
+    ('还受激素调节。[CIT-...]', '还受激素调节。'), ('增大 `[CIT-…]`，不变', '增大，不变'), ('增大 [CIT-x-xx](#ref)。', '增大。'), ('增大 [CIT-?]。', '增大。'),
+    ('[PLAN-...] 增大 [CIT-1-01][CIT-]。', ' 增大 [CIT-1-01]。'), ('检索词 [CITE] 与 [CIT 2024]', '检索词 [CITE] 与 [CIT 2024]')])
+def test_a_marker_copied_from_the_instructions_is_not_shown(written, shown):
+    assert tidy_markers(written, {'CIT-1-01'}.__contains__, chinese=True) == shown
+
+
+@pytest.mark.parametrize('written,shown', [
+    ('增大 [CIT-0-02 p4]。', '增大 [CIT-0-02]。'), ('增大 [CIT-0-02] （第 4 页）。', '增大 [CIT-0-02] （第 4 页）。'), ('增大 [CIT-0-02 《第一讲.pdf》第 4 页]。', '增大 [CIT-0-02]。'),
+    ('增大 [CIT-0-02 第 4 页，表 1]。', '增大 [CIT-0-02]（表 1）。'), ('增大 [CIT-0-02 第 7 页]。', '增大 [CIT-0-02]（第 7 页）。')])
+def test_the_page_that_a_number_stands_for_is_not_said_twice(written, shown):
+    places = {'CIT-0-02': '第 4 页'}
+    assert tidy_markers(written, places.__contains__, chinese=True, place_of=places.get) == shown
+    assert tidy_markers('[CIT-0-02, p. 4]', places.__contains__, chinese=False, place_of=lambda _id: 'page 4') == '[CIT-0-02]'
+
+
 async def test_a_long_lecture_can_be_read_past_its_first_pages():
     pipeline, readers = report_pipeline(), {'workspace_read': 'text', 'workspace_document_read': 'pages'}
     pipeline.registry = Registry(**readers)
     assert set(pipeline._block_tool_names()) == set(readers)
 
 
-async def test_a_length_that_was_asked_for_is_shared_out():
-    pipeline, seen = report_pipeline(), []
+async def parts_of_a_short_report(pipeline):
+    """What the model is told for the introduction, a section and the conclusion of a report of 800 words."""
+    told = []
 
-    async def step(*, user_prompt, **_kwargs):
-        seen.append(user_prompt.splitlines()[-1])
+    async def step(*, system_prompt, user_prompt, share, **_kwargs):
+        told.append((system_prompt, user_prompt, share))
         return ''
     pipeline._stream_report_step = step
     sections = [{'title': '抑制', 'block_ids': []}, {'title': '判断', 'block_ids': []}]
@@ -539,6 +648,20 @@ async def test_a_length_that_was_asked_for_is_shared_out():
     await pipeline._write_intro(**given)
     await pipeline._write_section(section=outline.sections[0], section_index=1, section_count=2, section_number=2, blocks=[], citations=None, **given)
     await pipeline._write_conclusion(section_bodies=['x'], section_number=4, **given)
+    return told
+
+
+@pytest.mark.parametrize('language,rule,wrong', [('zh', '教科书', '出处照常注明'), ('en', 'textbook', 'cite as usual')])
+async def test_no_part_of_a_report_is_asked_for_a_source_that_it_was_not_given(language, rule, wrong):
+    # Asked for its sources, the introduction, which gets none, named a textbook from memory.
+    for system, user, _share in await parts_of_a_short_report(research.ResearchPipeline(language=language, runtime_config={})):
+        assert rule in system and rule in user.splitlines()[-1] and wrong not in user
+
+
+async def test_a_length_that_was_asked_for_is_shared_out():
+    told = await parts_of_a_short_report(report_pipeline())
+    seen = [user.splitlines()[-1] for _system, user, _share in told]
+    assert all(f'部分约 {share} 字' in line for line, (_system, _user, share) in zip(seen, told, strict=True))
     assert ['约 800 字' in line and re.findall('部分约 ([0-9]+) 字', line) for line in seen] == [['130'], ['270'], ['130']]
 
 
@@ -548,6 +671,14 @@ async def test_a_length_that_was_asked_for_is_shared_out():
 def test_only_a_length_that_was_asked_for_counts(topic, said, length):
     assert research._asked_length(topic, {'length': said, 'sections': []}) == length
     assert research._asked_length(topic, [{'title': 'x'}]) is None
+
+
+def test_a_length_stays_when_the_topic_was_put_in_other_words():
+    pipeline, plan = report_pipeline(), {'title': '酶', 'length': 800, 'sections': [{'title': '抑制'}]}
+    topic = '接下来我会重点研究酶的活性中心和两类抑制剂。'
+    assert pipeline._parse_report_outline(topic, plan, []).length is None
+    pipeline._wishes = '- 写一份约 800 字的报告：酶如何工作'
+    assert pipeline._parse_report_outline(topic, plan, []).length == 800
 
 
 async def test_a_search_that_is_switched_off_is_no_lookup(monkeypatch):

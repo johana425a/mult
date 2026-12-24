@@ -467,6 +467,32 @@ it("migrates a legacy MinerU cloud selection to local from document parsing with
   expect(settings.hasUnsavedChanges).toBe(false);
 });
 
+it("does not offer a MinerU that this DeepSteam does not have", async () => {
+  resources["document-parsing"] = {
+    engine: "mineru",
+    engines: {},
+    available_engines: [
+      { id: "text_only", name: "Built-in local", available: true },
+      { id: "mineru", name: "MinerU", available: false },
+    ],
+    readiness: { text_only: { ready: true } },
+    installable: [],
+    mineru: { api_token_set: false },
+  };
+  const view = render(<App page="document-parsing" />);
+  await ready();
+  expect(
+    await screen.findByText("The built-in reader reads your documents instead."),
+  ).toBeVisible();
+  expect(screen.queryByText("CLI path")).toBeNull();
+  expect(screen.queryByText("Download models")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Choose the built-in reader" }));
+  expect(screen.queryByRole("button", { name: /^MinerU/ })).toBeNull();
+  view.rerender(<App page="" />);
+  await act(() => settings.applyCatalog());
+  expect(resources["document-parsing"].engine).toBe("text_only");
+});
+
 it("allows incomplete model drafts but blocks Apply before writing any live settings", async () => {
   render(<App />);
   await ready();
