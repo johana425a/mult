@@ -1,14 +1,18 @@
-# DeepSteam r11.9 Super（2026.12.23-r11.9super）
+# DeepSteam r11.9.1 Super（2026.12.24-r11.9.1super）
 
 [中文](#中文) · [日本語](#日本語) · [English](#english-summary)
 
 ## 中文
 
-r11.9 Super 是 r11.7 之后第一个公开的版本。r11.8 和 r11.8.1 没有公开，它们的改动都在这一版里。
+r11.9.1 Super 是 r11.7 之后第一个公开的版本。r11.8、r11.8.1 和 r11.9 Super 只做过草稿，没有公开，它们的改动都在这一版里。
 
 **这是预发布版。** 安装、升级和卸载在 GitHub 的 Windows 机器上自动测试过，还没有在家用电脑上装过。稳定版仍然是 r11.6.8。
 
 ### 和 r11.7 相比，最大的变化
+
+**别的网站碰不到你的资料**
+
+- 软件开着的时候，在同一台电脑的浏览器里打开的网站，以前有办法读到、改掉甚至删掉你的对话和资料。现在 DeepSteam 只回应自己的页面。r11.7 也有这个漏洞，所以建议尽快换成这一版。
 
 **讲得更准**
 
@@ -17,11 +21,13 @@ r11.9 Super 是 r11.7 之后第一个公开的版本。r11.8 和 r11.8.1 没有�
 - 出好的题会再解一遍。参考答案有错就先改好，改不好的题会去掉，并告诉你去掉了几道。
 - 出题和写报告时，不会把没看过的教材写成出处。出题时如果没有打开过任何资料，会写明题目是模型凭自己的知识出的。
 - 公式能完整显示，太长的公式可以左右滑动。
+- 教你“逐项对照原文”这样的做题步骤，不会再被误标成“未经查证”。
 - “37~42 ℃，pH 5~9”这样的范围会照原样显示。以前一行里有两个“~”，中间的字会被划掉。
 
 **资料读得全**
 
 - 长 PDF、Word、电子书和扫描件，会从头到尾读一遍并记下笔记，扫描的文字只识别一次。之后提问只翻用得到的几页，你说“读全文”时就读全文。
+- 后来放进工作区文件夹的资料，再问的时候就能看到。以前只在第一次列一遍文件夹，之后一直用那份旧名单：新放进去的会说“没有看到”，删掉的却还在。
 - 上课时选好的资料打不开，老师会当场再读一次。还是不行，就告诉你原因和文件的位置。
 - 以前读每个文件都先占 512 MB 内存，电脑内存紧张时，好好的文件会被说成“损坏”。现在文件多大就占多少。
 - 把文件夹连到知识库时，只复制讲义这类资料。录像、录音、压缩包和程序留在原处，不再占满硬盘。
@@ -48,7 +54,7 @@ r11.9 Super 是 r11.7 之后第一个公开的版本。r11.8 和 r11.8.1 没有�
 - 阅读资料超过 200 份，或者资料组超过 100 个时，更早的也会列出来。以前看不到也搜不到，像丢了一样。
 - 题库里有几千道题时，在提问框里挑题不再卡住。以前打开选择窗口要停好几秒，每勾一道题又要停几秒。
 - 互动课做到一半删掉，正在写的那一页会马上停下，不会写完再收费。
-- 互动课里，图上画了线或箭头的那一页，不会再因为图的高度差了零点几就整页重写。以前常常要多花一两次钱，还可能把图丢掉。
+- 互动课里，图上画了线或箭头的那一页，不会再因为图的高度差了零点几就整页重写。以前常常要多花一两次钱，还可能把图丢掉。路线图里两个框只是挨在一起，也不会再被换成一页文字。
 
 **关掉软件也不怕**
 
@@ -86,7 +92,7 @@ r11.9 Super 是 r11.7 之后第一个公开的版本。r11.8 和 r11.8.1 没有�
 
 ### 安装和升级
 
-1. 下载 `DeepSteam-Setup-2026.12.23-r11.9super-x64.exe`，约 1 GB。需要 64 位的 Windows 10 或 11。
+1. 下载 `DeepSteam-Setup-2026.12.24-r11.9.1super-x64.exe`，约 1 GB。需要 64 位的 Windows 10 或 11。
 2. 退出正在运行的旧版，再运行安装程序。还没有代码签名，所以 Windows 可能会拦一下：点“更多信息”，再点“仍要运行”。
 3. 打开新版。
 
@@ -96,7 +102,7 @@ r11.9 Super 是 r11.7 之后第一个公开的版本。r11.8 和 r11.8.1 没有�
 
 **只有一样东西要重新填：** MCP 服务器设置里写的令牌（token）。API 密钥和 ChatGPT 登录会一起带过来。
 
-**请不要安装 r11.8 和 r11.8.1 的草稿。** 它们从旧版搬记录之后，对话会打不开。这一版已经修好了。
+**请不要安装 r11.8 和 r11.8.1 的草稿。** 它们从旧版搬记录之后，对话会打不开。这一版已经修好了。r11.9 Super 的草稿也不用装，它的内容这一版里都有。
 
 ### 还没有修好的
 
@@ -104,6 +110,8 @@ r11.9 Super 是 r11.7 之后第一个公开的版本。r11.8 和 r11.8.1 没有�
 - 旧版里已经排好计划的书，点“强制重新生成”仍然照旧的计划写。想按新的字数和要求写，请新建一本书。
 - 模型公司限制使用次数时，聊天里还看不到什么时候恢复。
 - 有的模型看不了图，软件却不知道，例如经 OpenRouter 用 glm-4.6 或 kimi-k2。给它发过图片以后，这个对话后面的问题都会失败。新开一个对话，或者换一个能看图的模型就行。
+- 问整本扫描教材里的内容，第一次要先识别文字，可能要等几分钟。同一页以后再问就快了。
+- 让它“画个图”时，有时会用文字和符号拼出一张，不是真正的图片。
 - 做互动课时说好要几页幻灯片，内容放不下的那一页会分成两页，所以可能多出一页。
 - 电脑上的代理软件关掉以后，提问会提示“网络刚才断开了一下”，点“继续”也没有用，其实是连不上模型。这时请先检查代理和网络。
 - 正在等模型回答的那一刻软件被强行关掉，这一次提问可能会多收一次费。
@@ -122,10 +130,12 @@ r11.9 Super 是 r11.7 之后第一个公开的版本。r11.8 和 r11.8.1 没有�
 
 ## 日本語
 
-r11.7 の公開後に `main` へ入った変更をすべて含む版です。r11.8 と r11.8.1 は公開していません。
+r11.7 の公開後に `main` へ入った変更をすべて含む版です。r11.8、r11.8.1、r11.9 Super は下書きだけで、公開していません。
 
 **プレリリースです。** ビルド、新規インストール、旧版からの引き継ぎ、アンインストールは、GitHub Actions の Windows 環境で自動確認しています。家庭のパソコンでは確認していません。安定版は引き続き r11.6.8 です。
 
+- **ほかのウェブサイトから守る**　DeepSteam が動いている間は、同じパソコンのブラウザーで開いたウェブサイトが、会話や資料を読み、変更し、削除できました。r11.7 にもある問題です。DeepSteam 自身のページにだけ答えるようにしました（[ADR 0017](https://github.com/johana425a/mult/blob/main/docs/adr-0017-host-permission-owner.md)）。
+- **後から入れた資料**　ワークスペースのフォルダーに後から入れた資料が、一覧に出ませんでした。質問のたびにフォルダーを見直します（[ADR 0092](https://github.com/johana425a/mult/blob/main/docs/adr-0092-a-task-with-many-files.md)）。
 - **正しい説明**　同じモデルに直接聞くと正しいのに、DeepSteam の中では間違える原因を三つ直しました（[ADR 0093](https://github.com/johana425a/mult/blob/main/docs/adr-0093-a-question-is-read-before-it-is-answered.md)）。回答と問題は、書き終えた後に同じモデルがもう一度確かめます（[ADR 0098](https://github.com/johana425a/mult/blob/main/docs/adr-0098-an-answer-is-read-again.md)、[ADR 0095](https://github.com/johana425a/mult/blob/main/docs/adr-0095-a-question-is-read-again.md)）。
 - **資料を一度だけ、最後まで読む**　どの機能も同じ読み取り結果とメモを使い、文字認識も一度だけです（[ADR 0103](https://github.com/johana425a/mult/blob/main/docs/adr-0103-one-reading-of-a-document.md)、[ADR 0099](https://github.com/johana425a/mult/blob/main/docs/adr-0099-plans-from-whole-materials.md)）。
 - **頼んだとおりの本**　学習者の言葉、章の長さ、言語が、書くすべての段階に届きます（[ADR 0109](https://github.com/johana425a/mult/blob/main/docs/adr-0109-a-book-in-the-words-of-whoever-asked.md)）。
@@ -141,4 +151,4 @@ r11.8 と r11.8.1 の下書きは使わないでください。旧版から引�
 
 ## English summary
 
-Pre-release of DeepSteam r11.9 Super for Windows 10/11 x64, the first public version after r11.7. It fixes three causes of wrong explanations that the same model did not give when asked directly, reads every material once and to its end, writes books in the length, language and form that was asked for, no longer sends outdated state with every question, and goes on with reading, books, uploads and memory updates after the app was closed or killed. One part of the app now makes every connection to a model, and 24 services of the settings list that never took a question, such as AiHubMix, StepFun and Ollama, now do. Installing and starting go on when a virus scanner holds a new file open for a moment, and when the computer is slow. Learning records, chats, workspaces, settings, API keys and the ChatGPT sign-in come over from r11.6.8, r11.7 or r11.8.1 on first launch; the older installation stays unchanged. Tokens in MCP server settings must be entered again. Do not install the drafts of r11.8 and r11.8.1. Not yet checked on a home computer, nor with Claude, Gemini, Azure or a ChatGPT account.
+Pre-release of DeepSteam r11.9.1 Super for Windows 10/11 x64, the first public version after r11.7. While an older version runs, a website that is open in a browser on the same computer can read, change and delete chats and materials; this version answers its own pages only. It lists a workspace folder as it is now, not as it was the first time. It also fixes three causes of wrong explanations that the same model did not give when asked directly, reads every material once and to its end, writes books in the length, language and form that was asked for, no longer sends outdated state with every question, and goes on with reading, books, uploads and memory updates after the app was closed or killed. One part of the app now makes every connection to a model, and 24 services of the settings list that never took a question, such as AiHubMix, StepFun and Ollama, now do. Installing and starting go on when a virus scanner holds a new file open for a moment, and when the computer is slow. Learning records, chats, workspaces, settings, API keys and the ChatGPT sign-in come over from r11.6.8, r11.7 or r11.8.1 on first launch; the older installation stays unchanged. Tokens in MCP server settings must be entered again. Do not install the drafts of r11.8, r11.8.1 and r11.9 Super. Not yet checked on a home computer, nor with Claude, Gemini, Azure or a ChatGPT account.
