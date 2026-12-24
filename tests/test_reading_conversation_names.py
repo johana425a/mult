@@ -51,8 +51,8 @@ def test_the_older_files_and_groups_are_listed_too(monkeypatch, tmp_path):
         library = await reading.list_library_materials(search="", status=None, library_filter="all")
         assert len(library["materials"]) == library["counts"]["all"] == 203
         assert library["materials"][-1]["title"] == "讲义 0"
-        assert len((await reading.list_workspaces(search=""))["workspaces"]) == 103
-        assert len((await reading.list_workspace_index())["collections"]) == 103
+        assert len(reading.list_workspaces(search="")["workspaces"]) == 103
+        assert len(reading.list_workspace_index()["collections"]) == 103
 
     asyncio.run(scenario())
     assert len(catalog.list_materials(limit=50, offset=200)) == 3

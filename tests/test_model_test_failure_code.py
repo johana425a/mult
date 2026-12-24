@@ -12,6 +12,7 @@ import httpx
 import openai
 
 from deeptutor.services.config import test_runner
+from deeptutor.services.config.model_catalog import get_model_catalog_service
 from deeptutor.services.config.pasted_values import clean_address, clean_key
 from deeptutor.services.config.test_runner import ConfigTestRunner, TestRun, connection_failure_code
 from deeptutor.services.llm.exceptions import LLMAPIError
@@ -156,6 +157,8 @@ class ModelTestFailureCodeTests(unittest.TestCase):
             patch.dict("os.environ", {"NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}),
             patch("deeptutor.services.config.loader.get_agent_params", return_value={}),
         ):
+            # As the settings page does it: what was pasted is cleaned there.
+            catalog = get_model_catalog_service().resolve_connections(catalog)
             ConfigTestRunner()._run_sync(run, catalog)
         return run.events[-1], asked
 
