@@ -27,11 +27,13 @@ import importlib.metadata
 import io
 import json
 import logging
+import math
 import os
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import posixpath
 import re
 import stat
+import statistics
 import sys
 import time
 from typing import Any, NamedTuple
@@ -602,21 +604,246 @@ def _exponents(spans: list[dict[str, Any]]) -> list[tuple[str, str, str, str]]:
     return result
 
 
+class PageLine(NamedTuple):
+    """One line of a PDF page: its place when it is held upright, and its box on the page."""
+    text: str
+    left: float
+    top: float
+    right: float
+    bottom: float
+    size: float
+    turn: int
+    box: tuple[float, float, float, float]
+
+
+class PageRow(NamedTuple):
+    """Lines that stand beside each other: the cells of a table, or the words of a justified line."""
+    left: float
+    top: float
+    right: float
+    bottom: float
+    cells: list[PageLine]
+
+    @property
+    def phrases(self) -> list[str]:
+        """What stands together in the row; only a wide space parts two cells of a table."""
+        found = [self.cells[0].text]
+        for before, cell in zip(self.cells, self.cells[1:]):
+            if cell.left - before.right < 1.5 * before.size:
+                found[-1] += " " + cell.text
+            else:
+                found.append(cell.text)
+        return found
+
+    @property
+    def says_something(self) -> bool:
+        """Four words, or eight Chinese characters: part of a sentence rather than a label or a number."""
+        return any(len(re.findall(r"[^\W\d_]{2,}", text)) >= 4
+                   or len(re.findall(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]", text)) >= 8 for text in self.phrases)
+
+
+_LIST_NUMBER = re.compile(r"\W*(?:\d{1,3}(?:\.\d{1,3})*)?\W*")
+
+
+def held_upright(box: Any, turn: int) -> tuple[float, float, float, float]:
+    """The box of a text that runs ``turn`` quarters to the left, after its page was turned back."""
+    left, top, right, bottom = box
+    return ((left, top, right, bottom), (-bottom, left, -top, right),
+            (-right, -bottom, -left, -top), (top, -right, bottom, -left))[turn]
+
+
+def _page_row(cells: list[PageLine]) -> PageRow:
+    return PageRow(min(cell.left for cell in cells), min(cell.top for cell in cells),
+                   max(cell.right for cell in cells), max(cell.bottom for cell in cells), cells)
+
+
+def _at_one_height(one: PageLine, other: PageLine) -> bool:
+    shared = min(one.bottom, other.bottom) - max(one.top, other.top)
+    return shared >= 0.5 * min(one.bottom - one.top, other.bottom - other.top) > 0
+
+
+def page_runs(blocks: list[dict[str, Any]]) -> tuple[list[list[PageRow]], int]:
+    """The rows of a page as they were written, cut where the writing goes back up, and how the page is turned.
+
+    A column is one run, and so is a cell of a table over several lines.
+    """
+    written = [("".join(span["text"] for span in line["spans"]).strip(), line)
+               for block in blocks for line in block.get("lines", ())]
+    lines = [(text, line["bbox"], max(span["size"] for span in line["spans"]),
+              round(math.atan2(-line["dir"][1], line["dir"][0]) / (math.pi / 2)) % 4) for text, line in written if text]
+    letters: Counter[int] = Counter()
+    for text, _, _, turn in lines:
+        letters[turn] += len(text)
+    most = max(letters, key=lambda turn: letters[turn], default=0)
+    rows: list[list[PageLine]] = []
+    for text, box, size, turn in lines:
+        line = PageLine(text, *held_upright(box, turn), size, turn, held_upright(box, most))
+        before = rows[-1][-1] if rows else None
+        if before and before.turn == turn and _at_one_height(before, line) and line.left >= before.right - 0.3 * size:
+            rows[-1].append(line)
+        else:
+            rows.append([line])
+    runs: list[list[PageRow]] = []
+    for row in map(_page_row, rows):
+        last = runs[-1][-3:] if runs else []
+        if (last and last[-1].cells[0].turn == row.cells[0].turn
+                and row.top > last[-1].top and row.top + row.bottom > last[-1].top + last[-1].bottom
+                and row.left < max(item.right for item in last) and row.right > min(item.left for item in last)):
+            runs[-1].append(row)
+        else:
+            runs.append([row])
+    return runs, most
+
+
+def _cells_over_lines(runs: list[list[PageRow]]) -> set[int]:
+    """The runs that go on with a table whose cells take several lines each.
+
+    Its rows show the same places again and again; the columns of a text are
+    passed only once, or they are long.
+    """
+    bands: list[list[int]] = []
+    for number, run in enumerate(runs):
+        before = runs[number - 1] if bands else None
+        if (before and run[0].cells[0].turn == before[0].cells[0].turn and run[0].left >= max(row.right for row in before) - 1
+                and _at_one_height(before[0].cells[0], run[0].cells[0])):
+            bands[-1].append(number)
+        else:
+            bands.append([number])
+    found: set[int] = set()
+    for upper, lower in zip(bands, bands[1:]):
+        if (len(upper) == len(lower) >= 2 and runs[lower[0]][0].top > runs[upper[0]][0].top
+                and all(len(runs[number]) <= 8 for number in upper + lower)
+                and all(abs(runs[one][0].left - runs[other][0].left) < 3 for one, other in zip(upper, lower))):
+            found.update(range(upper[0] + 1, lower[-1] + 1))
+    return found
+
+
+def _goes_on(rows: list[PageRow], first: PageRow) -> bool:
+    """Whether a run begins beside a row of the table that was written just before it."""
+    def cells(row: PageRow) -> int:
+        phrases = row.phrases
+        return len(phrases) - (len(phrases) > 1 and bool(_LIST_NUMBER.fullmatch(phrases[0])))
+
+    return any(row.right <= first.left + 1 and _at_one_height(row.cells[-1], first.cells[0])
+               and cells(row) + cells(first) > 2 for row in rows)
+
+
+def page_parts(runs: list[list[PageRow]]) -> list[list[list[PageRow]]]:
+    """The runs of a page that belong together, in the order in which they were written.
+
+    The cells of a table are one part, to be laid out in rows again, and so are
+    the labels of a drawing. The columns of a text stay apart.
+    """
+    table_cells = _cells_over_lines(runs)
+    parts: list[list[list[PageRow]]] = []
+    table = labels = False
+    for number, run in enumerate(runs):
+        only_labels = not any(row.says_something for row in run)
+        if parts and parts[-1][-1][0].cells[0].turn == run[0].cells[0].turn:
+            near = [row for part in parts[-1][-3:] for row in part[-8:]]
+            goes_on = number in table_cells or _goes_on(near, run[0])
+            next_row = table and run[0].top > max(row.top for row in near) and len(run[0].phrases) > 1
+            if goes_on or next_row or labels and only_labels:
+                parts[-1].append(run)
+                table, labels = table or goes_on, labels and only_labels
+                continue
+        parts.append([run])
+        table, labels = False, only_labels
+    return parts
+
+
+def _torn(run: list[PageRow], other: list[PageRow]) -> bool:
+    """Whether reading the page row by row would put ``other`` between the lines of a text."""
+    boxes = [(cell.box, row.says_something) for row in other for cell in row.cells]
+    if (max(box[3] for box, _ in boxes) - min(box[1] for box, _ in boxes) < 1.5 * (run[0].bottom - run[0].top)
+            or all(re.fullmatch(r"\d+", cell.text) for row in other for cell in row.cells)):
+        return False  # a single line, or the numbers beside the lines of a manuscript
+    found = texts = 0
+    for row in run:
+        if not row.says_something:
+            continue
+        left, top, right, bottom = (pick(cell.box[side] for cell in row.cells) for side, pick in enumerate((min, min, max, max)))
+        beside = [text for box, text in boxes if (right <= box[0] + 1 or box[2] <= left + 1)
+                  and min(bottom, box[3]) - max(top, box[1]) >= 0.2 * min(bottom - top, box[3] - box[1])]
+        found += bool(beside)
+        texts += any(beside)
+    return found >= 3 or texts >= 2
+
+
+def _by_place(runs: list[list[PageRow]]) -> list[PageRow]:
+    """The rows of several runs together, as they stand on the page."""
+    rows: list[list[PageLine]] = []
+    for line in sorted((cell for run in runs for row in run for cell in row.cells), key=lambda cell: cell.top + cell.bottom):
+        for row in reversed(rows[-3:]):
+            if _at_one_height(row[0], line) and all(line.left >= cell.right - 1 or line.right <= cell.left + 1 for cell in row):
+                row.append(line)
+                break
+        else:
+            rows.append([line])
+    return [_page_row(sorted(row, key=lambda cell: cell.left)) for row in rows]
+
+
+def _laid_out(rows: list[PageRow]) -> str:
+    """The rows of one part as text; the cells of a table stand below each other."""
+    edge = min(row.left for row in rows)
+    letter = statistics.median(sum(cell.right - cell.left for cell in row.cells) / sum(len(cell.text) for cell in row.cells)
+                               for row in rows) or 1.0
+    written: list[str] = []
+    for before, row in zip([None, *rows], rows):
+        text = ""
+        for last, cell in zip([None, *row.cells], row.cells):
+            if last and cell.left - last.right < 1.5 * last.size:
+                text += " " * max(1, round((cell.left - last.right) / letter))
+            else:
+                text = text.ljust(max(round((cell.left - edge) / letter), len(text) + 2 if last else 0))
+            text += cell.text
+        if before and row.top - before.bottom > 0.5 * (row.bottom - row.top):
+            written.append("")
+        written.append(text)
+    return "\n".join(written)
+
+
+def _as_written(parts: list[list[list[PageRow]]]) -> str:
+    """The parts of a page one after the other; the order of a paper goes down one column, then down the next."""
+    text = ""
+    for part in parts:
+        if text:
+            # A sentence often goes on in the next column.
+            text += "\n" if re.search(r"[\w,\-\u00ad，、]$", text) else "\n\n"
+        text += _laid_out(part[0] if len(part) == 1 else _by_place(part))
+    return text
+
+
 def page_text(page: Any, *, sort: bool = True) -> str:
     """The text of a PDF page as it is seen, with its exponents and signs.
 
     The plain text layer says "106" for 10⁶ and gives the letters of the font
-    Symbol as private characters.
+    Symbol as private characters. ``sort`` asks for the page row by row, so that
+    a table keeps its rows. Where that would mix the lines of two columns, or
+    tear a line at its formula, the page is read as it was written instead.
     """
     import pymupdf
 
-    text = page.get_text("text", sort=sort) or ""
+    layer = page.get_textpage(flags=pymupdf.TEXTFLAGS_TEXT)
+    blocks = page.get_text("dict", textpage=layer)["blocks"]
+    text = page.get_text("text", textpage=layer) or ""
     if not text.strip():
         return text
+    if sort:
+        runs, turn = page_runs(blocks)
+        parts = page_parts(runs)
+        apart = turn or any(_torn(run, other) for part in parts for beside in parts if beside is not part
+                            for run in part if any(row.says_something for row in run) for other in beside)
+        if not apart:
+            text = page.get_text("text", sort=True, textpage=layer) or ""
+            whole = "".join(text.split())
+            apart = any("".join(cell.text.split()) not in whole for run in runs for row in run if row.says_something
+                        for cell in row.cells)
+        if apart:
+            text = _as_written(parts)
     signs = dict(_BRACKET_PIECES)
     exponents: Counter[tuple[str, str, str, str]] = Counter()
-    keep = pymupdf.TEXT_PRESERVE_LIGATURES | pymupdf.TEXT_PRESERVE_WHITESPACE
-    for block in page.get_text("dict", flags=keep)["blocks"]:
+    for block in blocks:
         for line in block.get("lines", ()):
             exponents.update(_exponents(line["spans"]))
             for span in line["spans"]:
