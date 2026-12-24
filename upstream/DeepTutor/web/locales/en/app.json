@@ -6225,5 +6225,6 @@
   "Re-index complete": "Re-index complete",
   "CLI apps cannot be installed on Windows": "CLI apps cannot be installed on Windows",
   "They are built for Linux and macOS. To give the chat more tools, connect an MCP service.": "They are built for Linux and macOS. To give the chat more tools, connect an MCP service.",
-  "The app was closed before this was ready. Try again.": "The app was closed before this was ready. Try again."
+  "The app was closed before this was ready. Try again.": "The app was closed before this was ready. Try again.",
+  "Only DeepSteam's own pages": "Only DeepSteam's own pages"
 }
