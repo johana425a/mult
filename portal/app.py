@@ -1566,7 +1566,9 @@ async def generate_lesson(lesson_id, resume=False, frozen_provider=None, retry_f
                 raise ValueError('The classroom service did not return a generation job ID.')
             store.update('lessons', lesson_id, job_id=job_id, job_attempt_id=result.get('attemptId'), progress='Generating classroom', updated_at=now())
         transport_errors = 0
-        for _ in range(360):
+        # A long lesson, or one whose service makes it wait, takes more than half an hour. The
+        # classroom service says itself when nobody works on the task any more (interrupted).
+        while True:
             if lesson_deleting(lesson_id):
                 return
             try:
@@ -1583,11 +1585,11 @@ async def generate_lesson(lesson_id, resume=False, frozen_provider=None, retry_f
             state = str(result.get('status', '')).lower()
             message = str(result.get('message') or result.get('step') or state)
             recovery = str(result.get('recoveryMessage') or result.get('error') or message)
-            store.update('lessons', lesson_id, progress=message[:1200],
+            store.update('lessons', lesson_id, progress=message[:1200], error=None,
                          **({'job_attempt_id': result['attemptId']} if result.get('attemptId') else {}),
                          retryable=int(result.get('retryable') is True), updated_at=now())
             if state == 'interrupted':
-                recovery = ('The material scope and original task parameters were saved. Use Regenerate from original materials to retry from the beginning; this may use additional quota.'
+                recovery = ('The material, the settings and what the model has already written were saved. Go on with this classroom to have only the rest written.'
                             if result.get('retryable') is True else
                             'This legacy task lacks complete recovery inputs. Select materials again to generate. Saved content remains preserved.')
                 store.update('lessons', lesson_id, status='interrupted',
@@ -1640,7 +1642,6 @@ async def generate_lesson(lesson_id, resume=False, frozen_provider=None, retry_f
                 store.update('lessons', lesson_id, status='ready', classroom_id=cid, classroom_url=OM_URL + '/classroom/' + cid, progress=READY_PROGRESS, warning=warning_text, tts_coverage=json.dumps(coverage, ensure_ascii=False) if coverage is not None else None, review_required=0, source_fidelity=None, error=None, updated_at=now())
                 return
             await asyncio.sleep(5)
-        store.update('lessons', lesson_id, status='awaiting_reconnect', progress='This monitoring interval ended; failure has not been established. The job ID was preserved so the original task can be checked again.', updated_at=now())
     except asyncio.CancelledError:
         raise
     except Exception as exc:
@@ -1691,7 +1692,7 @@ async def retry_lesson(lesson_id: str, value: RetryLessonInput):
             provider.update(tts_provider='windows-system-tts', tts_model='system-speech', tts_voice='auto')
         else:
             provider.update(tts_provider='openai-tts', **{key: config.get(key) for key in ('tts_base_url', 'tts_model', 'tts_voice', 'tts_api_key')})
-        store.update('lessons', lesson_id, status='generating', progress='Resubmitting the original task...', updated_at=now())
+        store.update('lessons', lesson_id, status='generating', progress='Resubmitting the original task...', error=None, recovery_message=None, updated_at=now())
         launch(generate_lesson(lesson_id, resume=True, frozen_provider=provider, retry_from=value.attempt_id), lesson_id)
         return lesson_public(store.get('lessons', lesson_id))
 

@@ -25,6 +25,8 @@ const runtimeGlobal = globalThis as typeof globalThis & {
 const runtime = runtimeGlobal.__deepsteamClassroomJobRuntime ??= {
   id: randomUUID(), locks: new Map(),
 };
+/** The attempts that this program is at work on (classroom-job-runner.ts). */
+const runnerGlobal = globalThis as typeof globalThis & { __deepsteamClassroomRunners?: Map<string, Promise<void>> };
 export const CLASSROOM_JOB_LEASE_MS = 90_000;
 export const CLASSROOM_JOB_HEARTBEAT_MS = 10_000;
 
@@ -163,6 +165,8 @@ function recoverableInput(input: GenerateClassroomInput): RecoverableInput | und
 function lostOwner(job: ClassroomGenerationJob): boolean {
   if (!job.execution) return true; // Legacy pending jobs have no resumable owner.
   const owner = job.execution;
+  // This program is at work on it. A computer that slept gave no sign for hours either.
+  if (owner.ownerId === runtime.id && runnerGlobal.__deepsteamClassroomRunners?.has(`${job.id}:${owner.attemptId}`)) return false;
   if (owner.ownerId !== runtime.id) {
     if (owner.ownerPid === process.pid) return true; // PID reuse is not ownership.
     try { process.kill(owner.ownerPid, 0); }

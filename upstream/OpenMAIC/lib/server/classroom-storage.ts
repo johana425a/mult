@@ -7,6 +7,7 @@ import type { NextRequest } from 'next/server';
 import type { Scene, Stage } from '@/lib/types/stage';
 import { createLogger } from '@/lib/logger';
 import { withClassroomWrite } from './classroom-lifecycle';
+import { replaceFile } from './replace-file';
 
 const log = createLogger('ClassroomStorage');
 
@@ -75,7 +76,7 @@ export async function writeJsonFileAtomic(filePath: string, data: unknown) {
   const tempFilePath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
   const content = JSON.stringify(data, null, 2);
   await fs.writeFile(tempFilePath, content, 'utf-8');
-  await fs.rename(tempFilePath, filePath);
+  await replaceFile(tempFilePath, filePath);
 }
 
 /**

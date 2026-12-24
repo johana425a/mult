@@ -16,6 +16,7 @@ import {
   expandGeneratedSlidePages,
   layoutGeneratedSlidePages,
   isAbortError,
+  LESSON_WAITS,
   PBLGenerationError,
   plotElement,
   plotOf,
@@ -24,6 +25,7 @@ import {
   type AgentInfo,
   type GeneratedSceneContent,
   type GeneratedSlideContent,
+  type GenerationRetryEvent,
   type PlottedImage,
   type SceneOutline,
 } from '@openmaic/generation';
@@ -31,6 +33,7 @@ import type { PPTElement } from '@openmaic/dsl';
 import { buildClassroomSourceImages, picturesForPages } from '@/lib/server/classroom-image-sources';
 import { readLesson, reviewLesson, REVIEW_ROUNDS } from '@/lib/server/lesson-review';
 import { withClassroomWrite } from '@/lib/server/classroom-lifecycle';
+import type { KeptReplies, ModelReply } from '@/lib/server/kept-replies';
 import { ensureLessonCheck } from '@/lib/deepsteam/lesson-check';
 import { nanoid } from 'nanoid';
 import { generatePBLV2Project } from '@/lib/pbl/v2/agents/planner';
@@ -74,8 +77,6 @@ import { createSourceMaterial } from '@/lib/source-material';
 import { createSourceContract, materialFirst, wrapGroundedAiCall } from '@/lib/server/source-grounding';
 
 const log = createLogger('Classroom');
-
-interface SceneModelOutput { text: string; finishReason?: string; outputTokens?: number }
 
 export class SceneContentGenerationError extends Error {
   readonly isRetryable = false;
@@ -271,6 +272,8 @@ export async function generateClassroom(
     baseUrl: string;
     signal?: AbortSignal;
     onProgress?: (progress: ClassroomGenerationProgress) => Promise<void> | void;
+    /** What the model wrote for this lesson before it stopped. */
+    replies?: KeptReplies;
     modelConfig?: ContestProviderOptions['modelConfig'];
     ttsConfig?: ContestProviderOptions['ttsConfig'];
   },
@@ -322,21 +325,42 @@ export async function generateClassroom(
   const sourceContract = createSourceContract(pdfContent?.text, sourceImages, modelInfo?.contextWindow ?? 16384, input.requirement);
   const userContent = (prompt: string, images?: Parameters<AICallFn>[2]) =>
     hasVision && images?.length ? materialFirst(prompt, images) : prompt;
+  interface StageCall { model: LanguageModel; outputWindow?: number; thinking: ThinkingConfig | undefined }
+  // DeepSteam reaches a model by the name of one execution, which is new in each attempt.
+  const classroomModel = JSON.stringify(resolvedConfiguration.resolvedModel ?? modelString);
+  /** One question to a model. Repeating it is the business of the caller, who knows what it is for. */
+  const ask = (source: string, call: StageCall, system: string, content: ReturnType<typeof userContent>,
+    signal = options.signal): Promise<ModelReply> => {
+    const send = async (): Promise<ModelReply> => {
+      const result = await callLLM(
+        {
+          model: call.model,
+          messages: [
+            { role: 'system', content: system },
+            { role: 'user', content },
+          ],
+          maxOutputTokens: call.outputWindow,
+          abortSignal: signal,
+          maxRetries: 0,
+        },
+        source,
+        undefined,
+        call.thinking,
+      );
+      return { text: result.text, finishReason: result.finishReason,
+        outputTokens: result.totalUsage?.outputTokens ?? result.usage?.outputTokens };
+    };
+    const model = call.model === languageModel ? classroomModel : typeof call.model === 'string' ? call.model : `${call.model.provider}:${call.model.modelId}`;
+    return options.replies ? options.replies.reply([source, model, system, content], send) : send();
+  };
+  /** The outline and the reading of the finished lesson. Half of either reads like a whole one, so it is not used. */
   const aiCall: AICallFn = async (systemPrompt, userPrompt, images) => {
-    const result = await callLLM(
-      {
-        model: languageModel,
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: userContent(userPrompt, images) },
-        ],
-        maxOutputTokens: modelInfo?.outputWindow,
-      },
-      'generate-classroom',
-      undefined,
-      classroomThinking,
-    );
-    return result.text;
+    const reply = await ask('generate-classroom', { model: languageModel, outputWindow: modelInfo?.outputWindow, thinking: classroomThinking },
+      systemPrompt, userContent(userPrompt, images));
+    if (reply.finishReason === 'length') {
+      throw new SceneContentGenerationError('OUTPUT_LIMIT', `The answer was cut off at the model's output limit of ${modelInfo?.outputWindow ?? 'unknown'} tokens.`);
+    }
+    return reply.text;
   };
 
   // Per-stage model resolution for the scene pipeline. The classroom used to
@@ -415,32 +439,16 @@ export async function generateClassroom(
   // and thinking config, because PBL scene generation drives its own LLM
   // calls through the model object (generatePBLSceneContent) rather than the
   // aiCall closure, and consumes the route's thinking config separately.
-  const resolveSceneContentCall = async (outlineType?: string, onOutput?: (output: SceneModelOutput) => Promise<void>, contentSignal?: AbortSignal) => {
+  const resolveSceneContentCall = async (outlineType?: string, onOutput?: (output: ModelReply) => Promise<void>, contentSignal?: AbortSignal) => {
     const stage = (outlineType ? `scene-content:${outlineType}` : 'scene-content') as LlmStage;
     const { model, outputWindow, thinking } = await resolveStageModel(stage);
     const aiCall: AICallFn = async (systemPrompt, userPrompt, images) => {
-      const result = await callLLM(
-        {
-          model,
-          messages: [
-            { role: 'system', content: systemPrompt },
-            { role: 'user', content: userContent(userPrompt, images) },
-          ],
-          maxOutputTokens: outputWindow,
-          abortSignal: contentSignal ?? options.signal,
-          maxRetries: 0,
-        },
-        'generate-classroom-scene',
-        undefined,
-        thinking,
-      );
-      const output = { text: result.text, finishReason: result.finishReason,
-        outputTokens: result.totalUsage?.outputTokens ?? result.usage?.outputTokens };
+      const output = await ask('generate-classroom-scene', { model, outputWindow, thinking }, systemPrompt, userContent(userPrompt, images), contentSignal);
       await onOutput?.(output);
-      if (result.finishReason === 'length') {
+      if (output.finishReason === 'length') {
         throw new SceneContentGenerationError('OUTPUT_LIMIT', `The page was cut off at the model's output limit of ${outputWindow ?? 'unknown'} tokens. Make it shorter.`);
       }
-      return result.text;
+      return output.text;
     };
     return { aiCall, model, thinking };
   };
@@ -476,24 +484,16 @@ export async function generateClassroom(
     if (sceneActionsAiCall) return sceneActionsAiCall;
     const { model, outputWindow, thinking } = await resolveStageModel('scene-actions');
     sceneActionsAiCall = async (systemPrompt, userPrompt, images) => {
-      const result = await callLLM(
-        {
-          model,
-          messages: [
-            { role: 'system', content: systemPrompt },
-            // What was said on earlier pages follows the material and only grows,
-            // so the pictures of this one page come last.
-            { role: 'user', content: hasVision && images?.length ? buildVisionUserContent(userPrompt, images) : userPrompt },
-          ],
-          maxOutputTokens: outputWindow,
-          abortSignal: options.signal,
-          maxRetries: 0,
-        },
-        'generate-classroom-scene',
-        undefined,
-        thinking,
-      );
-      return result.text;
+      // What was said on earlier pages follows the material and only grows,
+      // so the pictures of this one page come last.
+      const narrate = (prompt: string) => ask('generate-classroom-scene', { model, outputWindow, thinking }, systemPrompt,
+        hasVision && images?.length ? buildVisionUserContent(prompt, images) : prompt);
+      let reply = await narrate(userPrompt);
+      // Half a narration stops in the middle of the page. If the shorter one is cut too, its whole parts are used.
+      if (reply.finishReason === 'length') {
+        reply = await narrate(`${userPrompt}\n\nYour last answer was cut off at the output limit. Write the complete narration of this page again, much shorter.`);
+      }
+      return reply.text;
     };
     return sceneActionsAiCall;
   };
@@ -588,29 +588,54 @@ export async function generateClassroom(
     scenesGenerated: 0,
   });
 
-  const outlinesResult = await generateSceneOutlinesFromRequirements(
-    requirements,
-    pdfText,
-    placeableImages,
-    wrapGroundedAiCall((system, user, images) => aiCall(system, `${user}${PAGE_COUNT_GUIDANCE}`, images), sourceContract, 'outline'),
-    {
-      imageGenerationEnabled: input.enableImageGeneration,
-      videoGenerationEnabled: input.enableVideoGeneration,
-      researchContext,
-      imageMapping,
-      visionEnabled: hasVision,
-      // NO teacherContext — agents haven't been generated yet
-    },
-  );
-
-  if (!outlinesResult.success || !outlinesResult.data) {
-    log.error('Failed to generate outlines:', outlinesResult.error);
-    throw new Error(outlinesResult.error || 'Failed to generate scene outlines');
-  }
-
-  const { languageDirective, courseTitle, closingQuiz } = outlinesResult.data;
+  /** The learner reads why nothing moves; a short pause is over before anyone looks. */
+  const waitMessage = ({ limited, nextDelayMs }: GenerationRetryEvent): string | undefined => nextDelayMs < 5000 ? undefined
+    : `${limited ? 'The model service takes no more questions for the moment.' : 'The model service does not answer.'} The lesson goes on in about ${Math.round(nextDelayMs / 1000)} seconds.`;
+  /** Every page follows from the outline, so an answer that is none, or only a part of one, is asked for again. */
+  const writeOutline = async () => {
+    let feedback = '';
+    for (let attempt = 1; ; attempt++) {
+      let cutOff = false;
+      try {
+        const written = await withGenerationRetry(async () => {
+          const result = await generateSceneOutlinesFromRequirements(
+            requirements,
+            pdfText,
+            placeableImages,
+            wrapGroundedAiCall((system, user, images) => aiCall(system, `${user}${PAGE_COUNT_GUIDANCE}${feedback}`, images), sourceContract, 'outline'),
+            {
+              imageGenerationEnabled: input.enableImageGeneration,
+              videoGenerationEnabled: input.enableVideoGeneration,
+              researchContext,
+              imageMapping,
+              visionEnabled: hasVision,
+              // NO teacherContext — agents haven't been generated yet
+            },
+          );
+          if (result.cause) throw result.cause;
+          return result;
+        }, { label: 'outline', signal: options.signal, waits: LESSON_WAITS, onRetry: async (event) => {
+          log.warn(`Asking for the outline again (${event.attempt + 1}/${event.maxAttempts}) — ${event.reason}`);
+          const message = waitMessage(event);
+          if (message) await options.onProgress?.({ step: 'generating_outlines', progress: 15, message, scenesGenerated: 0 });
+        } });
+        if (written.success && written.data) return written.data;
+        log.warn('The model wrote no usable outline:', written.error);
+        if (attempt === 3) throw new Error(written.error || 'Failed to parse scene outlines response');
+      } catch (error) {
+        if (!(error instanceof SceneContentGenerationError)) throw error;
+        log.warn(error.message);
+        cutOff = true;
+        if (attempt === 3) throw new Error('The plan of this lesson is longer than the selected model can write. Ask for fewer pages, choose a smaller part of the material, or choose another model.');
+      }
+      feedback = cutOff
+        ? '\n\nYour last outline was cut off at the output limit. Write it again to its end: the same pages, with short descriptions and short key points.'
+        : '\n\nYour last answer was not a usable outline. Return only the JSON object that is asked for, with a title for every page.';
+    }
+  };
+  const { outlines: plannedOutlines, languageDirective, courseTitle, closingQuiz } = await writeOutline();
   // DeepSteam (ADR 0021): a classroom closes with a quiz, unless the learner wants none.
-  const outlines = ensureLessonCheck(outlinesResult.data.outlines, languageDirective, nanoid, closingQuiz);
+  const outlines = ensureLessonCheck(plannedOutlines, languageDirective, nanoid, closingQuiz);
   log.info(
     `Generated ${outlines.length} scene outlines (languageDirective: ${languageDirective}, courseTitle: ${courseTitle ?? 'n/a'})`,
   );
@@ -679,13 +704,16 @@ export async function generateClassroom(
   let persisted: Awaited<ReturnType<typeof persistClassroom>> | undefined;
   try {
     log.info('Stage 2: Generating scene content and actions...');
-    type Report = (phase: 'content' | 'actions', event: { attempt: number; maxAttempts: number; reason: string }) => Promise<void>;
+    type Report = (phase: 'content' | 'actions', event: Pick<GenerationRetryEvent, 'attempt' | 'maxAttempts' | 'reason'> & Partial<GenerationRetryEvent>) => Promise<void>;
     let scenes: Scene[] = [];
+    /** Pages that show only their points, and whether a quiz was left out. The learner is told. */
+    const bare = new Set<string>();
+    let withoutQuiz = false;
     /** What each finished page was meant to teach, for making it again. */
     const plans = new Map<string, SceneOutline>();
 
     // Outside the publicly served classroom/media namespace: raw model output never reaches the learner.
-    const retainFailedOutput = (label: string, reasons: string[], output?: SceneModelOutput) =>
+    const retainFailedOutput = (label: string, reasons: string[], output?: ModelReply) =>
       withClassroomWrite(stageId, () => writeJsonFileAtomic(path.join(path.dirname(CLASSROOMS_DIR), 'generation-failures', stageId, `${label}.json`),
         { version: 1, reasons, output, sourceSha256: sourceContract?.sha256, private: true })).catch(error => log.warn('Could not retain a failed page', error));
 
@@ -704,7 +732,7 @@ export async function generateClassroom(
       for (let attempt = 1, tries = 1; ; attempt++, tries++) {
         const { type } = outline;
         const reasons: string[] = [];
-        let lastOutput: SceneModelOutput | undefined, failureCode: string | undefined;
+        let lastOutput: ModelReply | undefined, failureCode: string | undefined;
         const call = await resolveSceneContentCall(type, async output => { lastOutput = output; }, page.signal);
         const grounded = wrapGroundedAiCall(call.aiCall, sourceContract, 'content');
         const guidance = type !== 'slide' ? '' : attempt >= 3 && !spread ? SLIDE_LAYOUT_GUIDANCE + SIMPLE_SLIDE_GUIDANCE : SLIDE_LAYOUT_GUIDANCE;
@@ -732,7 +760,7 @@ export async function generateClassroom(
                 ? { pblLoopFallback: (input) => generatePBLV2Project(input, call.model, callLLM, { logger: log }, call.thinking) }
                 : {}),
             }),
-            { label: `${page.label} content`, signal: page.signal, onRetry: (event) => page.report?.('content', event) },
+            { label: `${page.label} content`, signal: page.signal, waits: LESSON_WAITS, onRetry: (event) => page.report?.('content', event) },
           );
           if (content && type === 'quiz') content = await resolveQuizSourceImages(content, everyImage, stageId, CLASSROOMS_DIR);
           if (content && 'questions' in content && !content.questions.length) {
@@ -767,7 +795,10 @@ export async function generateClassroom(
           continue;
         }
         if (page.baseline || type === 'quiz') throw new SceneContentGenerationError('SCENE_CONTENT_INVALID', `"${outline.title}": ${detail}`);
-        if (type === 'slide') return { outline, content: plainSlide(outline) };
+        if (type === 'slide') {
+          bare.add(outline.id);
+          return { outline, content: plainSlide(outline) };
+        }
         // What could not be built as a program or project is taught on a slide.
         outline = changeOutlineType(outline, 'slide');
         feedback = '';
@@ -797,7 +828,7 @@ export async function generateClassroom(
               allTitles: [...told.map(item => item.title), ...titles.slice(index), ...after],
               previousSpeeches: told.flatMap(scene => (scene.actions ?? []).filter(action => action.type === 'speech').map(action => action.text)) },
           }),
-          { label: `${label} actions`, signal: options.signal, onRetry: (event) => report?.('actions', event) },
+          { label: `${label} actions`, signal: options.signal, waits: LESSON_WAITS, onRetry: (event) => report?.('actions', event) },
         ));
         const scene = buildCompleteScene(pageOutline, page, actions, stageId) as Scene | null;
         if (!scene) throw new SceneContentGenerationError('SCENE_CONTENT_INVALID', `Page "${pageOutline.title}" could not be put together.`);
@@ -820,7 +851,7 @@ export async function generateClassroom(
       await options.onProgress?.({
         step: 'generating_scenes',
         progress: progressAt(index),
-        message,
+        message: (event.nextDelayMs && waitMessage(event as GenerationRetryEvent)) || message,
         scenesGenerated: scenes.length,
         totalScenes: scenes.length + outlines.length - index,
       });
@@ -829,6 +860,7 @@ export async function generateClassroom(
     const orWithoutQuiz = (outline: SceneOutline) => (error: unknown) => {
       if (outline.type !== 'quiz' || !(error instanceof SceneContentGenerationError)) throw error;
       log.warn(`The lesson goes on without a quiz: ${error.message}`);
+      withoutQuiz = true;
       return { outline, content: null };
     };
     for await (const { index, value } of orderedPrefetch(outlines, (outline, index, signal) =>
@@ -960,7 +992,11 @@ export async function generateClassroom(
         ttsFailureWarning = TTS_PHASE_FAILED_WARNING;
       }
     }
-    const ttsWarning = ttsResultWarning(ttsCoverage, ttsFailureWarning);
+    const warning = [
+      ttsResultWarning(ttsCoverage, ttsFailureWarning),
+      withoutQuiz && 'The model wrote no usable quiz for this lesson, so it ends without one.',
+      bare.size > 0 && `Pages that show only their key points, because the model did not write them in full: ${bare.size}.`,
+    ].filter(Boolean).join('; ') || undefined;
 
     await options.onProgress?.({
       step: 'persisting',
@@ -979,7 +1015,7 @@ export async function generateClassroom(
     await options.onProgress?.({
       step: 'completed',
       progress: 100,
-      message: ttsWarning ?? 'Classroom generation completed',
+      message: warning ?? 'Classroom generation completed',
       scenesGenerated: persisted.scenes.length,
       totalScenes: persisted.scenes.length,
     });
@@ -995,7 +1031,7 @@ export async function generateClassroom(
       scenesCount: persisted.scenes.length,
       createdAt: persisted.createdAt,
       ...(ttsCoverage ? { ttsCoverage } : {}),
-      ...(ttsWarning ? { warning: ttsWarning } : {}),
+      ...(warning ? { warning } : {}),
     };
   } finally {
     try {

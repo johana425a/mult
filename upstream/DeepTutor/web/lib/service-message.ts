@@ -18,9 +18,12 @@ export const SERVICE_MESSAGE_TEMPLATES = [
   'Completed {{page}}/{{total}} outlines; {{pages}} pages generated',
   'Retrying scene {{page}}/{{total}} content ({{attempt}}/{{limit}}): {{title}}',
   'Retrying scene {{page}}/{{total}} actions ({{attempt}}/{{limit}}): {{title}}',
+  'The model service takes no more questions for the moment. The lesson goes on in about {{count}} seconds.',
+  'The model service does not answer. The lesson goes on in about {{count}} seconds.',
   'Checking the lesson against your material and goal ({{round}}/{{rounds}})',
   'Generating TTS audio ({{written}}/{{total}})',
   'TTS generation INCOMPLETE: {{written}} written, {{silent}} speech actions left silent',
+  'Pages that show only their key points, because the model did not write them in full: {{count}}.',
   // Model calls (integration/model_failures.py)
   'The request exceeds the context window of the selected model. Its maximum context length is {{count}} tokens.',
   // Materials and lessons
@@ -154,7 +157,9 @@ const CODED_FAILURES: Record<string, string> = {
 function translated(sentence: string): string | null {
   // Errors of the classroom service arrive as "Error: …", and those of a model
   // that was asked again as "AI_RetryError: Failed after 3 attempts. Last error: …".
+  // What was received of a broken answer is a matter of the model gateway: a lesson or a summary asks for all of it again.
   const text = sentence.replace(/^(?:\w*Error: |Failed after \d+ attempts?\. Last error: )+/, '')
+    .replace(/ A partial response was retained; it was not automatically replayed\.$/, '')
   if (hasStandaloneCopy(text)) return standaloneCopy(text)
   for (const { key, names, expression } of patterns) {
     const match = expression.exec(text)

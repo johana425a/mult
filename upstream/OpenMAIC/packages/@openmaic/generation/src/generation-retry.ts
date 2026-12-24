@@ -4,13 +4,35 @@ export interface GenerationRetryEvent {
   maxAttempts: number;
   nextDelayMs: number;
   reason: string;
+  /** The service counts the requests and takes no more of them for now. */
+  limited: boolean;
 }
+
+/** The pauses before each new attempt, in milliseconds: after a failure, and after a refused rate. */
+export interface GenerationWaits {
+  failed: readonly number[];
+  limited: readonly number[];
+}
+
+/**
+ * DeepSteam (ADR 0059): a lesson is written while nobody waits in front of it, and
+ * a lesson that gives up loses many pages. Services count requests per minute, and a
+ * router or an overloaded service needs a minute or two to come back.
+ */
+export const LESSON_WAITS: GenerationWaits = {
+  failed: [1000, 2000, 4000, 8000, 16000, 30000, 60000],
+  limited: [8000, 25000, 30000, 60000, 60000],
+};
+/** The longest pause that a service may ask for. */
+const LONGEST_ASKED_MS = 10 * 60_000;
 
 export interface GenerationRetryOptions<T> {
   label: string;
   maxRetries?: number;
   baseDelayMs?: number;
   maxDelayMs?: number;
+  /** Pauses that replace `maxRetries`, `baseDelayMs` and `maxDelayMs`. */
+  waits?: GenerationWaits;
   signal?: AbortSignal;
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   random?: () => number;
@@ -126,11 +148,50 @@ function unwrapErrors(value: unknown): unknown[] {
   return nested;
 }
 
+interface StatedFailure {
+  status?: number;
+  retryable?: boolean;
+  waitMs?: number;
+}
+
+/**
+ * DeepSteam's gateway names each failure (integration/model_failures.py): an empty
+ * account answers with 429 like a passing limit, and only the name tells them apart.
+ */
+function statedFailure(error: unknown, seen = new Set<unknown>()): StatedFailure | undefined {
+  if (!isRecord(error) || seen.has(error)) return undefined;
+  seen.add(error);
+  const body = stringField(error, 'responseBody');
+  if (body) {
+    try {
+      const said = (JSON.parse(body) as { error?: unknown }).error;
+      if (isRecord(said) && booleanField(said, 'retryable') !== undefined) {
+        const wait = said.retry_after_ms;
+        return {
+          status: statusCodeFrom(said),
+          retryable: booleanField(said, 'retryable'),
+          ...(typeof wait === 'number' && wait > 0 ? { waitMs: wait } : {}),
+        };
+      }
+    } catch {
+      // Not an answer of the gateway.
+    }
+  }
+  for (const nested of unwrapErrors(error)) {
+    const said = statedFailure(nested, seen);
+    if (said) return said;
+  }
+  return undefined;
+}
+
 export function isRetryableGenerationError(error: unknown, seen = new Set<unknown>()): boolean {
   if (!error || seen.has(error)) return false;
   seen.add(error);
 
   if (isAbortError(error)) return false;
+
+  const said = statedFailure(error);
+  if (said) return said.retryable === true && (said.waitMs ?? 0) <= LONGEST_ASKED_MS;
 
   if (isRecord(error)) {
     const explicitRetryable = booleanField(error, 'isRetryable');
@@ -178,7 +239,9 @@ export async function withGenerationRetry<T>(
   operation: (attempt: number) => Promise<T>,
   options: GenerationRetryOptions<T>,
 ): Promise<T> {
-  const maxRetries = options.maxRetries ?? DEFAULT_MAX_RETRIES;
+  const maxRetries = options.waits
+    ? Math.max(options.waits.failed.length, options.waits.limited.length)
+    : (options.maxRetries ?? DEFAULT_MAX_RETRIES);
   const maxAttempts = maxRetries + 1;
   const baseDelayMs = options.baseDelayMs ?? DEFAULT_BASE_DELAY_MS;
   const maxDelayMs = options.maxDelayMs ?? DEFAULT_MAX_DELAY_MS;
@@ -203,6 +266,7 @@ export async function withGenerationRetry<T>(
         maxAttempts,
         nextDelayMs,
         reason: 'empty result',
+        limited: false,
       });
       throwIfAborted(options.signal);
       await sleep(nextDelayMs, options.signal);
@@ -213,17 +277,28 @@ export async function withGenerationRetry<T>(
 
       throwIfAborted(options.signal);
 
-      if (attempt >= maxAttempts || !isRetryableGenerationError(error)) {
+      const said = statedFailure(error);
+      const limited = (said?.status ?? statusCodeFrom(error)) === 429;
+      const waits = options.waits?.[limited ? 'limited' : 'failed'];
+      const lastAttempt = waits ? waits.length + 1 : maxAttempts;
+      if (attempt >= lastAttempt || !isRetryableGenerationError(error)) {
         throw error;
       }
 
-      const nextDelayMs = retryDelayMs(attempt, baseDelayMs, maxDelayMs, random);
+      // Nobody is served sooner than the service says.
+      const nextDelayMs = Math.max(
+        said?.waitMs ?? 0,
+        waits
+          ? retryDelayMs(1, waits[attempt - 1], waits[attempt - 1] * 1.2, random)
+          : retryDelayMs(attempt, baseDelayMs, maxDelayMs, random),
+      );
       await options.onRetry?.({
         label: options.label,
         attempt,
-        maxAttempts,
+        maxAttempts: lastAttempt,
         nextDelayMs,
         reason: retryReason(error),
+        limited,
       });
       throwIfAborted(options.signal);
       await sleep(nextDelayMs, options.signal);

@@ -51,6 +51,23 @@ class RecoveryContracts(unittest.IsolatedAsyncioTestCase):
         self.om.retry.assert_not_awaited()
         self.harness.execution_config.assert_not_awaited()
 
+    async def test_a_long_lesson_is_watched_to_its_end_and_an_old_fault_is_not_shown_beside_it(self):
+        # Two hours at one look every five seconds, with one look that was lost.
+        looks = [RuntimeError('connection reset')] + [{'status': 'running', 'message': f'Generating {n}'} for n in range(1440)]
+        self.om.poll.side_effect = looks + [{'status': 'succeeded', 'result': {'classroomId': 'class_fixture'}}]
+        self.om.classroom.return_value = {'id': 'class_fixture'}
+        faults = []
+
+        async def wait(_seconds):
+            faults.append(api.store.get('lessons', 'lesson_fixture')['error'])
+
+        with patch.object(api.asyncio, 'sleep', wait):
+            await api.generate_lesson('lesson_fixture', resume=True)
+        row = api.store.get('lessons', 'lesson_fixture')
+        self.assertEqual((row['status'], row['classroom_id']), ('ready', 'class_fixture'))
+        self.assertIn('connection reset', faults[0])
+        self.assertEqual(set(faults[1:]), {None})
+
     async def test_explicit_retry_uses_saved_model_and_rejoins_new_attempt(self):
         self.om.retry.return_value = {'jobId': 'job_fixture', 'attemptId': 'attempt_new'}
         self.om.poll.return_value = {'status': 'succeeded', 'attemptId': 'attempt_new',

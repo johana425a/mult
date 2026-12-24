@@ -2,6 +2,7 @@ import { createLogger, registerTransientLogSecrets } from '@/lib/logger';
 import { redactContestSecrets, type ContestProviderOptions } from '@/lib/server/contest-provider';
 import { generateClassroom, type GenerateClassroomInput } from '@/lib/server/classroom-generation';
 import { registerClassroomRunner, withClassroomJob } from './classroom-lifecycle';
+import { openKeptReplies, stoppedFromOutside } from './kept-replies';
 import {
   markClassroomGenerationJobFailed,
   markClassroomGenerationJobRunning,
@@ -40,6 +41,7 @@ export function runClassroomGenerationJob(
     ]);
     let heartbeat: ReturnType<typeof setInterval> | undefined;
     let heartbeatPending = false;
+    const replies = await openKeptReplies(jobId);
     try {
       // Claim queued -> running once before any model request, including when
       // multiple route bundles schedule the same persisted attempt.
@@ -48,7 +50,9 @@ export function runClassroomGenerationJob(
         if (heartbeatPending) return;
         heartbeatPending = true;
         void heartbeatClassroomGenerationJob(jobId, ownedAttempt)
-          .catch(() => controller.abort())
+          // A file that cannot be written now is written in ten seconds. Only the
+          // loss of this attempt ends it.
+          .catch((error) => { if (error?.name === 'AbortError') controller.abort(); else log.warn('No sign of life was written', error); })
           .finally(() => { heartbeatPending = false; });
       }, CLASSROOM_JOB_HEARTBEAT_MS);
       heartbeat.unref?.();
@@ -56,6 +60,7 @@ export function runClassroomGenerationJob(
       const result = await generateClassroom(input, {
         baseUrl,
         signal: controller.signal,
+        replies,
         ...providerOptions,
         onProgress: async (progress) => {
           await updateClassroomGenerationJobProgress(jobId, progress, ownedAttempt);
@@ -63,11 +68,14 @@ export function runClassroomGenerationJob(
       });
 
       await markClassroomGenerationJobSucceeded(jobId, result, ownedAttempt);
+      await replies.forget();
     } catch (error) {
       if (controller.signal.aborted || (error instanceof Error && error.name === 'AbortError')) return;
       const safeMessage = redactContestSecrets(error instanceof Error ? error.message : String(error), providerOptions);
       const message = input.webSearchApiKey ? safeMessage.split(input.webSearchApiKey).join('[REDACTED]') : safeMessage;
       log.error(`Classroom generation job ${jobId} failed:`, message);
+      // The same words would only fail once more.
+      if (!stoppedFromOutside(error)) await replies.forget();
       try {
         await markClassroomGenerationJobFailed(jobId, message, ownedAttempt);
       } catch (markFailedError) {

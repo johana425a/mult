@@ -61,7 +61,7 @@ export async function GET(req: NextRequest, context: { params: Promise<{ jobId: 
       attemptId: job.execution?.attemptId ?? 'legacy',
       attempt: job.execution?.attempt ?? 0,
       retryable: (job.status === 'interrupted' || job.status === 'failed') && !!job.recovery,
-      retryMode: 'restart',
+      retryMode: 'resume',
       lastAttempt: job.lastAttempt,
     });
   } catch (error) {

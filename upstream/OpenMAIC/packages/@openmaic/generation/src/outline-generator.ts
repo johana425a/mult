@@ -225,7 +225,7 @@ export async function generateSceneOutlinesFromRequirements(
       data: { languageDirective, courseTitle, ...(closingQuiz && { closingQuiz }), outlines: result },
     };
   } catch (error) {
-    return { success: false, error: String(error) };
+    return { success: false, error: String(error), cause: error };
   }
 }
 

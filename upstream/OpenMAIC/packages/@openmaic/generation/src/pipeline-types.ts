@@ -55,6 +55,8 @@ export interface GenerationResult<T> {
   success: boolean;
   data?: T;
   error?: string;
+  /** DeepSteam: what the model call threw, so that the caller can tell a busy service from a refused key. */
+  cause?: unknown;
 }
 
 export type AICallFn = (
