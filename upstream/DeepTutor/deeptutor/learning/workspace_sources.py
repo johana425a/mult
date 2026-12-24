@@ -664,6 +664,36 @@ async def begin_reading(
     await materials_progress(sources, whole=True, goal=goal, taught=taught, wait=0.0)
 
 
+async def end_reading(
+    sources: Sequence[TopicSource],
+    *,
+    others: Sequence[TopicSource],
+    goal: str = "",
+    taught: Collection[str] = (),
+) -> None:
+    """These materials left a goal: their files are not read to the end for it any more.
+
+    A scanned textbook would keep half of the processor busy for an hour. What the
+    *others*, the materials of all goals that are left, name as well is read on. A
+    conversation that needs such a file asks for it again with its next question.
+    """
+
+    def files(of: Sequence[TopicSource]) -> dict[str, dict[str, Any]]:
+        found = {}
+        for one in knowledge_documents.files_of(of, goal=goal, taught=taught):
+            for document in one.documents:
+                try:
+                    metadata = validate_workspace_source(document)
+                except Exception:  # The file is gone. Reading it ends by itself.
+                    continue
+                found[whole_documents.document_key(metadata)] = metadata
+        return found
+
+    left, still = await asyncio.to_thread(lambda: (files(sources), files(others)))
+    for key in left.keys() - still.keys():
+        await whole_documents.drop(left[key])
+
+
 async def materials_progress(
     sources: Sequence[TopicSource],
     *,

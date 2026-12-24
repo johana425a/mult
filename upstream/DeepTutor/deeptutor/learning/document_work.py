@@ -14,6 +14,7 @@ from __future__ import annotations
 from typing import Any
 
 from deeptutor.learning import whole_documents
+from deeptutor.multi_user.context import get_current_user
 from deeptutor.services import background_work
 from integration import background_work as ledger
 from integration.background_work import HostAway
@@ -31,6 +32,21 @@ async def have_read(key: str, metadata: dict[str, Any], *, whole: bool) -> None:
 async def now_wanted(key: str, metadata: dict[str, Any]) -> None:
     """It was only looked at so far, and now somebody needs all of it."""
     await background_work.ask(_KIND, key, **_order(metadata, whole=True))
+
+
+async def not_wanted(key: str, metadata: dict[str, Any]) -> None:
+    """Nobody needs it any more. After a restart, too, it is only looked at."""
+    account = get_current_user().id
+    try:
+        under_way = [
+            work
+            for work in await ledger.work_of(account)
+            if work["kind"] == _KIND and work["key"] == key and work["state"] not in ledger.ENDED
+        ]
+        if under_way:
+            await background_work.ask(_KIND, key, **_order(metadata, whole=False))
+    except HostAway:
+        pass  # Then it is on no list either.
 
 
 def _order(metadata: dict[str, Any], *, whole: bool) -> dict[str, Any]:
@@ -87,4 +103,4 @@ ledger.define_work(
 )
 
 
-__all__ = ["HostAway", "have_read", "now_wanted"]
+__all__ = ["HostAway", "have_read", "not_wanted", "now_wanted"]

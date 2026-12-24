@@ -771,6 +771,25 @@ def chosen_for(path_id: str, store: Any = None) -> Chosen:
     )
 
 
+async def end_unneeded_reading(left: Chosen, store: Any = None) -> None:
+    """After materials have *left* a goal, or the goal is deleted. It never fails that."""
+    from deeptutor.learning.storage import LearningStore
+    from deeptutor.learning.workspace_sources import end_reading
+
+    if not left.sources:
+        return
+    store = store or LearningStore()
+    try:
+        others = await asyncio.to_thread(
+            lambda: [one for path in store.list_all() for one in chosen_for(path, store).sources]
+        )
+        await end_reading(
+            left.sources, others=others, goal=left.goal or left.name, taught=left.taught
+        )
+    except Exception:
+        logger.warning("A document is read on although no goal needs it", exc_info=True)
+
+
 def documents_of(path_id: str) -> list[Any]:
     """The documents of a goal that can be opened, those in its knowledge bases too."""
     return [document for files in chosen_for(path_id).files() for document in files.documents]
