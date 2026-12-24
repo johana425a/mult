@@ -22,9 +22,9 @@
     },
     {
       "path": ".github/ci/backend_tests.py",
-      "bytes": 10025,
-      "sha256": "0e328a8d5509c95b5fbbd37f8a26c3ff21d0542eee8e9722601ce2786f20be38",
-      "git_blob_sha": "1356af0ac8ea42bf578d77e7668fcc35ad9e26c2"
+      "bytes": 10158,
+      "sha256": "e4723c8b8425215994e1c488ab8f4625af8cc2585060096c8fcfa359dbed2a5a",
+      "git_blob_sha": "e88f7e2fbaa51e25b33667dc914ff0b027b115ab"
     },
     {
       "path": ".github/ci/feature_probe.py",
