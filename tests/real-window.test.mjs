@@ -135,7 +135,7 @@ async function start() {
     await host.ctx.fiber.dispose();
     await rm(folder,{recursive:true,force:true,maxRetries:8,retryDelay:300});
   });
-  return {open, ask, requests, folder};
+  return {open, ask, requests, folder, programs};
 }
 
 const show = (name, value) => console.log(`${(performance.now()/1000).toFixed(1)}s ${name}:`, String(typeof value === 'string' ? value : JSON.stringify(value)).slice(0,7000));
@@ -227,12 +227,37 @@ test('full: a picture, typing, a question of the program, the window closes',{sk
   told(seen);
 });
 
-test('Notepad: open, write, save under a new name',{skip,timeout:170_000},async () => {
+test('launch without the rights of an administrator',{skip:skip || process.platform!=='win32',timeout:100_000},async () => {
+  const script = join(rig.folder,'launch.mjs'), out = join(rig.folder,'launch.txt');
+  await writeFile(out,'');
+  await writeFile(script,`import {appendFileSync} from 'node:fs';
+const say = value => appendFileSync(${JSON.stringify(out)}, JSON.stringify(value).slice(0,1500)+'\\n');
+try {
+  const {CuaDriver} = await import(${JSON.stringify(import.meta.resolve(runtime+'node_modules/@trycua/cua-driver/dist/index.js'))});
+  const driver = CuaDriver.create(undefined);
+  for (const args of [{name:'notepad'},{name:'notepad',additional_arguments:[${JSON.stringify(script)}]},{name:'no-such-program'},{launch_path:'C:\\\\Windows\\\\System32\\\\charmap.exe'}]) {
+    const began = Date.now();
+    try { const seen = JSON.parse((await driver.callTool('launch_app',JSON.stringify(args))).rawJson); say([args,Date.now()-began,seen.content]); }
+    catch (error) { say([args,String(error)]); }
+  }
+  say(JSON.parse((await driver.callTool('list_windows','{}')).rawJson).content);
+  await driver.shutdown();
+} catch (error) { say(String(error?.stack ?? error)); }
+process.exit(0);
+`);
+  const runas = spawn('runas.exe',['/trustlevel:0x20000',`"${process.execPath}" "${script}"`],{stdio:'inherit',windowsVerbatimArguments:false});
+  show('runas', await new Promise(resolve => runas.on('exit',resolve)));
+  await delay(25_000);
+  show('launched', await readFile(out,'utf8'));
+});
+
+test('Notepad: write, save under a new name',{skip,timeout:170_000},async () => {
   const file = join(rig.folder,'old.txt'), fresh = join(rig.folder,'新的笔记.txt');
   await writeFile(file,'old');
   const seen = await rig.ask(async function* () {
     yield load();
     yield* call('launch_app',{name:'notepad',additional_arguments:[file]});
+    rig.programs.add(spawn('notepad.exe',[file],{stdio:'ignore'}));
     let pad = yield* find('old.txt');
     let state = yield* look(pad);
     yield* call('set_value',{...pad,element_token:state.token('Text Editor'),value:'set 渗透压'});
