@@ -290,6 +290,7 @@ def extract_text_from_bytes(
     *,
     max_bytes: int | None = MAX_DOC_BYTES,
     max_chars: int | None = MAX_EXTRACTED_CHARS_PER_DOC,
+    code_of_short_pages: bool = False,
 ) -> str:
     """Extract text from a single document's raw bytes.
 
@@ -298,6 +299,9 @@ def extract_text_from_bytes(
     not ``None``. ``max_bytes`` is configurable so the KB indexer can reuse
     the same parsers with its larger upload policy while chat keeps the
     stricter per-turn limit.
+
+    DeepSteam: a web page gives its text. With ``code_of_short_pages`` a short
+    one stays as it was written, for a question about its code.
     """
     if not data:
         raise EmptyDocumentError(f"{filename} is empty", filename=filename)
@@ -327,6 +331,11 @@ def extract_text_from_bytes(
         text = _extract_epub(data, filename)
     elif ext in TEXT_LIKE_EXTENSIONS:
         text = _extract_text_like(data, filename)
+        if ext in {".html", ".htm"}:
+            from deeptutor.services.web_source.page_files import SHORT_PAGE, page_to_read
+
+            if len(text) > SHORT_PAGE or not code_of_short_pages:
+                text = page_to_read(text) or text
     else:  # pragma: no cover - guarded above
         raise UnsupportedDocumentError(f"{filename}: unreachable", filename=filename)
 
@@ -1531,6 +1540,7 @@ def extract_documents_from_records(
                 data,
                 max_bytes=max_file_bytes,
                 max_chars=None,
+                code_of_short_pages=True,
             )
         except DocumentExtractionError as exc:
             logger.info("Document extraction failed for %s: %s", filename, exc)

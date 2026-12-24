@@ -468,9 +468,10 @@ def _slides_text_and_images(source: Path) -> tuple[str, tuple[EmbeddedImage, ...
 
 def _extract_html(source: Path) -> Extraction:
     """A saved web page reads like one that was imported by its address."""
-    from deeptutor.services.web_source.html_extractor import extract_article_markdown
+    from deeptutor.services.rag.file_routing import FileTypeRouter
+    from deeptutor.services.web_source.page_text import page_markdown
 
-    title, text = extract_article_markdown(_shared_extract(source))
+    title, text = page_markdown(FileTypeRouter.decode_bytes(_source_bytes(source)))
     units, outline = split_markdown_by_headings(text)
     return Extraction(
         units=units, unit="section", extractor="html", title=title, outline=outline,
@@ -727,6 +728,17 @@ def _hard_split_fenced(block: str, limit: int) -> list[str]:
     if start < len(lines):
         pieces.extend(_hard_split("\n".join(lines[start:]), limit))
     return pieces
+
+
+def _source_bytes(source: Path) -> bytes:
+    from deeptutor.utils.document_validator import DocumentValidator
+
+    try:
+        if source.stat().st_size > DocumentValidator.MAX_FILE_SIZE:
+            raise ReadingError(f"{source.name} is too large", reason="too_large")
+        return source.read_bytes()
+    except OSError as exc:
+        raise ReadingError(f"{source.name}: could not be read ({exc})") from exc
 
 
 def _shared_extract(source: Path) -> str:

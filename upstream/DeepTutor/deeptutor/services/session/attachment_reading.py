@@ -296,7 +296,9 @@ def _extracted(path: str, name: str) -> str:
 
 @lru_cache(maxsize=8)
 def _text_in(path: str, name: str, _changed: int, _size: int) -> str:
-    text = extract_text_from_bytes(name, Path(path).read_bytes(), max_bytes=None, max_chars=None)
+    text = extract_text_from_bytes(
+        name, Path(path).read_bytes(), max_bytes=None, max_chars=None, code_of_short_pages=True
+    )
     return within_quota(text, MAX_WHOLE_CHARS)[0]
 
 

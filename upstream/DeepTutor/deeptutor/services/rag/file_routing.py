@@ -6,6 +6,7 @@ Centralized file type classification and routing for the RAG pipeline.
 Determines the appropriate processing method for each document type.
 """
 
+import asyncio
 from dataclasses import dataclass
 from enum import Enum
 import logging
@@ -289,6 +290,10 @@ class FileTypeRouter:
             from deeptutor.utils.bibtex_converter import bibtex_to_markdown
 
             return bibtex_to_markdown(text, Path(file_path).stem)
+        if Path(file_path).suffix.lower() in {".html", ".htm"}:
+            from deeptutor.services.web_source.page_files import page_to_read
+
+            return await asyncio.to_thread(page_to_read, text) or text
         return text
 
     @classmethod
