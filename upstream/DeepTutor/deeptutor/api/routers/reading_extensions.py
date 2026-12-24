@@ -18,7 +18,7 @@ from deeptutor.multi_user.learning_access import (
     assert_learning_material,
 )
 from deeptutor.reading import ReadingStore
-from deeptutor.reading._grounding import grounding_context
+from deeptutor.reading._grounding import grounding_context, selection_range
 from deeptutor.reading.extensions import (
     MAX_VISIBLE_TEXT_CHARS,
     ReadingContext,
@@ -123,7 +123,9 @@ def _verified_selection(candidate: str, unit_text: str) -> str:
         found = compact.find(needle) if needle else -1
         if found >= 0:
             return unit[positions[found] : positions[found + len(needle) - 1] + 1]
-    return ""
+    # The browser copied other letters than the page shows: "mg" for "μg" (ADR 0103).
+    place = selection_range(unit, value)
+    return unit[slice(*place)] if place else ""
 
 
 def _without_spaces(value: str) -> tuple[str, list[int]]:
