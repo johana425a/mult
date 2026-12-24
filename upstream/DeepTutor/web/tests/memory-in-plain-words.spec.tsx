@@ -25,7 +25,7 @@ vi.mock("@/lib/api", () => ({
   apiUrl: (path: string) => path,
   apiFetch: async (path: string, init?: RequestInit) => {
     asked.push({ path, init });
-    const body = answer(path, init);
+    const body = await answer(path, init);
     return body instanceof Response ? body : new Response(JSON.stringify(body));
   },
 }));
@@ -226,6 +226,36 @@ describe("editing a memory", () => {
     fireEvent.click(list.getByRole("button", { name: /聊天/ }));
     await waitFor(() => expect(replace).toHaveBeenCalledWith("/memory/l2/chat"));
     expect(screen.queryByRole("textbox")).toBeNull();
+  });
+
+  it("never offers the text of one memory under the name of another", async () => {
+    const failing = (path: string) =>
+      path === "/api/memory/doc/L2/chat" ? new Response("busy", { status: 503 }) : server(path);
+    answer = failing;
+    show(<MemoryWorkbench layer="L2" initialKey="notebook" />);
+    await screen.findByTestId("markdown");
+    fireEvent.click(within(screen.getAllByRole("list")[0]).getByRole("button", { name: /聊天/ }));
+    const again = await screen.findByRole("button", { name: "重试" });
+    // Saving it here would have written the notebook's memory over this one.
+    expect(screen.queryByTestId("markdown")).toBeNull();
+    expect(screen.getByRole("button", { name: "编辑原文" })).toBeDisabled();
+    answer = server;
+    fireEvent.click(again);
+    await screen.findByTestId("markdown");
+    expect(screen.getByRole("button", { name: "编辑原文" })).toBeEnabled();
+  });
+
+  it("leaves a text that arrives after another was chosen", async () => {
+    let late: (body: unknown) => void = () => {};
+    answer = (path) => {
+      if (path === "/api/memory/doc/L2/notebook") return new Promise((done) => { late = done; });
+      return path === "/api/memory/doc/L2/chat" ? { content: "聊天的要点" } : server(path);
+    };
+    show(<MemoryWorkbench layer="L2" initialKey="notebook" />);
+    fireEvent.click(within(screen.getAllByRole("list")[0]).getByRole("button", { name: /聊天/ }));
+    expect((await screen.findByTestId("markdown")).textContent).toContain("聊天的要点");
+    await act(async () => late({ content: "笔记本的要点" }));
+    expect(screen.getByTestId("markdown").textContent).toContain("聊天的要点");
   });
 
   it("holds back a run that would write over it", async () => {
