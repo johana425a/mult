@@ -37,6 +37,7 @@ import statistics
 import sys
 import time
 from typing import Any, NamedTuple
+import unicodedata
 import warnings
 import zipfile
 from urllib.parse import unquote, urlsplit
@@ -526,14 +527,102 @@ WINGDINGS_SIGNS = {
 }
 
 
+# Publishers set Greek letters and signs with fonts of their own, and the text of their
+# PDFs says something else than the page: "10 mg/mL" for "10 μg/mL", "10e20 mM" for
+# "10–20 mM", "p Z 0:05" for "p = 0.05", or nothing at all. Such a font follows one of a
+# few layouts. Which one, and what single letters of it show, was found by comparing 1,150
+# papers with the full text of their publishers; a letter without a proof stays as it is.
+def _pairs(text: str) -> dict[str, str]:
+    return dict(zip(text[::2], text[1::2]))
+
+
+_GREEK = _pairs("aαbβgγdδeεzζhηiιkκlλmμnνpπrρsσtτfφDΔGΓLΛPΠSΣFΦ")
+_GREEK_IN_ORDER = dict(zip("abcdefghijklmnopqrstuvwx", "αβγδεζηθικλμνξοπρστυφχψω"))
+_MATH_PI = _GREEK | _pairs("uθjξoοyυxχcψvωUΘJΞCΨVΩYΥ1+2−3×5=6±8°9′0″,<.>#≤$≥;∼?·‘∞")
+_MATH_PI_NUMBERS = {
+    **{9001 + index: sign for index, sign in enumerate("ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩ")},
+    **{9251 + index: sign for index, sign in enumerate("αβγδεζηθικλμνξοπρσςτυφχψω")}, 9278: "φ", 9280: "ε",
+    **dict(zip(range(11001, 11008), "+−×÷=±∓")), 11009: "∞", 11011: "∼", 11021: "<", 11022: ">",
+    11032: "′", 11033: "″", 11034: "°", 11349: "≤", 11350: "≥", 11541: "′", 11601: "∼",
+    **dict(zip(range(11545, 11551), "+−×÷=±")), 20648: "‖", 20841: "|", **dict(zip(range(20849, 20857), "()[]{}⟨⟩")), 20888: "∑",
+    1127: "…", 11623: "□", 17003: "⋄", 17004: "⧫", 17005: "▵", 17006: "▿", 17009: "▴", 17010: "▾",
+    17033: "●", 17034: "○", 17039: "■", 17040: "□", 18528: "·", 18554: "□", 23041: "®",
+}
+# The layouts of TeX: text, signs, letters in formulas and tall brackets.
+_TEX_TEXT = dict(enumerate((*"ΓΔΘΛΞΠΣΥΦΨΩ", "ff", "fi", "fl", "ffi", "ffl", *"ıȷ`´ˇ˘¯˚¸ßæœøÆŒØ")))
+_TEX_SIGNS = dict(enumerate(
+    "−·×*÷⋄±∓⊕⊖⊗⊘⊙○°•≍≡⊆⊇≤≥⪯⪰∼≈⊂⊃≪≫≺≻←→↑↓↔↗↘≃⇐⇒⇑⇓⇔↖↙∝′∞∈∋△▽\u0338↦∀∃¬∅ℜℑ⊤⊥ℵ"
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ∪∩⊎∧∨⊢⊣⌊⌋⌈⌉{}⟨⟩|‖↕⇕\\≀√⨿∇∫⊔⊓⊑⊒§†‡¶♣♦♥♠"
+)) | {0x8A: "]", 0xBC: "=", 0xBD: "[", 0xDE: ")", 0xF0: "(", 0xFE: "+"}
+_TEX_LETTERS = dict(enumerate("ΓΔΘΛΞΠΣΥΦΨΩαβγδεζηθικλμνξπρστυφχψωεϑϖϱςφ")) | {0x3A: ".", 0x3B: ",", 0x3D: "/", 0x40: "∂", 0x60: "ℓ"}
+_TEX_BRACKETS = dict(enumerate(
+    "()[]⌊⌋⌈⌉{}⟨⟩|‖/\\()()[]⌊⌋⌈⌉{}⟨⟩/\\()[]⌊⌋⌈⌉{}⟨⟩/\\/\\⎛⎞⎡⎤⎣⎦⎢⎥⎧⎫⎩⎭⎨⎬⎪⏐⎝⎠⎜⎟⟨⟩"
+    "⨆⨆∮∮⨀⨀⨁⨁⨂⨂∑∏∫⋃⋂⨄⋀⋁∑∏∫⋃⋂⨄⋀⋁⨿⨿"
+)) | {0x68 + index: sign for index, sign in enumerate("[]⌊⌋⌈⌉{}√√√√√")}
+_TEX_CAPITALS = {name + "1": sign for name, sign in zip(
+    ("Gamma", "Delta", "Theta", "Lambda", "Xi", "Pi", "Sigma", "Phi", "Psi", "Omega"), "ΓΔΘΛΞΠΣΦΨΩ")}
+
+
+def _by_code(layout: dict[int, str]) -> dict[str, str]:
+    """A layout by the characters, and by the names "C0", "C1" that a PDF gives to unknown glyphs."""
+    return {chr(code): sign for code, sign in layout.items() if code != 0x20} | {f"C{code}": sign for code, sign in layout.items()}
+
+
+# Names of glyphs that are not in the standard list: those of Mathematical Pi, and of tall signs.
+_GLYPHS = {f"H{number}": sign for number, sign in _MATH_PI_NUMBERS.items()} | {
+    "equals": "=", "bardbl": "‖", "parenleft": "(", "parenright": ")", "bracketleft": "[", "bracketright": "]", "braceleft": "{",
+    "braceright": "}", "summation": "∑", "product": "∏", "integral": "∫", "radical": "√",
+}
+# Above the letters these two fonts of Symbol name the glyphs after the standard encoding of PostScript.
+_SYMBOL_BY_NAME = {key: sign for key, sign in _by_code(SYMBOL_SIGNS).items() if len(key) > 1 or key < "\x7f"} | _pairs(
+    "¢′£≤¥∞§♣«↔‹←›↑ﬁ→ﬂ↓–±†″‡≥·×¶∂‚÷„≠”≡»≈´ℜ—∠Æ⟨ª©º⎣æ⟩")
+_PUBLISHERS_FONTS: dict[str, dict[str, str]] = {
+    **dict.fromkeys(("AdvP3F4C13", "AdvOT3f84ef53", "AdvGreek", "AdvGreekB", "AdvGreekM", "AdvOT2f02755f", "AdvOT94be8fa4",
+                     "AdvP3E2F88", "AdvP49A570", "AdvP4A5FDB", "AdvP43B38B", "AdvP4BCB5F", "AdvPS3D85E2", "AdvPS4BD310",
+                     "AdvPSGRTB", "AdvPSGRTI", "AdvPSGRTU", "AdvPSMP11", "AdvPi2"), _GREEK),
+    "AdvPS3F4C13": _GREEK | _pairs("UΩJΨ"), "AdvPS4721B4": _GREEK | _pairs("qθ"), "AdvPi1": _GREEK | _pairs("*∼+±4>8°OΩ"),
+    "AdvP3EAA99": _pairs("DΔVΩWΦaαbβcγmμ"),
+    **dict.fromkeys(("AdvPSMP10", "AdvPSMP12", "AdvPSMP13"), _GREEK_IN_ORDER),
+    **dict.fromkeys(("AdvP414BFB", "AdvP488DBB", "AdvP80675", "AdvP586B", "AdvPS586B", "AdvP7DA6", "AdvPS7DA6", "AdvP7DED",
+                     "AdvPS7DED", "AdvPSUnvGMP", "AdvOT463cc31e", "AdvPS3D56D5", "AdvOT8817665d", "AdvMathPi1"), _MATH_PI),
+    **dict.fromkeys(("MathematicalPiOne", "MathematicalPiFour", "UniversalGreekwithMathP"),
+                    _MATH_PI | {chr(0xE000 + ord(key)): sign for key, sign in _MATH_PI.items() if key < "\x7f"}
+                    | {"\ue0ab": "ε"}),
+    "MathematicalPiFive": _pairs("z∼\ue07a∼"),
+    **dict.fromkeys(("AdvP4C4E74", "AdvMacMthSy", "AdvMacMthSyN", "AdvMTSY", "AdvMathSymb"), _by_code(_TEX_SIGNS)),
+    "TeXCMMathsSymbols": _by_code(_TEX_SIGNS) | _pairs("’≃(())++=="),
+    **dict.fromkeys(("AdvP4C4E51", "TeXCMMathsItalic"), _by_code(_TEX_LETTERS)),
+    **dict.fromkeys(("AdvP4C4E59", "AdvP4C4E5E", "AdvMTRM"), _by_code(_TEX_TEXT)),
+    **dict.fromkeys(("AdvP4C4E46", "CMEX", "MTEX", "BLEX", "Pxex", "TeXCMMathsExtensio"), _by_code(_TEX_BRACKETS) | {"ﬃ": ""}),
+    "MTMI": _TEX_CAPITALS, **dict.fromkeys(("RMTMI", "RMTMIB", "RBLMI"), _TEX_CAPITALS | _pairs("ŴΓ2Θ6Σ8Φ9Ψ\x7fΩ")),
+    **dict.fromkeys(("AdvPSSym", "AdvP697C", "AdvSymbol"), _SYMBOL_BY_NAME),
+    "AdvT001": {"C213": "®", "C223": "©"}, "AdvPSMP1": {f"C{208 + index}": sign for index, sign in enumerate("–—“”‘’")},
+    "AdvP4C9543": _by_code(_TEX_SIGNS) | _pairs("0′C+D=£×§±»∼"),
+    "AdvPS44A44B": _pairs("$·G±d—e–"), "AdvPS3FDD77": _pairs("Z=w∼z≈"), "AdvPS4731B1": _pairs("%≤N∞R≥"), "AdvP7DB7": _pairs(",∼<≈"),
+    "AdvElsent2": _pairs("w†y§"), "AdvElsent3": _pairs("s®t™"), "AdvElsent4": _pairs("o<p≤"), "AdvElsent5": _pairs("1°X≥Z≥b≫"),
+    "AdvElsent7": _pairs("B∼E≈"), "AdvElsent8": _pairs("7±"), "AdvP0004": _pairs("B“"), "AdvP0005": _pairs("^”"),
+    "AdvP44E6F4": _pairs("u°"), "AdvPS586D": _pairs("w®"), "AdvPSMP4": _pairs("\\<"), "AdvPSMPi6": _pairs("d•m▴"),
+    "AdvPSZap": _pairs("4✓"), "AdvPED0017": _pairs("3✓"), "AdvZapDing": _pairs("\x13✓"), "AdvUNVNC": _pairs("U✓"),
+    "AdvPi3": _pairs("#©"), "AdvTA42": _pairs("&©"), "AdvTirsymb": _pairs("-−9×B≤"), "AdvOTae9706ee": _pairs("\x0f•"),
+    "PIchars3": _pairs("1®"), "TapSymbol": _pairs("0−=′"), "OurOwnCJS": _pairs("Œ▴‚▵E○F●f■"), "wasy10": _pairs("#○"),
+    "MinionMathSymbols": _pairs("\x88="), "LucidaSansUnicode22": {"223c": "∼", "221e": "∞", "2264": "≤", "2265": "≥"},
+    "STIXNonUnicodeRegular": {"uniE0C8": "=", "uniE0D5": "—"}, "e0": _pairs("\ue0d5—") | {"\ue09d": "ft"},
+    "e1": {"\ue103": "fi", "\ue104": "fl"},
+    "MathPackEleven": {"afii9825": "α", "afii9826": "β", "afii9839": "μ", "afii9797": "Δ"},
+    # The numbers of the glyphs in Calibri, also taken for characters: "acƟvity", "wriƩen", "aŌer".
+    "Calibri": {key: letters for number, letters in zip(
+        (415, 425, 332, 302, 327, 299, 312, 427), ("ti", "tt", "ft", "fi", "fl", "ff", "ffi", "tti")) for key in (chr(number), f"g{number}")},
+}
+
+
 def font_signs(font: str | None) -> dict[int, str]:
     name = (font or "").rsplit("+", 1)[-1].replace(" ", "").replace("-", "").casefold()
-    if name in {"symbol", "symbolmt", "euclidsymbol"}:
+    if name in {"symbol", "symbolmt", "euclidsymbol", "symbolgreek", "symbolgreekbold"}:
         return SYMBOL_SIGNS
     return WINGDINGS_SIGNS if name in {"wingdings", "wingdingsregular"} else {}
 
 
-def shown_signs(text: str, font: str | None, codes: range = range(0x20, 0x100)) -> str:
+def shown_signs(text: str, font: str | None, codes: Any = range(0x20, 0x100)) -> str:
     """What the reader of the page sees for *text* in *font*.
 
     A private character always stands for its sign; an ordinary one only when its
@@ -584,6 +673,104 @@ def with_exponents(text: str) -> str:
     return _RAISED_PIECE.sub(shown, text) if _RAISED in text else text
 
 
+# What one character of a PDF is in plain words: a ligature is its letters, "𝑉" is a V in
+# italics, "µ" is the Greek letter; a control character is one of the marks that a program
+# for page layout leaves for itself.
+_PLAIN_SIGNS = {
+    **{0xFB00 + index: letters for index, letters in enumerate(("ff", "fi", "fl", "ffi", "ffl", "st", "st"))},
+    **{code: unicodedata.normalize("NFKC", chr(code)) for code in (0xB5, 0x210E, 0x2126, 0x212B, *range(0x1D400, 0x1D800))},
+    **{code: None for code in (*range(0x20), *range(0x7F, 0xA0)) if code not in {0x09, 0x0A, 0x0D}}, **_BRACKET_PIECES,
+}
+# Small rings that stand for degrees: "37 ◦C", "60˚", "(ºC)"; but "2 ˚A" is an Å.
+_DEGREES = re.compile(r"(?:(?<=\d)|(?<=\d ))[◦˚](?! ?A)|(?<![^\W\d_])[◦˚º](?= ?[CF]\b)")
+# The line above a square root is a row of pieces, and each of them says "ffi".
+_ROOF = re.compile("(?:ffi|ﬃ){2,}")
+# There is no Latin letter in the font Symbol, whatever the text of a PDF says.
+_SYMBOL_LETTERS = frozenset(map(ord, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")) | frozenset(range(0xC0, 0x100)) - {0xD7, 0xF7}
+
+
+def _glyph_names(page: Any, font: str) -> dict[str, str]:
+    """The names of the glyphs of a font, by the characters that the text of the page gives for them."""
+    names: dict[str, set[str]] = {}
+    for xref, _, _, name, *_ in page.get_fonts(full=True):
+        # The library knows no more than 31 characters of the name of a font.
+        if name[:31].rsplit("+", 1)[-1] != font:
+            continue
+        code = 0
+        for glyph, number in re.findall(r"/([^\s/\[\]<>()]+)|(\d+)", page.parent.xref_get_key(xref, "Encoding/Differences")[1]):
+            if number:
+                code = int(number)
+            else:
+                names.setdefault(chr(code), set()).add(glyph)
+                code += 1
+    return {character: glyphs.pop() for character, glyphs in names.items() if len(glyphs) == 1}
+
+
+def _sign_of_glyph(glyph: str, layout: dict[str, str], symbols: dict[int, str]) -> str:
+    """What a glyph shows by a name that no other program knows: "H9262" is a μ, "C109" is the letter m."""
+    if len(glyph) < 2:
+        return ""
+    number = re.fullmatch(r"([Cg])(\d{1,3})", glyph)
+    if glyph in layout or not number:
+        return layout.get(glyph) or _GLYPHS.get(re.sub(r"(?i:big+|text|display)$", "", glyph), "")
+    code = int(number[2])
+    if number[1] == "g":  # The place of the glyph in the file of the font.
+        return symbols.get(code + 29 if code < 97 else code + 63, "")
+    return layout.get(chr(code), chr(code)) if 0x20 < code < 0x7F else ""
+
+
+def _signs_of_font(page: Any, font: str, characters: set[str]) -> dict[str, str]:
+    """What the reader of a page sees for these characters of a font, where it is something else."""
+    import pymupdf
+
+    family = re.sub(r"^[A-Z][a-z]{5}(?=Adv|TeX)", "", font.rsplit("+", 1)[-1])
+    family = re.sub(r"[-_ ]", "", family.split(".", 1)[0].split(",", 1)[0])
+    known = re.match(r"Calibri|CMEX|MTEX|TeXCMMathsExtensio|MathematicalPi(?:One|Four|Five)", family)
+    layout = _PUBLISHERS_FONTS.get(known[0] if known else family, {})
+    symbols = font_signs(font)
+    codes = _SYMBOL_LETTERS if symbols is SYMBOL_SIGNS else range(0x20, 0x100)
+    signs = {character: layout[character] if character in layout else shown_signs(character, font, codes) for character in characters}
+    if "Math" in font:  # Only half of the number of a letter in a formula: U+D6FC for U+1D6FC, an italic α.
+        signs |= {character: unicodedata.normalize("NFKC", chr(0x10000 + ord(character)))
+                  for character in characters if "\ud400" <= character < "\ud800"}
+    unknown = {character for character in characters if character < " " or "\x7f" <= character < "\xa0" or character == "\ufffd"}
+    if symbols or layout or unknown:
+        names = _glyph_names(page, font)
+        # Where the numbering of the glyphs begins with 1, no character is what it seems to be.
+        for character in characters if symbols or layout or "\x01" in names else unknown:
+            sign = _sign_of_glyph(names.get(character, ""), layout, symbols)
+            if not sign and character in unknown:
+                sign = chr(pymupdf.glyph_name_to_unicode(names.get(character, "")) or 0)
+            if sign and sign.isprintable() and sign != "\ufffd":
+                signs[character] = sign
+    return {character: sign for character, sign in signs.items() if sign != character}
+
+
+def signs_of_page(page: Any, spans: list[dict[str, Any]]) -> tuple[dict[int, Any], bool]:
+    """Write the signs of special fonts into the spans of a page.
+
+    Returns what stands for a character wherever it is on the page, and whether
+    that is not enough: an "m" is a μ in one font only.
+    """
+    everywhere: dict[int, Any] = dict(_PLAIN_SIGNS)
+    fonts: dict[str, set[str]] = {}
+    for span in spans:
+        fonts.setdefault(span["font"], set()).update(span["text"])
+    own = {font: _signs_of_font(page, font, characters) for font, characters in fonts.items()}
+    in_one_font = False
+    for font, signs in own.items():
+        for character, sign in signs.items():
+            private = 0xE000 <= ord(character) < 0xF900 and all(other.get(character, sign) == sign for other in own.values())
+            if private:
+                everywhere[ord(character)] = sign
+            in_one_font = in_one_font or not private
+    for span in spans:
+        signs = own[span["font"]]
+        text = "".join(signs.get(character, character) for character in _ROOF.sub("", span["text"])).translate(everywhere)
+        span["text"] = text.replace("\t", " ").replace("\n", "").replace("\r", "")
+    return everywhere, in_one_font
+
+
 def _exponents(spans: list[dict[str, Any]]) -> list[tuple[str, str, str, str]]:
     """The raised pieces behind a number: the words before, as written, the words after, as seen."""
     import pymupdf
@@ -594,8 +781,11 @@ def _exponents(spans: list[dict[str, Any]]) -> list[tuple[str, str, str, str]]:
         if not (piece["flags"] & pymupdf.TEXT_FONT_SUPERSCRIPT and base["text"][-1:].isdigit()
                 and piece["size"] < 0.9 * base["size"] and piece["bbox"][0] - base["bbox"][2] < 0.3 * base["size"]):
             continue
-        written = piece["text"]
-        before, after = ("".join(span["text"] for span in part) for part in (spans[:index], spans[index + 1:]))
+        written, end = piece["text"], index + 1
+        # The minus of 10⁻⁶ often comes from another font than the 6.
+        if written.strip() in {"-", "−", "–"} and end < len(spans) and spans[end]["flags"] & pymupdf.TEXT_FONT_SUPERSCRIPT:
+            written, end = written + spans[end]["text"], end + 1
+        before, after = ("".join(span["text"] for span in part) for part in (spans[:index], spans[end:]))
         shown = with_exponents(before[-1] + raised(written) + after[:1])[1:]
         shown = shown[:-1] if after else shown
         # A longer form would no longer be the words that a learner copies from the page.
@@ -825,32 +1015,31 @@ def page_text(page: Any, *, sort: bool = True) -> str:
     import pymupdf
 
     layer = page.get_textpage(flags=pymupdf.TEXTFLAGS_TEXT)
-    blocks = page.get_text("dict", textpage=layer)["blocks"]
     text = page.get_text("text", textpage=layer) or ""
     if not text.strip():
         return text
-    if sort:
+    blocks = page.get_text("dict", textpage=layer)["blocks"]
+    signs, in_one_font = signs_of_page(page, [span for block in blocks for line in block.get("lines", ()) for span in line["spans"]])
+    if not sort:
+        text = text.translate(signs) if not in_one_font else "".join(
+            "".join(span["text"] for span in line["spans"]) + "\n" for block in blocks for line in block.get("lines", ()))
+    else:
         runs, turn = page_runs(blocks)
         parts = page_parts(runs)
-        apart = turn or any(_torn(run, other) for part in parts for beside in parts if beside is not part
-                            for run in part if any(row.says_something for row in run) for other in beside)
+        apart = in_one_font or turn or any(
+            _torn(run, other) for part in parts for beside in parts if beside is not part
+            for run in part if any(row.says_something for row in run) for other in beside)
         if not apart:
-            text = page.get_text("text", sort=True, textpage=layer) or ""
+            text = (page.get_text("text", sort=True, textpage=layer) or "").translate(signs)
             whole = "".join(text.split())
             apart = any("".join(cell.text.split()) not in whole for run in runs for row in run if row.says_something
                         for cell in row.cells)
         if apart:
             text = _as_written(parts)
-    signs = dict(_BRACKET_PIECES)
     exponents: Counter[tuple[str, str, str, str]] = Counter()
     for block in blocks:
         for line in block.get("lines", ()):
             exponents.update(_exponents(line["spans"]))
-            for span in line["spans"]:
-                for character in set(span["text"]):
-                    sign = shown_signs(character, span["font"], range(0))
-                    if sign != character:
-                        signs.setdefault(ord(character), sign)
 
     def words(part: str) -> str:
         return r"\s*".join(map(re.escape, "".join(part.split())))
@@ -864,7 +1053,7 @@ def page_text(page: Any, *, sort: bool = True) -> str:
             places += [(*span, shown) for span in found]
     for start, end, shown in sorted(places, reverse=True):
         text = text[:start] + shown + text[end:]
-    return text.translate(signs)
+    return _DEGREES.sub("°", _ROOF.sub("", text))
 
 
 def office_xml(content: bytes) -> Any:
