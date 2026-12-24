@@ -2,9 +2,21 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { isAgentRuntimeConfigured, isProWorkbenchEnabled } from '@/lib/config/feature-flags';
 import { verifyAccessTokenEdge } from '@/lib/server/access-token-edge';
+import { asksFromAWebsite } from '@/lib/server/own-pages';
 
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
+
+  if (process.env.DEEPSTEAM_HARNESS_CORE === '1' && asksFromAWebsite(request.headers)) {
+    return NextResponse.json(
+      {
+        success: false,
+        errorCode: 'INVALID_REQUEST',
+        error: 'DeepSteam answers only its own pages, not websites.',
+      },
+      { status: 403 },
+    );
+  }
 
   // Return an actual server-side 404 when either half of the workbench is off.
   // Edge middleware cannot reliably inspect server-only deployment variables,

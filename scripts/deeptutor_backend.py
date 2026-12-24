@@ -14,6 +14,8 @@ from deeptutor.api.main import app
 from deeptutor.api.routers.auth import require_auth
 from integration.deeptutor_shared_provider import install_routes
 install_routes(app)
+from integration.own_pages import install as answer_own_pages_only
+answer_own_pages_only(app)
 
 
 def _prewarm_first_chat():
