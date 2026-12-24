@@ -6222,5 +6222,6 @@
   "Choose the built-in reader": "改用内置本地读取",
   "MinerU": "MinerU",
   "Queued. It starts when its turn comes.": "已排队，轮到它就开始。",
-  "Re-index complete": "重建索引完成。"
+  "Re-index complete": "重建索引完成。",
+  "Only DeepSteam's own pages": "只认 DeepSteam 自己的页面"
 }

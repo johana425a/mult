@@ -126,6 +126,27 @@ test('a file that was changed after it was read is unread again and keeps its pa
   assert.equal((await ledger.read('s')).coverage.complete_count, 1);
 });
 
+test('a whole list of a folder takes out what is no longer in it, and keeps what was read of it', async () => {
+  const names = ['a.md', 'b.md', 'sub/c.md', 'sub/d.md'];
+  const ledger = await createTaskLedger(await temporary(), { resolveSource: folderOf([...names, 'new.md']) });
+  const list = (id, files, folder, more = {}) => ledger.manifest('s', files.map(name => listing(name)), true, null, { inventory_id: id, ...more }, folder);
+  await list('one', names, '.');
+  await ledger.recordDocument('s', 'a.md', reading('first'));
+  await ledger.update('s', { source_path: 'a.md', source_summary: 'Notes' });
+  // A list of one folder says nothing about the others, and one with folders that did not open says nothing at all.
+  await list('two', ['sub/c.md'], 'sub');
+  assert.deepEqual(paths(await ledger.read('s')), ['a.md', 'b.md', 'sub/c.md']);
+  await list('three', ['b.md'], '.', { unavailable_entries: 1 });
+  assert.equal((await ledger.read('s')).coverage.source_count, 3);
+  await list('four', ['new.md', 'sub/c.md'], undefined);
+  const now = await ledger.read('s');
+  assert.deepEqual(paths(now), ['a.md', 'new.md', 'sub/c.md']);
+  assert.deepEqual(now.sources[0], { path: 'a.md', complete: true, status: 'ready', unit_count: 1, delivered_unit_count: 1, no_longer_in_folder: true, has_saved_summary: true });
+  assert.deepEqual([now.coverage.source_count, now.coverage.pending_count, now.next_unread], [2, 2, ['new.md', 'sub/c.md']]);
+  await list('five', ['a.md', 'new.md', 'sub/c.md'], '.');
+  assert.deepEqual([(await ledger.read('s')).coverage.complete_count, (await ledger.source('s', 'a.md')).source_summary], [1, 'Notes']);
+});
+
 test('the same contents bring the notes of a file back, and other contents start a new version', async () => {
   const ledger = await createTaskLedger(await temporary(), { resolveSource: folderOf(['a.md', 'b.md']) });
   await ledger.manifest('s', [listing('a.md'), listing('b.md')], true);

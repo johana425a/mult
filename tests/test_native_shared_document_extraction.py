@@ -119,6 +119,26 @@ class CompletenessTests(unittest.TestCase):
         self.assertIn('visual_content_requires_model', result['coverage']['unresolved'])
         self.assertEqual(result['coverage']['visual_status'], 'pending')
 
+    def test_a_blank_page_fails_only_where_a_whole_document_was_expected(self):
+        blank = response([row('', status='empty')])
+        with patch.object(shared, '_request', return_value=blank), self.assertRaisesRegex(shared.SharedDocumentError, 'No readable text'):
+            shared.extract_document(ROOT / 'runtime/fixture.pdf')
+        with patch.object(shared, '_request', return_value=blank):
+            result = shared.extract_document(ROOT / 'runtime/fixture.pdf', may_be_empty=True)
+        self.assertEqual((result['units'][0]['text'], result['images'], result['status']), ('', [], 'ready'))
+
+    def test_an_asset_that_the_caller_has_is_not_asked_for(self):
+        read = response([row('words', assets=[{'id': 'pdf-page:1'}, {'id': 'pdf-image:1'}])])
+        with patch.object(shared, '_request', side_effect=[read, self.picture(self.png())]) as request:
+            result = shared.extract_document(ROOT / 'runtime/fixture.pdf', without=('pdf-page:1',))
+        self.assertEqual([image['source_asset_id'] for image in result['images']], ['pdf-image:1'])
+        self.assertEqual(request.call_count, 2)
+        # Of a page that is only a picture, the picture is all there is.
+        pending = response([row('', status='needs_ocr', assets=[{'id': 'pdf-page:1'}])])
+        with patch.object(shared, '_request', side_effect=[pending, self.picture(self.png())]):
+            result = shared.extract_document(ROOT / 'runtime/fixture.pdf', without=('pdf-page:1',))
+        self.assertEqual([image['source_asset_id'] for image in result['images']], ['pdf-page:1'])
+
     def test_missing_bundled_components_fail_before_visual_fallback(self):
         with patch.object(shared, 'runtime_ready', return_value=False), self.assertRaisesRegex(shared.SharedDocumentError, 'Repair the installation'):
             shared._request(ROOT / 'runtime/fixture.pdf', {'action': 'read'}, 5)
@@ -211,6 +231,27 @@ class NativePipelineTests(unittest.TestCase):
         document.save(path)
         document.close()
         return path
+
+    def test_a_book_with_a_blank_page_is_read_across_it(self):
+        import pymupdf
+
+        from deeptutor.reading.service import render_units
+        from deeptutor.reading.store import ReadingStore
+
+        source = self.directory / 'book.pdf'
+        with pymupdf.open() as document:
+            document.new_page().insert_text((72, 90), 'Enzymes lower the activation energy.')
+            document.new_page()
+            document.new_page().insert_text((72, 90), 'Km is the substrate concentration at half Vmax.')
+            document.save(source)
+        store = ReadingStore(self.directory / 'reading')
+        material = store.ingest(source).material_id
+        rendered = render_units(store, material, '1-3')
+        self.assertEqual(rendered.locators, (1, 2, 3))
+        self.assertIn('Enzymes lower the activation energy.', rendered.text)
+        self.assertIn('--- Page 2 ---\n(empty)\n\n--- Page 3 ---\nKm is', rendered.text)
+        self.assertEqual({item['locator'] for item in store.media_items(material)}, {1, 3})
+        self.assertEqual(store.unit_text(material, 2), '')
 
     def test_standalone_scan_image_uses_same_local_ocr(self):
         from deeptutor.reading.extract import extract_material

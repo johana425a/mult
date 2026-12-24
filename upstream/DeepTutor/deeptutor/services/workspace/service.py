@@ -31,6 +31,9 @@ _SETTINGS_NAME = "content_workspace"
 _DEPLOYMENT_ROOT_ENV = "DEEPTUTOR_WORKSPACE_ROOT"
 _ALLOWED_ROOTS_ENV = "DEEPTUTOR_WORKSPACE_ALLOWED_ROOTS"
 _INTERNAL_DIR = ".deeptutor"
+# DeepSteam: folders of the app itself, beside its private one: copies of delivered files
+# and the programs that it ran. No list of the learner's files names them.
+_NOT_LISTED = frozenset({_INTERNAL_DIR, ".harness-deliveries", ".deepsteam-execution"})
 _MAX_SEARCH_SCAN_ENTRIES = 10_000
 #: Files whose text only the document reader can open; a search names them.
 _DOCUMENT_SUFFIXES = frozenset({".pdf", ".docx", ".pptx", ".xlsx", ".doc", ".ppt", ".xls"})
@@ -475,7 +478,7 @@ class ContentWorkspaceService(WorkspaceCatalogMixin):
                 continue
             with entries:
                 for entry in entries:
-                    if entry.name == _INTERNAL_DIR or entry.is_symlink():
+                    if entry.name in _NOT_LISTED or entry.is_symlink():
                         continue
                     candidate = Path(entry.path)
                     try:

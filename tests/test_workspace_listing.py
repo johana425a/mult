@@ -12,6 +12,10 @@ def test_the_folders_of_the_app_do_not_hide_the_files_of_the_learner(tmp_path, m
         (tmp_path / f'outputs/chat/unified_{number}').mkdir(parents=True)
         (tmp_path / f'chat/attachments/unified_{number}').mkdir(parents=True)
     (tmp_path / 'outputs/chat/unified_7/导出.md').write_text('米氏方程', encoding='utf-8')
+    # Its copies of delivered files and the programs it ran are named nowhere.
+    for hidden in ('outputs/.harness-deliveries/0152/导出.md', 'outputs/.deepsteam-execution/run.py'):
+        (tmp_path / hidden).parent.mkdir(parents=True)
+        (tmp_path / hidden).write_text('米氏方程', encoding='utf-8')
     (tmp_path / '生化').mkdir()
     (tmp_path / '生化/第一讲.md').write_text('米氏方程', encoding='utf-8')
     service, binding = workspaces.ContentWorkspaceService(), NS(root=tmp_path, workspace_id='w')

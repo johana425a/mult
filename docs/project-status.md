@@ -4,11 +4,12 @@
 
 | 対象 | 状況 |
 | --- | --- |
-| r11.9 Super | [プレリリース](https://github.com/johana425a/mult/releases/tag/r11.9super)として公開中。版番号は `2026.12.23-r11.9super`。r11.7 の公開後に PR 10～23、PR 25、PR 26、PR 30、PR 32、PR 35～40、PR 43、PR 45、PR 47、PR 48、PR 51、PR 56、PR 72、PR 74、PR 75、PR 84、PR 85、PR 89、PR 92、PR 93、PR 95 を統合しています。PR 24、27～29、31、33、34 の変更は PR 32、PR 36、PR 39 に、PR 41、42、44、45、46 の変更は PR 47 に、PR 49、50、53、54、55 の変更は PR 48 に、PR 66、73、76 の変更は PR 75 に、PR 87 の変更は PR 85 に、PR 86 と 88 の変更は PR 89 に、PR 90 と 91 の変更は PR 92 に入っています。新しい Windows 環境での導入、起動、停止、アンインストールと、旧版からの引き継ぎを[自動で確認](https://github.com/johana425a/mult/actions/runs/51467931251)済み |
-| r11.7 | 以前の[プレリリース](https://github.com/johana425a/mult/releases/tag/r11.7) |
+| r11.9.1 Super | [プレリリース](https://github.com/johana425a/mult/releases/tag/r11.9.1super)として公開中。版番号は `2026.12.24-r11.9.1super`。r11.7 の公開後に PR 10～23、PR 25、PR 26、PR 30、PR 32、PR 35～40、PR 43、PR 45、PR 47、PR 48、PR 51、PR 56、PR 72、PR 74、PR 75、PR 84、PR 85、PR 89、PR 92、PR 93、PR 95、PR 96 を統合しています。PR 24、27～29、31、33、34 の変更は PR 32、PR 36、PR 39 に、PR 41、42、44、45、46 の変更は PR 47 に、PR 49、50、53、54、55 の変更は PR 48 に、PR 66、73、76 の変更は PR 75 に、PR 87 の変更は PR 85 に、PR 86 と 88 の変更は PR 89 に、PR 90 と 91 の変更は PR 92 に入っています。新しい Windows 環境での導入、起動、停止、アンインストールと、旧版からの引き継ぎを[自動で確認](https://github.com/johana425a/mult/actions/runs/51482370914)済み |
+| r11.7 | 以前の[プレリリース](https://github.com/johana425a/mult/releases/tag/r11.7)。動いている間は、同じパソコンのブラウザーで開いたウェブサイトが、会話、資料、ノートを読み書きできることがあります。r11.9.1 Super で修正（[ADR 0017](adr-0017-host-permission-owner.md)） |
 | r11.6.8 | 安定版として公開中 |
-| `main` | 公開中の r11.9 Super と同じ内容のソースです。文書だけを、公開に合わせて更新しています |
-| r11.8、r11.8.1 | 公開していません。下書きも使わないでください。旧版から引き継ぐと、どの質問にも答えられなくなります（[issue 67](https://github.com/johana425a/mult/issues/67)）。r11.9 Super で修正 |
+| `main` | 公開中の r11.9.1 Super と同じ内容のソースです。文書だけを、公開に合わせて更新しています |
+| r11.9 Super | 公開していません。後からフォルダーに入れた資料が一覧に出ない問題が見つかったため、r11.9.1 Super に替えました |
+| r11.8、r11.8.1 | 公開していません。下書きも使わないでください。旧版から引き継ぐと、どの質問にも答えられなくなります（[issue 67](https://github.com/johana425a/mult/issues/67)）。r11.9.1 Super で修正 |
 
 変更の内容は[更新内容](../RELEASE.md)、確認した範囲は[検証記録](validation.md)をご覧ください。
 
@@ -40,7 +41,7 @@
 - **進捗表示の翻訳**　提供元が返した説明など、訳のない文は元の言語で表示します（[ADR 0032](adr-0032-service-message-language.md)）。
 - **決定記録の番号**　ADR 0019 が[学習記録](adr-0019-one-learning-record.md)と[表示言語](adr-0019-launcher-languages.md)、ADR 0020 が[「今日」の画面](adr-0020-today-home.md)と[旧版からの引き継ぎ](adr-0020-previous-install-migration.md)で重複しています。参照するときはファイル名で区別してください。
 
-### r11.9 Super で解消した項目
+### r11.9.1 Super で解消した項目
 
 - r11.7 のインストーラーに入っていなかった、教室のデータベースと PowerPoint の取り込みに必要なパッケージを入れました（[ADR 0028](adr-0028-runtime-packages.md)）。
 - 旧版の学習記録を、初回起動時に引き継ぎます（[決定記録](adr-0020-previous-install-migration.md)）。
