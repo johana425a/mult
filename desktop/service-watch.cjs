@@ -29,8 +29,9 @@ function probe(tcp, port, limit = PROBE_MS) {
 /**
  * `check(port)` resolves to a state of `probe`, `restart()` starts what is
  * missing and rejects when it could not, `report(event, services)` records it.
+ * Pauses are counted in elapsed time: Windows may put the clock right meanwhile.
  */
-function createServiceWatch({ ports, check, restart, report = () => {}, now = Date.now, checkMs = CHECK_MS }) {
+function createServiceWatch({ ports, check, restart, report = () => {}, now = () => performance.now(), checkMs = CHECK_MS }) {
   let timer = null;
   let running = null;
   let refused = {};

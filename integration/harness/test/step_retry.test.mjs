@@ -32,6 +32,10 @@ test('a retried attempt is projected with its live stream so the bridge can take
   assert.match(workspaces, /purpose: payload\.purpose \?\? 'assistant'/);
 });
 
+test('the learner hears until when a step waits', () => {
+  assert.match(workspaces, /if \(event\.type === 'llm\/retry'\) return \{ \.\.\.base,\s*wait: \{ code: data\.failure\?\.code, until: new Date\(event\.time\)\.getTime\(\) \+ data\.delayMs \} \};/);
+});
+
 test('policy per route: account and API key retry, every other route is explicitly 0', () => {
   assert.deepEqual([...STEP_RETRY_ROUTES].sort(), ['deepseek-account', 'deepseek-official']);
   for (const provider of STEP_RETRY_ROUTES) assert.deepEqual(routeRetryPolicy(provider), stepRetryPolicy());

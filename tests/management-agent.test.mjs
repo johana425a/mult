@@ -40,7 +40,7 @@ globalThis.auditDriver = {
     return {
       async listToolsJson(){return JSON.stringify({tools:[{name:'get_window_state',description:'Only in-memory test metadata.',inputSchema:{type:'object',properties:{pid:{type:'integer'},window_id:{type:'integer'},element:{type:'string'}}}}]});},
       async callTool(name,input,{signal}){
-        if(name!=='get_window_state'||input!==JSON.stringify(syntheticArgs)||signal.aborted){
+        if(name!=='get_window_state'||input!==JSON.stringify({...syntheticArgs,tree_format:'both'})||signal.aborted){
           blockedCalls++; throw new Error('Only the synthetic fixture is allowed.');
         }
         simulatedCalls.push(name);

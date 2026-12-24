@@ -76,6 +76,9 @@ test('backend codes and DeepSteam prefixes map to the documented kinds', () => {
     [{ code: 'QUOTA', retryable: true }, 'usage_limit', false],
     [{ code: 'image_input_unsupported', retryable: true }, 'image_unsupported', false],
     [{ code: 'model_vision_unsupported' }, 'image_unsupported', false],
+    [{ code: 'model_tools_unsupported', retryable: true }, 'no_tools', false],
+    [{ code: 'model_address_wrong', retryable: true }, 'address_wrong', false],
+    [{ code: 'model_access_blocked', retryable: true }, 'blocked', false],
   ];
   for (const [input, kind, autoRetry] of cases) {
     const result = classifyTurnFailure(input);
@@ -481,4 +484,20 @@ test('the names of a provider failure reach the page (tests/fixtures/model_failu
   for (const { code, page } of examples.library) assert.equal(classifyTurnFailure({ code }).kind, page, code);
   assert.equal(classifyTurnFailure({ cause: 'spending_limit_reached', retryable: true }).kind, 'limit_reached');
   assert.equal(classifyTurnFailure({ cause: 'spending_limit_reached', retryable: true }).autoRetry, false);
+  const circles = classifyTurnFailure({ code: 'model_repeats_itself', cause: 'model_repeats_itself', retryable: true });
+  assert.deepEqual([circles.kind, circles.autoRetry], ['repeating', false]);
+  for (const [code, kind, words] of [['model_output_limit', 'too_much', /发送「继续」/], ['empty_response', 'no_answer', /空白内容/]]) {
+    const failure = classifyTurnFailure({ code, cause: code, retryable: true });
+    assert.deepEqual([failure.kind, failure.autoRetry], [kind, false]);
+    assert.match(learnerFailureCopy({ kind, language: 'zh' }).text, words);
+  }
+  const full = classifyTurnFailure({ code: 'start_turn_rejected', cause: 'disk_full', retryable: true });
+  assert.deepEqual([full.kind, full.autoRetry], ['disk_full', false]);
+  assert.match(learnerFailureCopy({ kind: full.kind, language: 'zh' }).text, /硬盘满了/);
+  for (const [rejection, kind, words] of [['workspace_folder_missing', 'folder_missing', /接上它所在的磁盘/],
+    ['workspace_folder_read_only', 'folder_read_only', /写保护/]]) {
+    const refused = classifyTurnFailure({ reason: 'start_turn_rejected', rejection, retryable: true });
+    assert.deepEqual([refused.kind, refused.autoRetry], [kind, false]);
+    assert.match(learnerFailureCopy({ kind: refused.kind, language: 'zh' }).text, words);
+  }
 });

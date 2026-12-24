@@ -214,7 +214,10 @@ async function expectJson<T>(response: Response): Promise<T> {
     return new Promise(() => {});
   }
   if (!response.ok) {
-    throw new Error(`Request failed: ${response.status}`);
+    // The service's own sentence says what to do; a page shows it only when it
+    // is written for the reader (lib/learner-copy.ts), else its calm line.
+    const detail: unknown = await response.json().then((body) => body?.detail, () => "");
+    throw new Error((typeof detail === "string" && detail) || `Request failed: ${response.status}`);
   }
   return response.json() as Promise<T>;
 }
@@ -261,7 +264,8 @@ export async function listAllSessions(options?: {
   force?: boolean;
   allWorkspaces?: boolean;
 }): Promise<SessionSummary[]> {
-  const pageSize = 200;
+  // The server reads every page from the newest conversation on.
+  const pageSize = 1000;
   const sessions: SessionSummary[] = [];
   const seen = new Set<string>();
   for (let offset = 0; ; offset += pageSize) {
@@ -303,7 +307,7 @@ export async function searchAllSessions(
   signal?: AbortSignal,
   options?: { allWorkspaces?: boolean },
 ): Promise<SessionSearchResult[]> {
-  const pageSize = 100;
+  const pageSize = 1000;
   const sessions: SessionSearchResult[] = [];
   const seen = new Set<string>();
   for (let offset = 0; ; offset += pageSize) {

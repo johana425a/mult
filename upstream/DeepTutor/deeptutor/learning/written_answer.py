@@ -12,7 +12,6 @@ had the answer stays without a verdict. It is never called wrong for that.
 
 from __future__ import annotations
 
-import asyncio
 from dataclasses import dataclass
 import logging
 import re
@@ -20,11 +19,11 @@ from typing import Literal
 
 from deeptutor.learning.grading import grade_answer
 from deeptutor.learning.models import PendingQuestion
+from deeptutor.services.llm.patience import while_it_writes
 
 logger = logging.getLogger(__name__)
 
-# Long enough for a model that thinks before it answers, short enough that the
-# learner is not left looking at an unmarked card.
+# Without a sign of life of the model. The learner looks at an unmarked card meanwhile.
 _TIMEOUT_SECONDS = 45.0
 _MAX_NOTE_CHARS = 400
 # A faulty question or key is not the learner's mistake: no verdict, no evidence.
@@ -147,7 +146,8 @@ async def judge_written_answer(question: PendingQuestion, answer: str) -> Ruling
     if matches and question.question_type != "open":
         return Ruling("correct")
     try:
-        ruling = await asyncio.wait_for(_ask(question, text), timeout=_TIMEOUT_SECONDS)
+        async with while_it_writes(_TIMEOUT_SECONDS):
+            ruling = await _ask(question, text)
     except Exception:
         # Includes a timeout. The turn goes on, and the tutor asks again.
         logger.warning("A written answer could not be judged", exc_info=True)

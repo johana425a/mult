@@ -42,7 +42,9 @@ from deeptutor.learning.models import (
     TopicMetadata,
     TopicSource,
 )
+from deeptutor.services.database_rescue import noticing_damage, prepared
 from deeptutor.services.file_io import atomic_write_text as _atomic_write_text
+from deeptutor.services.file_io import open_database
 from deeptutor.services.path_service import get_path_service
 
 logger = logging.getLogger(__name__)
@@ -401,6 +403,10 @@ class LearningStore:
         return value
 
     def _ensure_initialized(self) -> None:
+        """Have a sound file with the current schema; a damaged one is replaced."""
+        prepared(self.db_path, self._initialize_if_changed, "learning")
+
+    def _initialize_if_changed(self) -> None:
         """Validate the schema unless the database and its WAL are unchanged.
 
         The stamp is the newest mtime of ``mastery.sqlite3`` and
@@ -699,14 +705,15 @@ class LearningStore:
     def _connect(self, *, initialize: bool = True) -> Iterator[sqlite3.Connection]:
         if initialize:
             self._ensure_initialized()
-        conn = sqlite3.connect(self.db_path, timeout=30.0, isolation_level=None)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON")
-        conn.execute("PRAGMA busy_timeout = 30000")
-        try:
-            yield conn
-        finally:
-            conn.close()
+        with noticing_damage(self.db_path):
+            conn = open_database(self.db_path, timeout=30.0, isolation_level=None)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA foreign_keys = ON")
+            conn.execute("PRAGMA busy_timeout = 30000")
+            try:
+                yield conn
+            finally:
+                conn.close()
 
     @staticmethod
     def _progress_from_row(row: sqlite3.Row) -> LearningProgress:

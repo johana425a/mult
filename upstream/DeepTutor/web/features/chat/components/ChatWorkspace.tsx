@@ -44,6 +44,7 @@ import { ChatMessageList } from "@/features/chat/messages";
 import { ConnectModelLink } from "@/features/chat/messages/TurnEndLine";
 import { TurnNavigator } from "@/components/chat/home/TurnNavigator";
 import SessionLoadingView from "@/components/chat/home/SessionLoadingView";
+import { knownReason } from "@/lib/learner-copy";
 import {
   SESSION_LOAD_TIMEOUT_MS,
   sessionSubmissionBlocked,
@@ -85,6 +86,7 @@ import {
   overlongPasteAsFile,
   type PendingAttachment,
 } from "@/features/chat/controllers/pending-attachments";
+import { useFileDrop } from "@/hooks/useFileDrop";
 import { useAttachmentFiles } from "@/features/chat/controllers/useAttachmentFiles";
 import { readChatLaunchIntent } from "@/lib/chat-launch-intent";
 import { useAttachmentLimits } from "@/lib/attachment-limits";
@@ -444,7 +446,6 @@ export default function ChatWorkspace() {
       [],
     ),
   });
-  const [dragging, setDragging] = useState(false);
   const [previewSource, setPreviewSource] = useState<FilePreviewSource | null>(
     null,
   );
@@ -616,7 +617,6 @@ export default function ChatWorkspace() {
   const [selectedMemoryFiles, setSelectedMemoryFiles] = useState<
     SpaceMemoryFile[]
   >([]);
-  const dragCounter = useRef(0);
   const capMenuRef = useRef<HTMLDivElement>(null);
   const capBtnRef = useRef<HTMLButtonElement>(null);
   const spaceMenuRef = useRef<HTMLDivElement>(null);
@@ -629,6 +629,8 @@ export default function ChatWorkspace() {
   // separate from `sessionLoading` so the overlay can tell "still
   // arriving" apart from "never arrived".
   const [sessionLoadFailed, setSessionLoadFailed] = useState(false);
+  // Why it failed, when the service gave a reason that the learner can act on.
+  const [sessionLoadReason, setSessionLoadReason] = useState("");
   const loadAbortRef = useRef<AbortController | null>(null);
   // Bridge ref: ``ChatComposer`` writes a prefill function into this on
   // mount; ``ChatMessageList`` reads it via ``handlePrefillComposer`` so an
@@ -1157,7 +1159,7 @@ export default function ChatWorkspace() {
             }
           }
         })
-        .catch(() => {
+        .catch((error: unknown) => {
           clearTimeout(timeout);
           const surface = shouldSurfaceLoadFailure({
             aborted: ctrl.signal.aborted,
@@ -1169,6 +1171,7 @@ export default function ChatWorkspace() {
           if (!surface) return;
           loadAbortRef.current = null;
           setSessionLoading(false);
+          setSessionLoadReason(knownReason(error));
           setSessionLoadFailed(true);
         });
     },
@@ -1772,34 +1775,17 @@ export default function ChatWorkspace() {
     setPreviewSource(null);
   }, []);
 
-  const handleDragEnter = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    dragCounter.current += 1;
-    if (e.dataTransfer.types.includes("Files")) setDragging(true);
-  }, []);
-
-  const handleDragLeave = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    dragCounter.current -= 1;
-    if (dragCounter.current === 0) setDragging(false);
-  }, []);
-
-  const handleDragOver = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-  }, []);
-
-  const handleDrop = useCallback(
-    (e: React.DragEvent) => {
-      e.preventDefault();
-      e.stopPropagation();
-      setDragging(false);
-      dragCounter.current = 0;
-      addFiles(Array.from(e.dataTransfer.files));
-    },
-    [addFiles],
+  // A file may be dropped on the answers as well as on the message box, once
+  // the conversation stands there.
+  const boxDrop = useFileDrop(addFiles);
+  const conversationDrop = useFileDrop(
+    useCallback(
+      (files: File[]) => {
+        if (!sessionLoading && !sessionLoadFailed) addFiles(files);
+      },
+      [addFiles, sessionLoadFailed, sessionLoading],
+    ),
+    { picturesOfPages: false },
   );
 
   // Connected subagents are stored as ``type: subagent`` KBs. Derive the
@@ -2418,6 +2404,7 @@ export default function ChatWorkspace() {
             data-preview-open={previewSource ? "true" : "false"}
             data-viewer-open={viewerPanelOpen ? "true" : "false"}
             className="chat-preview-shell flex h-full flex-col overflow-hidden bg-[var(--background)]"
+            {...conversationDrop.area}
           >
             <div className="mx-auto flex w-full max-w-[960px] flex-wrap items-center justify-between gap-x-3 gap-y-1.5 px-6 pt-3 pb-0">
               <div className="group/title min-w-0 flex flex-1 items-center gap-2">
@@ -2527,6 +2514,7 @@ export default function ChatWorkspace() {
                     <SessionLoadingView
                       onCancel={cancelSessionLoad}
                       failed={sessionLoadFailed}
+                      reason={sessionLoadReason}
                       onRetry={retrySessionLoad}
                     />
                   </div>
@@ -2730,8 +2718,8 @@ export default function ChatWorkspace() {
                 capBtnRef={capBtnRef}
                 spaceMenuRef={spaceMenuRef}
                 spaceBtnRef={spaceBtnRef}
-                dragCounter={dragCounter}
-                dragging={dragging}
+                dragging={boxDrop.dragging || conversationDrop.dragging}
+                dropArea={boxDrop.area}
                 capMenuOpen={capMenuOpen}
                 courses={courses}
                 courseId={courseId}
@@ -2834,10 +2822,6 @@ export default function ChatWorkspace() {
                 onRemoveReadingReference={handleRemoveReadingReference}
                 onRemoveNotebook={handleRemoveNotebook}
                 onRemoveQuestion={handleRemoveQuestion}
-                onDragEnter={handleDragEnter}
-                onDragLeave={handleDragLeave}
-                onDragOver={handleDragOver}
-                onDrop={handleDrop}
                 onPaste={handlePaste}
                 onAddFiles={addFiles}
                 onSelectCapability={handleSelectCapability}

@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / 'upstream' / 'DeepTutor')]
 
 from deeptutor.services.llm import turn_recovery as recovery  # noqa: E402
-from integration.model_failures import failure_details  # noqa: E402
+from integration.model_failures import failure_details, refusal_status  # noqa: E402
 
 EXAMPLES = json.loads((ROOT / 'tests' / 'fixtures' / 'model_failures.json').read_text(encoding='utf-8'))
 
@@ -24,7 +24,7 @@ class ProviderAnswer(Exception):
 def learner_side(expected, *, code, text=''):
     cause = recovery.cause_of(code=code, text=text)
     assert cause == expected.get('cause', '')
-    if not cause:
+    if not cause or 'kind' in expected:
         assert recovery.classify_failure(code=code, text=text) == expected['kind']
 
 
@@ -40,12 +40,19 @@ def test_the_backend_names_a_provider_failure(case):
     learner_side(case, code=details['code'], text=details['message'])
 
 
+@pytest.mark.parametrize('case', EXAMPLES['answers_with_status_200'], ids=lambda case: json.dumps(case['answer'])[:40])
+def test_a_refusal_with_the_status_200_is_known_as_one(case):
+    assert refusal_status(case['answer']) == case['status']
+    if case['code']:
+        assert failure_details(ProviderAnswer(json.dumps(case['answer'], ensure_ascii=False), case['status']))['code'] == case['code']
+
+
 @pytest.mark.parametrize('case', EXAMPLES['library'], ids=lambda case: case['code'])
 def test_the_turn_knows_the_names_of_the_hosts_library(case):
     learner_side(case, code=case['code'])
 
 
-@pytest.mark.parametrize('cause', ['model_tls_failed', 'spending_limit_reached', 'model_tools_unsupported'])
+@pytest.mark.parametrize('cause', ['model_tls_failed', 'spending_limit_reached', 'model_repeats_itself', 'model_tools_unsupported', 'image_input_unsupported'])
 def test_new_causes_are_explained_and_not_repeated(cause):
     assert recovery.cause_blocks_retry(cause)
     assert recovery.terminal_retryable(cause=cause)
@@ -132,19 +139,30 @@ def test_a_feature_keeps_the_reason_of_its_failure(monkeypatch):
 
 
 def test_a_page_hears_what_a_feature_waits_for(monkeypatch):
-    from deeptutor.services.llm.provider_core.base import tell_model_waits
+    from deeptutor.services.llm.patience import tell_model_waits
     told = []
 
-    def tell(wait):
-        told.append(wait)
+    async def tell(seconds, *, limited):
+        told.append((seconds, limited))
         raise RuntimeError('the page has gone')
     with tell_model_waits(tell):
         answer, waits, _ = _features_ask(monkeypatch, [(429, 'Rate limit reached. Please try again in 12s.'), (503, 'busy'), (200, 'done')])
     assert answer.content == 'done' and waits == [12, 10]
-    assert [(item['code'], item['wait_seconds'], item['attempt'], item['attempts']) for item in told] == [
-        ('model_rate_or_quota_limit', 12, 1, 4), ('model_overloaded', 10, 2, 4)]
+    assert told == [(12, True), (10, False)]
     _features_ask(monkeypatch, [(503, 'busy'), (200, 'done')])
     assert len(told) == 2
+
+
+def test_a_connection_lost_without_a_word_is_known_as_one():
+    import ssl
+    import httpx
+    for error in (httpx.ReadError(''), httpx.WriteError(''), httpx.CloseError(''), ConnectionResetError(), BrokenPipeError(),
+                  ConnectionAbortedError(10053, '你的主机中的软件中止了一个已建立的连接。'), ssl.SSLEOFError(8, 'EOF occurred in violation of protocol')):
+        details = failure_details(error)
+        assert (details['code'], details['again']) == ('model_connection_interrupted', 'soon'), error
+        assert recovery.classify_failure(error) == recovery.TRANSIENT, error
+    # A file that cannot be read is something else.
+    assert failure_details(type('PdfReadError', (Exception,), {})('broken file'))['code'] == 'model_execution_failed'
 
 
 def test_the_learners_own_limit_has_a_name_too():
@@ -152,3 +170,16 @@ def test_the_learners_own_limit_has_a_name_too():
     details = failure_details(SpendingLimitReached())
     assert (details['code'], details['again'], details['scope'], details['retryable']) == ('spending_limit_reached', 'never', 'connection', False)
     learner_side({'cause': 'spending_limit_reached'}, code=details['code'], text=details['message'])
+
+
+def test_a_number_inside_another_one_is_not_a_status():
+    # Services write the number and the time of a request into their refusals.
+    from deeptutor.book.blocks.base import _classify_failure
+    from deeptutor.book.engine import _generation_error_category
+    from deeptutor.services.llm.error_mapping import LLMRateLimitError, map_error
+
+    refusal = 'Invalid value for messages (request id: 20261223204299651)'
+    assert not isinstance(map_error(RuntimeError(refusal)), LLMRateLimitError)
+    assert isinstance(map_error(RuntimeError('Error code: 429 - slow down')), LLMRateLimitError)
+    assert 'rate_limit' not in (_classify_failure(refusal), _generation_error_category(refusal))
+    assert _classify_failure('HTTP 429') == _generation_error_category('HTTP 429') == 'rate_limit'

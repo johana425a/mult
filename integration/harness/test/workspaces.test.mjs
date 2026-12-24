@@ -9,6 +9,7 @@ import { createHost } from '../host.mjs';
 import { checkedWorkspacePath, WORKSPACE_TOOLS } from '../workspaces.mjs';
 import { requestCredential } from '../credentials.mjs';
 import { runReaderProcess } from '../documents.mjs';
+import { openStateJournal } from '../state_files.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const python = process.env.DEEPSTEAM_HARNESS_TEST_PYTHON;
@@ -139,8 +140,8 @@ test('an ordinary turn sends the agent its file instructions without storing the
       interaction:{surface:'chat',context_ref:'fixture',tools:[],output_dir:join(f.folder,'outputs'),system_prompt:'Teach.',images:[]}});
     await until(async()=>(await f.host.tasks.get(started.task.id,'fixture')).task.status==='completed');
     assert.match(f.prompts.at(-1),/use output_directory from its result for delivery/);
-    const saved=JSON.parse(await readFile(join(f.profile,'workspace-model-selections.json'),'utf8'));
-    assert.ok(Object.values(saved).every(state=>!state.task_context?.interaction?.images));
+    const {entries}=await openStateJournal(join(f.profile,'workspace-model-selections.jsonl'));
+    assert.ok(entries.size&&[...entries.values()].every(state=>!state.task_context?.interaction?.images));
   }finally{await f.close();}
 });
 
@@ -455,7 +456,7 @@ test('model preference and per-turn provenance survive reload without private cr
     assert.equal(results[0].resolved_model.model, 'fixture-workspace');
     assert.equal(results.at(-1).resolved_model.model, 'fixture-selected-model');
     assert.deepEqual(all.session.llm_selection, selected);
-    const saved = await readFile(join(f.profile, 'workspace-model-selections.json'), 'utf8');
+    const saved = await readFile(join(f.profile, 'workspace-model-selections.jsonl'), 'utf8');
     assert.doesNotMatch(saved, /api_key|base_url|fixture-no-secret/);
     await f.host.ctx.sessionPersistence.flush();
   } finally { await f.close(); }

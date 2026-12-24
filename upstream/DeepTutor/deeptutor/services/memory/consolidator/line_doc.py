@@ -36,7 +36,7 @@ from typing import Iterable, Literal, Union
 
 from deeptutor.services.memory.consolidator.parse import items_of
 from deeptutor.services.memory.document import Document, Entry
-from deeptutor.services.memory.ids import is_entry_id, new_entry_id
+from deeptutor.services.memory.ids import is_by_hand, is_entry_id, new_entry_id
 
 logger = logging.getLogger(__name__)
 
@@ -242,6 +242,8 @@ def _apply_replace(edit: ReplaceLineOp, doc: Document, view: LineView) -> str:
         raise _Reject(f"entry {line.entry_id} not found in current doc")
     if _changed_since(entry, view):
         raise _Reject(f"entry {line.entry_id} has changed meanwhile")
+    if is_by_hand(entry.id):
+        raise _Reject(f"entry {line.entry_id} was written by the learner")
     entry.text = edit.new_text.strip()
     entry.refs = list(edit.refs)
     return f"replace {entry.id}"
@@ -260,11 +262,15 @@ def _apply_delete(edit: DeleteLinesOp, doc: Document, view: LineView) -> str:
         raise _Reject("range covers no entries")
     dropped = 0
     for _name, entries in doc.sections:
-        kept = [e for e in entries if e.id not in ids_to_drop or _changed_since(e, view)]
+        kept = [
+            e
+            for e in entries
+            if e.id not in ids_to_drop or is_by_hand(e.id) or _changed_since(e, view)
+        ]
         dropped += len(entries) - len(kept)
         entries[:] = kept
     if not dropped:
-        raise _Reject("the entries have changed meanwhile")
+        raise _Reject("the entries have changed meanwhile or were written by the learner")
     return f"deleted {dropped} entries"
 
 

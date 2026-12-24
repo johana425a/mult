@@ -25,7 +25,7 @@ import threading
 import time
 import uuid
 
-from deeptutor.services.file_io import atomic_write_text
+from deeptutor.services.file_io import atomic_write_text, open_database
 
 logger = logging.getLogger(__name__)
 
@@ -71,8 +71,7 @@ def _checkpoint_database(path: Path) -> None:
 def _row_counts(path: Path) -> dict[str, int]:
     if not path.exists():
         return {}
-    uri = f"file:{path.resolve().as_posix()}?mode=ro"
-    conn = sqlite3.connect(uri, uri=True)
+    conn = open_database(path, read_only=True)
     try:
         existing = {
             str(row[0])

@@ -14,6 +14,7 @@ from deeptutor.co_writer.storage import _atomic_write_json
 from deeptutor.runtime.agentic.think_stream import AnswerOnly
 from deeptutor.runtime.registry.tool_registry import get_tool_registry
 from deeptutor.services.llm import StreamOutcome, clean_thinking_tags, get_llm_config
+from deeptutor.services.llm.patience import unbroken
 from deeptutor.services.llm.reasoning_params import WAITED_FOR_RETRIES
 from deeptutor.services.path_service import get_path_service
 from deeptutor.services.rag.pipelines.pageindex import is_pageindex_kb
@@ -153,37 +154,41 @@ class EditAgent(BaseAgent):
         replaces: str,
         action: str = "rewrite",
         on_chunk: Callable[[str], Awaitable[None]] | None = None,
+        again: Callable[[], Awaitable[None]] | None = None,
     ) -> str:
         """Return the finished text that takes the place of ``replaces``.
 
         The learner's own text is overwritten with the result, so a stream that
-        broke raises its error, and one that stopped at the output limit or said
-        nothing raises :class:`UnfinishedEditError`.
+        broke twice raises its error, and one that stopped at the output limit or
+        said nothing raises :class:`UnfinishedEditError`. ``again`` is called when
+        the chunks start over.
         """
         # A token is about one Chinese character or three to four English letters.
         tokens = len(replaces.encode("utf-8")) / 3
         needed = int(tokens * _GROWTH.get(action, 1.3)) + 512
         limit = getattr(get_llm_config(), "max_output_tokens", None)
         room = max(self.get_max_tokens(), min(needed, limit) if limit else needed)
-        outcome = StreamOutcome()
         chunks: list[str] = []
-        answer = AnswerOnly()
-        async for chunk in self.stream_llm(
-            user_prompt=user_prompt,
-            system_prompt=system_prompt,
-            max_tokens=room,
-            stage=stage,
-            outcome=outcome,
-        ):
-            if not chunk:
-                continue
-            chunks.append(chunk)
-            if on_chunk is not None and (text := answer.feed(chunk)):
+
+        async def ask(outcome: StreamOutcome) -> None:
+            chunks.clear()
+            answer = AnswerOnly()
+            async for chunk in self.stream_llm(
+                user_prompt=user_prompt,
+                system_prompt=system_prompt,
+                max_tokens=room,
+                stage=stage,
+                outcome=outcome,
+            ):
+                if not chunk:
+                    continue
+                chunks.append(chunk)
+                if on_chunk is not None and (text := answer.feed(chunk)):
+                    await on_chunk(text)
+            if on_chunk is not None and (text := answer.flush()):
                 await on_chunk(text)
-        if on_chunk is not None and (text := answer.flush()):
-            await on_chunk(text)
-        if outcome.error is not None:
-            raise outcome.error
+
+        outcome = await unbroken(ask, again=again)
         if outcome.truncated:
             raise UnfinishedEditError(
                 "The model stopped before the whole text was written. Your draft is unchanged. "

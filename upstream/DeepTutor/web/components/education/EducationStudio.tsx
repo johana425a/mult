@@ -790,25 +790,25 @@ export function EducationStudio() {
                   && selectedLesson.job_attempt_id && (
                   <button type="button" disabled={Boolean(busy)} className={secondary}
                     onClick={() => setRetryLessonTarget(selectedLesson)}>
-                    <RefreshCw size={14} /> {standaloneCopy("Regenerate from the original source")}
+                    <RefreshCw size={14} /> {standaloneCopy("Go on with this classroom")}
                   </button>
                 )}
                 {selectedLesson.status === 'interrupted' && !selectedLesson.retryable && (
                   <p>{standaloneCopy("This older task lacks complete recovery details. Materials and records are retained. Select the source again under Classroom materials to generate a new classroom.")}</p>
                 )}
               </div>
-              <ConfirmDialog open={Boolean(retryLessonTarget)} title={standaloneCopy("Regenerate this classroom?")}
-                confirmLabel={standaloneCopy("Regenerate")} busy={busy === 'retry-lesson'} busyLabel={standaloneCopy("Submitting...")}
+              <ConfirmDialog open={Boolean(retryLessonTarget)} title={standaloneCopy("Go on with this classroom?")}
+                confirmLabel={standaloneCopy("Go on")} busy={busy === 'retry-lesson'} busyLabel={standaloneCopy("Submitting...")}
                 onCancel={() => setRetryLessonTarget(null)}
                 onConfirm={() => retryLessonTarget && retryLesson(retryLessonTarget)}>
-                {standaloneCopy("Regenerate from the saved source range and language model. This may use model or narration credits again. Saved answers are retained.")}
+                {standaloneCopy("The saved material and the same language model are used. What the model has already written is used again where possible; the rest is asked for and uses credits as usual. Saved answers are retained.")}
               </ConfirmDialog>
               {selectedLesson.status === 'ready' && selectedLesson.classroom_id ? (
                 <>
                   <div className={`${panelClass} overflow-hidden`}>
                     <iframe
                       key={selectedLesson.classroom_id}
-                      title={standaloneCopy('{{title}} · Interactive classroom player', { title: selectedLesson.title })}
+                      aria-label={standaloneCopy('{{title}} · Interactive classroom player', { title: selectedLesson.title })}
                       src={classroomPage(selectedLesson.classroom_id)}
                       className="h-[76vh] min-h-[540px] w-full bg-[var(--background)]"
                       allow="fullscreen; autoplay; microphone"

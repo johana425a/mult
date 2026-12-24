@@ -57,6 +57,7 @@ import { apiFetch, apiUrl } from "@/lib/api";
 import { listKnowledgeBases } from "@/features/knowledge/api/catalog";
 import {
   exportCoWriterDocx,
+  createCoWriterDocument,
   getCoWriterDocument,
   updateCoWriterDocument,
 } from "@/lib/co-writer-api";
@@ -65,11 +66,11 @@ import {
   clampPanelRatio,
   interpolateScrollMarker,
   replaceSelectedText as replaceTextInSnapshot,
-  shouldCommitAutosave,
 } from "@/features/co-writer/model/editor-state";
 import {
   clearDraft,
   loadDraft,
+  reconcileDraft,
   saveDraft,
 } from "@/features/co-writer/storage/drafts";
 import {
@@ -86,6 +87,7 @@ import { coWriterSample } from "@/app/(workspace)/co-writer/sampleTemplate";
 import ModelSelector from "@/components/chat/home/ModelSelector";
 import { useLLMOptions } from "@/hooks/useLLMOptions";
 import { Dialog } from "@/shared/ui/Dialog";
+import LoadFailed from "@/components/common/LoadFailed";
 import { InlineAlert } from "@/shared/ui/InlineAlert";
 import Tooltip from "@/shared/ui/Tooltip";
 import styles from "./CoWriterWorkspace.module.css";
@@ -210,6 +212,8 @@ export default function CoWriterWorkspace({ docId }: CoWriterWorkspaceProps) {
   const titleInputRef = useRef<HTMLInputElement>(null);
   const [docNotFound, setDocNotFound] = useState(false);
   const [isLoadingDoc, setIsLoadingDoc] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [isSavingDoc, setIsSavingDoc] = useState(false);
   const [isExportingDocx, setIsExportingDocx] = useState(false);
   const [lastSavedAt, setLastSavedAt] = useState<number | null>(null);
@@ -308,25 +312,43 @@ export default function CoWriterWorkspace({ docId }: CoWriterWorkspaceProps) {
     markdownRef.current = markdown;
   }, [markdown]);
 
+  // Another language must not load the document again.
+  const translate = useRef(t);
+  useEffect(() => {
+    translate.current = t;
+  }, [t]);
+
   // Load document content from server when docId is available.
   useEffect(() => {
     if (!docId) return;
     let cancelled = false;
     setIsLoadingDoc(true);
     setDocNotFound(false);
+    setLoadFailed(false);
     setHasLoadedDraft(false);
     (async () => {
       try {
         const document = await getCoWriterDocument(docId);
         if (cancelled) return;
-        // Prefer server content; fall back to local draft buffer if newer (rare:
-        // page reloaded before debounced autosave completed).
-        let content = document.content ?? "";
         const localDraft = loadDraft(window.localStorage, docId);
-        if (localDraft && localDraft.content !== content) {
-          content = localDraft.content;
-          draftRevisionRef.current = localDraft.revision;
+        const { content, beside } = reconcileDraft(document, localDraft);
+        if (beside !== undefined) {
+          await createCoWriterDocument({
+            title: translate.current("{{title}} (unsaved changes)", {
+              title: document.title || translate.current("Untitled draft"),
+            }),
+            content: beside,
+          });
+          clearDraft(window.localStorage, docId);
+          notifyCoWriterChanged();
+          if (cancelled) return;
+          setStatus(
+            translate.current(
+              "This document was changed in a chat meanwhile. Your unsaved text is a document of its own now.",
+            ),
+          );
         }
+        draftRevisionRef.current = localDraft?.revision ?? 0;
         setMarkdown(content);
         setDocTitle(document.title || "");
         lastSavedContentRef.current = document.content ?? "";
@@ -337,10 +359,10 @@ export default function CoWriterWorkspace({ docId }: CoWriterWorkspaceProps) {
       } catch (err) {
         if (cancelled) return;
         const raw = String((err as { message?: unknown } | null)?.message ?? err);
-        if (raw.includes("404")) {
+        if (raw.includes("(404)")) {
           setDocNotFound(true);
         } else {
-          setError(calmActionError(err, "load"));
+          setLoadFailed(true);
         }
       } finally {
         if (!cancelled) {
@@ -351,22 +373,44 @@ export default function CoWriterWorkspace({ docId }: CoWriterWorkspaceProps) {
     return () => {
       cancelled = true;
     };
-  }, [docId]);
+  }, [docId, loadAttempt]);
 
   // Mirror the in-flight content to versioned storage so an accidental reload
-  // doesn't lose unsaved characters before autosave fires.
+  // doesn't lose unsaved characters before autosave fires. A saved text needs
+  // no copy: it would come back over what a chat writes into the document.
   useEffect(() => {
     if (!hasLoadedDraft || !docId) return;
+    if (markdown === lastSavedContentRef.current) {
+      clearDraft(window.localStorage, docId);
+      return;
+    }
     draftRevisionRef.current += 1;
     saveDraft(window.localStorage, docId, markdown, draftRevisionRef.current);
-  }, [docId, hasLoadedDraft, isUnmountedRef, markdown]);
+  }, [docId, hasLoadedDraft, lastSavedAt, markdown]);
+
+  // The words of the last second are saved when the page is left, too.
+  useEffect(() => {
+    if (!hasLoadedDraft || !docId) return;
+    return () => {
+      const content = markdownRef.current;
+      if (content === lastSavedContentRef.current) return;
+      updateCoWriterDocument(docId, { content }).then(
+        () => {
+          if (loadDraft(window.localStorage, docId)?.content === content) {
+            clearDraft(window.localStorage, docId);
+          }
+          notifyCoWriterChanged();
+        },
+        () => undefined, // The copy stays for the next time.
+      );
+    };
+  }, [docId, hasLoadedDraft]);
 
   // Debounced autosave to the server.
   useEffect(() => {
     if (!hasLoadedDraft || !docId) return;
     if (markdown === lastSavedContentRef.current) return;
     if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
-    const requestRevision = draftRevisionRef.current;
     const submittedContent = markdown;
     autosaveTimerRef.current = setTimeout(async () => {
       try {
@@ -375,15 +419,12 @@ export default function CoWriterWorkspace({ docId }: CoWriterWorkspaceProps) {
           content: submittedContent,
         });
         if (isUnmountedRef.current) return;
-        if (!shouldCommitAutosave(requestRevision, draftRevisionRef.current)) {
-          return;
-        }
+        // Also when the learner went on: then the difference is saved next.
         lastSavedContentRef.current = submittedContent;
         setDocTitle(updated.title || "");
         setLastSavedAt(
           updated.updated_at ? updated.updated_at * 1000 : Date.now(),
         );
-        clearDraft(window.localStorage, docId);
         notifyCoWriterChanged();
       } catch (err) {
         if (isUnmountedRef.current) return;
@@ -401,7 +442,7 @@ export default function CoWriterWorkspace({ docId }: CoWriterWorkspaceProps) {
         autosaveTimerRef.current = null;
       }
     };
-  }, [docId, hasLoadedDraft, markdown]);
+  }, [docId, hasLoadedDraft, isUnmountedRef, lastSavedAt, markdown]);
 
   useEffect(() => {
     // Drop the cached editor line positions when the viewport changes width;
@@ -984,6 +1025,10 @@ export default function CoWriterWorkspace({ docId }: CoWriterWorkspaceProps) {
               },
             ],
           };
+        }
+        if (event.type === "stage_start" && event.stage === "responding") {
+          // Also when the connection to the model broke off and it writes anew.
+          return { ...current, response: "" };
         }
         if (event.type === "content" && event.stage === "responding") {
           return {
@@ -1756,6 +1801,14 @@ export default function CoWriterWorkspace({ docId }: CoWriterWorkspaceProps) {
           <ChevronLeft size={14} />
           {t("Back to Co-Writer")}
         </button>
+      </div>
+    );
+  }
+
+  if (loadFailed) {
+    return (
+      <div className="mx-auto w-full max-w-lg p-10">
+        <LoadFailed onRetry={() => setLoadAttempt((attempt) => attempt + 1)} />
       </div>
     );
   }

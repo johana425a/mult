@@ -20,8 +20,8 @@ import yaml
 
 from deeptutor.services.file_io import atomic_write_text as _atomic_write
 from deeptutor.services.llm import clean_thinking_tags
-from deeptutor.services.llm import complete as llm_complete
 from deeptutor.services.llm import stream as llm_stream
+from deeptutor.services.llm.patience import unbroken
 from deeptutor.services.llm.reasoning_params import RETRY_REASONING_EFFORT, WAITED_FOR_RETRIES
 from deeptutor.services.llm.types import StreamOutcome
 from deeptutor.services.memory import paths
@@ -136,26 +136,32 @@ async def call_llm(
     """
     from deeptutor.services.llm import get_llm_config
 
-    model_label = get_llm_config().model or None
-    if on_event is not None:
-        await on_event(
-            {
-                "stage": "llm_io_start",
-                "turn": turn,
-                "chunk_index": chunk_index,
-                "label": label,
-                "system_prompt": system_prompt,
-                "user_prompt": user_prompt,
-                "model": model_label,
-            }
-        )
-    response_parts: list[str] = []
-    in_think_block = False
+    call = {
+        "turn": turn,
+        "chunk_index": chunk_index,
+        "label": label,
+        "model": get_llm_config().model or None,
+    }
+
+    async def tell(stage: str, **more: Any) -> None:
+        if on_event is not None:
+            await on_event({"stage": stage, **call, **more})
+
+    async def begins() -> None:
+        await tell("llm_io_start", system_prompt=system_prompt, user_prompt=user_prompt)
+
+    async def starts_over() -> None:
+        await tell("llm_io_end", response="", error="The connection broke off.")
+        await begins()
+
     options: dict[str, Any] = {"max_retries": WAITED_FOR_RETRIES}
     if reasoning_effort is not None:
         options["reasoning_effort"] = reasoning_effort
-    outcome = StreamOutcome()
-    try:
+    parts: list[str] = []
+
+    async def read(outcome: StreamOutcome) -> None:
+        parts.clear()
+        in_think_block = False
         async for delta in llm_stream(
             prompt=user_prompt,
             system_prompt=system_prompt,
@@ -168,89 +174,23 @@ async def call_llm(
         ):
             if not delta:
                 continue
-            response_parts.append(delta)
+            parts.append(delta)
             visible_delta, in_think_block = _strip_thinking_delta(delta, in_think_block)
-            if on_event is not None:
-                if visible_delta:
-                    await on_event(
-                        {
-                            "stage": "llm_io_delta",
-                            "turn": turn,
-                            "chunk_index": chunk_index,
-                            "label": label,
-                            "delta": visible_delta,
-                            "model": model_label,
-                        }
-                    )
-        if outcome.error is not None:
-            raise outcome.error
-        response = clean_thinking_tags("".join(response_parts))
-        if on_event is not None:
-            await on_event(
-                {
-                    "stage": "llm_io_end",
-                    "turn": turn,
-                    "chunk_index": chunk_index,
-                    "label": label,
-                    "response": response,
-                    "error": None,
-                    "model": model_label,
-                }
-            )
-        return "" if outcome.truncated else response
-    except Exception as exc:  # noqa: BLE001
-        # Some providers still do not implement streaming. Fall back to the
-        # non-streaming path so memory jobs remain usable.
-        logger.warning("consolidator streaming LLM call failed; falling back: %s", exc)
-        try:
-            response = await llm_complete(
-                prompt=user_prompt,
-                system_prompt=system_prompt,
-                temperature=temperature,
-                max_tokens=max_tokens,
-                **options,
-            )
-            response = clean_thinking_tags(response)
-            if on_event is not None:
-                await on_event(
-                    {
-                        "stage": "llm_io_delta",
-                        "turn": turn,
-                        "chunk_index": chunk_index,
-                        "label": label,
-                        "delta": response,
-                        "model": model_label,
-                    }
-                )
-                await on_event(
-                    {
-                        "stage": "llm_io_end",
-                        "turn": turn,
-                        "chunk_index": chunk_index,
-                        "label": label,
-                        "response": response,
-                        "error": None,
-                        "model": model_label,
-                    }
-                )
-            return response
-        except Exception as fallback_exc:  # noqa: BLE001
-            logger.warning("consolidator LLM call failed: %s", fallback_exc)
-            if on_event is not None:
-                await on_event(
-                    {
-                        "stage": "llm_io_end",
-                        "turn": turn,
-                        "chunk_index": chunk_index,
-                        "label": label,
-                        "response": "",
-                        "error": str(fallback_exc),
-                        "model": model_label,
-                    }
-                )
-            from integration.model_failures import failure_details
+            if visible_delta:
+                await tell("llm_io_delta", delta=visible_delta)
 
-            raise ModelDidNotAnswer(failure_details(fallback_exc)["message"]) from fallback_exc
+    await begins()
+    try:
+        outcome = await unbroken(read, again=starts_over)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("consolidator LLM call failed: %s", exc)
+        await tell("llm_io_end", response="", error=str(exc))
+        from integration.model_failures import failure_details
+
+        raise ModelDidNotAnswer(failure_details(exc)["message"]) from exc
+    response = clean_thinking_tags("".join(parts))
+    await tell("llm_io_end", response=response, error=None)
+    return "" if outcome.truncated else response
 
 
 def doc_path(layer: str, key: str) -> Path:
@@ -326,13 +266,15 @@ async def change_doc(
         if not changed:
             return outcome
         path.parent.mkdir(parents=True, exist_ok=True)
-        await _write_whole(path, serialize(doc))
+        written = serialize(doc)
+        await _write_whole(path, written)
         undo_depth = push_undo_checkpoint(
             layer=layer,
             key=key,
             path=path,
             existed=existed,
             previous_content=previous,
+            written_content=written,
             action=action,
             turn=turn,
             label=label,

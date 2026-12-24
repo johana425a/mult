@@ -56,6 +56,7 @@ from deeptutor.runtime.agentic.usage import (
 )
 from deeptutor.runtime.stream_bus import StreamBus
 from deeptutor.services.llm import clean_thinking_tags, turn_recovery
+from deeptutor.services.llm.provider_core.base import has_output, until_silent
 from deeptutor.services.llm.request_compat import (
     is_stream_options_unsupported,
     is_tool_schema_unsupported,
@@ -94,9 +95,6 @@ _THINK_CLOSE_TAIL_GUARD = 24
 # waiting for an optional usage trailer; wait briefly for that frame, then
 # close locally so the UI can receive RESULT/DONE promptly.
 _USAGE_TRAILER_GRACE_TIMEOUT_S = 1.0
-# Defensive fallback for gateways that never emit ``finish_reason`` but have
-# already sent a final-label answer and then leave the stream idle.
-_FINAL_LABEL_IDLE_TIMEOUT_S = 8.0
 
 
 @dataclass(frozen=True)
@@ -507,7 +505,9 @@ async def _labeled_call(
 
     response_stream = await _create_response_stream()
     try:
-        stream_iter = response_stream.__aiter__()
+        # DeepSteam: a model that paused for eight seconds in the middle of its
+        # answer lost the rest. The limits are those of every other request.
+        stream_iter = until_silent(response_stream, has_output)
         while True:
             timeout: float | None = None
             if finish_reason_seen:
@@ -516,8 +516,6 @@ async def _labeled_call(
                     usage_trailer_waited = True
                 else:
                     break
-            elif label in final_labels and content_acc:
-                timeout = _FINAL_LABEL_IDLE_TIMEOUT_S
             try:
                 if timeout is None:
                     chunk = await stream_iter.__anext__()
@@ -529,7 +527,7 @@ async def _labeled_call(
                 # Terminal enough for the chat UI: the model already sent a
                 # final-label answer (or an explicit finish_reason), but the
                 # gateway is holding the connection open.
-                if finish_reason_seen or label in final_labels:
+                if finish_reason_seen or (label in final_labels and content_acc):
                     if not finish_reason_seen:
                         stream_idle_timeout = True
                     break

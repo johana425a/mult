@@ -25,6 +25,8 @@ const runtimeGlobal = globalThis as typeof globalThis & {
 const runtime = runtimeGlobal.__deepsteamClassroomJobRuntime ??= {
   id: randomUUID(), locks: new Map(),
 };
+/** The attempts that this program is at work on (classroom-job-runner.ts). */
+const runnerGlobal = globalThis as typeof globalThis & { __deepsteamClassroomRunners?: Map<string, Promise<void>> };
 export const CLASSROOM_JOB_LEASE_MS = 90_000;
 export const CLASSROOM_JOB_HEARTBEAT_MS = 10_000;
 
@@ -163,6 +165,8 @@ function recoverableInput(input: GenerateClassroomInput): RecoverableInput | und
 function lostOwner(job: ClassroomGenerationJob): boolean {
   if (!job.execution) return true; // Legacy pending jobs have no resumable owner.
   const owner = job.execution;
+  // This program is at work on it. A computer that slept gave no sign for hours either.
+  if (owner.ownerId === runtime.id && runnerGlobal.__deepsteamClassroomRunners?.has(`${job.id}:${owner.attemptId}`)) return false;
   if (owner.ownerId !== runtime.id) {
     if (owner.ownerPid === process.pid) return true; // PID reuse is not ownership.
     try { process.kill(owner.ownerPid, 0); }
@@ -179,7 +183,7 @@ function reconcile(job: ClassroomGenerationJob): ClassroomGenerationJob {
     lastAttempt: { attemptId: job.execution?.attemptId ?? 'legacy', step: job.step,
       progress: job.progress, scenesGenerated: job.scenesGenerated, stoppedAt: now },
     message: job.recovery
-      ? 'Generation was interrupted. Saved sources and settings are available for an explicit retry from the beginning.'
+      ? 'Generation was interrupted. Saved sources and settings are available, and an explicit retry goes on with the pages that were written.'
       : 'Generation was interrupted. No safe recovery input is available; submit the source again.',
     error: 'CLASSROOM_GENERATION_INTERRUPTED',
   };
@@ -366,6 +370,7 @@ export async function markClassroomGenerationJobSucceeded(
     progress: 100,
     message: result.warning ?? 'Classroom generation completed',
     completedAt: new Date().toISOString(),
+    recovery: undefined, // Up to 12 MB of source pictures, kept only for another attempt.
     scenesGenerated: result.scenesCount,
     result: {
       classroomId: result.id,

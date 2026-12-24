@@ -23,6 +23,10 @@ from .limits import announce_wait
 from .validation import validate_embedding_batch
 
 
+#: Long enough for a local model that is loaded for the first question.
+QUESTION_LIMIT_S = 45.0
+
+
 def _resolve_adapter_class(binding: str) -> type[BaseEmbeddingAdapter]:
     provider = (binding or "").strip().lower()
     spec = EMBEDDING_PROVIDERS.get(provider)
@@ -119,6 +123,22 @@ class EmbeddingClient:
         )
 
     async def _request(self, request: EmbeddingRequest):
+        """One request; a question waits for it no longer than ``QUESTION_LIMIT_S``.
+
+        Somebody waits for the answer. A service that keeps the connection open
+        without a word would hold the turn for minutes otherwise.
+        """
+        import asyncio
+
+        try:
+            async with asyncio.timeout(QUESTION_LIMIT_S if request.interactive else None):
+                return await self._repeated(request)
+        except TimeoutError as exc:
+            if not request.interactive:
+                raise
+            raise TimeoutError("The embedding service did not answer in time.") from exc
+
+    async def _repeated(self, request: EmbeddingRequest):
         """One request, repeated for the passing faults its adapter does not repeat.
 
         One HTTP 500 or one dropped connection used to end the indexing of a

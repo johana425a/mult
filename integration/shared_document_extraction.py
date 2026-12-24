@@ -239,13 +239,17 @@ def _extract(source: Path, *, include_assets: bool, may_be_empty=False, without=
     images: list[dict[str, Any]] = []
     assets: dict[str, dict[str, Any]] = {}
     image_bytes = 0
+    represented: set[int] = set()
     if include_assets or any(row.get('visual_only') for row in rows):
         for index, row in enumerate(rows):
             if not include_assets and not row.get('visual_only'):
                 continue
             for metadata in row.get('assets') or []:
                 asset_id = metadata.get('id')
-                if not isinstance(asset_id, str) or asset_id in without and not row.get('visual_only'):
+                if not isinstance(asset_id, str):
+                    continue
+                if asset_id in without:
+                    represented.add(index)
                     continue
                 if asset_id not in assets:
                     if len(assets) >= MAX_ASSETS or image_bytes >= MAX_ASSET_BYTES:
@@ -281,7 +285,7 @@ def _extract(source: Path, *, include_assets: bool, may_be_empty=False, without=
                     assets[asset_id] = {'name': 'source-' + hashlib.sha256(asset_id.encode()).hexdigest()[:16] + '.png',
                                         'mime_type': 'image/png', 'data': data, 'source_asset_id': asset_id}
                 images.append({**assets[asset_id], 'unit_index': index, 'locator': row.get('locator') or {}})
-    represented = {picture['unit_index'] for picture in images}
+    represented |= {picture['unit_index'] for picture in images}
     if any(row.get('visual_only') and index not in represented for index, row in enumerate(rows)):
         raise SharedDocumentError('No valid original image was retained for an image-only unit. Import is incomplete.')
     unresolved = document_unresolved | {code for row in rows for code in (row.get('coverage') or {}).get('unresolved') or []}

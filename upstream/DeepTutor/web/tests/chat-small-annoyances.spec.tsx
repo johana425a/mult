@@ -33,6 +33,10 @@ it("leads to the model page only when the model is what is missing", () => {
   expect(screen.getByRole("link", { name: "Connect model" })).toHaveAttribute("href", "/connect");
   rerender(<ConnectModelLink kind="setup_needed" />);
   expect(screen.getByRole("link", { name: "Connect model" })).toBeInTheDocument();
+  for (const kind of ["address_wrong", "no_tools"] as const) {
+    rerender(<TurnFailureLine kind={kind} onRetry={() => undefined} />);
+    expect(screen.getByRole("link", { name: "Connect model" })).toBeInTheDocument();
+  }
   rerender(<TurnFailureLine kind="busy" onRetry={() => undefined} />);
   expect(screen.queryByRole("link")).toBeNull();
 });

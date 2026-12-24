@@ -15,21 +15,26 @@ DECLINED = "MODEL_DECLINED: The model's safety check declined this content. Word
 _DECLINED_WORDS = ('content exists risk','data_inspection_failed','datainspectionfailed','may contain inappropriate content',
                    'potentially violating our usage policy','content management policy','content_policy_violation','content_filter',
                    'limited access to this content for safety reasons','sensitive content','sensitive information','敏感内容',
-                   'sensitivecontentdetected','riskdetection','considered high risk','new_sensitive','content violates usage guidelines',
+                   'sensitivecontentdetected','riskdetection','considered high risk','new_sensitive','flagged as sensitive','content violates usage guidelines',
                    'input was flagged','safety check declined')
 
 
 #: Contains 'does not support tools', by which the features of DeepTutor know that they may ask without them.
 NO_TOOLS = 'MODEL_TOOLS_UNSUPPORTED: The selected model does not support tools, which a conversation needs. Choose a model that can call tools.'
-# Ollama, vLLM, llama.cpp, OpenRouter, Mistral, Groq, DeepSeek, Alibaba Cloud. The same as in integration/harness/model_failures.mjs.
-_NO_TOOLS_WORDS = re.compile(r"(?:does not|doesn't|do not) support (?:native )?(?:tools?\b(?! choice)|function call)"
-                             r"|(?:\btools?|tool use|tool call(?:s|ing)?|function call(?:s|ing)?)[`'\"]?(?: is| are)? not (?:supported|enabled)"
-                             r"|(?:unsupported|unknown) parameter:? ['\"`]?tools\b|endpoints found that support (?:tool use|the provided .?tool_choice)"
-                             r"|tool choice requires|tools param requires|不支持(?:工具|函数)调用")
 
 
 # A key or a sign-in that has to be replaced, whatever the status says: GLM answers the key of another product with 429.
 _WRONG_KEY = ('login expired','sign in','sign-in','authentication required','replace the api key','更换对应产品类型')
+
+
+#: The rules and tools of DeepSteam alone need about 10,000 tokens.
+SMALL_WINDOW=16_000
+#: The address of the website of a service, or one with a part too much.
+WRONG_ADDRESS='MODEL_ADDRESS_WRONG: There is no model service at the address of this connection. In model settings, enter the base URL from the documentation of the provider; it usually ends in /v1.'
+#: The service or the protection of its website turned the request away before anybody looked at the key.
+ACCESS_BLOCKED='MODEL_ACCESS_BLOCKED: The model service takes no requests from this network, or the protection of its website stopped this one. The API key is not the reason. Check where the proxy or VPN leads, or choose a model of another service.'
+#: Ollama, LM Studio and llama.cpp, where the learner sets the size. The same as in integration/harness/model_failures.mjs.
+SET_BY_THE_LEARNER=('larger context length','try increasing it','model_window_too_small')
 
 
 def is_declined(words):
@@ -37,15 +42,41 @@ def is_declined(words):
     return any(item in words for item in _DECLINED_WORDS)
 
 
-def lacks_tools(words):
-    """Whether the model, or the program that runs it, cannot call tools at all."""
-    return bool(_NO_TOOLS_WORDS.search(words))
+#: A connection that never came about, in the words of Node, Python, Windows and undici. The same as in
+#: integration/harness/model_failures.mjs.
+UNREACHED=re.compile(r'connection refused|econnrefused|connection attempts failed|enotfound|eai_again|enetunreach|ehostunreach'
+    r'|getaddrinfo|name or service not known|no address associated|name resolution|connect timeout|connect_timeout|http tunneling'
+    r'|model service could not be reached')
+
+
+#: MiniMax's own numbers, and the status that others give the same refusal.
+_MINIMAX={1000:500,1001:504,1002:429,1004:401,1008:402,1013:500,1024:500,1033:500,1039:429,1041:429,1045:429,
+          2022:404,2045:429,2046:429,2047:429,2049:401,2053:402,2064:503,2066:504}
+
+
+def refusal_status(answer):
+    """The status that an answer means, when a service refuses with the status 200.
+
+    MiniMax says it in ``base_resp``, GLM and others with ``code`` and ``msg``. ``None``
+    for a real answer. The same as in integration/harness/model_failures.mjs.
+    """
+    if not isinstance(answer,dict) or any(answer.get(part) for part in ('choices','data','output')):
+        return None
+    own=(answer.get('base_resp') or {}).get('status_code')
+    if own:
+        return _MINIMAX.get(own,400)
+    code=answer.get('code');text=answer.get('msg') or answer.get('message')
+    if not isinstance(text,str) or not text or answer.get('success') is not False and code in (None,'',0,200,'0','200'):
+        return None
+    number=re.match(r'\s*([45]\d\d)\b',text)
+    number=number.group(1) if number else str(code)
+    return int(number) if re.fullmatch(r'[45]\d\d',number) else 400
 
 
 def failure_details(exc):
     from fastapi import HTTPException
     from deeptutor.services.llm.provider_core.base import LLMProvider
-    from deeptutor.services.llm.turn_recovery import is_missing_model, is_oversized_request, is_used_up, names_used_up_account, stated_context_limit, stated_wait
+    from deeptutor.services.llm.turn_recovery import MODEL_ADDRESS_WRONG, calls_no_tools, is_access_blocked, is_missing_model, is_oversized_request, is_used_up, reads_no_pictures, names_used_up_account, no_service_there, stated_context_limit, stated_wait
     if isinstance(exc, ModelExecutionFailure):
         return dict(exc.details)
     chain=[]; current=exc
@@ -62,6 +93,9 @@ def failure_details(exc):
         # The learner's own limit (services/llm/spending_limit.py): nothing was asked.
         status=402;code='spending_limit_reached';phase='configuration'
         message="SPENDING_LIMIT_REACHED: The month's model cost has reached the limit in the settings."
+    elif is_access_blocked(status, words) and not names_used_up_account(words) and not is_declined(words):
+        status=status or 403;code='model_access_blocked';phase='connection'
+        message=ACCESS_BLOCKED
     elif not names_used_up_account(words) and not is_declined(words) and (status in (401,403) or any(x in words for x in _WRONG_KEY)):
         # Many services answer an empty account with 403 too, and xAI and OpenRouter
         # a declined question; those have other words.
@@ -82,10 +116,16 @@ def failure_details(exc):
         # declined before it asks the next question (declined_history.mjs).
         status=400;code='model_declined';phase='request'
         message=DECLINED
-    elif lacks_tools(words):
+    elif no_service_there(status, words):
+        status=status or 404;code=MODEL_ADDRESS_WRONG;phase='configuration'
+        message=WRONG_ADDRESS
+    elif calls_no_tools(words):
         # OpenRouter says it with 404, llama.cpp with 500. Work without tools goes on with this model.
         status=status or 400;code='model_tools_unsupported';phase='configuration'
         message=NO_TOOLS
+    elif reads_no_pictures(words):
+        status=status or 400;code='model_vision_unsupported';phase='request'
+        message='MODEL_VISION_UNSUPPORTED: The selected model does not read pictures. Choose one that does, or ask without the picture.'
     elif status==404 or status in (400,422) and is_missing_model(words):
         # Only the name and the address in the settings can be wrong here.
         code='model_not_found';phase='configuration'
@@ -97,6 +137,9 @@ def failure_details(exc):
         message='The request exceeds the context window of the selected model.'
         # With the size, the Host needs no further attempts to find it out.
         if limit:=stated_context_limit(words):message+=f' Its maximum context length is {limit} tokens.'
+        if limit<SMALL_WINDOW if limit else any(x in words for x in SET_BY_THE_LEARNER):
+            code='model_window_too_small'
+            message=f'MODEL_WINDOW_TOO_SMALL: {message} Give it a larger one in the program that runs it, such as Ollama or LM Studio, or choose another model.'
     elif status in (400,413,422) or any(x in words for x in ('invalid_request','invalid request','context_length_exceeded','could not accept this request')):
         status=status if status in (400,413,422) else 400
         code='model_request_rejected';phase='request'
@@ -106,7 +149,12 @@ def failure_details(exc):
         # An error inside a stream that has begun carries no status, only these words.
         status=status or 503;code='model_overloaded';phase='provider';retryable=True
         message='The model service is overloaded right now. Wait a moment and try again.'
-    elif status in (408,502,504,520,522,524) or any(x in names+' '+words for x in ('connecterror','connectionerror','connection failed','connection error','connection reset','connection refused','connection aborted','connection attempts failed','peer closed connection','transport request failed','remoteprotocolerror','connecttimeout','readtimeout','timed out','timeout','stream stalled')):
+    elif status is None and (UNREACHED.search(words) or any(x in names for x in ('connecterror','connecttimeout','clientconnector'))):
+        # Nothing was sent: no network, a name that does not exist, or a proxy that is
+        # set in the system while its program is closed. That lasts until the learner acts.
+        code='model_unreachable';phase='connection';retryable=True
+        message='MODEL_UNREACHABLE: The model service could not be reached. Check the network, and whether your proxy or VPN is running; the selected model has not been changed.'
+    elif status in (408,502,504,520,522,524) or any(type(item).__name__ in LOST for item in chain) or any(x in names+' '+words for x in ('connecterror','connectionerror','connection failed','connection error','connection reset','connection refused','connection aborted','connection attempts failed','peer closed connection','transport request failed','remoteprotocolerror','connecttimeout','readtimeout','timed out','timeout','stream stalled')):
         status=status or 502;code='model_connection_interrupted';phase='connection';retryable=True
         message='The model connection was interrupted. Check the network or proxy and retry; the selected model has not been changed.'
     elif status==409:
@@ -121,11 +169,13 @@ def failure_details(exc):
             **({'retry_after_ms':round(hint*1000)} if hint is not None else {})}
 
 
+#: A connection that is lost in the middle often says nothing, or only the words of Windows in its own language.
+LOST={'ReadError','WriteError','CloseError','ConnectionResetError','ConnectionAbortedError','BrokenPipeError','SSLEOFError'}
 #: The same tables as in integration/harness/model_failures.mjs.
-AGAIN={'model_connection_interrupted':'soon'}
-SCOPE={'model_authentication_required':'connection','model_tls_failed':'connection','model_rate_or_quota_limit':'connection',
+AGAIN={'model_connection_interrupted':'soon','model_unreachable':'soon'}
+SCOPE={'model_authentication_required':'connection','model_access_blocked':'connection','model_tls_failed':'connection','model_rate_or_quota_limit':'connection',
        'spending_limit_reached':'connection',
-       'model_connection_interrupted':'connection','model_not_found':'model','model_overloaded':'model'}
+       'model_connection_interrupted':'connection','model_unreachable':'connection','model_address_wrong':'connection','model_not_found':'model','model_overloaded':'model'}
 
 
 class ModelExecutionFailure(RuntimeError):

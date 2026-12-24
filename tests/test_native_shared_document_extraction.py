@@ -133,11 +133,11 @@ class CompletenessTests(unittest.TestCase):
             result = shared.extract_document(ROOT / 'runtime/fixture.pdf', without=('pdf-page:1',))
         self.assertEqual([image['source_asset_id'] for image in result['images']], ['pdf-image:1'])
         self.assertEqual(request.call_count, 2)
-        # Of a page that is only a picture, the picture is all there is.
+        # Nor for a page that is only a picture: the caller has that picture, so nothing is lost.
         pending = response([row('', status='needs_ocr', assets=[{'id': 'pdf-page:1'}])])
-        with patch.object(shared, '_request', side_effect=[pending, self.picture(self.png())]):
+        with patch.object(shared, '_request', return_value=pending) as request:
             result = shared.extract_document(ROOT / 'runtime/fixture.pdf', without=('pdf-page:1',))
-        self.assertEqual([image['source_asset_id'] for image in result['images']], ['pdf-page:1'])
+        self.assertEqual((result['images'], result['units'][0]['visual_only'], request.call_count), ([], True, 1))
 
     def test_missing_bundled_components_fail_before_visual_fallback(self):
         with patch.object(shared, 'runtime_ready', return_value=False), self.assertRaisesRegex(shared.SharedDocumentError, 'Repair the installation'):

@@ -10,7 +10,7 @@ from typing import Any, AsyncGenerator
 import httpx
 from loguru import logger
 
-from deeptutor.services.llm.provider_core.base import LLMResponse, ToolCallRequest
+from deeptutor.services.llm.provider_core.base import ToolCallRequest
 from deeptutor.services.llm.provider_core.tool_arguments import repair_tool_arguments
 from deeptutor.services.llm.usage_frame import usage_breakdown
 
@@ -68,20 +68,6 @@ def _citation_from_annotation(annotation: Any) -> dict[str, str] | None:
     if not url:
         return None
     return {"url": url, "title": str(annotation.get("title") or "")}
-
-
-def _citations_from_content_blocks(blocks: Any) -> list[dict[str, str]]:
-    """Collect url_citation annotations attached to message content blocks."""
-    citations: list[dict[str, str]] = []
-    for block in blocks or []:
-        block = _dump_model(block)
-        if not isinstance(block, dict):
-            continue
-        for annotation in block.get("annotations") or []:
-            citation = _citation_from_annotation(annotation)
-            if citation:
-                citations.append(citation)
-    return citations
 
 
 def map_finish_reason(
@@ -482,87 +468,6 @@ async def consume_sse(
             raise RuntimeError(f"Response failed: {_response_error_detail(event)[:500]}")
 
     return content, tool_calls, finish_reason
-
-
-def parse_response_output(response: Any) -> LLMResponse:
-    """Parse an SDK Response object into LLMResponse."""
-    if not isinstance(response, dict):
-        dump = getattr(response, "model_dump", None)
-        response = dump() if callable(dump) else vars(response)
-
-    output = response.get("output") or []
-    content_parts: list[str] = []
-    tool_calls: list[ToolCallRequest] = []
-    reasoning_content: str | None = None
-    native_output_items: list[dict[str, Any]] = []
-    native_citations: list[dict[str, str]] = []
-
-    for item in output:
-        item = _dump_model(item)
-        if not isinstance(item, dict):
-            continue
-
-        item_type = item.get("type")
-        if item_type == "message":
-            native_output_items.append(dict(item))
-            for block in item.get("content") or []:
-                block = _dump_model(block)
-                if not isinstance(block, dict):
-                    continue
-                if block.get("type") == "output_text":
-                    content_parts.append(block.get("text") or "")
-                    native_citations.extend(_citations_from_content_blocks([block]))
-        elif item_type == "reasoning":
-            native_output_items.append(dict(item))
-            for block in item.get("content") or []:
-                block = _dump_model(block)
-                if not isinstance(block, dict):
-                    continue
-                if block.get("type") == "reasoning_text" and block.get("text"):
-                    reasoning_content = (reasoning_content or "") + block["text"]
-            for summary in item.get("summary") or []:
-                summary = _dump_model(summary)
-                if not isinstance(summary, dict):
-                    continue
-                if summary.get("type") == "summary_text" and summary.get("text"):
-                    reasoning_content = (reasoning_content or "") + summary["text"]
-        elif item_type in _WEB_SEARCH_ITEM_TYPES:
-            # This action already ran inside the provider and accompanies a
-            # terminal answer. Preserve it verbatim as provider metadata; do
-            # not synthesize a local ToolCallRequest and trigger a fake second
-            # agent-loop round.
-            native_output_items.append(dict(item))
-            native_citations.extend(_citations_from_content_blocks(item.get("results")))
-        elif item_type == "function_call":
-            native_output_items.append(dict(item))
-            call_id = item.get("call_id") or ""
-            item_id = item.get("id") or _ToolCallBuffers.PLACEHOLDER_ITEM_ID
-            args_raw = item.get("arguments") or "{}"
-            tool_calls.append(
-                _build_tool_call(
-                    call_id=call_id,
-                    item_id=item_id,
-                    name=item.get("name") or "",
-                    arguments=args_raw,
-                )
-            )
-
-    # The Responses API names its counters input_/output_tokens.
-    usage = _response_usage(response)
-
-    finish_reason = map_finish_reason(
-        response.get("status"),
-        _incomplete_reason(response),
-    )
-    provider_specific_fields = provider_fields(native_output_items, native_citations)
-    return LLMResponse(
-        content="".join(content_parts) or None,
-        tool_calls=tool_calls,
-        finish_reason=finish_reason,
-        usage=usage,
-        reasoning_content=reasoning_content if isinstance(reasoning_content, str) else None,
-        provider_specific_fields=provider_specific_fields,
-    )
 
 
 async def consume_sdk_stream(

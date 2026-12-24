@@ -366,9 +366,11 @@ def error(message, **fields):
 FAILURES = {
     'wrong key': ([(401, error('Incorrect API key provided'))], 'model_authentication_required'),
     'empty balance': ([(402, error('Insufficient Balance'))], 'model_rate_or_quota_limit'),
-    'used up': ([(429, error('You exceeded your current quota, please check your plan and billing details'))] * 2, 'model_rate_or_quota_limit'),
+    'used up': ([(429, error('You exceeded your current quota, please check your plan and billing details'))], 'model_rate_or_quota_limit'),
     'no such model': ([(404, error('The model `x` does not exist'))], 'model_not_found'),
-    'too long': ([(400, error("This model's maximum context length is 8192 tokens. However, you requested 9000 tokens"))], 'model_context_exceeded'),
+    'no service there': ([(404, error('Invalid URL (POST /chat/completions)'))], 'model_address_wrong'),
+    'too long': ([(400, error("This model's maximum context length is 65536 tokens. However, you requested 70000 tokens"))], 'model_context_exceeded'),
+    'small window': ([(400, error("This model's maximum context length is 8192 tokens. However, you requested 9000 tokens"))], 'model_window_too_small'),
     'refused': ([(400, error('Invalid value for messages'))], 'model_request_rejected'),
     'overloaded': ([(503, error('Server is overloaded'))] * 3, 'model_overloaded'),
     'bad gateway': ([(502, '<html>Bad gateway</html>')] * 3, 'model_connection_interrupted'),
@@ -384,6 +386,13 @@ def test_failures_have_the_same_names(both):
         assert got['error']['code'] == code, name
 
 
+def test_the_website_of_a_service_is_not_an_answer(both):
+    """An address without /v1: a relay answers with its start page and the status 200, and that page was read as the model's words."""
+    pair = both(name='custom', model='some-local-model')
+    asked, got = pair.agree(QUESTION, [(200, '<!doctype html><html><div id="root"></div></html>', {'Content-Type': 'text/html; charset=utf-8'})])
+    assert got['error']['code'] == 'model_address_wrong' and got['error']['attempts'] == 1 and not got['content']
+
+
 def test_a_provider_that_asks_for_a_long_wait_is_not_asked_again(both):
     # The backend loses this wish on the way, and asked twice more in vain.
     pair = both(name='custom', model='some-local-model')
@@ -393,7 +402,7 @@ def test_a_provider_that_asks_for_a_long_wait_is_not_asked_again(both):
 
 def test_what_passes_is_tried_again_and_what_was_shown_is_not(both):
     pair = both(name='custom', model='some-local-model')
-    asked, got = pair.agree(QUESTION, [(503, error('Server is overloaded')), (429, error('Rate limit reached')), (429, error('Rate limit reached')), CHAT])
+    asked, got = pair.agree(QUESTION, [(503, error('Server is overloaded')), (429, error('Rate limit reached')), CHAT])
     assert got['content'] == '你好，细胞膜。' and got['error'] is None
     asked, got = pair.agree(QUESTION, [(200, sse(chunk({'content': '半句'}), {'error': {'message': 'overloaded'}}))])
     assert got['content'] == '半句' and got['error']['partial_output'] is True
@@ -432,6 +441,21 @@ def test_levels_and_tools_a_relay_refuses(both):
     assert asked[-1]['body']['reasoning_effort'] == 'high'
     asked, _ = pair.agree({**QUESTION, 'tools': [TOOL]}, [(400, error("Function tools with reasoning_effort are not supported in chat")), CHAT])
     assert asked[-1]['body']['reasoning_effort'] == 'none'
+
+
+@pytest.mark.parametrize('refusal, level', [
+    ('"gemma3:4b" does not support thinking', None),
+    ("invalid reasoning value: 'max' (must be \"high\", \"medium\", \"low\", or \"none\")", 'high')])
+def test_a_thinking_strength_that_ollama_refuses(both, refusal, level):
+    pair = both(name='custom', model='some-local-model', effort='max')
+    asked, got = pair.agree(QUESTION, [(400, error(refusal)), CHAT])
+    assert asked[-1]['body'].get('reasoning_effort') == level and got['content']
+
+
+def test_a_service_that_does_not_know_the_count_of_tokens(both):
+    pair = both(name='custom', model='some-local-model')
+    asked, got = pair.agree(QUESTION, [(400, error("Unrecognized request argument supplied: stream_options")), CHAT])
+    assert 'stream_options' in asked[0]['body'] and 'stream_options' not in asked[-1]['body'] and got['content']
 
 
 CALL = {'id': 'call_1', 'type': 'function', 'function': {'name': 'read', 'arguments': '{}'}}

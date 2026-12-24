@@ -65,6 +65,7 @@ test("the first markdown-note save creates a Co-Writer document", async () => {
   const created: string[] = [];
   const updated: string[] = [];
   const store: ChatMarkdownNoteStore = {
+    get: async () => null,
     async create(payload) {
       created.push(JSON.stringify(payload));
       return document({ id: "new-doc", title: "Derived", content: "# Idea" });
@@ -94,6 +95,7 @@ test("later markdown-note saves update the existing Co-Writer document", async (
   const created: string[] = [];
   const updated: Array<{ docId: string; payload: string }> = [];
   const store: ChatMarkdownNoteStore = {
+    get: async () => document(),
     async create() {
       created.push("create");
       return document();

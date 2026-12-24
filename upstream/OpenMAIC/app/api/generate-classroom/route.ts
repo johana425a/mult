@@ -38,7 +38,7 @@ function jobResponse(job: ClassroomGenerationJob, baseUrl: string, status = 200)
     done: ['succeeded', 'failed', 'interrupted'].includes(job.status),
     attemptId: job.execution?.attemptId ?? 'legacy', attempt: job.execution?.attempt ?? 0,
     retryable: ['failed', 'interrupted'].includes(job.status) && !!job.recovery,
-    retryMode: 'restart', lastAttempt: job.lastAttempt,
+    retryMode: 'resume', lastAttempt: job.lastAttempt,
   }, status);
 }
 

@@ -11,6 +11,7 @@ import pytest
 from deeptutor.runtime.agentic.client import _ProviderOpenAIAdapter
 from deeptutor.services.llm.metrics import CallMeasurement, MeasuredStream, TurnUsage, current_usage, measure_provider_call
 from deeptutor.services.llm.provider_core.base import LLMResponse, ToolCallRequest
+from deeptutor.services.llm.provider_core.openai_compat_provider import OpenAICompatProvider
 from deeptutor.services.provider_registry import _matches_model_family
 from deeptutor.services.voice.adapters import dashscope
 from deeptutor.services.voice.adapters.openai_compat import OpenAICompatSTTAdapter
@@ -40,6 +41,23 @@ def test_a_tool_call_that_was_cut_off_is_not_a_finished_one(said, calls, heard, 
 def test_a_family_of_models_holds_its_versions():
     assert all(_matches_model_family('k3', name) for name in ('k3', 'k3-256k', 'k3.1-pro'))
     assert not any(_matches_model_family('k3', name) for name in ('k30', 'k3x', 'sk3'))
+
+
+@pytest.mark.parametrize('keys', [['a'], ['a', 'b', 'c']])
+def test_a_busy_service_is_asked_once_with_each_key(keys):
+    asked = []
+
+    class Busy(Exception):
+        status_code = 429
+
+    async def create(**request):
+        asked.append(request['extra_headers']['Authorization'])
+        raise Busy
+
+    provider = OpenAICompatProvider(api_key=keys, api_base='http://127.0.0.1:9/v1', default_model='m', configure_env=False)
+    with pytest.raises(Busy):
+        asyncio.run(provider._send_with_key_rotation(create, {}))
+    assert asked == [f'Bearer {key}' for key in keys]
 
 
 def test_the_words_of_a_refusal_are_no_output():

@@ -12,6 +12,8 @@ export interface StoredDraft {
   content: string;
   revision: number;
   updatedAt: number;
+  /** Not on the server yet. Earlier versions kept a copy of every opened document, without this mark. */
+  unsaved?: true;
 }
 
 export interface KeyValueStorage {
@@ -82,6 +84,7 @@ export function saveDraft(
     content,
     revision: Math.max(0, Math.trunc(revision)),
     updatedAt: now,
+    unsaved: true,
   };
   try {
     storage.setItem(draftKey(docId), JSON.stringify(draft));
@@ -89,6 +92,25 @@ export function saveDraft(
   } catch {
     return null;
   }
+}
+
+/**
+ * What the page opens with. The note tab of a chat may have changed the
+ * document since the draft was written: then the draft stands beside it.
+ */
+export function reconcileDraft(
+  document: { content: string; updated_at: number },
+  draft: StoredDraft | null,
+): { content: string; beside?: string } {
+  if (!draft || draft.content === document.content) {
+    return { content: document.content };
+  }
+  if (draft.updatedAt >= document.updated_at * 1000) {
+    return { content: draft.content };
+  }
+  return draft.unsaved
+    ? { content: document.content, beside: draft.content }
+    : { content: document.content };
 }
 
 export function clearDraft(storage: KeyValueStorage, docId: string): boolean {

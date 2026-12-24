@@ -83,5 +83,8 @@
   },
   "devDependencies": {
     "esbuild": "0.28.2"
+  },
+  "overrides": {
+    "@trycua/cua-driver": "0.81.1"
   }
 }

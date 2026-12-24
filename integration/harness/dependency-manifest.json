@@ -4,7 +4,7 @@
   "official_package_version": "0.2.1-alpha.2",
   "artifact_origin": "公式 npm パッケージの依存関係を固定し、主なエントリーポイントと利用可能な実行用モジュールを指定のソースから esbuild 0.28.2 で再構築しました。src/bin.ts のサブプロセス実行部も含みます。使用しない Remote と Typert の生成メタデータは公式 npm 版を維持し、pinned-source-build.json に記録しています。",
   "entry": "runtime/harness/sidecar.mjs",
-  "package_lock_sha256": "11c32518ab3d3bac93f8a56a798256b5d85b0d5256140955a53ee82393ade779",
+  "package_lock_sha256": "dcb2fddad0d1aad69e2595332ec9debd980886c55b263a3d5885cc47fe5f5e04",
   "windows_runtime_assets": [
     {
       "path": "node_modules/@deepseek-ai/dsh-subprocess-local/lib/runner.js",
@@ -1299,39 +1299,39 @@
       "resolved": "https://registry.npmjs.org/@standard-schema/spec/-/spec-1.1.0.tgz"
     },
     "node_modules/@trycua/cua-driver": {
-      "version": "0.28.0",
-      "integrity": "sha512-n3ArFsQ9RzNQIiYpHJEjTGLIPPpnqXDJRp0sevRcrRThAG3H2Fh/gWooEb9k4ba3rNSAohUoPiG/EbdKLF1WRw==",
-      "resolved": "https://registry.npmjs.org/@trycua/cua-driver/-/cua-driver-0.28.0.tgz"
+      "version": "0.81.1",
+      "integrity": "sha512-6cPj6i1TuLQyAJx+4ZOSL90RrPpgslchfcstKvKOQrVmQQGOoYtF5ctssbJoWyrFvomwyONqXI4atrhht91S8A==",
+      "resolved": "https://registry.npmjs.org/@trycua/cua-driver/-/cua-driver-0.81.1.tgz"
     },
     "node_modules/@trycua/cua-driver-darwin-arm64": {
-      "version": "0.28.0",
-      "integrity": "sha512-T6xvOlCph5uropetrH6tNTvg5ipN9FUzV1n28gNJ1LYoNT3fsqnQUpCRMavlAui/zYkyMqCMaBUqBcfZLA+SnA==",
-      "resolved": "https://registry.npmjs.org/@trycua/cua-driver-darwin-arm64/-/cua-driver-darwin-arm64-0.28.0.tgz"
+      "version": "0.81.1",
+      "integrity": "sha512-KEQuxXhyYMLGogXhlYUnEHysR9/A8jtqsxojNgXCHHvkvQNmKpW1C10tqxzdmg2SElymm7hxt5OEm6vNd0IeBg==",
+      "resolved": "https://registry.npmjs.org/@trycua/cua-driver-darwin-arm64/-/cua-driver-darwin-arm64-0.81.1.tgz"
     },
     "node_modules/@trycua/cua-driver-darwin-x64": {
-      "version": "0.28.0",
-      "integrity": "sha512-8lBtyiTfMOGmEklNY4GHu5SedfxYbg43FjLpPUmKLSVF98+opyQ1bsyI7A7VlfUBW4hdwEBDLtzZnpZqepN9ZA==",
-      "resolved": "https://registry.npmjs.org/@trycua/cua-driver-darwin-x64/-/cua-driver-darwin-x64-0.28.0.tgz"
+      "version": "0.81.1",
+      "integrity": "sha512-+mJ0hpIG2+TVUzH6SqpW5zPf3Ch8HYdtu4cGqcS2xD/w/5BOU0mAo3ky+JXkp70WcE18VHcK7voIeRdWZ3mPgA==",
+      "resolved": "https://registry.npmjs.org/@trycua/cua-driver-darwin-x64/-/cua-driver-darwin-x64-0.81.1.tgz"
     },
     "node_modules/@trycua/cua-driver-linux-arm64-gnu": {
-      "version": "0.28.0",
-      "integrity": "sha512-/sDRM2vUQUA5FY3y3VAOxe0I5U1UHfhDUY3EfvGhASrHteefMVh+Wo8teebcto5TgVjiw4P41YdoTFBFWR3w4g==",
-      "resolved": "https://registry.npmjs.org/@trycua/cua-driver-linux-arm64-gnu/-/cua-driver-linux-arm64-gnu-0.28.0.tgz"
+      "version": "0.81.1",
+      "integrity": "sha512-l9+6C+Q9Ci+tYsJFdp6tYidJroZi6phkTK6VkaAg8Fywir2vdnZ2FJpdNHyInWBvuva2PVTb5sWpbSM2Su6G5g==",
+      "resolved": "https://registry.npmjs.org/@trycua/cua-driver-linux-arm64-gnu/-/cua-driver-linux-arm64-gnu-0.81.1.tgz"
     },
     "node_modules/@trycua/cua-driver-linux-x64-gnu": {
-      "version": "0.28.0",
-      "integrity": "sha512-2rEldOcNy+CT7re2pnIEfMW1c4wCoaLqhv8hoqBRK5gHn3UJTJPaxvo35tKSuIJAAQ/GMawCHCl9WvjY+W2ysw==",
-      "resolved": "https://registry.npmjs.org/@trycua/cua-driver-linux-x64-gnu/-/cua-driver-linux-x64-gnu-0.28.0.tgz"
+      "version": "0.81.1",
+      "integrity": "sha512-suUxcNMqYvgAcR/TTo+XZVxWRtF3OHDPTIXq2L9kot2/s3NQTtoR66+DPtc7Os2g0z3XBVwRw9VjLjjJx9L8hw==",
+      "resolved": "https://registry.npmjs.org/@trycua/cua-driver-linux-x64-gnu/-/cua-driver-linux-x64-gnu-0.81.1.tgz"
     },
     "node_modules/@trycua/cua-driver-win32-arm64-msvc": {
-      "version": "0.28.0",
-      "integrity": "sha512-7cbX5v7xyCdGK3KuwPbMKlIuIUjKkKFuGgdPsCl7qZHLv+PQC5f7FrDFl8hFG3YNKvjoyan5ufus0AoTCcmp5w==",
-      "resolved": "https://registry.npmjs.org/@trycua/cua-driver-win32-arm64-msvc/-/cua-driver-win32-arm64-msvc-0.28.0.tgz"
+      "version": "0.81.1",
+      "integrity": "sha512-uvcfGZR7d/2zaomIL4kiJXZjGmrLH7kr10x1H13oASLbITJWh+Z+mPNV7wXi7n0eFyN+XYoj6bsWEVSihO75RQ==",
+      "resolved": "https://registry.npmjs.org/@trycua/cua-driver-win32-arm64-msvc/-/cua-driver-win32-arm64-msvc-0.81.1.tgz"
     },
     "node_modules/@trycua/cua-driver-win32-x64-msvc": {
-      "version": "0.28.0",
-      "integrity": "sha512-tTWcGIGUCZ/k+mbcdh/4VmehsELp12M/tUj59XQSW97lFwrMSSIUypZ84LAEO+CEBdK9NQBRKO2pMBTH6aakEQ==",
-      "resolved": "https://registry.npmjs.org/@trycua/cua-driver-win32-x64-msvc/-/cua-driver-win32-x64-msvc-0.28.0.tgz"
+      "version": "0.81.1",
+      "integrity": "sha512-odjKUXykCOLVyIUc2akjTQDp8GUAZmbOqXF+yfPAQ2JeXe9vN6x0b3kA4vKLEdzKpikD3bujfCZ6bPPn8qEOPA==",
+      "resolved": "https://registry.npmjs.org/@trycua/cua-driver-win32-x64-msvc/-/cua-driver-win32-x64-msvc-0.81.1.tgz"
     },
     "node_modules/@types/node": {
       "version": "26.6.5",

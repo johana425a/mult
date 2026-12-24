@@ -26,7 +26,6 @@ import asyncio
 from contextlib import contextmanager
 import hashlib
 import logging
-import os
 from pathlib import Path
 import sqlite3
 import threading
@@ -34,6 +33,7 @@ import time
 from typing import Any, Iterator
 import uuid
 
+from deeptutor.services.file_io import _atomic_replace, open_database
 from deeptutor.services.path_service import get_path_service
 
 logger = logging.getLogger(__name__)
@@ -113,7 +113,7 @@ class FileLibraryStore:
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
 
-        conn = sqlite3.connect(str(self._db_path), timeout=30.0)
+        conn = open_database(self._db_path, timeout=30.0)
         conn.row_factory = sqlite3.Row
         conn.create_function(
             "unicode_casefold",
@@ -186,7 +186,7 @@ class FileLibraryStore:
         try:
             with tmp.open("wb") as fh:
                 fh.write(data)
-            os.replace(tmp, target)
+            _atomic_replace(tmp, target)
         finally:
             if tmp.exists():
                 try:
@@ -475,10 +475,10 @@ def get_file_library_store() -> FileLibraryStore:
     """
     user_root = get_path_service().get_user_root()
     key = str(user_root)
-    if key not in _instances:
-        db_dir = user_root.joinpath(*_LIBRARY_DB_SUBDIR)
-        db_dir.mkdir(parents=True, exist_ok=True)
-        db_path = db_dir / "library.db"
+    db_path = user_root.joinpath(*_LIBRARY_DB_SUBDIR) / "library.db"
+    # Another folder may have taken the place of the first one, without this file.
+    if key not in _instances or not db_path.exists():
+        db_path.parent.mkdir(parents=True, exist_ok=True)
         root = user_root.joinpath(*_LIBRARY_FILES_SUBDIR).resolve()
         _instances[key] = FileLibraryStore(db_path=db_path, root=root)
     return _instances[key]

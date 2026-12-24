@@ -56,13 +56,15 @@ const tools = [
   {name:'get_window_state',description:'Return test metadata only.',inputSchema:schema({
     pid:'integer',window_id:'integer',include_accessibility_tree:'boolean',include_screenshot:'boolean'})},
   {name:'click',description:'Record test metadata only.',inputSchema:schema({
-    pid:'integer',window_id:'integer',snapshot_id:'string',element_index:'integer',element_token:'string',
-    target:'object',delivery_mode:'string'})}
+    pid:'integer',window_id:'integer',element_token:'string',
+    target:'object',delivery_mode:'string'})},
+  {name:'kill_app',description:'Never offered.',inputSchema:schema({pid:'integer'})}
 ];
 let sequence=0;
 const tool=(name,input)=>({type:'tool_use',id:'offline_'+(++sequence),name,input});
 const observe=()=>tool(observation,readArgs);
-const activate=overrides=>tool(action,{...current,element_index:4,delivery_mode:'background',...overrides});
+const token=(snapshot,row=4)=>snapshot.snapshot_id+':'+row;
+const activate=overrides=>tool(action,{...target,element_token:token(current),delivery_mode:'background',...overrides});
 function stream(block) {
   const records=[
     {type:'message_start',message:{usage:{input_tokens:11}}},
@@ -82,7 +84,7 @@ async function fixture(t) {
   process.env.DSH_HOME=profile;
   process.env.USERPROFILE=process.env.HOME=tmp;
   let host,session,opened=0,closed=0,consent=0;
-  const calls=[],snapshots=[],queue=[],requests=[];
+  const calls=[],snapshots=[],queue=[],requests=[],driver={};
   t.after(async ()=>{
     try {
       if (session) await host.workspaces.cancel(session);
@@ -109,16 +111,17 @@ async function fixture(t) {
           const args=JSON.parse(input);
           calls.push({name,args});
           if (name==='get_window_state') {
-            assert.deepEqual(args,readArgs);
+            assert.deepEqual(args,{...readArgs,tree_format:'both'});
             assert.ok(snapshots.length);
             // The ordinary text and all fixture prompts deliberately omit the ID.
-            const structuredContent={elements:[{element_index:4,role:'button',label:'Test'}],...snapshots.shift()};
+            const next=snapshots.shift();
+            const structuredContent={elements:[{element_token:token(next),role:'button',label:'Test'}],...next};
             return {rawJson:JSON.stringify({structuredContent,content:[{type:'text',text:'[4] Test button'}]})};
           }
           assert.equal(name,'click');
           return {rawJson:JSON.stringify({content:[{type:'text',text:'SIMULATED_ACTION'}]})};
         },
-        async shutdown(){closed++;},uniffiDestroy(){}
+        async shutdown(){await driver.shutdown;closed++;},uniffiDestroy(){}
       };
     }
   };
@@ -143,20 +146,19 @@ async function fixture(t) {
   await ws.setAccess({default_access:'full'});
   const {workspace}=await ws.register({path:folder});
   session=(await ws.createSession({workspace_id:workspace.id})).session.id;
-  async function run(script,metadata=[]) {
+  /** One question; the desktop is asked for first. */
+  async function ask(script) {
     const start=requests.length;
     const task='fixture_'+(++sequence);
-    snapshots.push(...metadata);
     queue.push(tool('load_harness_tools',{capability:'computer'}),...script,{type:'text',text:'FINISHED'});
     const {run_id}=await ws.turn(session,{text:task,access_level:'full',task_context:{task_id:task,
       owner:'fixture',source:'chat',conversation_id:session,native_workspace_id:'offline',
       interaction:{surface:'chat',context_ref:task,tools:[]}}});
-    for(let n=0;n<500;n++){
+    for(let n=0;n<900;n++){
       const state=await host.interactions.state(session,{task_poll:true});
       for(const item of state.pending_questions){
         const q=item.questions[0];
         assert.equal(q.id,'desktop_permission');
-        assert.equal(opened,closed);
         consent++;
         const full=q.options.filter(o=>['Allow this task','允许本次任务'].includes(o.label));
         assert.equal(full.length,1);
@@ -168,19 +170,24 @@ async function fixture(t) {
         const results=events.filter(e=>e.type==='tool/result');
         assert.equal(events.findLast(e=>e.type==='turn/end')?.outcome,'completed',JSON.stringify(events.slice(-2)));
         assert.equal(queue.length,0);
-        assert.equal(snapshots.length,0);
-        assert.equal(opened,closed);
-        assert.equal(opened,consent);
-        const loaded=JSON.parse(results[0].text);
-        assert.equal(loaded.status,'ready');
-        assert.equal(loaded.desktop_mode,'full');
-        return {requests:requests.slice(start),results:results.slice(1)};
+        return {loaded:JSON.parse(results[0].text),requests:requests.slice(start),results:results.slice(1)};
       }
       await delay(20);
     }
     throw Error('Timed out waiting for the synthetic desktop session');
   }
-  return {run,calls,queue,host,session,requests,requestCredential};
+  async function run(script,metadata=[]) {
+    assert.equal(opened,closed);
+    snapshots.push(...metadata);
+    const {loaded,...step}=await ask(script);
+    assert.equal(snapshots.length,0);
+    assert.equal(opened,closed);
+    assert.equal(opened,consent);
+    assert.equal(loaded.status,'ready');
+    assert.equal(loaded.desktop_mode,'full');
+    return step;
+  }
+  return {run,ask,driver,calls,queue,host,session,requests,requestCredential};
 }
 
 test('a scheduled wake gets neither old window context nor a prior desktop grant',async t=>{
@@ -207,7 +214,7 @@ test('structured snapshot metadata reaches the DeepSeek request before the simul
   const f=await fixture(t);
   const step=await f.run([observe(),body=>{
     const id=JSON.stringify(body.messages).match(/snapshot_id=\\"(s[0-9a-f]{8})\\"/)?.[1];
-    return activate({snapshot_id:id});
+    return activate({element_token:id+':4'});
   }],[current]);
   const body=JSON.stringify(step.requests[2].messages);
   assert.match(body,/\[4\] Test button/);
@@ -240,7 +247,7 @@ test('a previous grant cannot authorize a snapshot action after fresh consent in
 
 test('wrong PID, window or expired snapshot is refused before driver dispatch',async t=>{
   const f=await fixture(t);
-  const wrong=[{pid:702},{window_id:992},{snapshot_id:'s99999999'}];
+  const wrong=[{pid:702},{window_id:992},{element_token:'s99999999:4'}];
   const step=await f.run(wrong.flatMap(change=>[observe(),activate(change)]),wrong.map(()=>current));
   assert.deepEqual(f.calls.map(call=>call.name),wrong.map(()=>'get_window_state'));
   assert.deepEqual(step.results.map(r=>r.is_error),wrong.flatMap(()=>[false,true]));
@@ -249,43 +256,62 @@ test('wrong PID, window or expired snapshot is refused before driver dispatch',a
 test('a new observation supersedes the earlier ID and an action consumes its snapshot',async t=>{
   const f=await fixture(t);
   const newer={...target,snapshot_id:'s8b006789'};
-  const step=await f.run([observe(),observe(),activate(),observe(),activate(newer),activate(newer)],
+  const step=await f.run([observe(),observe(),activate(),observe(),activate({element_token:token(newer)}),activate({element_token:token(newer)})],
     [current,newer,newer]);
   assert.deepEqual(f.calls.map(call=>call.name),['get_window_state','get_window_state','get_window_state','click']);
   assert.deepEqual(step.results.map(row=>row.is_error),[false,false,true,false,false,true]);
-  assert.equal(f.calls.at(-1).args.snapshot_id,newer.snapshot_id);
+  assert.equal(f.calls.at(-1).args.element_token,token(newer));
 });
 
-test('full mode also rejects absent or disabled elements and accepts zero-based indices',async t=>{
+test('full mode also rejects absent or disabled controls and accepts the first row',async t=>{
   const f=await fixture(t);
-  const snap={...current,elements:[{index:0,role:'button'},{element_index:4,enabled:false,element_token:'off'}]};
+  const snap={...current,elements:[{element_token:token(current,0),role:'button'},{element_token:token(current),enabled:false}]};
   const step=await f.run([
-    observe(),activate({element_index:999}),observe(),activate(),observe(),tool(action,{element_token:'off'}),
-    observe(),activate(),observe(),activate({element_index:0})
+    observe(),activate({element_token:token(current,999)}),observe(),activate(),observe(),tool(action,{element_token:token(current)}),
+    observe(),activate(),observe(),activate({element_token:token(current,0)})
   ],[snap,snap,snap,{...current,elements:[]},snap]);
   assert.deepEqual(step.results.map(r=>r.is_error),[false,true,false,true,false,true,false,true,false,false]);
-  assert.deepEqual(f.calls.filter(c=>c.name==='click').map(c=>c.args.element_index),[0]);
+  assert.deepEqual(f.calls.filter(c=>c.name==='click').map(c=>c.args.element_token),[token(current,0)]);
 });
 
 test('only the current element token or a matching explicit window can reference a snapshot',async t=>{
   const f=await fixture(t);
-  const token='fixture_token_for_button';
-  const snapshot={...current,elements:[{element_index:4,element_token:token,role:'button',label:'Test'}]};
-  const indexed={snapshot_id:current.snapshot_id,element_index:4};
+  const named={element_token:token(current)};
   const window={kind:'window',...target};
   const examples=[
-    [{...target,element_index:4},false],
     [{element_token:'unknown'},false],
-    [{element_token:token,element_index:5},false],
-    [{element_token:token,target:{...window,pid:999}},false],
-    [{...indexed,target:window,...target},false],
-    [{...indexed,target:{...window,window_id:888}},false],
-    [{...indexed,target:window},true],
-    [{element_token:token},true]
+    [{...named,target:{...window,pid:999}},false],
+    [{...named,target:window,...target},false],
+    [{...named,target:{...window,window_id:888}},false],
+    [{...named,target:window},true],
+    [named,true]
   ];
   const script=examples.flatMap(([args])=>[observe(),tool(action,{delivery_mode:'background',...args})]);
-  const step=await f.run(script,examples.map(()=>snapshot));
+  const step=await f.run(script,examples.map(()=>current));
   assert.deepEqual(f.calls.filter(c=>c.name==='click').map(c=>c.args),
     examples.filter(([,allowed])=>allowed).map(([args])=>({delivery_mode:'background',...args})));
   assert.deepEqual(step.results.map(row=>row.is_error),examples.flatMap(([,allowed])=>[false,!allowed]));
+});
+
+test('the whole desktop does not include ending programs, even when the model names the tool',async t=>{
+  const f=await fixture(t);
+  const step=await f.run([tool('cua_driver_native__kill_app',{pid:701})]);
+  assert.doesNotMatch(JSON.stringify(step.requests.map(request=>request.tools)),/kill_app/);
+  assert.equal(step.results[0].is_error,true);
+  assert.match(step.results[0].text,/not available in DeepSteam/);
+  assert.equal(f.calls.length,0);
+});
+
+test('a driver that does not let go neither holds the answer nor locks the desktop for ever',async t=>{
+  const f=await fixture(t);
+  let letGo;
+  f.driver.shutdown=new Promise(resolve=>{letGo=resolve;});
+  const began=performance.now();
+  assert.equal((await f.ask([])).loaded.status,'ready');
+  assert.ok(performance.now()-began<9000,'the answer waited for the driver');
+  const busy=(await f.ask([])).loaded;
+  assert.equal(busy.status,'busy');
+  assert.match(busy.reason,/its last use has not ended yet/);
+  letGo(); await delay(50);
+  await f.run([observe(),activate()],[current]);
 });

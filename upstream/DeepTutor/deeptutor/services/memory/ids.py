@@ -11,6 +11,7 @@ natural chronological sort across files and within a file.
 
 from __future__ import annotations
 
+import hashlib
 import re
 import secrets
 import time
@@ -52,6 +53,19 @@ def new_ulid() -> str:
 
 def new_entry_id() -> str:
     return f"m_{new_ulid()}"
+
+
+_BY_HAND = "m_" + "0" * _ULID_TS_LEN
+
+
+def id_by_hand(line: str, copy: int = 0) -> str:
+    """For a line that the learner typed: the same id each time the line is read."""
+    digest = hashlib.sha256(f"{copy}\n{line}".encode()).digest()
+    return _BY_HAND + _encode(int.from_bytes(digest, "big"), _ULID_RAND_LEN)
+
+
+def is_by_hand(entry_id: str) -> bool:
+    return entry_id.startswith(_BY_HAND)
 
 
 def new_trace_id(surface: str) -> str:

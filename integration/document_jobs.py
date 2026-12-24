@@ -30,7 +30,8 @@ import threading
 import time
 import uuid
 
-from scripts.storage_paths import StoragePaths, assert_plain_path, select_storage
+from integration.database_rescue import is_waiting, noticing_damage, prepared
+from scripts.storage_paths import StoragePaths, assert_plain_path, select_storage, when_released
 from scripts import workspace_document_reader as reader
 from integration import document_reading_policy
 
@@ -110,7 +111,10 @@ def _atomic_json(path, value):
     assert_plain_path(path)
     temporary = path.with_name(path.name + '.' + uuid.uuid4().hex + '.tmp')
     temporary.write_text(_dump(value), encoding='utf-8')
-    os.replace(temporary, path)
+    try:
+        when_released(lambda: os.replace(temporary, path))
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 class DocumentJobs:
@@ -128,7 +132,17 @@ class DocumentJobs:
         # Set only while this instance runs a lane of reads: MinerU work is then
         # handed to the parse lane instead of running inline.
         self._lane = None
-        with self.connect() as db:
+        self._ready()
+        if not self.get_policy()['local_mineru_enabled']:
+            self._pause_local_parses()
+
+    def _ready(self):
+        """Have a sound file with the current tables. A damaged one is replaced (ADR 0025);
+        what is lost is read from the documents again."""
+        prepared(self.database, self._set_up)
+
+    def _set_up(self):
+        with self._open() as db:
             db.executescript('''
                 CREATE TABLE IF NOT EXISTS jobs (
                     id TEXT PRIMARY KEY, dedup TEXT UNIQUE NOT NULL,
@@ -174,8 +188,6 @@ class DocumentJobs:
                 # Embedded-image parses are keyed by image content; owner_hash
                 # links them to the document whose progress they belong to.
                 db.execute('ALTER TABLE parses ADD COLUMN owner_hash TEXT')
-        if not self.get_policy()['local_mineru_enabled']:
-            self._pause_local_parses()
 
     def get_policy(self):
         # A missing state directory must never be interpreted as opt-in.
@@ -204,6 +216,13 @@ class DocumentJobs:
 
     @contextlib.contextmanager
     def connect(self):
+        if is_waiting(self.database):
+            self._ready()
+        with noticing_damage(self.database), self._open() as db:
+            yield db
+
+    @contextlib.contextmanager
+    def _open(self):
         db = sqlite3.connect(self.database, timeout=15)
         try:
             db.row_factory = sqlite3.Row
@@ -324,7 +343,7 @@ class DocumentJobs:
             path = assert_plain_path(self.cache / row['result'])
             if not path.is_relative_to(self.cache) or not path.is_file():
                 return failure('document_cache_missing', 'The result needs recovery. Read again to resume.', retryable=True, **common)
-            value = json.loads(path.read_text(encoding='utf-8'))
+            value = json.loads(when_released(lambda: path.read_text(encoding='utf-8')))
             return {**value, **common}
         if row['status'] == 'waiting' and row['waiting_for']:
             # Reported as running so existing pollers keep waiting; newer
@@ -781,7 +800,7 @@ class DocumentJobs:
                 if not target.is_file():
                     temporary = container / (uuid.uuid4().hex + '.tmp')
                     temporary.write_bytes(data)
-                    os.replace(temporary, target)
+                    when_released(lambda: os.replace(temporary, target))
                 images.append({'position': position, 'asset_id': asset['id'], 'digest': digest, 'container': container})
         return images
 
@@ -1746,7 +1765,7 @@ def pdf_subset(source, directory, first, end):
                     raise ValueError('document_page_range_invalid')
                 target.insert_pdf(original, from_page=first, to_page=end - 1)
                 target.save(temporary, garbage=3, deflate=True)
-            os.replace(temporary, subset)
+            when_released(lambda: os.replace(temporary, subset))
         finally:
             temporary.unlink(missing_ok=True)
     with subset.open('rb') as stream:

@@ -25,12 +25,11 @@ import { getSession } from "@/lib/session-api";
 import {
   ATTACHMENT_ACCEPT,
   classifyFile,
-  unsupportedFileText,
-  formatBytes,
 } from "@/lib/doc-attachments";
 import {
   attachmentRejectionText,
   readAttachmentFiles,
+  selectAttachmentFiles,
 } from "@/features/chat/controllers/pending-attachments";
 import { useAttachmentLimits } from "@/lib/attachment-limits";
 import {
@@ -245,37 +244,13 @@ export default function BookChatPanel({
     );
   }
 
-  function filterFiles(files: File[]): File[] {
-    setAttachmentError(null);
-    const currentTotal = attachments.reduce((sum, file) => sum + file.size, 0);
-    let nextTotal = currentTotal;
-    const accepted: File[] = [];
-    for (const file of files) {
-      const type = attachmentTypeFor(file);
-      if (!type) {
-        setAttachmentError(t(unsupportedFileText(file), { name: file.name }));
-        continue;
-      }
-      if (file.size > attachmentLimits.maxFileBytes) {
-        setAttachmentError(
-          t("File is too large ({{size}}).", { size: formatBytes(file.size) }),
-        );
-        continue;
-      }
-      if (nextTotal + file.size > attachmentLimits.maxTotalBytes) {
-        setAttachmentError(t("Attachments exceed the total upload limit."));
-        continue;
-      }
-      nextTotal += file.size;
-      accepted.push(file);
-    }
-    return accepted;
-  }
-
   async function addFiles(files: File[]) {
-    const accepted = filterFiles(files);
-    if (!accepted.length) return;
-    const { attachments: next, rejected } = await readAttachmentFiles(
+    const { accepted, rejected } = selectAttachmentFiles(
+      files,
+      attachments.reduce((sum, file) => sum + file.size, 0),
+      attachmentLimits,
+    );
+    const { attachments: next, rejected: unread } = await readAttachmentFiles(
       accepted,
       async (file) => {
         const dataUrl = await readFileAsDataUrl(file);
@@ -288,8 +263,9 @@ export default function BookChatPanel({
         } satisfies PendingAttachment;
       },
     );
-    if (rejected.length) setAttachmentError(attachmentRejectionText(rejected, t));
-    setAttachments((prev) => [...prev, ...next]);
+    const refused = [...rejected, ...unread];
+    setAttachmentError(refused.length ? attachmentRejectionText(refused, t) : null);
+    if (next.length) setAttachments((prev) => [...prev, ...next]);
   }
 
   function handleFileInputChange(event: ChangeEvent<HTMLInputElement>) {

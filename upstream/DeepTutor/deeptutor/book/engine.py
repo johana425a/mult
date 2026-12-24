@@ -55,6 +55,7 @@ from weakref import WeakValueDictionary
 
 from deeptutor.agents._shared.turn_knowledge import library_name
 from deeptutor.runtime.stream_bus import StreamBus
+from deeptutor.services.llm.turn_recovery import is_rate_limited
 from deeptutor.services.workspace.activity import workspace_writer
 from integration.host_transport import ModelWork, work_here
 
@@ -283,7 +284,7 @@ def _generation_error_category(message: str) -> str:
         return "quota"
     if any(token in text for token in ("unauthorized", "forbidden", "api key", "credential")):
         return "authentication"
-    if any(token in text for token in ("rate limit", "too many requests", "429")):
+    if is_rate_limited(text=text):
         return "rate_limit"
     # A block type whose generator needs an optional extra that is not
     # installed. Distinct from a provider fault: nothing will fix itself on a

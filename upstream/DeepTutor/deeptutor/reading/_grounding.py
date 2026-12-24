@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
 import json
 import re
 from typing import TYPE_CHECKING
+import unicodedata
 
 if TYPE_CHECKING:
     from deeptutor.reading.extensions import ReadingContext
@@ -41,7 +43,105 @@ def normalized_with_map(value: str) -> tuple[str, list[int]]:
     return "".join(normalized), source_positions
 
 
+@lru_cache(maxsize=1)
+def _signs_for_copied() -> tuple[dict[str, tuple[str, ...]], frozenset[str]]:
+    """The signs that a page can show for a copied character, and all signs together."""
+    from scripts.workspace_document_reader import copied_signs
+
+    signs = {
+        character: tuple(sorted({plain_exponents(sign) for sign in shown}))
+        for character, shown in copied_signs().items()
+    }
+    every = frozenset(
+        sign
+        for shown in signs.values()
+        for sign in shown
+        if len(sign) == 1 and not (sign.isascii() and sign.isalnum())
+    )
+    return signs, every
+
+
+#: More steps than this are no passage of a page, but a row of the same sign.
+_MOST_STEPS = 200_000
+
+
+def _range_by_signs(text: str, selection: str) -> tuple[int, int] | None:
+    """Where a passage stands whose signs the browser copied as other letters.
+
+    The characters of many papers say something else than the page shows. A browser
+    copies "10 mg/mL" where it shows "10 μg/mL", and nothing at all, or a control
+    character, for the signs of older papers (ADR 0103).
+    """
+    signs, every = _signs_for_copied()
+    # A word can be broken with a soft hyphen, which is copied as a plain one or not at all.
+    page = [
+        (plain_exponents(character), index)
+        for index, character in enumerate(text.replace("\u00ad", "-"))
+        if not character.isspace()
+    ]
+    letters = "".join(character for character, _ in page)
+    # For each copied character: what the page can show, and how many signs can miss before it.
+    wanted: list[tuple[tuple[str, ...], int]] = []
+    missing = 0
+    for character in unicodedata.normalize("NFKC", re.sub("(?:ffi|ﬃ){2,}", "", selection)):
+        if character.isspace():
+            continue
+        if unicodedata.category(character) in {"Cc", "Cf", "Co", "Cn"} or character == "\ufffd":
+            missing += 1
+            continue
+        character = plain_exponents(character)
+        wanted.append(((character, *signs.get(character, ())), missing + 2))
+        missing = 0
+    if not wanted:
+        return None
+    (first, before), *others = wanted
+    found: dict[str, tuple[int, int]] = {}
+    steps = 0
+    for match in re.finditer("(?=(" + "|".join(map(re.escape, first)) + "))", letters):
+        places = {match.end(1)}
+        for shown, most in others:
+            reached = set()
+            for place in places:
+                for _ in range(most + 1):
+                    reached.update(
+                        place + len(sign) for sign in shown if letters.startswith(sign, place)
+                    )
+                    if letters[place : place + 1] not in every:
+                        break
+                    place += 1
+            places = reached
+            steps += 1 + len(places)
+            if not places or steps > _MOST_STEPS:
+                break
+        if steps > _MOST_STEPS:
+            return None
+        if places:
+            start, end = match.start(), min(places)
+            # Signs that were marked in front of the first letter, and behind the last one.
+            for _ in range(before - 2):
+                start -= letters[max(0, start - 1) : start] in every
+            for _ in range(missing):
+                end += letters[end : end + 1] in every
+            found.setdefault(letters[start:end], (page[start][1], page[end - 1][1] + 1))
+            if len(wanted) >= 12:
+                break
+    # "mM" can be more than one thing on a page; a longer passage stands there once.
+    return next(iter(found.values())) if len(found) == 1 else None
+
+
+def shown_passage(text: str, selection: str) -> str:
+    """The marked passage with the signs that the page shows, or as it was copied."""
+    if _range_of_words(text, selection) is not None:
+        return selection
+    bounds = _range_by_signs(text, selection)
+    return " ".join(text[bounds[0] : bounds[1]].split()) if bounds else selection
+
+
 def selection_range(text: str, selection: str) -> tuple[int, int] | None:
+    return _range_of_words(text, selection) or _range_by_signs(text, selection)
+
+
+def _range_of_words(text: str, selection: str) -> tuple[int, int] | None:
     if not selection:
         return None
     exact = text.find(selection)
@@ -127,4 +227,5 @@ __all__ = [
     "normalized_with_map",
     "plain_exponents",
     "selection_range",
+    "shown_passage",
 ]

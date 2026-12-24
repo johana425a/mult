@@ -27,6 +27,7 @@ from deeptutor.services.embedding import get_embedding_client
 from deeptutor.services.llm.image_caption_batch import ImageCaptionBatcher
 from deeptutor.services.llm.image_caption_cache import complete_image_caption
 from deeptutor.services.llm.image_description import get_image_description_client
+from deeptutor.services.llm.patience import while_it_writes
 from deeptutor.services.rag.file_routing import FileTypeRouter
 from deeptutor.services.rag.visual_assets import VisualAssetCandidate, collect_visual_assets
 from deeptutor.utils.document_validator import DocumentValidator
@@ -400,16 +401,13 @@ class LlamaIndexDocumentLoader:
             result: tuple[_ImageSource, str, dict[str, str]] | None = None
             try:
                 try:
-                    async with semaphore:
+                    async with semaphore, while_it_writes(timeout_seconds):
                         image_payload = self._load_image_payload(source.path)
-                        description = await asyncio.wait_for(
-                            self._describe_image(
-                                llm_client,
-                                source.path,
-                                image_payload["base64"],
-                                image_payload["mimetype"],
-                            ),
-                            timeout=timeout_seconds,
+                        description = await self._describe_image(
+                            llm_client,
+                            source.path,
+                            image_payload["base64"],
+                            image_payload["mimetype"],
                         )
                 except asyncio.TimeoutError:
                     self.logger.error(
@@ -484,10 +482,10 @@ class LlamaIndexDocumentLoader:
                                 )
                                 continue
                             prepared.append((source, {**payload, "filename": source.path.name}))
-                        descriptions = await asyncio.wait_for(
-                            batcher.describe([payload for _, payload in prepared]),
-                            timeout=timeout_seconds,
-                        )
+                        async with while_it_writes(timeout_seconds):
+                            descriptions = await batcher.describe(
+                                [payload for _, payload in prepared]
+                            )
                         return [
                             (source, caption, {"image": payload["data_uri"]})
                             for (source, payload), caption in zip(prepared, descriptions)

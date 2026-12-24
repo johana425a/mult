@@ -13,7 +13,7 @@
  *  4. The state shown is true. Work with a missing step is never "done". */
 import { createHash } from 'node:crypto';
 import { mkdir, readdir, rm, stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { readStateFile, writeStateFile } from './state_files.mjs';
 import { PRIORITIES, SEAT_NEEDED, isOver, rank, toldFailure } from './background_seats.mjs';
 
@@ -138,7 +138,7 @@ export async function createBackgroundWork({
       if (live.left <= 0) void lost(live);
     }
     for (const id of unsaved) { const work = works.get(id); if (work) void keep(work).then(saved => { if (saved) tell(work); }); else unsaved.delete(id); }
-    for (const [file, value] of held) void writeStateFile(file, JSON.stringify(value)).then(() => held.delete(file), () => {});
+    for (const file of held.keys()) void writeHeld(file);
     wake();
   }
   const pause = (code, ms, more = {}) => ({ code, from: clock(), until: clock() + ms, ...more });
@@ -238,8 +238,11 @@ export async function createBackgroundWork({
   async function tidy(work) {
     const steps = new Set(work.steps.map(step => step.key)), files = new Set(['work.json', ...work.steps.map(step => 'step-' + digest(step.key) + '.json')]);
     for (const [key, call] of Object.entries(work.calls)) if (steps.has(call.step)) files.add('answer-' + key + '.json'); else delete work.calls[key];
-    try { for (const name of await readdir(folder(work.id))) if (/^(step|answer)-[a-f0-9]{32}\.json$/.test(name) && !files.has(name)) await rm(join(folder(work.id), name), { force: true }); }
-    catch (cause) { console.warn('Old files of background work are left behind:', work.id, cause.code); }
+    await letGo(work.id, files);
+    const old = (await readdir(folder(work.id)).catch(() => [])).filter(name => /^(step|answer)-[a-f0-9]{32}\.json$/.test(name) && !files.has(name));
+    // A virus scanner holds a new file for a moment. One that stays held does not keep the others.
+    const kept = (await Promise.allSettled(old.map(name => rm(join(folder(work.id), name), { force: true, maxRetries: 5, retryDelay: 200 })))).filter(one => one.status === 'rejected');
+    if (kept.length) console.warn('Old files of background work are left behind:', work.id, kept.length, kept[0].reason.code);
   }
   function finished(work) {
     work.finished_at = clock(); work.told = false;
@@ -463,6 +466,7 @@ export async function createBackgroundWork({
     const saver = savers.get(work.id);
     works.delete(work.id); savers.delete(work.id); unsaved.delete(work.id); blocked.delete(work.id);
     await saver?.active?.catch(() => {});
+    await letGo(work.id);
     for (const poller of [...pollers]) poller();
     return rm(folder(work.id), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).then(() => true, cause => { console.warn('Files of ended work are left behind:', work.id, cause.code); return false; });
   }
@@ -602,7 +606,7 @@ export async function createBackgroundWork({
         if (answer.complete || allow_cut) return answer;
         throw Object.assign(fail('WORK_ANSWER_CUT'), { answer });
       };
-      const saved = held.get(file) ?? await readStateFile(file);
+      const saved = held.get(file)?.value ?? await readStateFile(file);
       if (saved) return whole(saved.answer);
       current(id, own);
       if (live.inflight.has(answerKey)) return whole(await live.inflight.get(answerKey));
@@ -674,10 +678,21 @@ export async function createBackgroundWork({
     }
   }
   async function keepAnswer(live, file, answer) {
-    const value = { answer };
     // Paid and in memory until the disk takes it; the clock tries again.
-    held.set(file, value);
-    await during(live, writeStateFile(file, JSON.stringify(value))).then(() => held.delete(file), () => {});
+    held.set(file, { value: { answer } });
+    await during(live, writeHeld(file)).catch(() => {});
+  }
+  /** One write at a time. A second one could end after the work has gone on, and bring an old file back. */
+  function writeHeld(file) {
+    const one = held.get(file);
+    return one.writing ??= writeStateFile(file, JSON.stringify(one.value))
+      .then(() => { if (held.get(file) === one) held.delete(file); }, () => {}).finally(() => { one.writing = undefined; });
+  }
+  /** Nobody asks for these answers of a work any more. When this returns, nothing writes them. */
+  async function letGo(id, wanted = new Set()) {
+    const old = [...held].filter(([file]) => dirname(file) === folder(id) && !wanted.has(basename(file)));
+    for (const [file] of old) held.delete(file);
+    await Promise.all(old.map(([, one]) => one.writing));
   }
   function giveUp(live, step, failure) {
     if (step) Object.assign(step, { state: 'failed', failure });
@@ -723,7 +738,7 @@ export async function createBackgroundWork({
     work.grant = null;
     if (work.state === 'stopping') { work.state = 'stopped'; finished(work); }
     else if (work.state === 'running') Object.assign(work, { state: 'queued', reason: null });
-    else if (work.state === 'waiting' && work.reason?.code === 'connection' && seats) seats.restore(work.reason.connection, work.reason.model, work.reason, work.reason.until);
+    else if (work.state === 'waiting' && work.reason?.code === 'connection' && seats && !isOver(work.reason, clock())) seats.restore(work.reason.connection, work.reason.model, work.reason, work.reason.until);
     void keep(work);
   }
   removed = stillRemoved;

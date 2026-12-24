@@ -14,6 +14,7 @@ from typing import Any
 import yaml
 
 from deeptutor.runtime.home import get_runtime_home
+from deeptutor.services.file_io import read_text
 from deeptutor.services.path_service import get_path_service
 
 # Runtime workspace root. Application settings live under PROJECT_ROOT/data/user/settings.
@@ -50,10 +51,23 @@ def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any
     return result
 
 
-def _load_yaml_file(file_path: Path) -> dict[str, Any]:
-    """Load a YAML file and return its contents as a dict."""
-    with open(file_path, encoding="utf-8") as f:
-        return yaml.safe_load(f) or {}
+def read_yaml_settings(file_path: Path) -> dict[str, Any]:
+    """A settings file as a dict; the defaults count where it cannot be read as one.
+
+    Half a file or a file of zeros kept the whole app from starting. As with
+    the JSON documents (runtime_settings.py), the file is left as it is.
+    """
+    from deeptutor.services.config.runtime_settings import _warn_unreadable_document
+
+    try:
+        loaded = yaml.safe_load(read_text(file_path))
+    except (yaml.YAMLError, UnicodeDecodeError) as exc:
+        _warn_unreadable_document(file_path.stem, file_path, type(exc).__name__)
+        return {}
+    if loaded and not isinstance(loaded, dict):
+        _warn_unreadable_document(file_path.stem, file_path, "not a mapping")
+        return {}
+    return loaded or {}
 
 
 def _inject_runtime_paths(config: dict[str, Any]) -> dict[str, Any]:
@@ -76,11 +90,6 @@ def _inject_runtime_paths(config: dict[str, Any]) -> dict[str, Any]:
         "solve_output_dir": str(path_service.get_chat_feature_dir("deep_solve")),
     }
     return normalized
-
-
-async def _load_yaml_file_async(file_path: Path) -> dict[str, Any]:
-    """Async version of _load_yaml_file."""
-    return await asyncio.to_thread(_load_yaml_file, file_path)
 
 
 def resolve_config_path(
@@ -123,7 +132,7 @@ def load_config_with_main(config_file: str, project_root: Path | None = None) ->
         project_root = PROJECT_ROOT
 
     config_path, _ = resolve_config_path(config_file, project_root)
-    return _inject_runtime_paths(_load_yaml_file(config_path))
+    return _inject_runtime_paths(read_yaml_settings(config_path))
 
 
 async def load_config_with_main_async(
@@ -145,7 +154,7 @@ async def load_config_with_main_async(
         project_root = PROJECT_ROOT
 
     config_path, _ = resolve_config_path(config_file, project_root)
-    return _inject_runtime_paths(await _load_yaml_file_async(config_path))
+    return _inject_runtime_paths(await asyncio.to_thread(read_yaml_settings, config_path))
 
 
 def get_path_from_config(config: dict[str, Any], path_key: str, default: str = None) -> str:
@@ -273,8 +282,7 @@ def get_agent_params(module_name: str) -> dict:
         else global_defaults["max_tokens"],
     }
 
-    with open(path, encoding="utf-8") as f:
-        agents_config = yaml.safe_load(f) or {}
+    agents_config = read_yaml_settings(path)
     module_config: dict[str, Any] = agents_config
     for key in section:
         module_config = module_config.get(key, {}) if isinstance(module_config, dict) else {}
@@ -365,8 +373,7 @@ def get_capability_params(capability: str) -> dict[str, Any]:
     path = get_runtime_settings_dir(PROJECT_ROOT) / "agents.yaml"
     cfg: dict[str, Any] = {}
     if path.exists():
-        with open(path, encoding="utf-8") as f:
-            agents_config = yaml.safe_load(f) or {}
+        agents_config = read_yaml_settings(path)
         cfg = (agents_config.get("capabilities", {}) or {}).get(capability, {}) or {}
     known_keys = set(defaults)
     filtered_cfg = {key: value for key, value in cfg.items() if key in known_keys}

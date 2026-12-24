@@ -99,6 +99,7 @@ async def review_native_visuals(content, manifest, *, source_text=''):
     """Keep original pages and reviewed math without multiplying tool images."""
     from deeptutor.services.llm.config import get_scoped_llm_config
     from deeptutor.services.llm.provider_factory import get_runtime_provider
+    from deeptutor.services.llm.room_to_think import with_room_to_think
     from deeptutor.services.model_selection.runtime import resolved_model_snapshot
 
     images = [part['image_url']['url'] for part in content if part.get('type') == 'image_url']
@@ -123,9 +124,12 @@ async def review_native_visuals(content, manifest, *, source_text=''):
     native = get_runtime_provider(config)
 
     async def invoke(messages, seconds):
-        response = await native.chat_stream_with_retry(
-            messages=messages, model=config.model, max_tokens=3500, temperature=0,
-            reasoning_effort=config.reasoning_effort, allow_image_fallback=False, retry_delays=())
+        async def send(longest):
+            return await native.chat_stream_with_retry(
+                messages=messages, model=config.model, max_tokens=longest, temperature=0,
+                reasoning_effort=config.reasoning_effort, allow_image_fallback=False, retry_delays=())
+        response = await with_room_to_think(send, route=str(config.effective_url or config.base_url or ''),
+                                            model=config.model, max_tokens=3500)
         if response.finish_reason in {'length', 'error', 'content_filter'}:
             raise ValueError('Incomplete formula visual response')
         return response.content

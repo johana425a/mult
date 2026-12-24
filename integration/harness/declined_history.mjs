@@ -16,7 +16,7 @@
  * refused too, the conversation is not the reason, and nothing is left out later.
  */
 import { createUserMessage } from '@deepseek-ai/dsh-llm';
-import { SEED } from './execution_tasks.mjs';
+import { SEED } from './conversation_seed.mjs';
 import { isDeclined, libraryFailure } from './model_failures.mjs';
 
 /** From this many characters on, an unexplained refusal may mean that the conversation is too long. */

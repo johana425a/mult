@@ -35,9 +35,13 @@
 - 計画は、説明の一文と題目の一覧だけを見せます。書いている途中や途中で切れた JSON は見せません。JSON でない文はそのままです。
 - 画面が正誤を決めるのは、選択・正誤・参考と一致した穴埋めだけです。残りは「未採点」（`ungraded`）として保存し、学習者の「正解した／間違えた」か AI の採点で決まります。判定は問題ごとに保存し、会話への成績の記録は一度だけです。
 - 接続テストは一度だけやり直し、最長 120 秒で終わります。画面は確認する場所（鍵、残高、モデル ID、接続先）を伝え、元のエラーは「詳細」に残します。
+- 接続テストは、質問に必要なものも確かめます。前は「OK」と答えるだけで合格したので、道具を使えないモデルや、Ollama が 4,096 トークンしか渡していないモデルも合格し、その後の質問がすべて失敗しました。いまは短い要求をもう一つ、道具を付けて送ります。道具が断られたとき、または Ollama がこのモデルに渡した長さ（`/api/ps`）が 16,000 トークンより短いときは不合格とし、何を変えればよいかを伝えます。二つ目の要求が、混雑などの別の理由で失敗しても、合格のままです。LM Studio と llama.cpp の長さは、テストでは確かめません。
+- 接続先と鍵は、貼り付けた形のまま使えます。前後の引用符や見えない文字、鍵の前の `Bearer`、会話のモデルの接続先に付いた `/chat/completions` などを外し、`https://` がなければ補います（パソコンの中と自宅などのネットワークの中は `http://`）。設定に保存した文字は変えません。担当は `services/config/provider_runtime.py` の `chat_address`、`address_as_pasted`、`key_as_pasted` です。埋め込みの接続先は、書かれた場所にそのまま要求するので、道の部分は変えません。
+- 接続先の最後の `/v1` を忘れると、中継サービスの多くは自分のウェブページを、成功（200）として返します。前はそのページをモデルの答えと読み、接続テストは合格しました。質問は、五回頼み直してから「接続が切れました」と案内しました。いまは、どちらも一度の要求で、接続先が違うことを伝えます（`model_address_wrong`、ADR 0101）。
 - 会話が属する画面は、これまでどおり `sessionRoute` だけが決めます。`/chat` で開いた会話は、開いたときに一度だけ確かめて移動します。書いている途中や、別の画面へ移ったあとは動かしません。確かめられなければチャットで読めます。
 
 ## 確認
 
+- 接続テスト: `tests/test_model_test_failure_code.py`、`web/tests/model-test-failure.test.ts`。本物の Ollama 0.40.25 でも、短い長さ、道具を使えないモデル、合格の三つを確かめました。
 - 単体テスト: `tests/research-settings.test.ts`、`quiz-count.test.ts`、`deep-research-end.test.ts`、`plan-text.test.ts`、`quiz-verdict.test.ts`、`quiz-verdict-card.spec.tsx`、`capability-settings.spec.tsx`、`own-surface.spec.tsx`、`ask-user-card-form.spec.tsx`（いずれも `upstream/DeepTutor/web/tests`）。
 - 実際の画面（Linux、模擬モデル）での結果は、このADRを含む Pull Request に記します。実際のモデルと Windows の実機では確認していません（NOT RUN）。

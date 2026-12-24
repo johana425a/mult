@@ -16,9 +16,15 @@ import BrowserUse from '@deepseek-ai/dsh-browser-use';
 import ComputerUse from '@deepseek-ai/dsh-computer-use';
 import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
 import { configurationTransaction } from './configuration_transaction.mjs';
-import { backgroundTool, backgroundError, backgroundSchema, observedControls, noTextControl } from './background_windows.mjs';
+import { backgroundTool, backgroundError, backgroundSchema, observedControls, noTextControl, wholeSchema, wholeTool } from './background_windows.mjs';
 import { isExternalMcpTool, blockedBrowserCall, FULL_ACCESS_ONLY } from './permission_policy.mjs';
+
+/** Milliseconds that the end of an answer waits for the driver. A window that hangs can hold it much longer. */
+const RELEASE_WAIT = 5000;
+const DENIED = 'The user did not allow windows to be operated for this question. Do not ask again and do not reach the same windows another way, such as with a command. Say what was left undone.';
+const BUSY = 'Another answer is using the desktop, or its last use has not ended yet, for example because a window does not answer. Say so, and ask the user to try again a little later.';
 
 export const CAPABILITY_GROUPS = ['subagents', 'skills', 'goals', 'schedule', 'browser', 'computer', 'mcp'];
 
@@ -112,17 +118,16 @@ export async function createCapabilities(ctx, options) {
     if (!owns(agent) || !desktop.snapshot) return '';
     const {pid,window_id,snapshot_id} = desktop.snapshot;
     return 'Current native window snapshot: pid=' + pid + ', window_id=' + window_id +
-      ', snapshot_id="' + snapshot_id + '". For an enabled button use its element_index and this snapshot_id ' +
+      ', snapshot_id="' + snapshot_id + '". An enabled control in row [N] has element_token "' + snapshot_id + ':N": use it ' +
       'together with pid and window_id, without x/y. A posted mouse message may have no effect. ' +
       'Inspect a fresh window state before reporting success or considering another action.' +
       (desktop.snapshot.editable?.size === 0 ? ' ' + noTextControl : '');
   }
   const fullDesktop = agent => owns(agent) && desktop.mode === 'full';
   function projectTools(agent, tools) {
-    if (fullDesktop(agent)) return tools;
-    const restricted = owns(agent) && desktop.mode === 'background';
-    return tools.filter(t => !native(t.name) || (restricted && backgroundTool(t.name)))
-      .map(t => native(t.name) ? backgroundSchema(t) : t);
+    const [offered, schema] = fullDesktop(agent) ? [wholeTool, wholeSchema] : [backgroundTool, backgroundSchema];
+    return tools.filter(t => !native(t.name) || (owns(agent) && offered(t.name)))
+      .map(t => native(t.name) ? schema(t) : t);
   }
   // A service loaded in an earlier Full computer turn stays registered on the
   // agent. Its tools run only while the task still has Full computer access.
@@ -133,19 +138,21 @@ export async function createCapabilities(ctx, options) {
     if (!native(exec.name)) return;
     if (!owns(exec.agent)) return 'Desktop access is not active in this turn.';
     if (desktop.mode !== 'full') return backgroundError(exec.name,exec.arguments,desktop.snapshot);
+    if (!wholeTool(exec.name)) return 'This desktop tool is not available in DeepSteam.';
   });
   async function release(agent) {
     const held = desktop;
     if (!held || held.agent !== agent) return;
-    if (held.closing) return held.closing;
+    if (held.closing) return Promise.race([held.closing, wait(RELEASE_WAIT, undefined, {ref: false})]);
     held.ready = false;
     live.delete(`${agent.id}:computer`);
     groups.get(agent)?.delete('computer');
     held.closing = (async () => {
-      if (held.fiber) await held.fiber.dispose();
-      if (desktop === held) desktop = undefined;
+      try { if (held.fiber) await held.fiber.dispose(); }
+      catch (error) { ctx.logger.warn('The driver of the desktop did not shut down.', error); }
+      finally { if (desktop === held) desktop = undefined; }
     })();
-    return held.closing;
+    return Promise.race([held.closing, wait(RELEASE_WAIT, undefined, {ref: false})]);
   }
   let desktopQueue = Promise.resolve();
   ctx.on('tools/execute', async (execution, next) => {
@@ -172,22 +179,18 @@ export async function createCapabilities(ctx, options) {
       }
       owner.snapshot = undefined;
       const args = execution.arguments;
-      if (args && (args.snapshot_id != null || args.element_index != null || args.element_token != null)) {
-        // Session history may still contain an earlier window and index.
-        // Neither a historical ID nor an element number alone grants input.
+      if (args?.element_token != null) {
+        // Session history may still contain the tokens of an earlier window.
+        // Only a control of the reading just before this call may be used.
         const target = args.target ?? args;
-        const token = args.element_token;
-        const known = token != null && prior?.tokens.has(token);
-        const mismatch = !prior || (args.target != null && (target.kind !== 'window' ||
-          args.pid != null || args.window_id != null)) ||
-          (target.pid != null ? target.pid !== prior.pid : !known) ||
-          (target.window_id != null ? target.window_id !== prior.window_id : !known) ||
-          (args.snapshot_id != null ? args.snapshot_id !== prior.snapshot_id : !known) ||
-          (args.element_index != null && !prior.indices.has(args.element_index)) ||
-          (token != null && (!known ||
-            (args.element_index != null && prior.tokens.get(token) !== args.element_index)));
+        const mismatch = !prior || !prior.tokens.has(args.element_token) ||
+          (args.target != null && (target.kind !== 'window' || args.pid != null || args.window_id != null)) ||
+          (target.pid != null && target.pid !== prior.pid) ||
+          (target.window_id != null && target.window_id !== prior.window_id);
         if (mismatch) throw new Error('Stale or mismatched desktop target. Take a new get_window_state snapshot before acting.');
       }
+      // The model reads the tree as text; the checks above and below need the controls themselves.
+      if (execution.name === 'cua_driver_native__get_window_state') execution.arguments = {...args, tree_format: 'both'};
       const result = await next();
       if (execution.name === 'cua_driver_native__get_window_state' && !result.isError &&
           owner === desktop && owns(execution.agent) && !execution.signal.aborted) {
@@ -195,16 +198,8 @@ export async function createCapabilities(ctx, options) {
         if (Number.isSafeInteger(pid) && pid > 0 && pid === execution.arguments.pid &&
             Number.isSafeInteger(window_id) && window_id > 0 && window_id === execution.arguments.window_id &&
             typeof snapshot_id === 'string' && /^s[0-9a-f]{8}$/.test(snapshot_id)) {
-          const elements = result.value.structuredContent.elements;
-          const {indices,editable} = observedControls(elements);
-          const tokens = new Map();
-          for (const e of Array.isArray(elements) ? elements : []) {
-            const index = e?.element_index ?? e?.index;
-            if (indices.has(index) && e.enabled !== false && e.disabled !== true &&
-                typeof e.element_token === 'string' && e.element_token.length)
-              tokens.set(e.element_token, index);
-          }
-          owner.snapshot = {pid, window_id, snapshot_id, tokens, indices,
+          const {tokens,editable} = observedControls(result.value.structuredContent.elements);
+          owner.snapshot = {pid, window_id, snapshot_id, tokens,
             ...(owner.mode === 'background' ? {editable} : {})};
         }
       }
@@ -223,16 +218,17 @@ export async function createCapabilities(ctx, options) {
     if (group === 'computer') {
       if (!exec || !runSignal || runSignal.aborted || agent.session.header.parentSession)
         throw new Error('desktop_requires_active_root_turn');
+      if (desktop?.closing) await Promise.race([desktop.closing, wait(RELEASE_WAIT, undefined, {ref: false})]);
       if (desktop && (desktop.agent !== agent || desktop.signal !== runSignal || desktop.closing))
-        return {capability:group,status:'busy',tools:[]};
+        return {capability:group,status:'busy',tools:[],reason:BUSY};
       mode = await requestDesktop(agent,runSignal,exec);
       if (!mode)
-        return {capability:group,status:'denied',tools:[]};
+        return {capability:group,status:'denied',tools:[],reason:DENIED};
       exec.signal.throwIfAborted();
       runSignal.throwIfAborted();
       if (!options.allowDesktop?.(agent)) return {capability:group,status:'unavailable',tools:[]};
       if (desktop && (desktop.agent !== agent || desktop.signal !== runSignal || desktop.closing))
-        return {capability:group,status:'busy',tools:[]};
+        return {capability:group,status:'busy',tools:[],reason:BUSY};
     }
     if (!CAPABILITY_GROUPS.includes(group)) throw new Error('capability_unknown');
     let loaded = groups.get(agent);
@@ -302,7 +298,7 @@ export async function createCapabilities(ctx, options) {
       }
       const result = { capability: group, status: 'ready', ...(mode ? {desktop_mode:mode} : {}),
         tools: scope.tools.schemas(agent).map(tool => tool.name).filter(name => !native(name) ||
-          (group === 'computer' && owns(agent) && (mode === 'full' || backgroundTool(name)))) };
+          (group === 'computer' && owns(agent) && (mode === 'full' ? wholeTool : backgroundTool)(name))) };
       live.set(`${agent.id}:${group}`, result);
       return result;
     })();
@@ -311,5 +307,5 @@ export async function createCapabilities(ctx, options) {
   }
   return { enable, release, finishRun, mcpServers, owns, fullDesktop, projectTools, windowHint, status: () => ({ available: CAPABILITY_GROUPS, loaded: [...live.values()], mcp_default_servers: 0,
     browser: { provider: 'playwright-mcp', version: '0.0.80', isolated_profile: true },
-    computer: { provider: 'cua-driver-native', version: '0.28.0', platform: process.platform, on_demand: true } }) };
+    computer: { provider: 'cua-driver-native', version: '0.81.1', platform: process.platform, on_demand: true } }) };
 }

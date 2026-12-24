@@ -65,6 +65,7 @@ from deeptutor.reading.knowledge_capture import (
 from deeptutor.reading.models import MAX_TEXT_SELECTOR_CHARS
 from deeptutor.reading.layout_upgrade import upgrade_layout
 from deeptutor.reading.store import _safe_filename
+from deeptutor.services.file_io import _atomic_replace
 from deeptutor.services.session.workspace_preferences import WORKSPACE_MODE_READING
 from deeptutor.services.settings.interface_settings import get_ui_language
 from deeptutor.utils.document_validator import DocumentValidator
@@ -1661,7 +1662,7 @@ async def _ingest_uploaded_document(
                 with temporary.open('rb') as stream:
                     if hashlib.file_digest(stream, 'sha256').hexdigest() != source_hash:
                         raise ReadingError('The uploaded material has changed. Upload it again.')
-                temporary.replace(retained)
+                _atomic_replace(temporary, retained)
             finally:
                 temporary.unlink(missing_ok=True)
         manifest = store.ingest(retained, filename=filename)

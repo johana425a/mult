@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Awaitable, Callable
 import logging
 from typing import Any
@@ -11,6 +10,7 @@ from deeptutor.core.stream import StreamEvent, StreamEventType
 from deeptutor.core.trace import build_trace_metadata, derive_trace_metadata, new_call_id
 from deeptutor.services.llm import clean_thinking_tags, get_llm_config, get_token_limit_kwargs
 from deeptutor.services.llm import stream as llm_stream
+from deeptutor.services.llm.patience import while_it_writes
 from deeptutor.services.notebook.record_text import records_text
 from deeptutor.services.prompt.manager import get_prompt_manager
 
@@ -24,7 +24,7 @@ DIRECT_CHARS = 12_000
 CONDENSED_FROM_CHARS = 48_000
 #: A model that thinks first needs room for that too.
 _MAX_TOKENS = 4_000
-#: Condensing is a help. The turn does not wait for it longer than this.
+#: Condensing is a help. The turn waits this long for a sign of life of the model.
 _TIMEOUT_SECONDS = 90.0
 
 
@@ -53,7 +53,7 @@ class NotebookAnalysisAgent:
             return passages
         source, _ = records_text(records, user_question, limit=CONDENSED_FROM_CHARS)
         try:
-            async with asyncio.timeout(_TIMEOUT_SECONDS):
+            async with while_it_writes(_TIMEOUT_SECONDS):
                 condensed = await self._condense(user_question, source, emit)
         except Exception as exc:
             logger.warning("Condensing %d records failed, using passages: %s", len(records), exc)

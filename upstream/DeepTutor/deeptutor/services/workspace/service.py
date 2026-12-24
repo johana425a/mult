@@ -21,6 +21,7 @@ import uuid
 from deeptutor.core.context import WorkspaceRuntimeContext
 from deeptutor.multi_user.context import get_current_user
 from deeptutor.multi_user.paths import get_account_path_service as get_path_service
+from deeptutor.services.file_io import _atomic_replace, read_text
 from deeptutor.services.settings.interface_settings import atomic_update
 from deeptutor.services.workspace.catalog import WorkspaceCatalogMixin
 from deeptutor.services.workspace.models import WorkspaceBinding, WorkspaceError, WorkspaceItem
@@ -154,7 +155,7 @@ class ContentWorkspaceService(WorkspaceCatalogMixin):
         if not path.exists():
             return {}
         try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
+            payload = json.loads(read_text(path))
         except (OSError, json.JSONDecodeError):
             return {}
         return payload if isinstance(payload, dict) else {}
@@ -731,7 +732,7 @@ class ContentWorkspaceService(WorkspaceCatalogMixin):
                 if blob.exists():
                     Path(temp_name).unlink(missing_ok=True)
                 else:
-                    os.replace(temp_name, blob)
+                    _atomic_replace(Path(temp_name), blob)
             finally:
                 Path(temp_name).unlink(missing_ok=True)
 
@@ -835,7 +836,7 @@ class ContentWorkspaceService(WorkspaceCatalogMixin):
                 raise WorkspaceError("The export source changed while it was being copied.")
             if not overwrite and destination.exists():
                 raise WorkspaceError("The export destination was created before the copy.")
-            os.replace(temporary, destination)
+            _atomic_replace(temporary, destination)
         except OSError as exc:
             raise WorkspaceError("The approved workspace export could not be written.") from exc
         finally:
@@ -856,7 +857,7 @@ class ContentWorkspaceService(WorkspaceCatalogMixin):
                 )
         manifest_path = root / "items" / f"{workspace_item_id}.json"
         try:
-            payload = json.loads(manifest_path.read_text(encoding="utf-8"))
+            payload = json.loads(read_text(manifest_path))
             item = WorkspaceItem(**payload)
         except (OSError, json.JSONDecodeError, TypeError) as exc:
             raise WorkspaceError("The presented workspace item is unavailable.") from exc

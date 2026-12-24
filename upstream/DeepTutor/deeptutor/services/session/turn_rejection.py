@@ -12,7 +12,8 @@ The result is a protocol-level payload::
 
 ``cause_code`` is one of :data:`turn_recovery.CAUSE_CODES` or ``""``;
 ``reason`` names the other refusals (``turn_in_progress``, ``updating``,
-``invalid_request``, ``conversation_unavailable``, ``not_sent``).
+``invalid_request``, ``conversation_unavailable``, ``workspace_folder_missing``,
+``workspace_folder_read_only``, ``not_sent``).
 """
 
 from __future__ import annotations
@@ -72,6 +73,16 @@ _REASON_MESSAGES: dict[str, dict[str, str]] = {
         "zh": "这个对话在这里已经无法使用。请从列表中重新打开，或开始一个新对话。",
         "ja": "この会話はここでは使えなくなりました。一覧から開き直すか、新しい会話を始めてください。",
     },
+    "workspace_folder_missing": {
+        "en": "The folder of this workspace was not found, so the message was not sent. Connect its drive or put the folder back, then send the message again. If the folder has a new place, choose “Add workspace” and open it there; its conversations come along.",
+        "zh": "找不到这个工作区的文件夹，消息没有发出。请接上它所在的磁盘，或把文件夹放回原处，再发送一次。如果文件夹改了名或换了位置，请用“添加工作区”打开它，里面的对话会一起回来。",
+        "ja": "このワークスペースのフォルダーが見つからないため、メッセージは送信されませんでした。ドライブを接続するか、フォルダーを元の場所に戻してから、もう一度送信してください。フォルダーの場所が変わった場合は、「添加工作区」（ワークスペースの追加）で新しい場所を開くと、会話も一緒に戻ります。",
+    },
+    "workspace_folder_read_only": {
+        "en": "Nothing can be saved in the folder of this workspace, so the message was not sent. Check that the drive is not write-protected and that no security software blocks DeepSteam, then send the message again.",
+        "zh": "这个工作区的文件夹里无法保存内容，消息没有发出。请检查磁盘是否写保护、安全软件是否拦住了 DeepSteam，再发送一次。",
+        "ja": "このワークスペースのフォルダーに保存できないため、メッセージは送信されませんでした。ドライブが書き込み禁止になっていないか、セキュリティソフトが DeepSteam を止めていないかを確認してから、もう一度送信してください。",
+    },
     "client_outdated": {
         "en": "This window is out of date. Reload it to keep chatting; your conversation is saved.",
         "zh": "这个窗口的版本已经过时。请刷新后继续聊天，对话内容都已保存。",
@@ -91,6 +102,8 @@ _REASON_RETRYABLE = {
     "updating": True,
     "invalid_request": False,
     "conversation_unavailable": False,
+    "workspace_folder_missing": True,
+    "workspace_folder_read_only": True,
     "client_outdated": False,
     "connection_interrupted": True,
 }
@@ -138,8 +151,18 @@ def _reason_of(exc: BaseException, action: str) -> str:
         or "belongs to another workspace" in text
         or "no longer in the saved reading workspace" in text
         or "restore this workspace" in text
+        or "no longer registered" in text
     ):
         return "conversation_unavailable"
+    if "workspace folder does not exist" in text or "workspace folder is not readable" in text:
+        return "workspace_folder_missing"
+    # The last two are SQLite's, for a file that stayed held or write-protected.
+    if (
+        "outputs folder is not writable" in text
+        or "readonly database" in text
+        or "unable to open database file" in text
+    ):
+        return "workspace_folder_read_only"
     return "not_regenerated" if action == "regenerate" else "not_sent"
 
 

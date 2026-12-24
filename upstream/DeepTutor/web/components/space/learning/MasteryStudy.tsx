@@ -1,5 +1,6 @@
 "use client";
 
+import { FileDropArea } from "@/components/common/FileDropArea";
 import { scopedUrl } from "@/lib/workspace-scope";
 import { MASTERY_HOME, masterySessionsRoute, masteryTopicRoute } from "@/lib/learning-routes";
 
@@ -894,7 +895,7 @@ export function MasteryStudy({
           />
         </aside>
 
-        <section className="flex min-w-0 flex-1 flex-col bg-[var(--background)]">
+        <FileDropArea as="section" className="flex min-w-0 flex-1 flex-col bg-[var(--background)]">
           <div className="relative min-h-0 flex-1">
             <div
               ref={messagesContainerRef}
@@ -1148,7 +1149,7 @@ export function MasteryStudy({
               />
             </div>
           )}
-        </section>
+        </FileDropArea>
       </div>
 
       {celebration && (

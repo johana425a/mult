@@ -153,7 +153,7 @@ def frozen(provider, **capabilities):
 
 
 def test_a_model_from_every_service_of_the_settings_takes_a_question():
-    """Ollama, LM Studio, AiHubMix and 22 others were refused before the service was asked."""
+    """Ollama, LM Studio, AiHubMix and 21 others were refused before the service was asked."""
     from deeptutor.services.provider_registry import PROVIDERS
     # Sonar models search the web on their own and call no tools.
     refused = {spec.name for spec in PROVIDERS if spec.name != 'perplexity'
@@ -483,7 +483,7 @@ async def test_only_the_host_is_told_about_an_oversized_request(runtime):
 
     async def refuse(**kwargs):
         sent.append(kwargs)
-        return LLMResponse("Error: This model's maximum context length is 1000 tokens.", finish_reason='error')
+        return LLMResponse("Error: This model's maximum context length is 100000 tokens.", finish_reason='error')
     provider.chat_stream = refuse
     long = [{'role': role, 'content': 'x' * 4000} for role in ('user', 'assistant', 'user', 'assistant', 'user')]
     for surface, calls in (('workspace', 1), ('classroom', 2)):

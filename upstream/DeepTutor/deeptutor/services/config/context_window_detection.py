@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import logging
 from typing import Any
+from urllib.parse import urlsplit
 
 import aiohttp
 
@@ -18,7 +19,7 @@ from deeptutor.services.llm.context_window import (
     known_context_window,
 )
 from deeptutor.services.llm.openai_http_client import disable_ssl_verify_enabled
-from deeptutor.services.llm.utils import build_auth_headers
+from deeptutor.services.llm.utils import build_auth_headers, is_local_llm_server
 
 logger = logging.getLogger(__name__)
 
@@ -121,16 +122,12 @@ def _extract_context_window_from_payload(payload: Any, model: str) -> int | None
     return windows.pop() if len(windows) == 1 else None
 
 
-async def _detect_from_models_endpoint(
+async def _read_json(
+    url: str,
     llm_config: LLMConfig,
     *,
     on_log: Callable[[str], None] | None = None,
-) -> int | None:
-    base_url = str(llm_config.base_url or llm_config.effective_url or "").strip()
-    if not base_url:
-        return None
-
-    url = f"{base_url.rstrip('/')}/models"
+) -> Any:
     headers = build_auth_headers(primary_api_key(llm_config.api_key), llm_config.binding)
     headers.pop("Content-Type", None)
 
@@ -149,14 +146,52 @@ async def _detect_from_models_endpoint(
                             f"`GET {url}` returned HTTP {response.status}; skipping metadata detection."
                         )
                     return None
-                payload = await response.json()
+                return await response.json()
     except Exception as exc:
         logger.debug("Context-window metadata request failed for %s: %s", url, exc)
         if on_log is not None:
             on_log(f"Could not read `{url}` for context-window metadata: {exc}")
         return None
 
+
+async def _detect_from_models_endpoint(
+    llm_config: LLMConfig,
+    *,
+    on_log: Callable[[str], None] | None = None,
+) -> int | None:
+    base_url = str(llm_config.base_url or llm_config.effective_url or "").strip()
+    if not base_url:
+        return None
+    payload = await _read_json(f"{base_url.rstrip('/')}/models", llm_config, on_log=on_log)
     return _extract_context_window_from_payload(payload, llm_config.model)
+
+
+async def loaded_ollama_window(llm_config: LLMConfig) -> int | None:
+    """The tokens that Ollama gave the model it has just loaded; None for every other service.
+
+    The learner sets this size in Ollama. It has nothing to do with what the
+    model could hold, and Ollama leaves out what does not fit without a word.
+    """
+    # A connection is often set up as "OpenAI compatible", so every program on this computer is asked.
+    base_url = str(llm_config.base_url or llm_config.effective_url or "").strip()
+    address = urlsplit(base_url)
+    try:
+        own_port = address.port == 11434
+    except ValueError:
+        return None
+    named = "ollama" in (llm_config.binding, llm_config.provider_name)
+    if not address.netloc or not (own_port or named or is_local_llm_server(base_url)):
+        return None
+    running = await _read_json(f"{address.scheme}://{address.netloc}/api/ps", llm_config)
+    models = running.get("models") if isinstance(running, Mapping) else None
+    # Ollama lists ``qwen3`` as ``qwen3:latest``.
+    name = llm_config.model
+    if ":" not in name.rpartition("/")[2]:
+        name += ":latest"
+    for item in models if isinstance(models, list) else []:
+        if isinstance(item, Mapping) and name in (item.get("name"), item.get("model")):
+            return coerce_positive_int(item.get("context_length"))
+    return None
 
 
 async def detect_context_window(
@@ -196,4 +231,4 @@ async def detect_context_window(
     )
 
 
-__all__ = ["ContextWindowDetectionResult", "detect_context_window"]
+__all__ = ["ContextWindowDetectionResult", "detect_context_window", "loaded_ollama_window"]

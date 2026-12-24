@@ -10,7 +10,7 @@ import threading
 import time
 from typing import Any, Callable
 
-from deeptutor.services.file_io import atomic_write_json
+from deeptutor.services.file_io import atomic_write_json, read_text
 from deeptutor.services.path_service import get_path_service
 from deeptutor.utils.secret_files import keep_unopened, seal, unseal
 
@@ -485,7 +485,7 @@ def _json_document(path: Path) -> tuple[dict[str, Any], str]:
     if not path.exists() or path.stat().st_size == 0:
         return {}, ""
     try:
-        loaded = json.loads(path.read_text(encoding="utf-8"))
+        loaded = json.loads(read_text(path))
     except Exception as exc:  # noqa: BLE001 - the message is what we report
         return {}, f"{type(exc).__name__}: {exc}"
     if not isinstance(loaded, dict):
@@ -712,8 +712,7 @@ class RuntimeSettingsService:
         path = self.path_for("lightrag")
         if path.exists():
             # Invalid role settings must never become legacy chat-model fallback.
-            with path.open(encoding="utf-8") as handle:
-                loaded = json.load(handle)
+            loaded = json.loads(read_text(path))
             if not isinstance(loaded, dict):
                 raise ValueError("LightRAG settings must be an object.")
             # Existing files without a version predate independent roles.
@@ -751,7 +750,12 @@ class RuntimeSettingsService:
         self.load_ima(include_process_overrides=False)
         self.load_llamaindex(include_process_overrides=False)
         self.load_graphrag()
-        self.load_lightrag()
+        try:
+            self.load_lightrag()
+        except ValueError as exc:
+            # Its knowledge bases say so when they are asked (see load_lightrag).
+            # The app and every other conversation do not depend on them.
+            _warn_unreadable_document("lightrag", self.path_for("lightrag"), type(exc).__name__)
         self.load_lightrag_server()
 
     def render_environment(self) -> dict[str, str]:
@@ -1512,8 +1516,13 @@ def get_prior_image_reinject_limit() -> int:
 
 
 def get_ws_max_size() -> int:
-    """Frame ceiling for the current settings — wire into every uvicorn launch."""
-    return compute_ws_max_size(get_chat_attachment_limits().max_total_bytes)
+    """Frame ceiling for every uvicorn launch, for the highest total that can be set.
+
+    It is fixed when the server starts. With the total of that moment a learner who
+    raised the limit and sent a larger file lost the connection instead. Every
+    message is measured against the policy once more, so this need not be tight.
+    """
+    return compute_ws_max_size(CHAT_ATTACHMENT_MAX_TOTAL_MB_RANGE[1] * 1024 * 1024)
 
 
 # Idle keep-alive window for backend HTTP connections — wire into every uvicorn

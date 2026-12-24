@@ -15,7 +15,7 @@ from deeptutor.services.memory import settings as memory_settings
 from deeptutor.services.memory.consolidator import runs, tidy_work
 from deeptutor.services.memory.consolidator.modes import _runtime, audit, update
 from deeptutor.services.memory.document import Document, Entry, parse, serialize
-from deeptutor.services.memory.ids import new_entry_id
+from deeptutor.services.memory.ids import is_by_hand, new_entry_id
 from deeptutor.services.memory.snapshot.entity import Entity
 from deeptutor.services.memory.store import get_memory_store
 from integration import background_work as bg
@@ -71,9 +71,6 @@ def stages(run):
 def memory(host, tmp_path, monkeypatch):  # noqa: F811
     memory = Memory()
 
-    async def complete(**_request):
-        raise ConnectionError('connection reset by peer')
-
     records = lambda _surface: [Entity(id=f'n{at}', label=f'n{at}', ts=f'2026-12-2{at}T08:00:00+00:00', content='渗透压。' * 260)  # noqa: E731
                                 for at in range(1, memory.count + 1)]
     monkeypatch.setattr(paths, 'memory_root', lambda: tmp_path / 'memory')
@@ -82,7 +79,6 @@ def memory(host, tmp_path, monkeypatch):  # noqa: F811
     monkeypatch.setattr(memory_settings, 'load_memory_settings', lambda: memory.settings)
     monkeypatch.setattr(update.snap, 'read_snapshot', records)
     monkeypatch.setattr(_runtime, 'llm_stream', memory.stream)
-    monkeypatch.setattr(_runtime, 'llm_complete', complete)
     monkeypatch.setattr('deeptutor.services.llm.get_llm_config', lambda: type('Config', (), {'model': 'mock'}))
     monkeypatch.setattr(runs, '_manager', None)
 
@@ -178,6 +174,92 @@ def test_what_the_learner_writes_meanwhile_stays(memory):
     assert memory.texts() == ['mine', 'also mine']
 
 
+BY_HAND = """# 偏好
+
+用中文回答，公式写清楚。
+
+### 考试
+* 我在准备 848 细胞生物学，
+  考试在 12 月。
+1. 不要用太多表格。
+- 不要用太多表格。
+
+---
+"""
+
+
+def test_lines_typed_by_hand_are_entries_like_any_other():
+    doc = parse(BY_HAND)
+    assert [(entry.section, entry.text) for entry in doc.all_entries()] == [
+        ('考试', '用中文回答，公式写清楚。'), ('考试', '我在准备 848 细胞生物学， 考试在 12 月。'),
+        ('考试', '不要用太多表格。'), ('考试', '不要用太多表格。')]
+    ids = [entry.id for entry in doc.all_entries()]
+    assert len(set(ids)) == 4 and all(map(is_by_hand, ids)) and not is_by_hand(new_entry_id())
+    assert [entry.id for entry in parse(BY_HAND).all_entries()] == ids
+    assert parse(serialize(doc)) == doc
+    assert [entry.section for entry in parse('只有一句话。').all_entries()] == ['Notes']
+
+
+def test_a_noted_preference_leaves_what_the_learner_wrote(memory):
+    async def story():
+        store = get_memory_store()
+        await store.overwrite_doc('L3', 'preferences', BY_HAND)
+        assert (await store.write_preference(op='add', text='先给结论。', trace_id='chat:1')).accepted
+        return [entry.text for entry in parse(store.read_raw('L3', 'preferences')).all_entries()]
+    assert run(story) == [entry.text for entry in parse(BY_HAND).all_entries()] + ['先给结论。']
+
+
+def test_a_check_neither_changes_nor_removes_what_the_learner_wrote(memory):
+    memory.write('one')
+    path = paths.l2_file('notebook')
+    path.write_text(path.read_text('utf-8').replace('- one', '- mine\n- one'), 'utf-8')
+    memory.answer = lambda _prompt: json.dumps({'edits': [
+        {'op': 'replace', 'line': 4, 'new_text': 'from the model', 'refs': ['notebook:n1']},
+        {'op': 'delete', 'line_start': 4, 'line_end': 5}]}) if len(memory.asked) == 1 else '{"edits": []}'
+
+    async def story():
+        assert await over(await start('audit')) == 'done'
+    run(story)
+    assert memory.texts() == ['mine']
+    assert 'written by the learner' in memory.asked[0]
+
+
+def test_saving_from_an_older_view_keeps_what_was_noted_since(memory):
+    memory.write('one', 'two', 'three', 'four')
+
+    async def story():
+        store = get_memory_store()
+        path = paths.l2_file('notebook')
+        seen = path.read_text('utf-8')
+        doc = parse(seen)
+        entries = doc.sections[0][1]
+        entries[1].text = 'two, corrected'
+        entries[2].text = 'three, from the update'
+        del entries[3]
+        entries.append(Entry(id=new_entry_id(), section='Topics', text='five', refs=['notebook:n1']))
+        path.write_text(serialize(doc), 'utf-8')
+        mine = seen.replace('- one', '- mine').replace('- three', '- three, mine')
+        stored = await store.overwrite_doc('L2', 'notebook', mine, seen)
+        assert stored == path.read_text('utf-8')
+    run(story)
+    assert memory.texts() == ['mine', 'two, corrected', 'three, mine', 'five']
+
+
+def test_undo_keeps_what_was_written_after_the_change(memory):
+    memory.write('one', 'two')
+    memory.answer = lambda _prompt: '{"edits": [{"op": "delete", "line_start": 5, "line_end": 5}]}' if len(memory.asked) == 1 else '{"edits": []}'
+
+    async def story():
+        one = await start('dedup')
+        assert await over(one) == 'done' and memory.texts() == ['one']
+        path = paths.l2_file('notebook')
+        await get_memory_store().overwrite_doc('L2', 'notebook', path.read_text('utf-8').replace('- one', '- one, mine\n- also mine'))
+        while one.undo_stack:
+            await runs.get_run_manager().undo_last(one.id)
+    run(story)
+    assert sorted(memory.texts()) == ['also mine', 'one, mine', 'two']
+
+
 def test_stop_ends_a_run_and_one_that_waits(memory):
     memory.write('one', 'two')
 
@@ -227,13 +309,9 @@ def test_a_model_that_cannot_be_reached_is_said_and_asked_again(memory):
     assert 'The model connection was interrupted.' in waiting['message']
 
 
-def test_a_refused_request_ends_the_run_with_its_sentence(memory, monkeypatch):
+def test_a_refused_request_ends_the_run_with_its_sentence(memory):
     memory.write('one', 'two')
-
-    async def complete(**_request):
-        raise RuntimeError('Error code: 400 - invalid_request_error')
     memory.answer = lambda _prompt: RuntimeError('Error code: 400 - invalid_request_error')
-    monkeypatch.setattr(_runtime, 'llm_complete', complete)
 
     async def story():
         one = await start('dedup')

@@ -24,6 +24,7 @@ from deeptutor.reading.store import ReadingStore
 from deeptutor.services.config.runtime_settings import load_document_parsing_settings
 from deeptutor.services.llm.image_caption_cache import complete_image_caption
 from deeptutor.services.llm.image_description import get_image_description_client
+from deeptutor.services.llm.patience import while_it_writes
 from deeptutor.services.rag.pipelines.llamaindex.config import image_description_limits
 
 logger = logging.getLogger(__name__)
@@ -109,8 +110,8 @@ async def caption_material_media(
             async with semaphore:
                 data = await asyncio.to_thread(path.read_bytes)
                 encoded = base64.b64encode(data).decode("ascii")
-                text = await asyncio.wait_for(
-                    complete_image_caption(
+                async with while_it_writes(timeout_seconds):
+                    text = await complete_image_caption(
                         client,
                         CAPTION_PROMPT,
                         system_prompt=CAPTION_SYSTEM_PROMPT,
@@ -118,9 +119,7 @@ async def caption_material_media(
                         image_mime_type=mime,
                         image_filename=name,
                         force=force,
-                    ),
-                    timeout=timeout_seconds,
-                )
+                    )
         except asyncio.TimeoutError:
             logger.warning("Image captioning timed out after %ss: %s", timeout_seconds, name)
             return None

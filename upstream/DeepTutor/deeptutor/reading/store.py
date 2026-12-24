@@ -59,7 +59,7 @@ from deeptutor.reading.models import (
     TextSelector,
     UnitReference,
 )
-from deeptutor.services.file_io import atomic_write_text as _atomic_write, read_text
+from deeptutor.services.file_io import _atomic_replace, atomic_write_text as _atomic_write, read_text
 from deeptutor.services.path_service import get_path_service
 from deeptutor.reading.directory_commit import (
     publication_lock,
@@ -958,8 +958,12 @@ class ReadingStore:
                 found.append(manifest)
         return sorted(found, key=lambda m: m.created_at, reverse=True)
 
-    def unit_text(self, material_id: str, locator: int) -> str:
-        """Text of one unit. Raises when the locator is out of range."""
+    def unit_text(self, material_id: str, locator: int, following: Sequence[int] = ()) -> str:
+        """Text of one unit. Raises when the locator is out of range.
+
+        *following* names the units that the caller wants next, for a document
+        that is read when it is wanted.
+        """
         manifest = self.manifest(material_id)
         if not 1 <= locator <= manifest.unit_count:
             raise ReadingError(
@@ -969,7 +973,7 @@ class ReadingStore:
         path = self._unit_file(self._dir(material_id), locator)
         if manifest.extractor == 'pdf-on-demand':
             from .pdf_on_demand import read_page
-            return read_page(self, material_id, locator)
+            return read_page(self, material_id, locator, following)
         try:
             return path.read_text(encoding="utf-8")
         except FileNotFoundError:
@@ -1302,11 +1306,11 @@ class ReadingStore:
             return
         staged_dir = self.root / f".{material_id}.{uuid.uuid4().hex[:8]}.deleting"
         with self._locked(material_id):
-            os.replace(material_dir, staged_dir)
+            _atomic_replace(material_dir, staged_dir)
             try:
                 yield True
             except BaseException:
-                os.replace(staged_dir, material_dir)
+                _atomic_replace(staged_dir, material_dir)
                 raise
             else:
                 shutil.rmtree(staged_dir, ignore_errors=True)

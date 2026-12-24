@@ -131,7 +131,7 @@ async function desktopFixture(options = {}) {
         return { ...real, createServiceWatch: config => real.createServiceWatch({ ...config, checkMs: 2 }) };
       }
       if (module === 'electron') return {
-        app, BrowserWindow: TestWindow, protocol: { registerSchemesAsPrivileged() {}, handle() {} }, session: { defaultSession: { on() {}, cookies: options.cookies || new EventEmitter(), clearCache: options.clearCache || (async () => {}), protocol: { handle() {}, unhandle() {} }, webRequest: { onBeforeRequest() {}, onBeforeSendHeaders() {} } } }, net: { fetch() {} },
+        app, BrowserWindow: TestWindow, screen: { getPrimaryDisplay: () => ({ workAreaSize: { width: 1920, height: 1040 } }) }, protocol: { registerSchemesAsPrivileged() {}, handle() {} }, session: { defaultSession: { on() {}, cookies: options.cookies || new EventEmitter(), clearCache: options.clearCache || (async () => {}), protocol: { handle() {}, unhandle() {} }, webRequest: { onBeforeRequest() {}, onBeforeSendHeaders() {} } } }, net: { fetch() {} },
         dialog: { showErrorBox: (...args) => alerts.push(args), showMessageBox: async (_owner, value) => { dialogs.push(value); return { response: options.closeResponse ?? 0 }; },
           showMessageBoxSync: (_owner, value) => { dialogs.push(value); return options.closeResponse ?? 0; } },
         clipboard: { writeText: value => clipboardWrites.push(value) },

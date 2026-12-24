@@ -24,6 +24,13 @@ class BackendServerLimits(unittest.TestCase):
         composer_limit = 20 * 1024 * 1024
         self.assertGreater(get_ws_max_size(), composer_limit * 4 / 3)
 
+    def test_a_limit_that_the_learner_raises_needs_no_restart(self):
+        # The server keeps the size it was started with.
+        from deeptutor.services.config import runtime_settings
+
+        highest = runtime_settings.CHAT_ATTACHMENT_MAX_TOTAL_MB_RANGE[1] * 1024 * 1024
+        self.assertGreater(runtime_settings.get_ws_max_size(), highest * 4 / 3)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -27,6 +27,7 @@ import {
   overlongPasteAsFile,
   type FileAttachment,
 } from "@/features/chat/controllers/pending-attachments";
+import { useDroppedFiles } from "@/components/common/FileDropArea";
 import { useAttachmentFiles } from "@/features/chat/controllers/useAttachmentFiles";
 import { useAttachmentLimits } from "@/lib/attachment-limits";
 import { notify } from "@/lib/notifications";
@@ -88,7 +89,7 @@ export const PartnerComposer = memo(function PartnerComposer({
     (files: File[]) => (disabled ? 0 : takeFiles(files)),
     [disabled, takeFiles],
   );
-  const [dragging, setDragging] = useState(false);
+  const { dragging, area: dropArea } = useDroppedFiles(addFiles);
   const [commands, setCommands] = useState<PartnerCommandInfo[]>([]);
   const [slashClosed, setSlashClosed] = useState(false);
   const [slashIndex, setSlashIndex] = useState(0);
@@ -97,7 +98,6 @@ export const PartnerComposer = memo(function PartnerComposer({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const restoreFocusOnReturnRef = useRef(false);
   const restoreFocusAfterSendRef = useRef(false);
-  const dragCounterRef = useRef(0);
   const { isComposingRef, onCompositionStart, onCompositionEnd } =
     useImeComposing();
 
@@ -281,48 +281,6 @@ export const PartnerComposer = memo(function PartnerComposer({
     [addFiles, attachments, t],
   );
 
-  const handleDragEnter = useCallback(
-    (event: React.DragEvent<HTMLDivElement>) => {
-      event.preventDefault();
-      event.stopPropagation();
-      dragCounterRef.current += 1;
-      if (event.dataTransfer.types.includes("Files")) setDragging(true);
-    },
-    [],
-  );
-
-  const handleDragLeave = useCallback(
-    (event: React.DragEvent<HTMLDivElement>) => {
-      event.preventDefault();
-      event.stopPropagation();
-      dragCounterRef.current -= 1;
-      if (dragCounterRef.current <= 0) {
-        dragCounterRef.current = 0;
-        setDragging(false);
-      }
-    },
-    [],
-  );
-
-  const handleDragOver = useCallback(
-    (event: React.DragEvent<HTMLDivElement>) => {
-      event.preventDefault();
-      event.stopPropagation();
-    },
-    [],
-  );
-
-  const handleDrop = useCallback(
-    (event: React.DragEvent<HTMLDivElement>) => {
-      event.preventDefault();
-      event.stopPropagation();
-      dragCounterRef.current = 0;
-      setDragging(false);
-      addFiles(Array.from(event.dataTransfer.files));
-    },
-    [addFiles],
-  );
-
   const handleFileInputChange = useCallback(
     (event: React.ChangeEvent<HTMLInputElement>) => {
       const picked = Array.from(event.target.files ?? []);
@@ -349,10 +307,7 @@ export const PartnerComposer = memo(function PartnerComposer({
           ? "border-[var(--primary)] bg-[var(--primary)]/[0.03]"
           : "border-[var(--border)]"
       }`}
-      onDragEnter={handleDragEnter}
-      onDragLeave={handleDragLeave}
-      onDragOver={handleDragOver}
-      onDrop={handleDrop}
+      {...dropArea}
     >
       {dragging && (
         <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-2xl border-2 border-dashed border-[var(--primary)]/50 bg-[var(--primary)]/[0.04] backdrop-blur-[1px]">

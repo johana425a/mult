@@ -1,3 +1,4 @@
+import { validateAction } from '@openmaic/dsl';
 import { migrateScene } from '@/lib/edit/slide-schema';
 import {
   hydratePBLScenesFromRuntime,
@@ -12,12 +13,26 @@ import {
   type ChatStorageSnapshot,
 } from '@/lib/utils/chat-storage';
 
+/**
+ * DeepSteam: a lesson made by an earlier version can hold an action that this
+ * computer's store refuses, and with it the whole page and every change to it.
+ * Such an action cannot be played either.
+ */
+function withStorableActions(scene: Scene): Scene {
+  const actions = scene.actions?.filter((action) => validateAction(action).valid);
+  return actions && actions.length !== scene.actions?.length ? { ...scene, actions } : scene;
+}
+
 export async function hydrateClassroomFallbackScenes(
   stageId: string,
   scenes: readonly Scene[],
   options: Pick<HydratePBLProjectArgs, 'store' | 'kv' | 'learnerKey'> = {},
 ): Promise<Scene[]> {
-  return hydratePBLScenesFromRuntime(stageId, scenes.map(migrateScene), options);
+  return hydratePBLScenesFromRuntime(
+    stageId,
+    scenes.map(withStorableActions).map(migrateScene),
+    options,
+  );
 }
 
 export interface ClassroomFallbackChatState {

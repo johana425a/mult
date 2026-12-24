@@ -9,7 +9,7 @@ import { calmActionError } from "@/lib/learner-copy";
 import { pageGridClass } from '@/components/layout/FeaturePage'
 import Tooltip from "@/shared/ui/Tooltip";
 import { resourceUsage } from "@/lib/workspaces-api";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { useTranslation } from "react-i18next";
 import {
@@ -32,6 +32,8 @@ import { SkillLibraryScope } from "@/components/space/SkillLibraryScope";
 import SpaceSectionHeader from "@/components/space/SpaceSectionHeader";
 import EduHubImportModal from "@/components/space/EduHubImportModal";
 import { isValidSkillName, slugifySkillName } from "@/lib/skill-slug";
+import GivenNameField from "@/components/space/GivenNameField";
+import SpaceDialog from "@/components/space/SpaceDialog";
 import {
   createSkill,
   createSkillTag,
@@ -54,7 +56,13 @@ interface SkillEditorState {
   tags: string[];
   saving: boolean;
   error: string | null;
+  /** What is stored, to see whether closing would lose something. */
+  stored: string;
 }
+
+type SkillText = Pick<SkillEditorState, "name" | "description" | "content" | "tags">;
+const textOf = ({ name, description, content, tags }: SkillText) =>
+  JSON.stringify([name, description, content, tags]);
 
 interface SkillViewerState {
   name: string;
@@ -91,6 +99,9 @@ export default function SkillsSection() {
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [editor, setEditor] = useState<SkillEditorState | null>(null);
+  const [opening, setOpening] = useState<string | null>(null);
+  // What was chosen last is shown; the text of an earlier choice comes too late.
+  const choice = useRef(0);
   const [viewer, setViewer] = useState<SkillViewerState | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
   const [importOpen, setImportOpen] = useState(false);
@@ -153,58 +164,75 @@ export default function SkillsSection() {
   // ── editor handlers ───────────────────────────────────────────────
 
   const openCreate = useCallback(() => {
-    setEditor({
-      mode: "create",
-      originalName: null,
+    choice.current += 1;
+    setOpening(null);
+    const blank = {
       name: "",
       description: "",
       content:
         "# My Skill\n\nDescribe how the assistant should behave when this skill is active.\n",
       tags: [],
+    };
+    setEditor({
+      ...blank,
+      mode: "create",
+      originalName: null,
+      stored: textOf(blank),
       saving: false,
       error: null,
     });
     setEditorTagDraft("");
   }, []);
 
+  // The window opens once the text is there. An empty one in its place could be
+  // saved and would wipe the file.
   const openEdit = useCallback(async (name: string) => {
-    setEditor({
-      mode: "edit",
-      originalName: name,
-      name,
-      description: "",
-      content: "",
-      tags: [],
-      saving: true,
-      error: null,
-    });
-    setEditorTagDraft("");
+    const chosen = ++choice.current;
+    setErrorMsg(null);
+    setOpening(name);
     try {
       const detail = await getSkill(name);
-      setEditor({
-        mode: "edit",
-        originalName: name,
+      if (choice.current !== chosen) return;
+      const stored = {
         name: detail.name,
         description: detail.description,
         content: detail.content,
         tags: [...(detail.tags ?? [])],
+      };
+      setEditor({
+        ...stored,
+        mode: "edit",
+        originalName: name,
+        stored: textOf(stored),
         saving: false,
         error: null,
       });
+      setEditorTagDraft("");
     } catch (err) {
-      setEditor((prev) =>
-        prev
-          ? {
-              ...prev,
-              saving: false,
-              error: calmActionError(err, "action"),
-            }
-          : prev,
-      );
+      if (choice.current === chosen) setErrorMsg(calmActionError(err, "action"));
+    } finally {
+      if (choice.current === chosen) setOpening(null);
     }
   }, []);
 
+  const closeEditor = async () => {
+    if (!editor || editor.saving) return;
+    if (
+      textOf(editor) !== editor.stored &&
+      !(await askConfirm(t("Discard your changes?"), t("Discard")))
+    )
+      return;
+    setEditor(null);
+  };
+
+  const closeViewer = () => {
+    choice.current += 1;
+    setViewer(null);
+  };
+
   const openView = useCallback(async (skill: SkillInfo) => {
+    const chosen = ++choice.current;
+    setOpening(null);
     setViewer({
       name: skill.name,
       source: skill.source,
@@ -216,6 +244,7 @@ export default function SkillsSection() {
     });
     try {
       const detail = await getSkill(skill.name);
+      if (choice.current !== chosen) return;
       setViewer({
         name: detail.name,
         source: detail.source ?? skill.source,
@@ -226,6 +255,7 @@ export default function SkillsSection() {
         error: null,
       });
     } catch (err) {
+      if (choice.current !== chosen) return;
       setViewer((prev) =>
         prev
           ? {
@@ -240,7 +270,7 @@ export default function SkillsSection() {
 
   const handleSave = useCallback(async () => {
     if (!editor) return;
-    const trimmedName = editor.name.trim();
+    const trimmedName = slugifySkillName(editor.name);
     if (!trimmedName) {
       setEditor({ ...editor, error: t("Name is required") });
       return;
@@ -248,9 +278,7 @@ export default function SkillsSection() {
     if (!isValidSkillName(trimmedName)) {
       setEditor({
         ...editor,
-        error: t(
-          "Name must use only lowercase letters, digits, and hyphens, and must start with a letter or digit.",
-        ),
+        error: t("Letters, digits, and hyphens, at most 64 characters."),
       });
       return;
     }
@@ -401,10 +429,6 @@ export default function SkillsSection() {
       ),
     [editor?.tags, tagVocab],
   );
-  const editorNameInvalid = Boolean(
-    editor?.name && !isValidSkillName(editor.name),
-  );
-
   return (
     <div className="space-y-6">
       <SpaceSectionHeader
@@ -590,7 +614,7 @@ export default function SkillsSection() {
       </div>
 
       {errorMsg && (
-        <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[12px] text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300">
+        <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[12px] text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300">
           {errorMsg}
         </div>
       )}
@@ -693,7 +717,11 @@ export default function SkillsSection() {
                             className="rounded-md p-1.5 text-[var(--muted-foreground)] transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
                             aria-label={t("Edit")}
                           >
-                            <Pencil size={13} />
+                            {opening === skill.name ? (
+                              <Loader2 size={13} className="animate-spin" />
+                            ) : (
+                              <Pencil size={13} />
+                            )}
                           </button>
                         </Tooltip>
                         <Tooltip label={t("Delete")} side="top">
@@ -750,255 +778,219 @@ export default function SkillsSection() {
 
       {/* Viewer modal — read-only content view, available for every skill */}
       {viewer && (
-        <div
-          data-anim="overlay"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--overlay)] p-4"
-          role="dialog"
-          aria-modal="true"
-          onClick={() => setViewer(null)}
-        >
-          <div
-            className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--background)] shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between gap-3 border-b border-[var(--border)] px-5 py-3">
-              <div className="flex min-w-0 items-center gap-2">
-                <Wand2
-                  size={14}
-                  className="shrink-0 text-[var(--muted-foreground)]"
-                />
-                <h3 className="truncate text-[14px] font-semibold text-[var(--foreground)]">
-                  {viewer.name}
-                </h3>
-                {viewer.readOnly ? (
-                  <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-[var(--muted)] px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
-                    <Lock size={9} />
-                    {viewer.source === "admin" ? t("Preset") : t("Built-in")}
-                  </span>
-                ) : null}
-              </div>
-              <div className="flex shrink-0 items-center gap-1">
-                {viewer.readOnly ? null : (
-                  <button
-                    onClick={() => {
-                      const name = viewer.name;
-                      setViewer(null);
-                      void openEdit(name);
-                    }}
-                    className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[12px] text-[var(--muted-foreground)] transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
-
-                  >
-                    <Pencil size={12} />
-                    {t("Edit")}
-                  </button>
-                )}
-                <button
-                  onClick={() => setViewer(null)}
-                  className="rounded-md p-1.5 text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
-                >
-                  <X size={14} />
-                </button>
-              </div>
-            </div>
-
-            <div className="flex-1 overflow-y-auto px-5 py-4">
-              {viewer.description ? (
-                <p className="mb-3 text-[13px] leading-relaxed text-[var(--muted-foreground)]">
-                  {shownDescription(viewer.description, t)}
-                </p>
+        <SpaceDialog label={viewer.name} onClose={closeViewer} closeOnBackdrop>
+          <div className="flex items-center justify-between gap-3 border-b border-[var(--border)] px-5 py-3">
+            <div className="flex min-w-0 items-center gap-2">
+              <Wand2
+                size={14}
+                className="shrink-0 text-[var(--muted-foreground)]"
+              />
+              <h3 className="truncate text-[14px] font-semibold text-[var(--foreground)]">
+                {viewer.name}
+              </h3>
+              {viewer.readOnly ? (
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-[var(--muted)] px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
+                  <Lock size={9} />
+                  {viewer.source === "admin" ? t("Preset") : t("Built-in")}
+                </span>
               ) : null}
-              {viewer.loading ? (
-                <div className="flex items-center justify-center py-10 text-[var(--muted-foreground)]">
-                  <Loader2 size={18} className="animate-spin" />
-                </div>
-              ) : viewer.error ? (
-                <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[12.5px] text-red-700 dark:border-red-900/40 dark:bg-red-950/20 dark:text-red-300">
-                  {viewer.error}
-                </div>
-              ) : (
-                <div className="prose-skill text-[13.5px] leading-relaxed text-[var(--foreground)]">
-                  <SkillMarkdown content={stripFrontmatter(viewer.content)} />
-                </div>
-              )}
             </div>
-          </div>
-        </div>
-      )}
+            <div className="flex shrink-0 items-center gap-1">
+              {viewer.readOnly ? null : (
+                <button
+                  onClick={() => {
+                    const name = viewer.name;
+                    setViewer(null);
+                    void openEdit(name);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[12px] text-[var(--muted-foreground)] transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
 
-      {/* Editor modal */}
-      {editor && (
-        <div
-          data-anim="overlay"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--overlay)] p-4"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--background)] shadow-2xl">
-            <div className="flex items-center justify-between border-b border-[var(--border)] px-5 py-3">
-              <div className="flex items-center gap-2">
-                <Wand2 size={14} className="text-[var(--muted-foreground)]" />
-                <h3 className="text-[14px] font-semibold text-[var(--foreground)]">
-                  {editor.mode === "create" ? t("New skill") : t("Edit skill")}
-                </h3>
-              </div>
+                >
+                  <Pencil size={12} />
+                  {t("Edit")}
+                </button>
+              )}
               <button
-                onClick={() => setEditor(null)}
+                onClick={closeViewer}
+                aria-label={t("Close")}
                 className="rounded-md p-1.5 text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
               >
                 <X size={14} />
               </button>
             </div>
-
-            <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
-              <div>
-                <label className="mb-1 block text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
-                  {t("Name")}
-                </label>
-                <input
-                  value={editor.name}
-                  onChange={(e) =>
-                    setEditor({
-                      ...editor,
-                      name: slugifySkillName(e.target.value),
-                    })
-                  }
-                  placeholder={t("e.g. socratic-math-mentor")}
-                  className={`w-full rounded-lg border bg-[var(--background)] px-3 py-2 text-[13px] outline-none transition-colors focus:border-[var(--foreground)]/25 ${
-                    editorNameInvalid
-                      ? "border-red-400 dark:border-red-600"
-                      : "border-[var(--border)]"
-                  }`}
-                />
-                <p
-                  className={`mt-1 text-[11px] transition-colors ${
-                    editorNameInvalid
-                      ? "text-red-500 dark:text-red-400"
-                      : "text-[var(--muted-foreground)]/70"
-                  }`}
-                >
-                  {t("Lowercase letters, digits, and hyphens only.")}
-                </p>
-              </div>
-
-              <div>
-                <label className="mb-1 block text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
-                  {t("Description")}
-                </label>
-                <input
-                  value={editor.description}
-                  onChange={(e) =>
-                    setEditor({ ...editor, description: e.target.value })
-                  }
-                  placeholder={t("Short summary used by Auto mode")}
-                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-[13px] outline-none transition-colors focus:border-[var(--foreground)]/25"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
-                  {t("Tags")}
-                </label>
-                <div className="flex flex-wrap gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] p-2">
-                  {availableTagsForEditor.length === 0 && (
-                    <span className="px-1 text-[11px] italic text-[var(--muted-foreground)]/70">
-                      {t("No tags yet — add one below.")}
-                    </span>
-                  )}
-                  {availableTagsForEditor.map((tag) => {
-                    const active = editor.tags.includes(tag);
-                    return (
-                      <button
-                        key={tag}
-                        type="button"
-                        onClick={() => toggleEditorTag(tag)}
-                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11.5px] transition-colors ${
-                          active
-                            ? "bg-[var(--foreground)] text-[var(--background)]"
-                            : "border border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)] hover:border-[var(--foreground)]/30 hover:text-[var(--foreground)]"
-                        }`}
-                      >
-                        {active ? (
-                          <Check size={10} strokeWidth={2.4} />
-                        ) : (
-                          <span className="inline-flex h-1.5 w-1.5 rounded-full bg-current opacity-50" />
-                        )}
-                        {shownSkillTag(tag, t)}
-                      </button>
-                    );
-                  })}
-                </div>
-                <div className="mt-2 flex items-center gap-1.5">
-                  <input
-                    value={editorTagDraft}
-                    onChange={(e) => setEditorTagDraft(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        e.preventDefault();
-                        void handleCreateEditorTag();
-                      }
-                    }}
-                    placeholder={t("Add a tag...")}
-                    className="flex-1 rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-1.5 text-[12px] text-[var(--foreground)] outline-none placeholder:text-[var(--muted-foreground)]"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => void handleCreateEditorTag()}
-                    disabled={!editorTagDraft.trim()}
-                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--muted)]/40 px-2.5 py-1.5 text-[12px] font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--muted)] disabled:opacity-40"
-                  >
-                    <Plus size={12} strokeWidth={2.2} />
-                    {t("Add")}
-                  </button>
-                </div>
-              </div>
-
-              <div>
-                <label className="mb-1 block text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
-                  {t("Markdown body")}
-                </label>
-                <textarea
-                  value={editor.content}
-                  onChange={(e) =>
-                    setEditor({ ...editor, content: e.target.value })
-                  }
-                  rows={14}
-                  spellCheck={false}
-                  className="w-full resize-y rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 font-mono text-[12px] leading-relaxed outline-none transition-colors focus:border-[var(--foreground)]/25"
-                />
-                <p className="mt-1 text-[11px] text-[var(--muted-foreground)]/70">
-                  {t(
-                    "YAML frontmatter is optional and is auto-managed for name, description, and tags.",
-                  )}
-                </p>
-              </div>
-
-              {editor.error && (
-                <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[12px] text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300">
-                  {editor.error}
-                </div>
-              )}
-            </div>
-
-            <div className="flex items-center justify-end gap-2 border-t border-[var(--border)] px-5 py-3">
-              <button
-                onClick={() => setEditor(null)}
-                className="rounded-md px-3 py-1.5 text-[12px] font-medium text-[var(--muted-foreground)] transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
-              >
-                {t("Cancel")}
-              </button>
-              <button
-                onClick={() => void handleSave()}
-                disabled={editor.saving}
-                className="inline-flex items-center gap-1.5 rounded-md bg-[var(--foreground)] px-3.5 py-1.5 text-[12px] font-medium text-[var(--background)] transition-opacity hover:opacity-90 disabled:opacity-50"
-              >
-                {editor.saving && (
-                  <Loader2 size={12} className="animate-spin" />
-                )}
-                {t("Save")}
-              </button>
-            </div>
           </div>
-        </div>
+
+          <div className="flex-1 overflow-y-auto px-5 py-4">
+            {viewer.description ? (
+              <p className="mb-3 text-[13px] leading-relaxed text-[var(--muted-foreground)]">
+                {shownDescription(viewer.description, t)}
+              </p>
+            ) : null}
+            {viewer.loading ? (
+              <div className="flex items-center justify-center py-10 text-[var(--muted-foreground)]">
+                <Loader2 size={18} className="animate-spin" />
+              </div>
+            ) : viewer.error ? (
+              <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[12.5px] text-red-700 dark:border-red-900/40 dark:bg-red-950/20 dark:text-red-300">
+                {viewer.error}
+              </div>
+            ) : (
+              <div className="prose-skill text-[13.5px] leading-relaxed text-[var(--foreground)]">
+                <SkillMarkdown content={stripFrontmatter(viewer.content)} />
+              </div>
+            )}
+          </div>
+        </SpaceDialog>
+      )}
+
+      {/* Editor modal */}
+      {editor && (
+        <SpaceDialog
+          label={editor.mode === "create" ? t("New skill") : t("Edit skill")}
+          onClose={() => void closeEditor()}
+        >
+          <div className="flex items-center justify-between border-b border-[var(--border)] px-5 py-3">
+            <div className="flex items-center gap-2">
+              <Wand2 size={14} className="text-[var(--muted-foreground)]" />
+              <h3 className="text-[14px] font-semibold text-[var(--foreground)]">
+                {editor.mode === "create" ? t("New skill") : t("Edit skill")}
+              </h3>
+            </div>
+            <button
+              onClick={() => void closeEditor()}
+              aria-label={t("Close")}
+              className="rounded-md p-1.5 text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
+            >
+              <X size={14} />
+            </button>
+          </div>
+
+          <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
+            <GivenNameField
+              value={editor.name}
+              onChange={(name) => setEditor({ ...editor, name })}
+              placeholder={t("e.g. socratic-math-mentor")}
+            />
+
+            <div>
+              <label className="mb-1 block text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
+                {t("Description")}
+              </label>
+              <input
+                value={editor.description}
+                onChange={(e) =>
+                  setEditor({ ...editor, description: e.target.value })
+                }
+                placeholder={t("Short summary used by Auto mode")}
+                className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-[13px] outline-none transition-colors focus:border-[var(--foreground)]/25"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
+                {t("Tags")}
+              </label>
+              <div className="flex flex-wrap gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] p-2">
+                {availableTagsForEditor.length === 0 && (
+                  <span className="px-1 text-[11px] italic text-[var(--muted-foreground)]/70">
+                    {t("No tags yet — add one below.")}
+                  </span>
+                )}
+                {availableTagsForEditor.map((tag) => {
+                  const active = editor.tags.includes(tag);
+                  return (
+                    <button
+                      key={tag}
+                      type="button"
+                      onClick={() => toggleEditorTag(tag)}
+                      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11.5px] transition-colors ${
+                        active
+                          ? "bg-[var(--foreground)] text-[var(--background)]"
+                          : "border border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)] hover:border-[var(--foreground)]/30 hover:text-[var(--foreground)]"
+                      }`}
+                    >
+                      {active ? (
+                        <Check size={10} strokeWidth={2.4} />
+                      ) : (
+                        <span className="inline-flex h-1.5 w-1.5 rounded-full bg-current opacity-50" />
+                      )}
+                      {shownSkillTag(tag, t)}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="mt-2 flex items-center gap-1.5">
+                <input
+                  value={editorTagDraft}
+                  onChange={(e) => setEditorTagDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void handleCreateEditorTag();
+                    }
+                  }}
+                  placeholder={t("Add a tag...")}
+                  className="flex-1 rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-1.5 text-[12px] text-[var(--foreground)] outline-none placeholder:text-[var(--muted-foreground)]"
+                />
+                <button
+                  type="button"
+                  onClick={() => void handleCreateEditorTag()}
+                  disabled={!editorTagDraft.trim()}
+                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--muted)]/40 px-2.5 py-1.5 text-[12px] font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--muted)] disabled:opacity-40"
+                >
+                  <Plus size={12} strokeWidth={2.2} />
+                  {t("Add")}
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
+                {t("Markdown body")}
+              </label>
+              <textarea
+                value={editor.content}
+                onChange={(e) =>
+                  setEditor({ ...editor, content: e.target.value })
+                }
+                rows={14}
+                spellCheck={false}
+                className="w-full resize-y rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 font-mono text-[12px] leading-relaxed outline-none transition-colors focus:border-[var(--foreground)]/25"
+              />
+              <p className="mt-1 text-[11px] text-[var(--muted-foreground)]/70">
+                {t(
+                  "YAML frontmatter is optional and is auto-managed for name, description, and tags.",
+                )}
+              </p>
+            </div>
+
+            {editor.error && (
+              <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[12px] text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300">
+                {editor.error}
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center justify-end gap-2 border-t border-[var(--border)] px-5 py-3">
+            <button
+              onClick={() => void closeEditor()}
+              disabled={editor.saving}
+              className="rounded-md px-3 py-1.5 text-[12px] font-medium text-[var(--muted-foreground)] transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
+            >
+              {t("Cancel")}
+            </button>
+            <button
+              onClick={() => void handleSave()}
+              disabled={editor.saving}
+              className="inline-flex items-center gap-1.5 rounded-md bg-[var(--foreground)] px-3.5 py-1.5 text-[12px] font-medium text-[var(--background)] transition-opacity hover:opacity-90 disabled:opacity-50"
+            >
+              {editor.saving && (
+                <Loader2 size={12} className="animate-spin" />
+              )}
+              {t("Save")}
+            </button>
+          </div>
+        </SpaceDialog>
       )}
 
       {importOpen && (

@@ -50,6 +50,7 @@
 - 対話画面が動かす経路と Host の経路は、同じ形を返します。形は `integration/harness/test/fixtures/reading-view.json` にあり、両方のテストがこれと比べます。
 - 記録に使う元の結果は変えていません。
 - ライブラリの `read` と `grep` は UTF-8 の文章だけを扱います。中国語の古い Windows ソフトが保存した GBK の `.txt` を、`read` は「バイナリ」と呼び、`grep` は、書いてある言葉でも「見つからない」と答えました。`installReadingHints`（`integration/harness/documents.mjs`）が、`read` の失敗には `read_document` で読むことを、`grep` の「見つからない」には、GBK、PDF、Word、PowerPoint、Excel の中は探していないことを書き足します。
+- ファイルの先頭にある UTF-8 の印（BOM）は、書き直しても残します（`integration/harness/marked_files.mjs`）。Excel が保存した CSV にはこの印があり、中国語や日本語の Excel は、印のない CSV を別の文字コードで開きます。ライブラリの編集は印を落とすので、AI が一か所直した表を Excel で開くと、文字化けしていました。印のないファイルと新しいファイルには付けません。スクリプトが読む表では、最初の列の名前に印が混ざるためです。
 
 ## 制限
 

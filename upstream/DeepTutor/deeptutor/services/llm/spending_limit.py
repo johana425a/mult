@@ -14,9 +14,8 @@ import json
 import logging
 import math
 from pathlib import Path
-import sqlite3
 
-from deeptutor.services.file_io import _atomic_replace, read_text
+from deeptutor.services.file_io import _atomic_replace, open_database, read_text
 
 from .model_prices import price_of
 from .usage_ledger import ledger_path
@@ -72,7 +71,7 @@ def spent_this_month(ledger: Path | None = None) -> float:
     if not path.exists():
         return 0.0
     start = datetime.now().replace(day=1, hour=0, minute=0, second=0, microsecond=0).timestamp()
-    with closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=5)) as conn:
+    with closing(open_database(path, read_only=True, timeout=5)) as conn:
         if not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'llm_calls'").fetchone():
             return 0.0
         return float(conn.execute(

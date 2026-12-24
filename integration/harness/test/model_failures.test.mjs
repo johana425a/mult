@@ -3,8 +3,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { statedWindow } from '../compaction.mjs';
-import { failureDetails, isFull, libraryFailure, ModelFailure, ProviderError } from '../model_failures.mjs';
-import { failureInfo } from '../protocol.mjs';
+import { failureDetails, isFull, libraryFailure, ModelFailure, ProviderError, refusalStatus } from '../model_failures.mjs';
+import { checkedDeepSeekStream, failureInfo } from '../protocol.mjs';
 
 const examples = JSON.parse(await readFile(new URL('../../../tests/fixtures/model_failures.json', import.meta.url), 'utf8'));
 
@@ -14,6 +14,14 @@ test('a provider failure has the same name, scope and next step as in the backen
     assert.deepEqual({ code: details.code, again: details.again, scope: details.scope }, { code, again, scope }, text);
     assert.equal(details.retry_after_ms, wait_ms, text);
     if (window) assert.equal(statedWindow(details.message), window, text);
+  }
+});
+
+test('a refusal with the status 200 is known as one, and an answer is not', () => {
+  for (const { answer, status, code } of examples.answers_with_status_200) {
+    const text = JSON.stringify(answer);
+    assert.equal(refusalStatus(answer), status, text);
+    if (code) assert.equal(failureDetails(new ProviderError(text, { status })).code, code, text);
   }
 });
 
@@ -36,4 +44,19 @@ test('the names of the library mean the same failures', () => {
   // The features that ask through the DeepSeek endpoint learn the reason too.
   assert.match(failureInfo({ code: 'CONTEXT_WINDOW_EXCEEDED', message: 'maximum context length is 1000 tokens' }).message, /exceeds the context window.* 1000 tokens/);
   assert.equal(failureInfo({ code: 'SERVER' }).status, 503);
+});
+
+test('the DeepSeek library does not say that nothing was reached, so the Host does', async () => {
+  const read = async (failure, ...before) => {
+    const stream = (async function* () { yield* before; yield { type: 'finish', reason: { kind: 'error', failure } }; })();
+    for await (const chunk of checkedDeepSeekStream(stream)) if (chunk.type === 'finish') return chunk.reason.failure;
+  };
+  const nothing = { code: 'TRANSPORT', message: 'DeepSeek Messages transport failed' };
+  const failed = await read(nothing);
+  // The step is repeated as before: that goes by the code.
+  assert.deepEqual([failed.code, libraryFailure(failed).code, libraryFailure(failed).retryable], ['TRANSPORT', 'model_unreachable', true]);
+  const broke = { code: 'TRANSPORT', message: 'DeepSeek stream ended before the answer was complete' };
+  assert.equal(await read(broke), broke);
+  // Some words had come: the connection broke, the service was reached.
+  assert.equal(await read(nothing, { type: 'text-delta', text: 'Half' }), nothing);
 });

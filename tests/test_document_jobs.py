@@ -101,6 +101,37 @@ class DocumentJobsTests(unittest.TestCase):
         self.assertTrue(self.status(path, job)['ok'])
         return job
 
+    def test_a_finished_result_waits_for_a_virus_scan(self):
+        from integration import document_reading_policy as policy
+        folder = self.root
+        read, move, held = Path.read_text, os.replace, []
+
+        def refuse(kind):
+            if kind in held:
+                held.remove(kind)
+                raise PermissionError(13, 'Permission denied')
+
+        def replace(source, target):
+            refuse('replace')
+            return move(source, target)
+
+        def read_text(path, *args, **kwargs):
+            refuse('read')
+            return read(path, *args, **kwargs)
+
+        policy.set_policy(folder, True, 'off', 'required')
+        with (patch('scripts.storage_paths.time.sleep'), patch.object(os, 'replace', replace),
+              patch.object(Path, 'read_text', read_text)):
+            held[:] = ['replace', 'replace']
+            module._atomic_json(folder / 'result.json', {'ok': True})
+            self.assertEqual(held, [])
+            held[:] = ['read', 'replace']
+            changed = policy.set_policy(folder, False)
+        self.assertEqual(held, [])
+        self.assertEqual((changed['local_ocr'], changed['vision_verification']), ('off', 'required'))
+        self.assertEqual(json.loads((folder / 'result.json').read_text('utf-8')), {'ok': True})
+        self.assertEqual([entry.name for entry in folder.glob('*.tmp')], [])
+
     def test_coverage_pages_twelve_units_without_source_text_and_keeps_unread_gaps(self):
         texts = [f'# Section {index}\nSOURCE_BODY_SENTINEL_{index}.' for index in range(1, 13)]
         path = self.source(text='\n\n'.join(texts))

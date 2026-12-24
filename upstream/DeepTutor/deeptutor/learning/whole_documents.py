@@ -37,6 +37,8 @@ import time
 from typing import Any
 import uuid
 
+from deeptutor.services.file_io import _atomic_replace
+
 logger = logging.getLogger(__name__)
 
 Document = dict[str, Any]
@@ -88,6 +90,8 @@ class _Reading:
     document: Document | None = None
     #: Somebody needs the text. Without that the document is only looked at.
     wanted: bool = True
+    #: The goal that needed it is gone. The next request for the text goes before that.
+    dropped: bool = False
     error: Exception | None = None
     thread: threading.Thread | None = None
     #: What is in the file, once that is known and nobody else is reading it.
@@ -292,7 +296,7 @@ def _begin(
         reading = _readings.get(place)
         if reading and reading.counts():
             if wanted and not reading.wanted:
-                reading.wanted = True
+                reading.wanted, reading.dropped = True, False
                 _note_that_it_is_wanted(metadata, reading)
             if reading.ended is not None or reading.thread and reading.thread.is_alive():
                 return reading
@@ -363,8 +367,23 @@ def reading_of(metadata: dict[str, Any], read: Read, *, wanted: bool) -> _Readin
         reading = _readings.get(place)
         if reading is None or reading.ended is not None:
             reading = _readings[place] = _new_reading(kept, read, there=None, wanted=wanted)
-        reading.wanted = reading.wanted or wanted
+        reading.wanted = reading.wanted or wanted and not reading.dropped
         return reading
+
+
+async def drop(metadata: dict[str, Any]) -> None:
+    """The goal that needed the text is gone: end the reading after the pages it is at.
+
+    What is kept stays, and whoever asks for the text later goes on from there.
+    """
+    from deeptutor.learning import document_work
+
+    place = _place(metadata)
+    with _guard:
+        reading = _readings.get(place)
+        if reading is not None and reading.ended is None:
+            reading.wanted, reading.dropped = False, True
+    await document_work.not_wanted(place.stem, metadata)
 
 
 async def read_a_while(metadata: dict[str, Any], reading: _Reading, seconds: float) -> bool:
@@ -395,7 +414,9 @@ async def _read_a_while(place: Path, reading: _Reading, ends: float) -> bool:
                 if not document["complete"]:
                     continue  # The text as it was serves until the new one is whole.
             reading.document = document = {**document, "seconds": reading.seconds()}
-            looked = not (document["complete"] or reading.wanted) and _takes_long(document)
+            looked = not (document["complete"] or reading.wanted) and (
+                reading.dropped or _takes_long(document)
+            )
             now = time.monotonic()
             pause = now > ends and not document["complete"]
             if document["complete"] or looked or pause or now - saved > _SAVE_SECONDS:
@@ -514,7 +535,7 @@ def _write(file: Path, text: str) -> None:
     temporary = file.with_name(f"{file.name}.{uuid.uuid4().hex}.tmp")
     try:
         temporary.write_text(text, encoding="utf-8")
-        os.replace(temporary, file)
+        _atomic_replace(temporary, file)
     finally:
         temporary.unlink(missing_ok=True)
 

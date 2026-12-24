@@ -61,7 +61,6 @@ function Harness({
   const capBtnRef = useRef<HTMLButtonElement>(null);
   const spaceMenuRef = useRef<HTMLDivElement>(null);
   const spaceBtnRef = useRef<HTMLButtonElement>(null);
-  const dragCounter = useRef(0);
   return (
     <ChatComposer
       composerRef={composerRef}
@@ -69,7 +68,6 @@ function Harness({
       capBtnRef={capBtnRef}
       spaceMenuRef={spaceMenuRef}
       spaceBtnRef={spaceBtnRef}
-      dragCounter={dragCounter}
       dragging={false}
       capMenuOpen={Boolean(capabilities)}
       spaceMenuOpen={false}
@@ -117,10 +115,6 @@ function Harness({
       onRemoveBookReference={() => {}}
       onRemoveNotebook={() => {}}
       onRemoveQuestion={() => {}}
-      onDragEnter={() => {}}
-      onDragLeave={() => {}}
-      onDragOver={() => {}}
-      onDrop={() => {}}
       onPaste={() => {}}
       onAddFiles={onAddFiles}
       onSelectCapability={() => {}}

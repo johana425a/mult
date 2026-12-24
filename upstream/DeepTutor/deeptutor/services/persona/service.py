@@ -34,10 +34,12 @@ from typing import Any
 
 import yaml
 
+from deeptutor.services.file_io import atomic_write_text
+from deeptutor.services.given_names import folder_name
+from deeptutor.services.i18n import t
 from deeptutor.services.path_service import get_path_service
 
 _FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n?", re.DOTALL)
-_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 
 PERSONA_FILE = "PERSONA.md"
 
@@ -109,9 +111,8 @@ class PersonaService:
     # ── path helpers ────────────────────────────────────────────────────
 
     def _validate_name(self, name: str) -> str:
-        candidate = (name or "").strip().lower()
-        if not _NAME_RE.match(candidate):
-            raise InvalidPersonaNameError("Persona name must match ^[a-z0-9][a-z0-9-]{0,63}$")
+        if (candidate := folder_name(name)) is None:
+            raise InvalidPersonaNameError(t("api.given_name_invalid", name=name))
         return candidate
 
     def _persona_dir(self, name: str) -> Path:
@@ -228,7 +229,7 @@ class PersonaService:
             raise PersonaExistsError(slug)
         body = self._normalize_content(slug, description, content)
         target_dir.mkdir(parents=True, exist_ok=False)
-        self._persona_file(slug).write_text(body, encoding="utf-8")
+        atomic_write_text(self._persona_file(slug), body)
         return PersonaInfo(name=slug, description=description.strip())
 
     def update(
@@ -257,7 +258,7 @@ class PersonaService:
             slug = new_slug
 
         text = self._normalize_content(slug, new_description, new_body_source)
-        self._persona_file(slug).write_text(text, encoding="utf-8")
+        atomic_write_text(self._persona_file(slug), text)
         return PersonaInfo(name=slug, description=new_description.strip())
 
     def delete(self, name: str) -> None:
@@ -296,7 +297,7 @@ class PersonaService:
                 continue
             target_dir = self._persona_dir(name)
             target_dir.mkdir(parents=True, exist_ok=True)
-            self._persona_file(name).write_text(text, encoding="utf-8")
+            atomic_write_text(self._persona_file(name), text)
             seeded.append(name)
         return seeded
 
@@ -330,10 +331,7 @@ class PersonaService:
             self._root.mkdir(parents=True, exist_ok=True)
             target_dir = self._persona_dir(name)
             target_dir.mkdir(parents=True, exist_ok=True)
-            self._persona_file(name).write_text(
-                self._normalize_content(name, description, body),
-                encoding="utf-8",
-            )
+            atomic_write_text(self._persona_file(name), self._normalize_content(name, description, body))
             shutil.rmtree(source_file.parent)
             migrated.append(name)
         return migrated

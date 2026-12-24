@@ -7,7 +7,7 @@
  * and repairs them (integration/model_text_protocols.py).
  */
 import { randomBytes } from 'node:crypto';
-import { ProviderError } from './model_failures.mjs';
+import { ProviderError, refusalStatus } from './model_failures.mjs';
 
 /** Silence before the model has begun a piece of output: it may think for minutes. */
 export const FIRST_OUTPUT_MS = 660_000;
@@ -23,26 +23,44 @@ async function* textOf(body) {
   yield decoder.decode();
 }
 
+const parsed = text => { try { return JSON.parse(text); } catch { return undefined; } };
+/** The most that is kept of an answer that is no stream of events. */
+const WHOLE = 8_000_000;
+
 async function* eventsOf(body) {
-  let rest = '', data = [];
+  let rest = '', data = [], other = '', any = false;
   const event = () => {
     const text = data.join('\n').trim(); data = [];
     if (!text) return undefined;
+    any = true;
     if (text === '[DONE]') return null;
-    try { return JSON.parse(text); }
-    catch { throw new ProviderError('The stream broke off inside an event', { network: true }); }
+    const value = parsed(text);
+    if (value === undefined) throw new ProviderError('The stream broke off inside an event', { network: true });
+    return value;
   };
+  // Some services leave out the empty line between two events.
+  const isWhole = () => data.length > 0 && (data.join('\n').trim() === '[DONE]' || parsed(data.join('\n')) !== undefined);
   for await (const text of textOf(body)) {
     const lines = (rest + text).split(/\r\n|\n|\r(?!$)/);
     rest = lines.pop();
     for (const line of lines) {
-      if (line.startsWith('data:')) data.push(line.slice(5));
-      else if (!line) { const value = event(); if (value === null) { yield END; return; } if (value) yield value; }
+      const isData = line.startsWith('data:');
+      if (!line || isData && isWhole()) { const value = event(); if (value === null) { yield END; return; } if (value) yield value; }
+      if (isData) data.push(line.slice(5));
+      else if (!any && other.length < WHOLE && !/^(?::|(?:event|id|retry):)/.test(line)) other += line + '\n';
     }
   }
-  if (rest.startsWith('data:')) data.push(rest.slice(5));
+  if (rest.startsWith('data:')) { if (isWhole()) { const value = event(); if (value) yield value; } data.push(rest.slice(5)); }
+  else if (!any) other += rest;
   const last = event(); if (last !== undefined) yield last ?? END;
+  if (any || !other.trim()) return;
+  // One whole answer, or a word about what went wrong, under the name of a stream.
+  const answer = parsed(other);
+  if (!answer || typeof answer !== 'object') throw new ProviderError(other.trim().slice(0, 500), { network: true });
+  yield asOneEvent(answer); yield END;
 }
+
+const asOneEvent = answer => ({ ...answer, choices: answer.choices?.map(choice => ({ ...choice, delta: choice.delta ?? choice.message })) });
 
 /** The events of a stream. One that stalls ends as an interrupted connection. */
 async function* untilSilent(events, isOutput, { first = FIRST_OUTPUT_MS, idle = IDLE_MS, abort } = {}) {
@@ -147,8 +165,7 @@ export function usageOf(frame) {
 /** Some relays ignore the wish for a stream, or answer an error with status 200. */
 async function* chatEvents(response) {
   if (!/\bjson\b/i.test(response.headers.get('content-type') ?? '')) { yield* eventsOf(response.body); return; }
-  const answer = await response.json();
-  yield { ...answer, choices: answer.choices?.map(choice => ({ ...choice, delta: choice.delta ?? choice.message })) };
+  yield asOneEvent(await response.json());
   yield END;
 }
 
@@ -166,7 +183,12 @@ export async function readChat(response, out, limits) {
   const hasOutput = event => { const delta = event.choices?.[0]?.delta; return Boolean(delta && (delta.content || delta.reasoning_content || delta.reasoning || delta.tool_calls)); };
   for await (const event of untilSilent(chatEvents(response), hasOutput, limits)) {
     if (event === END) { ended = true; continue; }
-    if (event.error) throw failed(event.error);
+    if (event.system_fingerprint) await limits?.signed?.(event.system_fingerprint);
+    // OpenRouter names a provider that failed midway beside the last piece.
+    const error = event.error || event.choices?.[0]?.error;
+    if (error) throw failed(error);
+    const refused = refusalStatus(event);
+    if (refused) throw new ProviderError(JSON.stringify(event).slice(0, 1000), { status: refused });
     // A relay that repeats an empty count with every piece must not wipe the real one.
     usage = usageOf(event.usage) ?? usage;
     const choice = event.choices?.[0];
@@ -183,6 +205,22 @@ export async function readChat(response, out, limits) {
   return { calls, finish, ended, usage, items: [] };
 }
 
+/** The events that a whole answer of the Responses API would have been. */
+function* asResponseEvents(answer) {
+  for (const item of answer.output ?? []) {
+    for (const part of item.summary ?? []) yield { type: 'response.reasoning_summary_text.delta', delta: part.text };
+    for (const part of item.content ?? []) if (part.text) yield { type: part.type === 'reasoning_text' ? 'response.reasoning_text.delta' : 'response.output_text.delta', delta: part.text };
+    yield { type: 'response.output_item.done', item };
+  }
+  yield { type: answer.status === 'failed' ? 'response.failed' : 'response.completed', response: answer };
+}
+
+async function* responseEvents(response) {
+  for await (const event of eventsOf(response.body)) {
+    if (!event.type && event.object === 'response') yield* asResponseEvents(event); else yield event;
+  }
+}
+
 const shortId = () => randomBytes(5).toString('hex').slice(0, 9);
 const FINISH = { completed: 'stop', incomplete: 'length', failed: 'error', cancelled: 'error' };
 
@@ -191,7 +229,7 @@ export async function readResponses(response, out, limits) {
   let finish = null, usage = null;
   // Services differ in which of the two ids they put on a piece.
   const find = event => open.get(event.call_id) ?? open.get(event.item_id);
-  for await (const event of untilSilent(eventsOf(response.body), event => String(event.type ?? '').includes('delta'), limits)) {
+  for await (const event of untilSilent(responseEvents(response), event => String(event.type ?? '').includes('delta'), limits)) {
     const item = event.item ?? {};
     switch (event.type) {
       case 'response.output_item.added':

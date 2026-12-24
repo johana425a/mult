@@ -19,6 +19,8 @@ import logging
 import re
 from typing import Any
 
+from deeptutor.services.llm.turn_recovery import is_rate_limited
+
 from ..brief import BookBrief
 from ..evidence import ChapterSources
 from ..failures import model_failure
@@ -59,7 +61,7 @@ def _classify_failure(message: str) -> str:
         return "empty_response"
     if "timeout" in lower or "timed out" in lower or re.search(r"\bstalled\b", lower):
         return "timeout"
-    if "rate limit" in lower or "429" in lower:
+    if is_rate_limited(text=lower):
         return "rate_limit"
     # `"prompt" in lower` deliberately dropped: it also matches "prompt_tokens",
     # which appears in ordinary usage payloads.

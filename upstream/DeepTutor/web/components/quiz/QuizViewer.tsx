@@ -763,6 +763,12 @@ export default function QuizViewer({
         session_id: sessionId ?? null,
       },
       {
+        onStart: () => {
+          setJudgments((prev) => ({
+            ...prev,
+            [idx]: { text: "", isStreaming: true, error: null },
+          }));
+        },
         onChunk: (chunk) => {
           setJudgments((prev) => {
             const current = prev[idx] ?? EMPTY_JUDGMENT;

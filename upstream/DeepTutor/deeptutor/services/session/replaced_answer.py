@@ -272,8 +272,8 @@ def kept_answer(conn: sqlite3.Connection, turn: Any, question_id: int) -> int | 
         """SELECT m.id FROM messages m JOIN turns t ON t.assistant_message_id=m.id
            WHERE m.session_id=? AND m.parent_message_id=? AND m.role='assistant'
              AND t.session_id=m.session_id AND t.status IN ('failed', 'cancelled')
-             AND t.created_at < ? ORDER BY m.id DESC LIMIT 1""",
-        (turn["session_id"], question_id, turn["created_at"]),
+             AND t.rowid < (SELECT rowid FROM turns WHERE id=?) ORDER BY m.id DESC LIMIT 1""",
+        (turn["session_id"], question_id, turn["id"]),
     ).fetchone()
     return row["id"] if row is not None else None
 

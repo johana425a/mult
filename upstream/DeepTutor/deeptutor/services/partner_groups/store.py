@@ -11,6 +11,7 @@ import threading
 
 from deeptutor.multi_user.context import get_current_user
 from deeptutor.multi_user.paths import get_current_path_service
+from deeptutor.services.file_io import _atomic_replace, read_text
 from deeptutor.services.partner_groups.models import (
     GroupMessage,
     GroupSessionSummary,
@@ -84,7 +85,7 @@ class PartnerGroupStore:
                 json.dumps(group.to_dict(), ensure_ascii=False, indent=2),
                 encoding="utf-8",
             )
-            tmp.replace(path)
+            _atomic_replace(tmp, path)
 
     def delete(self, group_id: str) -> bool:
         directory = self.group_dir(group_id)
@@ -113,7 +114,7 @@ class PartnerGroupStore:
         if not path.exists():
             return None
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            data = json.loads(read_text(path))
             group = PartnerGroupConfig(**data)
         except (OSError, TypeError, ValueError, json.JSONDecodeError):
             return None
@@ -207,7 +208,7 @@ class GroupTranscriptStore:
             if not replaced:
                 return False
             tmp.write_text("\n".join(output) + "\n", encoding="utf-8")
-            tmp.replace(path)
+            _atomic_replace(tmp, path)
             return True
 
     def render_before_turn(
@@ -321,7 +322,7 @@ class PartnerInvocationStore:
                 json.dumps(invocation.to_dict(), ensure_ascii=False, indent=2),
                 encoding="utf-8",
             )
-            tmp.replace(path)
+            _atomic_replace(tmp, path)
 
     def get(self, invocation_id: str) -> PartnerInvocation | None:
         path = self._path(invocation_id)
@@ -380,7 +381,7 @@ class PartnerInvocationStore:
                 json.dumps(invocation.to_dict(), ensure_ascii=False, indent=2),
                 encoding="utf-8",
             )
-            tmp.replace(path)
+            _atomic_replace(tmp, path)
             return invocation
 
     def _path(self, invocation_id: str) -> Path:
@@ -394,7 +395,7 @@ class PartnerInvocationStore:
         if not path.exists():
             return None
         try:
-            return PartnerInvocation(**json.loads(path.read_text(encoding="utf-8")))
+            return PartnerInvocation(**json.loads(read_text(path)))
         except (OSError, TypeError, ValueError, json.JSONDecodeError):
             return None
 

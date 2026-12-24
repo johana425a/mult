@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { calmActionError } from "@/lib/learner-copy";
 import { useCallback, useEffect, useState, type KeyboardEvent } from "react";
 import {
@@ -13,20 +14,28 @@ import { useTranslation } from "react-i18next";
 import { useAuthStatus } from "@/hooks/useAuthStatus";
 import {
   createCoWriterDocument,
+  getCoWriterDocument,
   updateCoWriterDocument,
 } from "@/lib/co-writer-api";
 import { notifyCoWriterChanged } from "@/lib/co-writer-events";
 import { scopedUrl } from "@/lib/workspace-scope";
 import {
+  adoptStoredNote,
   loadChatMarkdownNoteDraft,
   EMPTY_CHAT_MARKDOWN_NOTE_DRAFT,
   reconcileChatMarkdownNoteAfterSave,
   isChatMarkdownNoteDirty,
   persistChatMarkdownNote,
   saveChatMarkdownNoteDraft,
+  type ChatMarkdownNoteStore,
 } from "@/lib/chat-markdown-note";
 
-const noteStore = {
+const noteStore: ChatMarkdownNoteStore = {
+  get: (docId) =>
+    getCoWriterDocument(docId).catch((error: unknown) => {
+      if (String((error as Error)?.message).includes("(404)")) return null;
+      throw error;
+    }),
   create: createCoWriterDocument,
   update: updateCoWriterDocument,
 };
@@ -52,14 +61,28 @@ export default function ChatMarkdownNoteTab({
   const { title, content, saved } = draft;
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [apart, setApart] = useState(false);
   const dirty = isChatMarkdownNoteDirty({ title, content }, saved);
   const canSave = dirty && !saving;
 
   useEffect(() => {
     if (!ownerId || !draftScope) return;
-    setDraft(loadChatMarkdownNoteDraft(ownerId, sessionId));
+    const kept = loadChatMarkdownNoteDraft(ownerId, sessionId);
+    setDraft(kept);
     setLoadedScope(draftScope);
     setError(null);
+    setApart(false);
+    if (!kept.saved) return;
+    let current = true;
+    noteStore.get(kept.saved.id).then(
+      (document) => {
+        if (current) setDraft((latest) => adoptStoredNote(latest, document));
+      },
+      () => undefined, // Saving asks again.
+    );
+    return () => {
+      current = false;
+    };
   }, [draftScope, ownerId, sessionId]);
 
   useEffect(() => {
@@ -85,6 +108,7 @@ export default function ChatMarkdownNoteTab({
         ),
         saved: nextSaved,
       }));
+      setApart(Boolean(saved) && nextSaved.id !== saved?.id);
       notifyCoWriterChanged();
     } catch (err) {
       setError(calmActionError(err, "action"));
@@ -135,13 +159,13 @@ export default function ChatMarkdownNoteTab({
           </span>
         ) : null}
         {saved ? (
-          <a
+          <Link
             href={scopedUrl(`/co-writer/${encodeURIComponent(saved.id)}`)}
             className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-[var(--border)]/55 px-2 text-[11px] font-medium text-[var(--muted-foreground)] transition-colors hover:border-[var(--primary)]/35 hover:text-[var(--primary)]"
           >
             <ExternalLink size={11} strokeWidth={1.9} />
             {t("Open in Co-Writer")}
-          </a>
+          </Link>
         ) : null}
         <button
           type="submit"
@@ -171,6 +195,16 @@ export default function ChatMarkdownNoteTab({
             {error ? `: ${error}` : ""}
           </span>
         </div>
+      ) : null}
+      {apart ? (
+        <p
+          role="status"
+          className="shrink-0 border-b border-[var(--border)]/30 px-3 py-2 text-[11px] leading-snug text-[var(--muted-foreground)]"
+        >
+          {t(
+            "The note was changed or deleted in Co-Writer meanwhile. This text was saved as a note of its own.",
+          )}
+        </p>
       ) : null}
       <textarea
         value={content}

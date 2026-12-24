@@ -4,7 +4,7 @@
 import katex from '@/lib/katex';
 import { parseHTML } from 'linkedom';
 import { nanoid } from 'nanoid';
-import { describePlot, layoutGeneratedSlidePages, parseJsonResponse, plotOf, withGenerationRetry, type AICallFn, type GeneratedSlideContent } from '@openmaic/generation';
+import { describePlot, layoutGeneratedSlidePages, LESSON_WAITS, parseJsonResponse, plotOf, withGenerationRetry, type AICallFn, type GeneratedSlideContent } from '@openmaic/generation';
 import type { PPTElement } from '@openmaic/dsl';
 import type { Scene } from '@/lib/types/stage';
 import { assertPromptFits, sourcePrompt, type SourceContract, type SourceImage } from '@/lib/server/source-grounding';
@@ -407,9 +407,11 @@ export async function reviewLesson(options: {
       const pages = readLesson(scenes, contract.images);
       const user = reviewPrompt(contract, pages, round, options.fixedPages);
       assertPromptFits(SYSTEM, user, images, contract.contextTokens);
-      const read = (request: string) => withGenerationRetry(() => options.ask(SYSTEM, request, images), { label: 'lesson review' });
+      const read = (request: string) => withGenerationRetry(() => options.ask(SYSTEM, request, images), { label: 'lesson review', signal, waits: LESSON_WAITS })
+        // An answer that is cut off names only the first faults.
+        .catch(error => { if ((error as { code?: string })?.code === 'OUTPUT_LIMIT') return ''; throw error; });
       const findings = parseFindings(await read(user), pages)
-        ?? parseFindings(await read(`${user}\n\nYour last answer was not one valid JSON object. Return only the JSON object.`), pages);
+        ?? parseFindings(await read(`${user}\n\nYour last answer was cut off, or was not one valid JSON object. Name each fault in few words, and return only the JSON object.`), pages);
       if (!findings) throw new Error('The review returned no readable answer.');
       signal?.throwIfAborted();
       await options.keep?.(round, scenes, findings);

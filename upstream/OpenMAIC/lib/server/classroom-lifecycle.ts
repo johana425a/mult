@@ -3,6 +3,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { resolveDataDir } from './data-directory';
+import { replaceFile } from './replace-file';
 
 interface LifecycleState {
   scope: AsyncLocalStorage<{ jobId: string; signal: AbortSignal; assertAttempt?: () => Promise<void> }>;
@@ -97,7 +98,7 @@ export async function withClassroomWrite<T>(stageId: string, work: () => Promise
       await fs.mkdir(jobsRoot(), { recursive: true });
       const temporary = `${file}.tmp`;
       await fs.writeFile(temporary, JSON.stringify({ stages: [...stages, stageId] }));
-      await fs.rename(temporary, file);
+      await replaceFile(temporary, file);
     }
   };
   const write = () => locked(`stage:${stageId}`, async () => {
@@ -248,7 +249,7 @@ export async function deleteClassroomGenerationJob(jobId: string, timeoutMs = 15
     }
     for (const id of ids) if (!protectedIds.has(id)) await deleteOwnedClassroom(id);
     await removeGeneratedJson(file);
-    for (const owned of [resources, `${resources}.tmp`]) await fs.rm(owned, { force: true });
+    for (const owned of [resources, `${resources}.tmp`, path.join(jobsRoot(), `${jobId}.replies.jsonl`)]) await fs.rm(owned, { force: true });
     await fs.rm(marker('job', jobId), { force: true });
   });
 }

@@ -57,8 +57,7 @@ class ReviewAgent(BaseAgent):
             code=code,
         )
 
-        chunks: list[str] = []
-        async for chunk in self.stream_llm(
+        reply = await self.whole_reply(
             user_prompt=user_prompt,
             system_prompt=system_prompt,
             response_format={"type": "json_object"},
@@ -71,9 +70,8 @@ class ReviewAgent(BaseAgent):
                 trace_role="review",
                 trace_kind="llm_output",
             ),
-        ):
-            chunks.append(chunk)
-        return _repaired("".join(chunks), analysis.render_type, code)
+        )
+        return _repaired(reply, analysis.render_type, code)
 
 
 def _repaired(reply: str, render_type: str, code: str) -> ReviewResult:

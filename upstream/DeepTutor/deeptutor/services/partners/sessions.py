@@ -18,6 +18,7 @@ import threading
 from typing import Any
 
 from deeptutor.partners.helpers import safe_filename
+from deeptutor.services.file_io import atomic_write_text
 
 logger = logging.getLogger(__name__)
 
@@ -85,9 +86,7 @@ class PartnerSessionStore:
 
     def _save_index(self, index: dict[str, Any]) -> None:
         with self._write_lock:
-            self._index_path.write_text(
-                json.dumps(index, ensure_ascii=False, indent=2), encoding="utf-8"
-            )
+            atomic_write_text(self._index_path, json.dumps(index, ensure_ascii=False, indent=2))
 
     def _stem(self, session_key: str) -> str:
         # Single source of truth for key → on-disk stem. ``safe_filename``

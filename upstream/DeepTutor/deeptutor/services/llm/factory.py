@@ -23,13 +23,14 @@ from .capabilities import supports_response_format, supports_vision
 from .config import LLMConfig, get_llm_config
 from .error_mapping import map_error
 from .multimodal import prepare_multimodal_messages
-from .provider_core.base import LLMProvider
+from .provider_core.base import LLMProvider, LLMResponse
 from .provider_factory import (
     borrow_runtime_provider,
     build_isolated_provider,
     get_runtime_provider,
     load_library,
 )
+from .room_to_think import with_room_to_think
 from .types import StreamOutcome
 from .utils import is_local_llm_server
 
@@ -343,6 +344,10 @@ def _sanitize_call_kwargs(
         "wire_api",
     ):
         extra_kwargs.pop(key, None)
+    # DeepSteam: the provider knows which of the two names the service wants. A
+    # request with both, one of them the default, asked for the wrong length.
+    if longest := extra_kwargs.pop("max_completion_tokens", None):
+        extra_kwargs.setdefault("max_tokens", longest)
 
     if not supports_response_format(binding, model):
         extra_kwargs.pop("response_format", None)
@@ -392,13 +397,22 @@ async def _complete_with_resolved_config(
         await load_library(config)
         scope = contextlib.nullcontext(provider) if provider is not None else borrow_runtime_provider(config)
         with scope as client:
-            response = await client.chat_with_retry(
-                messages=request_messages,
+
+            async def send(longest: int) -> LLMResponse:
+                return await client.chat_with_retry(
+                    messages=request_messages,
+                    model=config.model,
+                    reasoning_effort=config.reasoning_effort,
+                    retry_delays=retry_delays,
+                    allow_image_fallback=image_fallback_enabled,
+                    **{**extra_kwargs, "max_tokens": longest},
+                )
+
+            response = await with_room_to_think(
+                send,
+                route=str(config.effective_url or ""),
                 model=config.model,
-                reasoning_effort=config.reasoning_effort,
-                retry_delays=retry_delays,
-                allow_image_fallback=image_fallback_enabled,
-                **extra_kwargs,
+                max_tokens=extra_kwargs.get("max_tokens") or config.max_tokens,
             )
     except Exception as exc:
         raise map_error(exc, provider=config.provider_name) from exc
@@ -630,15 +644,25 @@ async def stream(
         try:
             await load_library(config)
             with borrow_runtime_provider(config) as provider:
-                response = await provider.chat_stream_with_retry(
-                    messages=request_messages,
+
+                async def send(longest: int) -> LLMResponse:
+                    return await provider.chat_stream_with_retry(
+                        messages=request_messages,
+                        model=config.model,
+                        reasoning_effort=config.reasoning_effort,
+                        on_content_delta=_on_content_delta,
+                        on_reasoning_delta=_on_reasoning_delta,
+                        retry_delays=retry_delays,
+                        allow_image_fallback=image_fallback_enabled,
+                        **{**extra_kwargs, "max_tokens": longest},
+                    )
+
+                response = await with_room_to_think(
+                    send,
+                    route=str(config.effective_url or ""),
                     model=config.model,
-                    reasoning_effort=config.reasoning_effort,
-                    on_content_delta=_on_content_delta,
-                    on_reasoning_delta=_on_reasoning_delta,
-                    retry_delays=retry_delays,
-                    allow_image_fallback=image_fallback_enabled,
-                    **extra_kwargs,
+                    max_tokens=extra_kwargs.get("max_tokens") or config.max_tokens,
+                    shown=True,
                 )
             if outcome is not None:
                 outcome.finish_reason = str(response.finish_reason or "")

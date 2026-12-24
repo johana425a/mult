@@ -12,10 +12,84 @@ import json
 import os
 from pathlib import Path
 import stat
+import threading
+import time
+from typing import Callable, TypeVar
 from urllib import request as urlrequest
+from urllib.parse import urlsplit
 
 CONFIG_NAME = "deepsteam-storage.json"
 REPARSE_POINT = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+# How long another program may hold a file (ADR 0025).
+HELD_FILE_WAITS = (0.05, 0.1, 0.2, 0.4, 0.8, 1.6)
+# Set where the proxy in the environment is only a copy of the Windows setting (ADR 0100).
+PROXY_COPIED = "DEEPSTEAM_PROXY_COPIED"
+PROXY_SCHEMES = ("http", "https", "all")
+T = TypeVar("T")
+
+
+def computer_proxies() -> dict[str, str] | None:
+    """The proxy in the Windows settings at this moment, or None where the learner's own environment names it.
+
+    Proxy programs switch the setting on when they start and off when they
+    end, so a copy from the start of DeepSteam leads nowhere later.
+    """
+    copied = os.environ.get(PROXY_COPIED) == "1" or not urlrequest.getproxies_environment()
+    if not copied or not hasattr(urlrequest, "getproxies_registry"):
+        return None
+    return {scheme: route for scheme, route in urlrequest.getproxies_registry().items()
+            if scheme in PROXY_SCHEMES and urlsplit(route).hostname}
+
+
+def proxy_variables(routes: dict[str, str]) -> dict[str, str]:
+    """The routes for libraries that read them from the environment. The bundled ones refuse to work with SOCKS."""
+    return {scheme.upper() + "_PROXY": route if (route := routes.get(scheme, "")).startswith("http") else ""
+            for scheme in PROXY_SCHEMES}
+
+
+def set_socks_aside() -> None:
+    """Move a SOCKS proxy of the learner's own environment to a name that only the way to the models reads.
+
+    With one in the environment the bundled httpx cannot make a client at all.
+    """
+    for scheme in PROXY_SCHEMES:
+        for name in (scheme.upper() + "_PROXY", scheme + "_proxy"):
+            if (route := os.environ.get(name, "")).startswith("socks"):
+                os.environ[f"DEEPSTEAM_{scheme.upper()}_PROXY"] = route
+                os.environ[name] = ""
+
+
+def take_over_proxies() -> None:
+    """Bring the environment of this process in line with the Windows setting."""
+    current = computer_proxies()
+    for name, route in proxy_variables(current).items() if current is not None else ():
+        if os.environ.get(name, "") != route:
+            os.environ[name] = route
+
+
+def follow_computer_proxies(every: float = 5.0) -> None:
+    """The same again and again, for a service that runs for hours."""
+    def look():
+        while True:
+            time.sleep(every)
+            take_over_proxies()
+
+    if computer_proxies() is not None:
+        threading.Thread(target=look, name="deepsteam-proxy", daemon=True).start()
+
+
+def when_released(operation: Callable[[], T]) -> T:
+    """Read or replace a file that a virus scan or a search index may hold.
+
+    Windows refuses both while another program has the file open. That lasts
+    milliseconds to a few seconds, and is no reason to lose a finished result.
+    """
+    for wait in HELD_FILE_WAITS:
+        try:
+            return operation()
+        except PermissionError:
+            time.sleep(wait)
+    return operation()
 
 
 def assert_plain_path(path: Path) -> Path:
@@ -107,13 +181,13 @@ class StoragePaths:
         # back to the registry. Capture effective routing first and carry only
         # otherwise-lost routes into this application's child environment.
         # These transient values are never logged, saved or applied globally.
-        effective_proxies = urlrequest.getproxies()
-        inherited_proxies = urlrequest.getproxies_environment()
+        current_proxies = computer_proxies()
         proxy_routes = {}
-        for scheme in ("http", "https", "all"):
-            route = effective_proxies.get(scheme)
-            if route and scheme not in inherited_proxies:
-                proxy_routes[scheme.upper() + "_PROXY"] = route
+        if current_proxies is not None:
+            # This process may hold a copy of an earlier setting: an empty route takes it back.
+            proxy_routes = {name: route for name, route in proxy_variables(current_proxies).items()
+                            if route or os.environ.get(name)}
+            proxy_routes[PROXY_COPIED] = "1"
         bypass_entries = []
         seen = set()
         for raw in (os.environ.get("NO_PROXY", ""), os.environ.get("no_proxy", ""),

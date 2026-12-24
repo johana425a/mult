@@ -1155,6 +1155,7 @@ async def run_pipeline(pipeline, context, stream):
     from deeptutor.agents.loop.agent_loop import LoopOutcome
     from deeptutor.multi_user.context import get_current_user
     from deeptutor.core.stream import StreamEvent, StreamEventType
+    from deeptutor.services.llm.patience import show_wait
     from integration.harness_execution import (ExecutionClient, selection_for_config, stable_task_key, TERMINAL,
                                                _resume_command, _transport_failure)
     from deeptutor.services.model_selection.runtime import resolved_model_snapshot
@@ -1459,7 +1460,19 @@ async def run_pipeline(pipeline, context, stream):
             if isinstance(card['metadata'].get('mastery_explain'), dict):
                 entry['mastery_explain_posted'] = True
 
+    told_wait = None
+
+    async def tell_wait(wait):
+        """The Host asks the provider again after a while (step_retry.mjs, model_connections.mjs)."""
+        nonlocal told_wait
+        if wait['until'] != told_wait:
+            told_wait = wait['until']
+            await show_wait(stream, told_wait / 1000 - time.time(),
+                limited=wait.get('code') in {'RATE_LIMIT', 'model_rate_or_quota_limit'})
+
     async def on_live(response):
+        if response.get('wait'):
+            await tell_wait(response['wait'])
         if not compacting and response.get('purpose') != 'compaction':
             answer = _answer_text(response.get('text'), compaction_summary, live=True)
             if entry.get('tool_result_pending') and answer.strip():
@@ -1583,6 +1596,9 @@ async def run_pipeline(pipeline, context, stream):
             # to save space. It is no new step, and it proves nothing new.
             return
         if typ == 'deliverables/presented' and entry.get('mastery_changed'):
+            return
+        if typ == 'llm/retry':
+            await tell_wait(event['wait'])
             return
         if typ.startswith('compaction/'):
             if typ in {'compaction/start', 'compaction/end'}:

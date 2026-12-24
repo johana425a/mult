@@ -357,7 +357,9 @@ function ReviewRow({
             {t('{{count}} practice questions are due', { count: review.question_count })}
           </p>
           <p className="mt-0.5 line-clamp-1 text-xs text-[var(--muted-foreground)]">
-            {[review.preview, where].filter(Boolean).join(' · ')}
+            <InlineMarkdown content={review.preview} />
+            {review.preview && where ? ' · ' : ''}
+            {where}
           </p>
         </div>
         <button

@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp, mkdir, writeFile, readFile} from 'node:fs/promises';
+import {mkdtemp, mkdir, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createExecutionTasks, executionTaskId} from '../execution_tasks.mjs';
 import {createTaskLedger} from '../task_ledger.mjs';
+import {openStateJournal} from '../state_files.mjs';
 
 const temporary = prefix => mkdtemp(join(process.env.DEEPSTEAM_HARNESS_TEST_ROOT || tmpdir(), prefix));
 const input = {owner:'owner', source:'reading', surface:'reading', task_key:'same', workspace_id:'workspace', text:'Read the source'};
@@ -22,10 +23,9 @@ test('T1 persisted cancellation windows remain cancelled through retry, get, reb
     const profile=await temporary('second-cancel-'), ws=workspace();
     const seed=await createExecutionTasks({profile,workspaces:ws,pollMs:1});
     const first=await seed.create({...input,interaction}); await seed.close();
-    const path=join(profile,'execution-tasks','tasks.json'), saved=JSON.parse(await readFile(path,'utf8'));
-    saved.tasks[first.task.id].status=status;
-    saved.cancellations[first.task.id]={owner:input.owner,cancelled_at:'2026-10-17T00:00:00Z'};
-    await writeFile(path,JSON.stringify(saved));
+    const saved=await openStateJournal(join(profile,'execution-tasks','tasks.jsonl')), {id}=first.task;
+    await saved.save([[id,{...saved.entries.get(id),status}],
+      ['cancelled:'+id,{owner:input.owner,cancelled_at:'2026-10-17T00:00:00Z'}]]);
     const nextWs=workspace(), next=await createExecutionTasks({profile,workspaces:nextWs,pollMs:1});
     try {
       assert.equal((await next.create({...input,interaction})).task.status,'cancelled',status);

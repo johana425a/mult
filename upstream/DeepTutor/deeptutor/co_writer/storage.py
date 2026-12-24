@@ -58,11 +58,12 @@ def _atomic_write_json(path: Path, payload: Any) -> None:
 
 
 def _read_json(path: Path) -> Any | None:
-    if not path.exists():
-        return None
+    """None when there is no document. One that cannot be read now raises OSError: it is not deleted."""
     try:
         return json.loads(read_text(path))
-    except (OSError, json.JSONDecodeError) as exc:
+    except FileNotFoundError:
+        return None
+    except ValueError as exc:
         logger.warning(f"Failed to read JSON {path}: {exc}")
         return None
 
@@ -142,7 +143,11 @@ class CoWriterStorage:
     def list_documents(self) -> list[CoWriterDocumentSummary]:
         summaries: list[CoWriterDocumentSummary] = []
         for doc_id in self.list_doc_ids():
-            doc = self.load_document(doc_id)
+            try:
+                doc = self.load_document(doc_id)
+            except OSError as exc:
+                logger.warning(f"Co-Writer document {doc_id} cannot be read now: {exc}")
+                continue
             if doc is None:
                 continue
             summaries.append(

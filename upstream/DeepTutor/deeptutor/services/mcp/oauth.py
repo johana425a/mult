@@ -42,6 +42,8 @@ import re
 import stat
 from typing import TYPE_CHECKING, Any
 
+from deeptutor.services.file_io import _atomic_replace, read_text
+
 if TYPE_CHECKING:  # pragma: no cover - import-time typing only
     import httpx
     from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
@@ -107,7 +109,7 @@ def _read(owner_id: str, server: str) -> dict[str, Any]:
     if not path.exists():
         return {}
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(read_text(path))
     except (OSError, json.JSONDecodeError):
         # A torn or hand-edited file reads as "not authorized", which sends the
         # account back through consent rather than failing every connect.
@@ -125,7 +127,7 @@ def _write(owner_id: str, server: str, data: dict[str, Any]) -> None:
             handle.flush()
             os.fsync(handle.fileno())
         os.chmod(tmp, stat.S_IRUSR | stat.S_IWUSR)
-        os.replace(tmp, path)
+        _atomic_replace(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
 

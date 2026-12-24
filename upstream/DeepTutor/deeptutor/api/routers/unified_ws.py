@@ -50,14 +50,18 @@ def _default_language() -> str:
 
 @router.websocket("/ws")
 async def unified_websocket(ws: WebSocket) -> None:
-    from deeptutor.api.routers.auth import ws_auth_failed, ws_require_auth
+    from deeptutor.api.routers.auth import enter_workspace, ws_auth_failed, ws_require_auth
     from deeptutor.app.container import get_application_container
     from deeptutor.multi_user.context import reset_current_user
 
-    user_token = await ws_require_auth(ws)
+    user_token = await ws_require_auth(ws, in_workspace=False)
     if user_token is ws_auth_failed:
         return
 
+    # The folder of the workspace can be on a drive that is not connected. A
+    # refused connection would say nothing: the page tried again and again and
+    # showed the question as being answered.
+    out_of_reach = enter_workspace(ws)
     await ws.accept()
     closed = False
     subscription_tasks: dict[str, asyncio.Task[None]] = {}
@@ -216,7 +220,7 @@ async def unified_websocket(ws: WebSocket) -> None:
         subscription_tasks[key] = asyncio.create_task(_forward())
 
     async def handle_command(raw: str) -> None:
-        nonlocal socket_language
+        nonlocal closed, out_of_reach, socket_language
         try:
             decoded = json.loads(raw)
         except json.JSONDecodeError:
@@ -245,6 +249,23 @@ async def unified_websocket(ws: WebSocket) -> None:
         )
 
         msg_type = msg.get("type")
+
+        if out_of_reach is not None:
+            out_of_reach = enter_workspace(ws)
+        if out_of_reach is not None and msg_type != "ping":
+            if msg_type not in {"message", "start_turn", "regenerate"}:
+                # A running answer is followed again once the folder is back.
+                closed = True
+                await ws.close(code=4004)
+                return
+            overrides = msg.get("overrides") if isinstance(msg.get("overrides"), dict) else {}
+            await send_rejection(
+                out_of_reach,
+                action="regenerate" if msg_type == "regenerate" else "start",
+                language=msg.get("language") or overrides.get("language") or socket_language,
+                session_id=str(msg.get("session_id") or ""),
+            )
+            return
 
         if msg_type in {"message", "start_turn"}:
             socket_language = msg.get("language") or socket_language

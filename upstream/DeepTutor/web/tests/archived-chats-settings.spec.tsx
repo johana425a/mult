@@ -6,6 +6,7 @@ import type { SessionSummary } from "@/lib/session-api";
 const fixture = vi.hoisted(() => ({
   sessions: [] as SessionSummary[],
   list: vi.fn(),
+  search: vi.fn(),
   remove: vi.fn(),
   organize: vi.fn(),
   push: vi.fn(),
@@ -25,6 +26,7 @@ vi.mock("@/context/AppShellContext", () => ({
 vi.mock("@/lib/session-api", async importOriginal => ({
   ...(await importOriginal<typeof import("@/lib/session-api")>()),
   listAllSessions: (...args: unknown[]) => fixture.list(...args),
+  searchAllSessions: (...args: unknown[]) => fixture.search(...args),
   deleteSession: (...args: unknown[]) => fixture.remove(...args),
   updateSessionOrganization: (...args: unknown[]) => fixture.organize(...args),
 }));
@@ -57,6 +59,7 @@ beforeEach(() => {
     ...row,
   }));
   fixture.list.mockImplementation(async () => [...fixture.sessions]);
+  fixture.search.mockImplementation(async () => []);
   fixture.remove.mockImplementation(async (id: string) => {
     fixture.sessions = fixture.sessions.filter((row) => row.session_id !== id);
   });
@@ -134,4 +137,22 @@ it("restores a record in its originating workspace from the account-wide archive
   fireEvent.change(screen.getByRole("textbox", { name: "Search archived chats" }), { target: { value: "algebra" } });
   fireEvent.click(screen.getByRole("button", { name: "Unarchive" }));
   await waitFor(() => expect(fixture.organize).toHaveBeenCalledWith("archive-a", { archived: false }, "ws_other"));
+});
+
+it("finds an archived chat by what was said in it", async () => {
+  // The list carries only the beginning of the last answer.
+  fixture.search.mockImplementation(async () => [fixture.sessions[2]]);
+  render(<ArchivedChatsSettingsSection />);
+  await screen.findByText("Archived algebra");
+  const box = screen.getByRole("textbox", { name: "Search archived chats" });
+  fireEvent.change(box, { target: { value: "Michaelis" } });
+  await screen.findByText("Archived geometry");
+  expect(screen.queryByText("Archived algebra")).toBeNull();
+  expect(screen.queryByText("Active chat")).toBeNull();
+  expect(fixture.search.mock.calls[0][0]).toBe("Michaelis");
+
+  fixture.search.mockImplementation(async () => { throw new Error("offline"); });
+  fireEvent.change(box, { target: { value: "algebra" } });
+  await screen.findByText("Archived algebra");
+  await screen.findByText("Could not search chat history. Try again.");
 });

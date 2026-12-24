@@ -66,6 +66,8 @@ class TurnRuntimeContext:
     # DeepSteam (ADR 0098): reads the finished answer once more. It runs after
     # DONE and gives the text to put below the answer, or nothing.
     second_reading: Callable[[], Awaitable[str | None]] | None = None
+    # The learner attached a picture to this very question.
+    asks_about_picture: bool = False
 
 
 @dataclass

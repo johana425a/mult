@@ -23,6 +23,9 @@ from typing import TYPE_CHECKING, Any
 import uuid
 
 from deeptutor.multi_user.context import get_current_user
+from deeptutor.services.database_rescue import noticing_damage, prepared
+from deeptutor.services.file_io import open_database
+from deeptutor.services.workspace.identity import carried_workspace_id, folder_name
 from deeptutor.services.workspace.models import WorkspaceBinding, WorkspaceError
 from deeptutor.utils.secret_files import ensure_private_directory
 
@@ -150,15 +153,26 @@ class WorkspaceCatalogMixin:
     def _catalog_connection(self):
         path = self._catalog_file()
         ensure_private_directory(path.parent)
-        conn = sqlite3.connect(path, timeout=30)
+        conn: sqlite3.Connection | None = None
+
+        def connect() -> None:
+            nonlocal conn
+            conn = open_database(path, timeout=30)
+            try:
+                conn.execute(
+                    "CREATE TABLE IF NOT EXISTS workspaces (id TEXT PRIMARY KEY, payload TEXT NOT NULL)"
+                )
+                conn.execute(
+                    "CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+                )
+            except BaseException:
+                conn.close()
+                raise
+
+        prepared(path, connect, "workspaces")
+        assert conn is not None
         try:
-            conn.execute(
-                "CREATE TABLE IF NOT EXISTS workspaces (id TEXT PRIMARY KEY, payload TEXT NOT NULL)"
-            )
-            conn.execute(
-                "CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
-            )
-            with conn:
+            with noticing_damage(path), conn:
                 yield conn
         finally:
             changed = conn.total_changes
@@ -213,6 +227,7 @@ class WorkspaceCatalogMixin:
                 "INSERT INTO workspaces VALUES (?, ?)",
                 (row["workspace_id"], json.dumps(row, ensure_ascii=False)),
             )
+            self._forget_former_place(conn, Path(row["path"]))
         return row
 
     def _registered_binding(self, row: dict[str, Any]) -> WorkspaceBinding:
@@ -423,7 +438,11 @@ class WorkspaceCatalogMixin:
         root = Path(path).expanduser().resolve() if path else self._managed_root() / workspace_id
         self._assert_allowed_root(root)
         if path:
-            if root in self._retired_paths():
+            moved = self._retired_paths().get(root)
+            # The app leaves a copy behind when it moves a workspace. A folder
+            # that the learner moved leaves nothing: another may take its place.
+            vacated = moved and str(root) in moved.get("vacated_paths", [])
+            if moved and not vacated and Path(moved["path"]).is_dir():
                 raise WorkspaceError("This workspace moved. Open its new location to continue.")
             if not root.is_dir():
                 raise WorkspaceError("The selected workspace folder does not exist.")
@@ -435,6 +454,15 @@ class WorkspaceCatalogMixin:
                 return self.update_workspace(
                     row["workspace_id"], name=name, archived=False, resources=resources
                 )
+        if path and (carried := carried_workspace_id(root)):
+            former = next((row for row in self._catalog() if row["workspace_id"] == carried), None)
+            if former is None and not self._is_registered(carried):
+                # From another computer, or from before the app was installed anew.
+                workspace_id = carried
+            elif former and former["kind"] == "workspace" and not Path(former["path"]).is_dir():
+                self._ensure_ready(WorkspaceBinding(carried, root, name))
+                self._follow_folder(carried, root, name)
+                return self.update_workspace(carried, archived=False, resources=resources)
         binding = WorkspaceBinding(workspace_id, root, name)
         self._ensure_ready(binding)
         saved = self._save_registration(
@@ -455,6 +483,52 @@ class WorkspaceCatalogMixin:
         return next(
             row for row in self.list_workspaces() if row["workspace_id"] == saved["workspace_id"]
         )
+
+    def _is_registered(self, workspace_id: str) -> bool:
+        """Also for another account of this installation."""
+        with self._catalog_connection() as conn:
+            return bool(
+                conn.execute("SELECT 1 FROM workspaces WHERE id = ?", (workspace_id,)).fetchone()
+            )
+
+    def _follow_folder(self, workspace_id: str, root: Path, name: str) -> None:
+        """The folder of a registered workspace was moved outside the app."""
+        with self._catalog_connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = json.loads(
+                conn.execute(
+                    "SELECT payload FROM workspaces WHERE id = ?", (workspace_id,)
+                ).fetchone()[0]
+            )
+            before = row["path"]
+            # A folder is offered under its own name: that must not undo a chosen one.
+            if name != folder_name(root)[:100] or row["display_name"] == folder_name(before)[:100]:
+                row["display_name"] = name
+            row.update(
+                path=str(root),
+                follows_root=False,
+                previous_paths=[*row.get("previous_paths", []), before],
+                vacated_paths=[*row.get("vacated_paths", []), before],
+            )
+            conn.execute(
+                "UPDATE workspaces SET payload = ? WHERE id = ?",
+                (json.dumps(row, ensure_ascii=False), workspace_id),
+            )
+            self._forget_former_place(conn, root)
+
+    @staticmethod
+    def _forget_former_place(conn: sqlite3.Connection, root: Path) -> None:
+        """A workspace lies at *root* now, so the place no longer stands for an earlier one."""
+        for workspace_id, payload in conn.execute("SELECT id, payload FROM workspaces").fetchall():
+            row = json.loads(payload)
+            if str(root) not in row.get("previous_paths", []):
+                continue
+            for key in ("previous_paths", "vacated_paths"):
+                row[key] = [path for path in row.get(key, []) if path != str(root)]
+            conn.execute(
+                "UPDATE workspaces SET payload = ? WHERE id = ?",
+                (json.dumps(row, ensure_ascii=False), workspace_id),
+            )
 
     def update_workspace(
         self,

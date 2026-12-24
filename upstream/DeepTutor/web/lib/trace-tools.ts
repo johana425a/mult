@@ -236,7 +236,42 @@ export const TOOL_VERBS: Record<string, string> = {
   run_setup_job: "Running the setup",
   manage_extension: "Managing extensions",
   manage_repair: "Managing repairs",
+  // The windows of the computer
+  cua_driver_native__list_apps: "Looking for a window",
+  cua_driver_native__list_windows: "Looking for a window",
+  cua_driver_native__get_window_state: "Looking at a window",
+  cua_driver_native__verify_state: "Looking at a window",
+  cua_driver_native__zoom: "Looking at a window",
+  cua_driver_native__get_desktop_state: "Looking at the screen",
+  cua_driver_native__get_screen_size: "Looking at the screen",
+  cua_driver_native__launch_app: "Opening a program",
+  cua_driver_native__bring_to_front: "Arranging a window",
+  cua_driver_native__set_window_frame: "Arranging a window",
+  cua_driver_native__invoke_menu: "Choosing from a menu",
+  cua_driver_native__click: "Clicking in a window",
+  cua_driver_native__double_click: "Clicking in a window",
+  cua_driver_native__right_click: "Clicking in a window",
+  cua_driver_native__drag: "Dragging in a window",
+  cua_driver_native__scroll: "Scrolling a window",
+  cua_driver_native__type_text: "Typing into a window",
+  cua_driver_native__set_value: "Typing into a window",
+  cua_driver_native__press_key: "Pressing keys",
+  cua_driver_native__hotkey: "Pressing keys",
+  cua_driver_native__clipboard_read: "Reading the clipboard",
+  cua_driver_native__clipboard_write: "Writing to the clipboard",
 };
+
+/** The browser that the agent opens for itself, not the learner's own. */
+const OWN_BROWSER = "mcp__playwright-mcp__browser_";
+
+/** What was done in a window, in the few words that fit the row. */
+function windowDetail(args: Record<string, unknown> | undefined): string | null {
+  const keys = args?.keys ?? args?.path;
+  const value = Array.isArray(keys)
+    ? keys.join(args?.keys ? "+" : " › ")
+    : args?.text ?? args?.value ?? args?.key ?? args?.name;
+  return typeof value === "string" && value.trim() ? clipLabel(value, 48) : null;
+}
 
 /** Note apps connected by the learner. Their tools all start with one prefix. */
 const NOTE_APPS: Array<[prefix: string, name: string]> = [
@@ -255,6 +290,10 @@ export function describeKnownTool(
   args: Record<string, unknown> | undefined,
   t: (key: string, opts?: Record<string, unknown>) => string,
 ): { verb: string; chip: string | null; mono: boolean } | null {
+  if (toolName.startsWith(OWN_BROWSER)) {
+    const url = typeof args?.url === "string" ? args.url.trim() : "";
+    return { verb: t("Using the browser"), chip: clipLabel(url, 48) || null, mono: false };
+  }
   const app = NOTE_APPS.find(([prefix]) => toolName.startsWith(prefix));
   const verb = app
     ? t("Using {{service}}", { service: app[1] })
@@ -262,6 +301,7 @@ export function describeKnownTool(
       ? t(TOOL_VERBS[toolName])
       : null;
   if (!verb) return null;
+  if (toolName.startsWith("cua_driver_native__")) return { verb, chip: windowDetail(args), mono: false };
   if (toolName === "calculate" && Array.isArray(args?.steps)) {
     // The last step is what the tutor wanted to know.
     return { verb, chip: clipLabel(String(args.steps.at(-1) ?? "").trim(), 48) || null, mono: true };

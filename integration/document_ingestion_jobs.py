@@ -21,7 +21,7 @@ import uuid
 
 from integration.document_jobs import DocumentJobs, ROOT, _atomic_json, _dump, child_environment, failure
 from integration import shared_document_extraction as shared
-from scripts.storage_paths import assert_plain_path
+from scripts.storage_paths import assert_plain_path, when_released
 
 MAX_OUTPUT = 128 * 1024 * 1024
 
@@ -64,7 +64,7 @@ class DocumentIngestions:
                 with temporary.open('rb') as stream:
                     if hashlib.file_digest(stream, 'sha256').hexdigest() != digest:
                         raise ValueError('document_source_changed')
-                os.replace(temporary, retained)
+                when_released(lambda: os.replace(temporary, retained))
             finally:
                 temporary.unlink(missing_ok=True)
         options = {'include_assets': bool(include_assets)}

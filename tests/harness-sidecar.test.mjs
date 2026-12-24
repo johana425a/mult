@@ -2,12 +2,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
-import { mkdtemp, mkdir, readFile, realpath, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createExecutionTasks } from '../integration/harness/execution_tasks.mjs';
 import { harnessReasoning, reasoningDeclaration } from '../integration/harness/execution_errors.mjs';
+import { openStateJournal } from '../integration/harness/state_files.mjs';
 
 // Windows distributions install the pinned dependencies in runtime/harness.
 // Exercise the edited source without modifying the installed dependency tree.
@@ -343,14 +344,15 @@ test('official agent loop uses a single frozen direct route, current tools, cont
   assert.ok(requests[5].messages.flatMap(message => message.content).some(block => block.type === 'image'));
   assert.match(JSON.stringify(requests[6].messages), /disabled for the current interaction/);
   assert.equal(probes,0);
-  const saved = await readFile(join(profile,'workspace-model-selections.json'),'utf8');
+  const savedStates = async () => JSON.stringify([...(await openStateJournal(join(profile,'workspace-model-selections.jsonl'))).entries]);
+  const saved = await savedStates();
   assert.doesNotMatch(saved,/fixture-key|fixture-account/);
   const bad = {text:'Invalid',access_level:'workspace',llm_selection:{profile_id:'fixture',model_id:'dsroute_fixture',reasoning_effort:'low'}};
   await assert.rejects(host.workspaces.turn(first, {...bad,task_context:{expected_model:{configuration_revision:'other'}}}),
     {code:'workspace_model_configuration_changed'});
   await assert.rejects(host.workspaces.turn(first, {...bad,task_context:{interaction:{surface:'unexpected'}}}),
     /Invalid interaction surface/);
-  assert.equal(await readFile(join(profile,'workspace-model-selections.json'),'utf8'),saved);
+  assert.equal(await savedStates(),saved);
   assert.equal(requests.length,7);
   // A gateway call has no Agent instance. The account event must still end
   // the live request without affecting an API-key call or a later login.

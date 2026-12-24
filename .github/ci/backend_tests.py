@@ -153,7 +153,9 @@ def run_files(args, files: list[Path], env: dict, title: str, command) -> None:
         (out / (rel.replace('/', '__') + '.log')).write_text(output, 'utf-8')
         wb.log(f'{status.upper():4} {rel} exit={code} tests={counts["tests"]} '
                f'fail={counts["failures"]} err={counts["errors"]} skip={counts["skipped"]} {seconds}s')
-        if status == 'fail':
+        if args.paths:  # Files named by hand: their whole output, passed or not.
+            print(output[-200_000:], flush=True)
+        elif status == 'fail':
             print(output[-6000:], flush=True)
     totals = {key: sum(row[key] for row in rows) for key in ('tests', 'failures', 'errors', 'skipped')}
     failing = [row['file'] for row in rows if row['status'] == 'fail']

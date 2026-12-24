@@ -674,6 +674,9 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   >([]);
   const [taskKinds, setTaskKinds] = useState<TaskKindInfo[]>([]);
   const [storedDraft, setStoredDraft] = useState<StoredDraft | null>(null);
+  // The live catalog that the draft was made from. The server compares the two,
+  // so that applying does not undo what was changed elsewhere meanwhile.
+  const draftBase = useRef<Catalog | null>(null);
   // Signature of the envelope as last written to the draft store.
   const [savedSignature, setSavedSignature] = useState<string | null>(null);
   const [draftRevision, setDraftRevision] = useState(0);
@@ -781,6 +784,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       if (payload.catalog) {
         setCatalog(payload.catalog);
         setDraft(cloneCatalog(payload.catalog));
+        draftBase.current = payload.catalog;
         setCatalogEditable(true);
       } else {
         setCatalogEditable(false);
@@ -1495,6 +1499,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   const draftEnvelope = useCallback(
     () => ({
       catalog: catalogEditable ? draft : null,
+      base: catalogEditable ? draftBase.current : null,
       extensions: Object.fromEntries(pendingRef.current.entries()),
     }),
     [catalogEditable, draft],
@@ -1778,6 +1783,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
           throw new Error("Missing catalog in apply response");
         setCatalog(payload.catalog);
         setDraft(cloneCatalog(payload.catalog));
+        draftBase.current = payload.catalog;
         setModelTests((current) => carryModelTests(current, draft, payload.catalog));
         invalidateLLMOptionsCache();
         try {
@@ -1876,6 +1882,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       setStoredDraft(null);
       setSavedSignature(null);
       setDraft(cloneCatalog(catalog));
+      draftBase.current = catalog;
       setToast(t("Draft discarded"));
       // Pages holding their own copy of a discarded payload have to re-read.
       setDraftRevision((value) => value + 1);

@@ -1,7 +1,8 @@
 /** The four rules of the one scheduler (ADR 0104), with work that has no content. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile, readdir, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createSeats, SEAT_NEEDED } from '../background_seats.mjs';
 import { defineWork } from '../background_runner.mjs';
@@ -273,8 +274,9 @@ test('rule 3: "next" goes before "background" in the queue, and a raised one mov
 test('rule 3: work the learner now waits for passes the others, for data and for the model', async () => {
   const h = await host({ describe: () => ({ limit: 2 }), slots: { next: 4, background: 9 } }), order = [];
   let letGo, held = new Promise(resolve => { letGo = resolve; });
-  h.model.reply = async () => { await held; };
-  defineWork(h.ledger, 'plain', { steps: () => [{ key: 'a' }], product: ({ result }) => result('a'), run: async (one, { input, ask }) => { await ask('q', input, { connection: 'cloud' }); order.push(input.n); return 1; } });
+  // The order in which the model is asked. Which answer is on the disk first is up to the disk.
+  h.model.reply = async ({ n }) => { order.push(n); await held; };
+  defineWork(h.ledger, 'plain', { steps: () => [{ key: 'a' }], product: ({ result }) => result('a'), run: async (one, { input, ask }) => { await ask('q', input, { connection: 'cloud' }); return 1; } });
   const ask = (n, more) => h.ledger.request({ workspace: 'home', key: 'k' + n, kind: 'plain', input: { n }, wanted_by: 'x', ...more });
   // For the model: three want one free seat, the last one gets a reader.
   const works = [await ask(1), await ask(2), await ask(3)];
@@ -350,6 +352,15 @@ test('rule 3: a refusal that counts requests at one time teaches the limit, and 
   await seats.acquire('c');
   assert.deepEqual(cut.at(-1), ['third', SEAT_NEEDED, true]);
   clearInterval(alive);
+});
+
+test('rule 3: a clock that was put back does not keep the work behind waiting after a chat', async () => {
+  const clock = movableClock(), seats = createSeats({ clock, describe: () => ({ local: true }) });
+  (await seats.acquire('c')).release('answered');
+  clock.move(-86_400_000);
+  let got = null; void seats.acquire('c', { priority: 'background', what: 'w' }).then(seat => { got = seat; });
+  await delay(5);
+  assert.ok(got);
 });
 
 test('rule 3: what a refusal has taught is forgotten after an hour, and when the key is changed', async () => {
@@ -549,12 +560,13 @@ test('a step that takes the app down each time fails after three starts instead 
   const directory = await folder(), states = [];
   let h, id;
   for (let start = 0; start < 5; start++) {
+    let began = false;
     h = await host({ directory });
-    defineWork(h.ledger, 'plain', { steps: () => [{ key: 'good' }, { key: 'deadly' }], product: ({ result }) => result('good'), run: one => one.key === 'good' ? 1 : new Promise(() => {}) });
+    defineWork(h.ledger, 'plain', { steps: () => [{ key: 'good' }, { key: 'deadly' }], product: ({ result }) => result('good'),
+      run: one => { if (one.key === 'good') return 1; began = true; return new Promise(() => {}); } });
     ({ id } = await h.ledger.request({ workspace: 'home', key: 'k', kind: 'plain', wanted_by: 'x' }));
-    await until(() => ['partial', 'failed'].includes(h.state(id)) || h.ledger.get(id).steps[1]?.state === 'running');
-    states.push(h.state(id));
-    await delay(20); // The Host is dropped without a close, as in a crash.
+    await until(() => ['partial', 'failed'].includes(h.state(id)) || began);
+    states.push(h.state(id)); // The Host is dropped without a close, as in a crash.
   }
   assert.deepEqual(states, ['running', 'running', 'running', 'partial', 'partial']);
   assert.equal(h.ledger.get(id).reason.name, 'WORK_STEP_ENDED_APP');
@@ -565,9 +577,10 @@ test('a step with an effect outside is not repeated after a crash; the learner s
   for (const [answer, runs] of [['done', 0], ['again', 1]]) {
     const spec = { workspace: 'home', key: 'send-' + answer, kind: 'plain', wanted_by: 'x' };
     const open = async run => { const h = await host({ directory }); defineWork(h.ledger, 'plain', { steps: () => [{ key: 'send', title: 'Send the mail', effect: true }, { key: 'note', needs: ['send'] }], product: ({ result }) => result('note'), run }); return h; };
-    const first = await open(() => new Promise(() => {}));
+    let began = false;
+    const first = await open(() => { began = true; return new Promise(() => {}); });
     const { id } = await first.ledger.request(spec);
-    await until(() => first.ledger.get(id).steps[0]?.state === 'running'); await delay(20);
+    await until(() => began);
     let sent = 0;
     const second = await open(one => { if (one.key === 'send') sent++; return 1; });
     const waiting = await second.reaches(id, 'waiting');
@@ -620,6 +633,35 @@ test('work that runs every day does not keep the files of every day', async () =
   for (let n = 0; n < 100 && (names = (await readdir(join(h.directory, id))).sort()).length > 3; n++) await delay(50);
   assert.deepEqual(names.map(name => name.split('-')[0]), ['answer', 'step', 'work.json']);
   assert.deepEqual(h.ledger.get(id).model_calls, { asked: 1, answered: 1 });
+  await h.ledger.close();
+});
+
+test('an answer that the disk did not take at once is not written after its work has gone on', async () => {
+  const h = await host({ tickMs: 5 });
+  defineWork(h.ledger, 'daily', { steps: ({ input }) => [{ key: 'day-' + input.day }], product: ({ input, result }) => result('day-' + input.day), run: async (one, { ask }) => (await ask('q', { one: one.key }, { connection: 'cloud' })).text });
+  const names = async id => (await readdir(join(h.directory, id))).map(name => name.split('-')[0]).sort();
+  const day = async n => { const { id } = await h.ledger.request({ workspace: 'home', key: 'daily', kind: 'daily', input: { day: n }, occurrence: n, wanted_by: 'x' }); await until(() => h.state(id) === 'done' && h.ledger.get(id).round === n); await h.ledger.settled(id); return id; };
+  const id = await day(1);
+  // While the model answers, a folder takes the name of the second answer, so no write of it succeeds.
+  const key = createHash('sha256').update(JSON.stringify(['day-2', 'q', { one: 'day-2' }])).digest('hex').slice(0, 32);
+  const taken = join(h.directory, id, 'answer-' + key + '.json');
+  h.model.reply = async request => { if (request.one === 'day-2') await mkdir(join(taken, 'held'), { recursive: true }); };
+  await day(2); await day(3);
+  assert.deepEqual(await names(id), ['answer', 'answer', 'step', 'work.json']);
+  await rm(taken, { recursive: true }); await delay(100);
+  assert.deepEqual(await names(id), ['answer', 'step', 'work.json']);
+  await h.ledger.close();
+});
+
+test('an old file that cannot be removed does not keep the others', async () => {
+  const h = await host(), names = async id => (await readdir(join(h.directory, id))).sort().map(name => name.split('-')[0]);
+  defineWork(h.ledger, 'daily', { steps: ({ input }) => [{ key: 'day-' + input.day }], product: ({ input, result }) => result('day-' + input.day), run: async one => one.key });
+  const day = async n => { const { id } = await h.ledger.request({ workspace: 'home', key: 'daily', kind: 'daily', input: { day: n }, occurrence: n, wanted_by: 'x' }); await until(() => h.state(id) === 'done' && h.ledger.get(id).round === n); await h.ledger.settled(id); return id; };
+  const id = await day(1);
+  // Comes first in the list, and is a folder with something in it: no removal of a file succeeds.
+  await mkdir(join(h.directory, id, 'answer-' + '0'.repeat(32) + '.json', 'held'), { recursive: true });
+  await day(2);
+  assert.deepEqual(await names(id), ['answer', 'step', 'work.json']);
   await h.ledger.close();
 });
 

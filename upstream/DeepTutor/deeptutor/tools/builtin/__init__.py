@@ -584,7 +584,7 @@ class PaperSearchToolWrapper(_PromptHintsMixin, BaseTool):
                 ToolParameter(
                     name="years_limit",
                     type="integer",
-                    description="Only include preprints from the last N years.",
+                    description="Only include preprints from the last N years; 0 for any year.",
                     required=False,
                     default=3,
                 ),
@@ -602,23 +602,28 @@ class PaperSearchToolWrapper(_PromptHintsMixin, BaseTool):
     async def execute(self, **kwargs: Any) -> ToolResult:
         from deeptutor.tools.paper_search_tool import ArxivSearchTool
 
+        years = kwargs.get("years_limit", 3)
         try:
             papers = await ArxivSearchTool().search_papers(
                 query=kwargs.get("query", ""),
                 max_results=kwargs.get("max_results", 3),
-                years_limit=kwargs.get("years_limit", 3),
+                years_limit=years,
                 sort_by=kwargs.get("sort_by", "relevance"),
             )
-        except Exception:
+        except Exception as exc:
             return ToolResult(
-                content="arXiv search is temporarily unavailable (rate-limited or network error). Please try again later.",
+                content=f"arXiv was not searched ({exc}). This does not mean that there are no such "
+                "papers. Say that the search failed, or use another source.",
                 sources=[],
                 metadata={"provider": "arxiv", "papers": [], "error": True},
                 success=False,
             )
         if not papers:
             return ToolResult(
-                content="No arXiv preprints found for this query.",
+                content="No arXiv preprints found for this query."
+                if not years
+                else f"No arXiv preprints of the last {years} years found for this query. Older ones "
+                "were not counted: search again with years_limit 0 for any year.",
                 sources=[],
                 metadata={"provider": "arxiv", "papers": []},
             )
@@ -774,11 +779,6 @@ class ZoteroSearchToolWrapper(_PromptHintsMixin, BaseTool):
 class GeoGebraAnalysisTool(_PromptHintsMixin, BaseTool):
     """Analyze a math-problem image and generate GeoGebra visualization commands."""
 
-    # Ceiling on a single vision analysis call (see the timeout branch in
-    # ``execute``). Reasoning VL models legitimately take minutes on hard
-    # figures; this only guards against provider stalls.
-    _VISION_ANALYSIS_TIMEOUT_S = 240
-
     def get_definition(self) -> ToolDefinition:
         return ToolDefinition(
             name="geogebra_analysis",
@@ -806,6 +806,7 @@ class GeoGebraAnalysisTool(_PromptHintsMixin, BaseTool):
     async def execute(self, **kwargs: Any) -> ToolResult:
         from deeptutor.agents.vision_solver.vision_solver_agent import VisionSolverAgent
         from deeptutor.services.llm.config import get_llm_config
+        from deeptutor.services.llm.patience import LEARNER_WAITS_S, while_it_writes
 
         question = kwargs.get("question", "")
         image_base64 = kwargs.get("image_base64", "")
@@ -834,26 +835,18 @@ class GeoGebraAnalysisTool(_PromptHintsMixin, BaseTool):
         )
 
         try:
-            # Bound the vision call: reasoning models (e.g. Qwen3-VL-*-Thinking)
-            # can take minutes on hard figures, but an unbounded await would
-            # hang the whole turn if the provider stalls. 240s covers long
-            # thinking while still failing loudly instead of silently.
-            result = await asyncio.wait_for(
-                agent.process(
+            # DeepSteam: reasoning models (e.g. Qwen3-VL-*-Thinking) can take
+            # minutes on hard figures. The time counts from the last word.
+            async with while_it_writes(LEARNER_WAITS_S):
+                result = await agent.process(
                     question_text=question,
                     image_base64=image_base64,
-                ),
-                timeout=self._VISION_ANALYSIS_TIMEOUT_S,
-            )
+                )
         except asyncio.TimeoutError:
-            logger.warning(
-                "geogebra analysis timed out after %ss",
-                self._VISION_ANALYSIS_TIMEOUT_S,
-            )
+            logger.warning("geogebra analysis: no word for %ss", LEARNER_WAITS_S)
             return ToolResult(
                 content=(
-                    f"Vision analysis timed out after {self._VISION_ANALYSIS_TIMEOUT_S}s "
-                    "(the multimodal model is slow or unresponsive). "
+                    f"The model that looks at the figure said nothing for {LEARNER_WAITS_S:g} s. "
                     "Tell the user to retry, or describe the figure in text."
                 ),
                 success=False,

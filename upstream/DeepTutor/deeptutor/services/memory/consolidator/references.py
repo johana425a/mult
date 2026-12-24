@@ -23,7 +23,7 @@ import re
 from typing import Iterable, Iterator
 
 from deeptutor.services.memory.document import Document, Entry
-from deeptutor.services.memory.ids import is_entry_id, is_valid_ref
+from deeptutor.services.memory.ids import is_by_hand, is_entry_id, is_valid_ref
 from deeptutor.services.memory.snapshot.entity import Entity
 
 logger = logging.getLogger(__name__)
@@ -258,6 +258,14 @@ def l2_entries_in_span(
 # ── Audit-mode helpers ──────────────────────────────────────────────────
 
 
+def _no_sources(entry: Entry) -> str:
+    return (
+        "  sources: (written by the learner: leave it as it is)"
+        if is_by_hand(entry.id)
+        else "  sources: (none)"
+    )
+
+
 def annotate_l2_line_with_evidence(
     line_number: int,
     entry: Entry,
@@ -276,7 +284,7 @@ def annotate_l2_line_with_evidence(
         f"  section: {entry.section}",
     ]
     if not entry.refs:
-        lines.append("  sources: (none)")
+        lines.append(_no_sources(entry))
         return "\n".join(lines)
     lines.append(f"  sources ({len(entry.refs)}):")
     for ref in entry.refs:
@@ -307,7 +315,7 @@ def annotate_l3_line_with_evidence(
         f"  section: {entry.section}",
     ]
     if not entry.refs:
-        lines.append("  sources: (none)")
+        lines.append(_no_sources(entry))
         return "\n".join(lines)
     lines.append(f"  sources ({len(entry.refs)}):")
     for ref in entry.refs:

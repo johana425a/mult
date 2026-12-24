@@ -45,9 +45,10 @@ from deeptutor.services.config.runtime_settings import (
     CHAT_ATTACHMENT_CHARS_RANGE,
     CHAT_ATTACHMENT_MAX_FILE_MB_RANGE,
     CHAT_ATTACHMENT_MAX_TOTAL_MB_RANGE,
-    compute_ws_max_size,
+    get_ws_max_size,
 )
 from deeptutor.services.config.settings_draft import (
+    draft_on_live,
     get_settings_draft_service,
     is_empty_draft,
     merge_draft_secrets,
@@ -309,6 +310,8 @@ class SettingsDraftPayload(BaseModel):
     """The unapplied settings envelope, as the settings UI holds it."""
 
     catalog: dict[str, Any] | None = None
+    # The live catalog that this one was made from.
+    base: dict[str, Any] | None = None
     # Opaque per-page state, keyed by the string the page registers with.
     extensions: dict[str, Any] = Field(default_factory=dict)
 
@@ -1076,7 +1079,6 @@ def _chat_attachments_payload() -> dict[str, Any]:
     service = get_runtime_settings_service()
     stored = service.load_system(include_process_overrides=False)
     effective = service.load_system(include_process_overrides=True)
-    max_total_bytes = int(effective["chat_attachment_max_total_mb"]) * 1024 * 1024
     return {
         "settings": {
             "max_file_mb": stored["chat_attachment_max_file_mb"],
@@ -1086,20 +1088,16 @@ def _chat_attachments_payload() -> dict[str, Any]:
         },
         "effective": {
             "max_file_bytes": int(effective["chat_attachment_max_file_mb"]) * 1024 * 1024,
-            "max_total_bytes": max_total_bytes,
+            "max_total_bytes": int(effective["chat_attachment_max_total_mb"]) * 1024 * 1024,
             "max_chars_per_doc": effective["chat_attachment_max_chars_per_doc"],
             "max_chars_total": effective["chat_attachment_max_chars_total"],
-            "ws_max_size": compute_ws_max_size(max_total_bytes),
+            "ws_max_size": get_ws_max_size(),
         },
         "bounds": {
             "max_file_mb": list(CHAT_ATTACHMENT_MAX_FILE_MB_RANGE),
             "max_total_mb": list(CHAT_ATTACHMENT_MAX_TOTAL_MB_RANGE),
             "chars": list(CHAT_ATTACHMENT_CHARS_RANGE),
         },
-        # Size caps and char budgets are re-read on every message, but the WS
-        # frame ceiling is fixed at process start — uploads bigger than the
-        # old ceiling need a backend restart to actually go through.
-        "restart_required_for_larger_uploads": True,
     }
 
 
@@ -1881,6 +1879,7 @@ async def get_settings_draft():
     draft = get_settings_draft_service().load()
     if is_empty_draft(draft):
         return {"draft": None}
+    draft["catalog"] = draft_on_live(draft, get_model_catalog_service().load())
     return {"draft": redact_draft(draft)}
 
 
@@ -1924,12 +1923,7 @@ async def apply_catalog(payload: CatalogPayload | None = None):
     if payload is not None:
         proposed = restore_catalog_secrets(payload.catalog, current)
     else:
-        draft_catalog = draft_service.load().get("catalog")
-        proposed = (
-            restore_catalog_secrets(draft_catalog, current)
-            if isinstance(draft_catalog, dict)
-            else current
-        )
+        proposed = draft_on_live(draft_service.load(), current) or current
     catalog = reconcile_codex_catalog_update(current, proposed)
     with _runtime_catalog_write():
         applied = service.apply(catalog)
@@ -1962,9 +1956,10 @@ async def test_provider_connection(payload: ProviderProbePayload):
         resolved = restore_catalog_secrets(proposed, source)["services"][payload.service][
             "profiles"
         ][0]
+    from deeptutor.services.config.provider_runtime import address_as_pasted, key_as_pasted
     from deeptutor.services.keypool import primary_api_key
 
-    key = primary_api_key(resolved.get("api_key"))
+    key = key_as_pasted(primary_api_key(resolved.get("api_key"))) or None
     headers = resolved.get("extra_headers") or {}
     if isinstance(headers, str):
         try:
@@ -1983,7 +1978,7 @@ async def test_provider_connection(payload: ProviderProbePayload):
         )
     if payload.service == "search":
         return await probe_search_provider(
-            payload.binding, payload.base_url, key, proxy=payload.proxy
+            payload.binding, address_as_pasted(payload.base_url), key, proxy=payload.proxy
         )
     return await probe_provider(
         payload.binding, payload.base_url, key, payload.api_format, headers, payload.api_version
@@ -1999,10 +1994,11 @@ async def fetch_models_from_provider(payload: FetchModelsPayload):
     not the profile's API key or base URL.
     """
     _require_settings_admin()
+    from deeptutor.services.config.provider_runtime import chat_address, key_as_pasted
     from deeptutor.services.llm.factory import fetch_models as fetch_llm_models
     from deeptutor.services.provider_registry import canonical_provider_name
 
-    base_url = (payload.base_url or "").strip()
+    base_url = chat_address(payload.base_url)
     binding = (payload.binding or "").strip().lower() or "openai"
     is_copilot = canonical_provider_name(binding) == "github_copilot"
     if not base_url and binding != "codebuddy" and not is_copilot:
@@ -2025,6 +2021,8 @@ async def fetch_models_from_provider(payload: FetchModelsPayload):
             api_key = profile.get("api_key") if profile else None
         if not api_format and profile:
             api_format = str(profile.get("api_format") or "")
+    if isinstance(api_key, str):
+        api_key = key_as_pasted(api_key)
 
     try:
         model_ids = await fetch_llm_models(binding, base_url, api_key, api_format or "auto")

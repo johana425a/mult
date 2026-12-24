@@ -17,9 +17,11 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from deeptutor.runtime.agentic.think_stream import AnswerOnly
 from deeptutor.services.config import PROJECT_ROOT, load_config_with_main
+from deeptutor.services.llm import StreamOutcome
 from deeptutor.services.llm import stream as llm_stream
 from deeptutor.services.llm.config import get_llm_config
 from deeptutor.services.llm.exceptions import LLMConfigError
+from deeptutor.services.llm.patience import LEARNER_WAITS_S, unbroken, while_it_writes
 from deeptutor.services.llm.reasoning_params import WAITED_FOR_RETRIES
 from deeptutor.services.model_selection.conversation import (
     conversation_llm_scope,
@@ -425,21 +427,41 @@ async def websocket_quiz_judge(websocket: WebSocket):
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": [{"type": "text", "text": user_prompt}, *pictures]},
             ]
-        answer, said = AnswerOnly(), False
-        async with asyncio.timeout(2 * 60):
+        said = False
+
+        async def ask(outcome: StreamOutcome) -> None:
+            nonlocal said
+            answer, said = AnswerOnly(), False
             async for chunk in llm_stream(
                 prompt=user_prompt,
                 system_prompt=system_prompt,
                 max_retries=WAITED_FOR_RETRIES,
+                outcome=outcome,
                 **stream_kwargs,
             ):
                 text = answer.feed(chunk or "")
                 if text and not await safe_send({"type": "text", "content": text}):
-                    return
+                    raise WebSocketDisconnect
                 said = said or bool(text)
             if text := answer.flush():
                 said = True
                 await safe_send({"type": "text", "content": text})
+
+        async def start_over() -> None:
+            await safe_send({"type": "started"})
+
+        async def still_here() -> None:
+            # The page gives up after two minutes without a word from here.
+            while True:
+                await asyncio.sleep(30)
+                await safe_send({"type": "waiting"})
+
+        waiting = asyncio.create_task(still_here())
+        try:
+            async with while_it_writes(LEARNER_WAITS_S):
+                await unbroken(ask, again=start_over)
+        finally:
+            waiting.cancel()
         # Thoughts without a verdict are no verdict.
         await safe_send(
             {"type": "done", "unseen_pictures": unseen}

@@ -27,6 +27,7 @@ from deeptutor.services.llm import (
 )
 from deeptutor.services.llm import complete as llm_complete
 from deeptutor.services.llm import stream as llm_stream
+from deeptutor.services.llm.patience import unbroken
 from deeptutor.services.prompt import get_prompt_manager
 
 
@@ -695,6 +696,21 @@ class BaseAgent(ABC):
             )
             self.logger.error(f"LLM streaming failed: {e}")
             raise
+
+    async def whole_reply(self, **kwargs: Any) -> str:
+        """The whole text of one streamed call, for an agent that reads it at the end.
+
+        The call is made once more when the connection breaks off (ADR 0057).
+        """
+        chunks: list[str] = []
+
+        async def ask(outcome: StreamOutcome) -> None:
+            chunks.clear()
+            async for chunk in self.stream_llm(**kwargs, outcome=outcome):
+                chunks.append(chunk)
+
+        await unbroken(ask)
+        return "".join(chunks)
 
     # -------------------------------------------------------------------------
     # Prompt Helpers

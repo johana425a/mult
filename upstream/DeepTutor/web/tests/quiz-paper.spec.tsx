@@ -15,7 +15,8 @@ function show(papers: string[]) {
   const removed = vi.fn();
   const onPage = vi.fn();
   const { container } = render(
-    <div onDrop={onPage}>
+    // Like the page, which leaves files alone that were taken further inside.
+    <div onDrop={(event) => { if (!event.defaultPrevented) onPage(); }}>
       <QuizConfigPanel
         value={mimic} onChange={vi.fn()} papers={papers} onAddPapers={added} onRemovePaper={removed}
       />

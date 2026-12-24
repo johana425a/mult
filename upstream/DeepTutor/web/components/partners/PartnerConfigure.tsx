@@ -32,6 +32,7 @@ import PartnerWorkspacePicker from "@/components/partners/PartnerWorkspacePicker
 import ToolPicker from "@/components/partners/ToolPicker";
 import FaceEditor, { type FaceValue } from "@/components/partners/FaceEditor";
 import SoulEditor from "@/components/partners/SoulEditor";
+import LoadFailed from "@/components/common/LoadFailed";
 
 function Section({
   title,
@@ -84,12 +85,12 @@ export default function PartnerConfigure({
     color: partner.color ?? "",
     avatar: partner.avatar ?? "",
   });
-  const [language, setLanguage] = useState(partner.language === "zh" ? "en" : partner.language ?? "en");
+  const [language, setLanguage] = useState(partner.language ?? "");
   const [savingIdentity, setSavingIdentity] = useState(false);
 
   // Soul
-  const [soul, setSoul] = useState("");
-  const [soulLoaded, setSoulLoaded] = useState(false);
+  // null until it was read: an empty text in its place could be saved over it.
+  const [soul, setSoul] = useState<string | null>(null);
   const [savingSoul, setSavingSoul] = useState(false);
 
   // Model
@@ -125,16 +126,37 @@ export default function PartnerConfigure({
   });
   const [addingAssets, setAddingAssets] = useState(false);
 
+  const [unread, setUnread] = useState({ soul: false, tools: false, assets: false });
+  const read = useCallback(
+    async (part: keyof typeof unread, load: () => Promise<void>) => {
+      setUnread((before) => ({ ...before, [part]: false }));
+      await load().catch(() => setUnread((before) => ({ ...before, [part]: true })));
+    },
+    [],
+  );
+  const readSoul = () => read("soul", async () => setSoul(await getPartnerSoul(partnerId)));
+  const readAssets = () => read("assets", async () => setAssets(await getPartnerAssets(partnerId)));
+  const readTools = () =>
+    read("tools", async () => {
+      const options = await getToolOptions();
+      setToolOptions(options);
+      setEnabledTools(
+        partner.enabled_tools ?? options.tools.map((tool) => tool.name),
+      );
+      setBuiltinTools(
+        partner.builtin_tools ??
+          options.builtin_tools.map((tool) => tool.name),
+      );
+      // MCP is deny-by-default. A nullish value must not materialise as
+      // "all selected": the picker hands back exactly what is checked, so
+      // that fallback would re-grant every configured MCP tool on save.
+      setMcpTools(partner.mcp_tools ?? []);
+    });
+
   useEffect(() => {
-    void getPartnerSoul(partnerId)
-      .then((content) => {
-        setSoul(content);
-        setSoulLoaded(true);
-      })
-      .catch(() => setSoulLoaded(true));
-    void getPartnerAssets(partnerId)
-      .then(setAssets)
-      .catch(() => {});
+    void readSoul();
+    void readAssets();
+    void readTools();
     void (async () => {
       try {
         const payload = await listLLMOptions();
@@ -147,22 +169,6 @@ export default function PartnerConfigure({
         setLLMLoading(false);
       }
     })();
-    void getToolOptions()
-      .then((options) => {
-        setToolOptions(options);
-        setEnabledTools(
-          partner.enabled_tools ?? options.tools.map((tool) => tool.name),
-        );
-        setBuiltinTools(
-          partner.builtin_tools ??
-            options.builtin_tools.map((tool) => tool.name),
-        );
-        // MCP is deny-by-default. A nullish value must not materialise as
-        // "all selected": the picker hands back exactly what is checked, so
-        // that fallback would re-grant every configured MCP tool on save.
-        setMcpTools(partner.mcp_tools ?? []);
-      })
-      .catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [partnerId]);
 
@@ -200,6 +206,7 @@ export default function PartnerConfigure({
   };
 
   const saveSoul = async () => {
+    if (soul === null) return;
     setSavingSoul(true);
     try {
       await savePartnerSoul(partnerId, soul);
@@ -387,7 +394,7 @@ export default function PartnerConfigure({
           <button
             type="button"
             onClick={() => void saveSoul()}
-            disabled={savingSoul || !soulLoaded}
+            disabled={savingSoul || soul === null}
             className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3 py-1.5 text-[12px] font-medium text-[var(--primary-foreground)] disabled:opacity-40"
           >
             {savingSoul ? (
@@ -399,7 +406,15 @@ export default function PartnerConfigure({
           </button>
         }
       >
-        <SoulEditor value={soul} onChange={setSoul} heightClass="h-[280px]" />
+        {soul !== null ? (
+          <SoulEditor value={soul} onChange={setSoul} heightClass="h-[280px]" />
+        ) : unread.soul ? (
+          <LoadFailed onRetry={() => void readSoul()} />
+        ) : (
+          <div className="flex h-[280px] items-center justify-center">
+            <Loader2 className="h-4 w-4 animate-spin text-[var(--muted-foreground)]" />
+          </div>
+        )}
       </Section>
 
       <Section
@@ -460,15 +475,19 @@ export default function PartnerConfigure({
           </button>
         }
       >
-        <ToolPicker
-          options={toolOptions}
-          enabledTools={enabledTools}
-          builtinTools={builtinTools}
-          mcpTools={mcpTools}
-          onChangeEnabledTools={setEnabledTools}
-          onChangeBuiltinTools={setBuiltinTools}
-          onChangeMcpTools={setMcpTools}
-        />
+        {unread.tools ? (
+          <LoadFailed onRetry={() => void readTools()} />
+        ) : (
+          <ToolPicker
+            options={toolOptions}
+            enabledTools={enabledTools}
+            builtinTools={builtinTools}
+            mcpTools={mcpTools}
+            onChangeEnabledTools={setEnabledTools}
+            onChangeBuiltinTools={setBuiltinTools}
+            onChangeMcpTools={setMcpTools}
+          />
+        )}
       </Section>
 
       <Section title={t("Workspace")}>
@@ -530,7 +549,9 @@ export default function PartnerConfigure({
             </div>
           )}
 
-          {assetRows.length === 0 ? (
+          {unread.assets && !assets ? (
+            <LoadFailed onRetry={() => void readAssets()} />
+          ) : assetRows.length === 0 ? (
             <p className="text-[12.5px] text-[var(--muted-foreground)]">
               {t(
                 "Nothing assigned yet — this partner only knows what you tell it.",

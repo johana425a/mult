@@ -199,7 +199,7 @@ Important Notes:
 
     user_prompt = f"""Exam paper content (Markdown format):
 
-{markdown_content[:15000]}
+{markdown_content}
 
 Available image files:
 {json.dumps(image_list, ensure_ascii=False, indent=2)}
@@ -218,7 +218,8 @@ Please analyze the above exam paper content, extract all question information, a
     # Build kwargs for LLM Factory
     llm_kwargs = {
         "temperature": agent_params["temperature"],
-        "max_tokens": agent_params["max_tokens"],
+        # DeepSteam: the answer repeats every question of the paper.
+        "max_tokens": max(agent_params["max_tokens"], 16_000),
     }
 
     # Only add response_format if the provider supports it

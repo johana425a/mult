@@ -197,10 +197,13 @@ test("every tool the app offers has a step name in the reader's words", () => {
       names.add(match[1]);
     const list = text.match(/WORKSPACE_TOOLS = \[([^\]]+)\]/)?.[1] ?? "";
     for (const match of list.matchAll(/'(\w+)'/g)) names.add(match[1]);
+    const windows = text.match(/const whole = new Set\(\[([^\]]+)\]/)?.[1] ?? "";
+    for (const match of windows.matchAll(/'(\w+)'/g)) names.add("cua_driver_native__" + match[1]);
   }
   names.delete("my_tool"); // the example in a docstring
   assert.ok(names.size > 100, `only ${names.size} tools were found`);
   assert.ok(names.has("mastery_quiz") && names.has("read_document") && names.has("surface_tools"));
+  assert.ok(names.has("cua_driver_native__click"));
 
   const presentation = readFileSync(
     path.join(web, "features/chat/trace/TracePresentation.tsx"),
@@ -232,6 +235,15 @@ test("a known tool names what it worked on", () => {
     mono: true,
   });
   assert.equal(describeKnownTool("calculate", { steps: [] }, t)?.chip, null);
+  const typed = describeKnownTool("cua_driver_native__type_text", { pid: 1, text: "渗透压" }, t);
+  assert.deepEqual(typed, { verb: "Typing into a window", chip: "渗透压", mono: false });
+  assert.equal(describeKnownTool("cua_driver_native__hotkey", { keys: ["ctrl", "s"] }, t)?.chip, "ctrl+s");
+  assert.equal(describeKnownTool("cua_driver_native__click", { element_token: "s0000000a:4" }, t)?.chip, null);
+  assert.deepEqual(describeKnownTool("mcp__playwright-mcp__browser_navigate", { url: "https://a.org" }, t), {
+    verb: "Using the browser",
+    chip: "https://a.org",
+    mono: false,
+  });
   assert.equal(describeKnownTool("something_new", {}, t), null);
   assert.equal(describeKnownTool("constructor", {}, t), null);
 });

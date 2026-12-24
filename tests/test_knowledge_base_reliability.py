@@ -102,6 +102,9 @@ PER_MINUTE = (
     "error, code",
     [
         (refused(401), "embedding_key_rejected"),
+        (refused(403), "embedding_key_rejected"),
+        (refused(403, "Your request was blocked."), "embedding_access_blocked"),
+        (refused(400, "User location is not supported for the API use."), "embedding_access_blocked"),
         (refused(429), "embedding_rate_limited"),
         (refused(429, "You exceeded your current quota"), "embedding_quota"),
         (refused(402), "embedding_quota"),
@@ -212,6 +215,38 @@ def test_a_question_gives_up_quickly(client):
     with pytest.raises(EmbeddingProviderError):
         asyncio.run(client.embed(["问题"], input_type="search_query"))
     assert sum(client.waits) < 10
+
+
+@pytest.mark.parametrize("kind", ["off", "silent"])
+def test_a_question_does_not_wait_for_a_service_that_is_not_there(client, monkeypatch, kind):
+    from deeptutor.services.embedding import client as module
+
+    asked = []
+
+    async def send(self, url, **_):
+        asked.append(url)
+        if kind == "off":
+            raise httpx.ConnectError("refused")
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(httpx, "AsyncClient", type("Client", (), {
+        "__init__": lambda self, **_: None, "post": send,
+        "__aenter__": lambda self: _self(self), "__aexit__": lambda self, *_: _self(None)}))
+    monkeypatch.setattr(module, "QUESTION_LIMIT_S", 0.05)
+    with pytest.raises((httpx.ConnectError, TimeoutError)) as failed:
+        asyncio.run(client.embed(["问题"], input_type="search_query"))
+    assert explain_embedding_failure(failed.value).code == "embedding_unreachable"
+    assert len(asked) <= 2 and sum(client.waits) <= 1
+    if kind == "off":
+        # Preparing a whole knowledge base has time: the service may come back.
+        asked.clear()
+        with pytest.raises(httpx.ConnectError):
+            asyncio.run(client.embed(["甲"]))
+        assert len(asked) == 6
+
+
+async def _self(value):
+    return value
 
 
 def test_a_missing_token_table_does_not_stop_the_indexing(monkeypatch):

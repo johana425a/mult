@@ -21,6 +21,7 @@ from deeptutor.core.assessment import ASSESSMENT_RESULTS, result_of
 from deeptutor.learning.storage import LearningStore
 from deeptutor.reading.catalog_store import ReadingCatalogStore
 from deeptutor.response_languages import validate_reply_language_override
+from deeptutor.services.file_io import open_database
 from deeptutor.services.session import get_session_store, get_sqlite_session_store
 from deeptutor.services.session.organization import (
     list_all_sessions_snapshot,
@@ -29,7 +30,7 @@ from deeptutor.services.session.organization import (
 from deeptutor.services.session.provider_response_state import (
     redact_private_message_metadata as _redact_provider_state_metadata,
 )
-from deeptutor.services.session.search import MAX_SEARCH_QUERY_CHARS
+from deeptutor.services.session.search import MAX_SEARCH_PAGE, MAX_SEARCH_QUERY_CHARS
 from deeptutor.services.storage.attachment_store import get_attachment_store
 
 logger = logging.getLogger(__name__)
@@ -50,11 +51,11 @@ async def session_diagnostics(session_id: str) -> dict[str, Any]:
     db = _chat_history_db()
     if not db.is_file():
         return {"session_id": session_id, "turn_id": "", "status": "", "tools": []}
-    connection = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    connection = open_database(db, read_only=True)
     try:
         connection.row_factory = sqlite3.Row
         turn = connection.execute(
-            "select id,status from turns where session_id=? order by created_at desc limit 1",
+            "select id,status from turns where session_id=? order by rowid desc limit 1",
             (session_id,),
         ).fetchone()
         if turn is None:
@@ -372,7 +373,7 @@ async def _normalize_legacy_watching_session(
 
 @router.get("")
 async def list_sessions(
-    limit: int = Query(default=50, ge=1, le=200),
+    limit: int = Query(default=50, ge=1, le=1000),
     offset: int = Query(default=0, ge=0),
     workspace_id: str | None = Query(default=None),
     all_workspaces: bool = False,
@@ -393,7 +394,7 @@ async def list_sessions(
 @router.get("/search")
 async def search_sessions(
     q: str = Query(..., min_length=1, max_length=MAX_SEARCH_QUERY_CHARS),
-    limit: int = Query(default=50, ge=1, le=100),
+    limit: int = Query(default=50, ge=1, le=MAX_SEARCH_PAGE),
     offset: int = Query(default=0, ge=0),
     all_workspaces: bool = False,
 ):

@@ -18,6 +18,7 @@ from uuid import uuid4
 
 from deeptutor.multi_user.context import get_current_user
 from deeptutor.multi_user.paths import get_current_path_service
+from deeptutor.services.file_io import _atomic_replace, read_text
 
 _SAFE_ID = re.compile(r"^[a-f0-9]{32}$")
 _LOCKS: dict[Path, threading.Lock] = {}
@@ -88,7 +89,7 @@ class PartnerDraftStore:
         if not path.exists():
             return None
         try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
+            payload = json.loads(read_text(path))
             draft = PartnerDraft(**payload)
         except (OSError, TypeError, ValueError, json.JSONDecodeError):
             return None
@@ -106,7 +107,7 @@ class PartnerDraftStore:
                 json.dumps(draft.to_dict(), ensure_ascii=False, indent=2),
                 encoding="utf-8",
             )
-            tmp.replace(path)
+            _atomic_replace(tmp, path)
 
     def mark_created(self, draft: PartnerDraft, partner_id: str) -> PartnerDraft:
         draft.status = "created"

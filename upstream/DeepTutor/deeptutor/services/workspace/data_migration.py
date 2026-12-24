@@ -8,6 +8,7 @@ in an account-private recovery directory after a successful transfer.
 
 from __future__ import annotations
 
+from contextlib import closing
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -20,7 +21,7 @@ import uuid
 import zipfile
 
 from deeptutor.multi_user.paths import get_account_path_service
-from deeptutor.services.file_io import atomic_write_json
+from deeptutor.services.file_io import atomic_write_json, open_database
 from deeptutor.services.path_service import get_path_service
 from deeptutor.services.workspace.activity import data_activity
 from deeptutor.services.workspace.context import workspace_context
@@ -132,7 +133,7 @@ def _empty_scaffold(root: Path) -> bool:
             database = handle.read(16) == b"SQLite format 3\x00"
         if not database:
             return False
-        with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as conn:
+        with closing(open_database(path, read_only=True)) as conn:
             for (name,) in conn.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
             ).fetchall():
@@ -159,8 +160,8 @@ def _snapshot(source: Path, target: Path, *, included: set[str] | None = None) -
             database = handle.read(16) == b"SQLite format 3\x00"
         if database:
             with (
-                sqlite3.connect(f"file:{path}?mode=ro", uri=True) as original,
-                sqlite3.connect(destination) as copy,
+                closing(open_database(path, read_only=True)) as original,
+                closing(sqlite3.connect(destination)) as copy,
             ):
                 original.backup(copy)
                 if copy.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
@@ -180,7 +181,7 @@ def _sqlite_sessions(paths) -> list[dict]:
     db = paths.get_chat_history_db()
     if not db.exists():
         return []
-    with sqlite3.connect(f"file:{db}?mode=ro", uri=True) as conn:
+    with closing(open_database(db, read_only=True)) as conn:
         conn.row_factory = sqlite3.Row
         return [dict(row) for row in conn.execute("SELECT id,title,preferences_json FROM sessions")]
 

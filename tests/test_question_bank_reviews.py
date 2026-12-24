@@ -379,3 +379,17 @@ class TestAnExplanationInALesson:
         with sqlite3.connect(bank.db_path) as conn:  # Read differently, not rewritten.
             assert conn.execute("SELECT question, user_answer FROM notebook_entries").fetchone() == (
                 "蛋白质构象", "说清了构象。")
+
+
+@pytest.mark.parametrize(
+    "question, shown",
+    [
+        ("Short, with $K_m$", "Short, with $K_m$"),
+        ("w" * 190 + r" and $V_{\max} = k_{cat}[E]$ here", "w" * 190 + " and…"),
+        ("$K_m$ " + "w" * 180 + r" and $$\frac{V S}{K_m + S}$$ here", "$K_m$ " + "w" * 180 + " and…"),
+        ("w" * 190 + r" and \(V_{\max} = k_{cat}[E]\) here", "w" * 190 + " and…"),
+        ("w" * 300, "w" * 200 + "…"),
+    ],
+)
+def test_the_line_of_due_questions_never_holds_half_a_formula(question, shown):
+    assert today._preview(question) == shown

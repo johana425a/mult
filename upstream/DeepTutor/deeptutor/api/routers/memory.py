@@ -29,6 +29,7 @@ its events — older clients keep working.
 
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import asdict
 from datetime import date as date_cls
 import json
@@ -146,14 +147,16 @@ async def get_doc(layer: str, key: str):
 
 class DocWriteRequest(BaseModel):
     content: str
+    #: The text the learner began with.
+    base: str | None = None
 
 
 @router.put("/doc/{layer}/{key}")
 async def put_doc(layer: str, key: str, payload: DocWriteRequest):
     lyr = _validate_layer(layer)
     _validate_doc_key(lyr, key)
-    await get_memory_store().overwrite_doc(lyr, key, payload.content)
-    return {"layer": lyr, "key": key, "saved": True}
+    content = await get_memory_store().overwrite_doc(lyr, key, payload.content, payload.base)
+    return {"layer": lyr, "key": key, "saved": True, "content": content}
 
 
 @router.delete("/doc/{layer}/{key}/entry/{entry_id}")
@@ -569,16 +572,13 @@ async def apply_doc_ops(layer: str, key: str, payload: ApplyOpsRequest):
 
 @router.get("/trace/{surface}")
 async def get_trace(surface: str, limit: int = 200, offset: int = 0):
+    """The latest records first, like the changes beside them."""
     surf = _validate_surface(surface)
     from deeptutor.services.memory.trace import iter_since
 
-    events = []
-    for i, event in enumerate(iter_since(surf)):
-        if i < offset:
-            continue
-        if len(events) >= max(1, min(limit, 1000)):
-            break
-        events.append(asdict(event))
+    first = max(0, offset)
+    latest = deque(iter_since(surf), maxlen=first + max(1, min(limit, 1000)))
+    events = [asdict(event) for event in reversed(latest)][first:]
     return {"surface": surf, "events": events, "offset": offset, "limit": limit}
 
 

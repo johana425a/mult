@@ -26,6 +26,8 @@ from deeptutor.reading.catalog_models import (
     WorkspaceTab,
 )
 from deeptutor.reading.models import ReadingError
+from deeptutor.services.database_rescue import is_waiting, noticing_damage, prepared
+from deeptutor.services.file_io import open_database
 from deeptutor.services.path_service import get_path_service
 
 _SAFE_ID = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
@@ -70,11 +72,23 @@ class ReadingCatalogStore:
         self.root.mkdir(parents=True, exist_ok=True)
         self.db_path = self.root / "_catalog.sqlite3"
         self._lock = threading.RLock()
-        self._initialize()
+        self._ready()
+
+    def _ready(self) -> None:
+        """Have a sound file with the current tables; a damaged one is replaced (ADR 0025)."""
+        with self._lock:
+            prepared(self.db_path, self._initialize, "reading")
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
-        conn = sqlite3.connect(self.db_path, timeout=30)
+        if is_waiting(self.db_path):
+            self._ready()
+        with noticing_damage(self.db_path), self._open() as conn:
+            yield conn
+
+    @contextmanager
+    def _open(self) -> Iterator[sqlite3.Connection]:
+        conn = open_database(self.db_path, timeout=30)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
         try:
@@ -84,7 +98,7 @@ class ReadingCatalogStore:
             conn.close()
 
     def _initialize(self) -> None:
-        with self._lock, self._connect() as conn:
+        with self._open() as conn:
             conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS reading_schema (version INTEGER NOT NULL);

@@ -28,6 +28,10 @@ where the bullet ends in ``[^m_xxx]`` and footnote rows are
 ``[^m_xxx]: ref1, ref2`` — this lets pre-existing docs continue working
 until the next save migrates them to the new layout.
 
+The learner writes in these files by hand, too. A line without an id is an
+entry like any other: it gets an id from its text, and so it is still there
+when the next note is stored.
+
 Parsing and serialization are pure functions — no I/O, no LLM. The
 round-trip ``serialize(parse(x))`` is idempotent for any document
 produced by ``serialize``.
@@ -35,13 +39,15 @@ produced by ``serialize``.
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, field
 import re
+
+from deeptutor.services.memory.ids import id_by_hand
 
 _ENTRY_ID_RE = r"m_[0-9A-HJKMNP-TV-Z]{26}"
 
 _TITLE_RE = re.compile(r"^#\s+(.+?)\s*$")
-_SECTION_RE = re.compile(r"^##\s+(.+?)\s*$")
 
 # New bullet:  "- text [^1], [^3] <!--m_xxx-->"
 # Markers are optional (an entry may cite no refs); commas + whitespace
@@ -57,6 +63,14 @@ _OLD_BULLET_RE = re.compile(rf"^\s*-\s+(?P<text>.*?)\[\^(?P<id>{_ENTRY_ID_RE})\]
 _OLD_FOOTNOTE_RE = re.compile(rf"^\[\^(?P<id>{_ENTRY_ID_RE})\]:\s*(?P<refs>.*?)\s*$")
 # New footnote def: "[^1]: notebook:abc"   (label is non-m_xxx)
 _NEW_FOOTNOTE_RE = re.compile(r"^\[\^(?P<label>[^\]]+)\]:\s*(?P<ref>.*?)\s*$")
+
+# Typed by hand: any heading, any list mark, and markers at the end.
+_HEADING_RE = re.compile(r"^#{1,6}\s+(.+?)\s*#*$")
+_RULE_RE = re.compile(r"^\s*([-*_])(\s*\1){2,}\s*$")
+_BY_HAND_RE = re.compile(
+    r"^(?P<indent>\s*)(?P<mark>(?:[-*+•]|\d{1,3}[.)、])\s+)?"
+    r"(?P<text>.*?)(?P<markers>(?:[\s,]*\[\^[^\]]+\])*)$"
+)
 
 _MARKER_RE = re.compile(r"\[\^([^\]]+)\]")
 
@@ -130,8 +144,15 @@ def parse(md: str) -> Document:
 
     # Pass 2 — title, sections, bullets.
     doc = Document()
-    current_entries: list[Entry] | None = None
-    current_section: str | None = None
+    current_section = ""
+    current_entries = before_sections = []
+    copies: Counter[str] = Counter()
+    typed: Entry | None = None
+
+    def cited(markers: str | None) -> list[str]:
+        labels = _MARKER_RE.findall(markers or "")
+        return list(dict.fromkeys(ref_by_label[label] for label in labels if label in ref_by_label))
+
     for raw in raw_lines:
         line = raw.rstrip()
 
@@ -141,8 +162,9 @@ def parse(md: str) -> Document:
                 doc.title = m_title.group(1).strip()
                 continue
 
-        m_section = _SECTION_RE.match(line)
+        m_section = _HEADING_RE.match(line)
         if m_section:
+            typed = None
             current_section = m_section.group(1).strip()
             current_entries = []
             doc.sections.append((current_section, current_entries))
@@ -150,23 +172,19 @@ def parse(md: str) -> Document:
 
         # New format first: bullet ends with HTML-comment entry-id anchor.
         m_new_b = _NEW_BULLET_RE.match(line)
-        if m_new_b and current_entries is not None and current_section is not None:
+        if m_new_b:
             entry_id = m_new_b.group("id")
             text = m_new_b.group("text").rstrip()
-            markers = _MARKER_RE.findall(m_new_b.group("markers") or "")
-            entry_refs: list[str] = []
-            for marker in markers:
-                ref = ref_by_label.get(marker)
-                if ref is not None and ref not in entry_refs:
-                    entry_refs.append(ref)
+            entry_refs = cited(m_new_b.group("markers"))
             current_entries.append(
                 Entry(id=entry_id, section=current_section, text=text, refs=entry_refs)
             )
+            typed = None
             continue
 
         # Legacy bullet: refs come from refs_by_entry built in pass 1.
         m_old_b = _OLD_BULLET_RE.match(line)
-        if m_old_b and current_entries is not None and current_section is not None:
+        if m_old_b:
             entry_id = m_old_b.group("id")
             text = m_old_b.group("text").strip()
             current_entries.append(
@@ -177,9 +195,61 @@ def parse(md: str) -> Document:
                     refs=list(refs_by_entry.get(entry_id, [])),
                 )
             )
+            typed = None
             continue
 
+        if not line or any(
+            one.match(line) for one in (_RULE_RE, _OLD_FOOTNOTE_RE, _NEW_FOOTNOTE_RE)
+        ):
+            typed = None
+            continue
+        by_hand = _BY_HAND_RE.match(line)
+        text = by_hand.group("text").strip()
+        if not text:
+            continue
+        if typed is not None and by_hand.group("indent") and not by_hand.group("mark"):
+            typed.text += " " + text  # The rest of a point that was typed on two lines.
+            typed.refs += [ref for ref in cited(by_hand.group("markers")) if ref not in typed.refs]
+            continue
+        typed = Entry(
+            id=id_by_hand(text, copies[text]),
+            section=current_section,
+            text=text,
+            refs=cited(by_hand.group("markers")),
+        )
+        copies[text] += 1
+        current_entries.append(typed)
+
+    if before_sections:
+        if not doc.sections:
+            doc.sections.append((doc.title or "Notes", []))
+        section, entries = doc.sections[0]
+        for entry in before_sections:
+            entry.section = section
+        entries[:0] = before_sections
     return doc
+
+
+def merge(base: Document, theirs: Document, mine: Document) -> Document:
+    """*mine*, with what changed from *base* to *theirs* meanwhile.
+
+    Where both changed an entry, *mine* counts.
+    """
+    before = {entry.id: entry for entry in base.all_entries()}
+    now = {entry.id: entry for entry in theirs.all_entries()}
+    for entry in mine.all_entries():
+        seen = before.get(entry.id)
+        if seen is None or entry.text != seen.text:
+            continue
+        if entry.id not in now:
+            mine.remove(entry.id)
+        else:
+            entry.text, entry.refs = now[entry.id].text, list(now[entry.id].refs)
+    for entry in theirs.all_entries():
+        if entry.id not in before and mine.find(entry.id) is None:
+            mine.section_entries(entry.section).append(entry)
+    mine.title = mine.title or theirs.title
+    return mine
 
 
 def serialize(doc: Document) -> str:
@@ -232,4 +302,4 @@ def serialize(doc: Document) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
-__all__ = ["Document", "Entry", "parse", "serialize"]
+__all__ = ["Document", "Entry", "merge", "parse", "serialize"]
