@@ -150,9 +150,9 @@ export default function MemoryRunPanel({
       }
     })();
     void (async () => {
-      const res = await apiFetch(apiUrl("/api/memory/settings"));
-      const data = (await res.json()) as MemorySettingsDTO;
-      setSettings(data);
+      // Without them a run takes the numbers the server has.
+      const res = await apiFetch(apiUrl("/api/memory/settings")).catch(() => null);
+      if (res?.ok) setSettings((await res.json()) as MemorySettingsDTO);
     })();
   }, []);
 
