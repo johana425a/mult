@@ -258,6 +258,21 @@ describe("editing a memory", () => {
     expect(screen.getByTestId("markdown").textContent).toContain("聊天的要点");
   });
 
+  it("saves with the text it began with, and shows what was noted meanwhile", async () => {
+    let sent: Record<string, string> = {};
+    answer = (path, init) => {
+      if (init?.method !== "PUT") return server(path);
+      sent = JSON.parse(String(init.body));
+      return { content: `${sent.content}\n- 刚刚记下的` };
+    };
+    await open();
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    expect((await screen.findByTestId("markdown")).textContent).toContain("刚刚记下的");
+    expect(sent.base).toBe(STORED);
+    expect(sent.content).not.toBe(STORED);
+    expect(screen.getByText("已保存。这期间新记下的内容也留着。")).toBeVisible();
+  });
+
   it("holds back a run that would write over it", async () => {
     await open();
     expect(screen.getByRole("button", { name: "开始整理" })).toBeDisabled();

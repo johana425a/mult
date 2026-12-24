@@ -19,7 +19,7 @@ from typing import Literal
 
 from deeptutor.services.file_io import atomic_write_text
 from deeptutor.services.memory import consolidator, paths, trace
-from deeptutor.services.memory.document import Document, parse, serialize
+from deeptutor.services.memory.document import Document, merge, parse, serialize
 from deeptutor.services.memory.ops import AddOp, ApplyReport, EditOp, OpResult
 from deeptutor.services.memory.ops import apply as ops_apply
 from deeptutor.services.memory.paths import L3Slot, Surface
@@ -104,11 +104,21 @@ class MemoryStore:
 
     # ── L2 / L3 write (manual paths) ──────────────────────────────────────
 
-    async def overwrite_doc(self, layer: Layer, key: str, md: str) -> None:
-        """Direct user-driven save from the workbench editor."""
+    async def overwrite_doc(
+        self, layer: Layer, key: str, md: str, base: str | None = None
+    ) -> str:
+        """Direct user-driven save from the workbench editor. Returns what is stored now.
+
+        *base* is the text that the learner began with. What a conversation or
+        an update has noted since then is kept.
+        """
         path = self._path(layer, key)
         async with self.writing(path):
+            now = self.read_raw(layer, key)
+            if base is not None and now != base:
+                md = serialize(merge(parse(base), parse(now), parse(md)))
             await asyncio.to_thread(atomic_write_text, path, md)
+        return md
 
     async def delete_entry(self, layer: Layer, key: str, entry_id: str) -> bool:
         path = self._path(layer, key)

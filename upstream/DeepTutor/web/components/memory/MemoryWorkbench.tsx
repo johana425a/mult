@@ -221,6 +221,8 @@ export default function MemoryWorkbench({
   const [view, setView] = useState<ViewMode>("plain");
   const [editing, setEditing] = useState(false);
   const [editorValue, setEditorValue] = useState("");
+  // The text that the editing began with. A conversation can note something meanwhile.
+  const [editorBase, setEditorBase] = useState("");
   const [saving, setSaving] = useState(false);
   const [running, setRunning] = useState(false);
   const [recordTitles, setRecordTitles] =
@@ -361,7 +363,7 @@ export default function MemoryWorkbench({
       if (next === docKey) return;
       if (
         editing &&
-        editorValue !== content &&
+        editorValue !== editorBase &&
         !(await askConfirm(
           t("Leave without saving? What you changed here is lost."),
           t("Leave without saving"),
@@ -375,7 +377,7 @@ export default function MemoryWorkbench({
         layer === "L2" ? `/memory/l2/${next}` : `/memory/l3/${next}`,
       );
     },
-    [docKey, editing, editorValue, content, layer, router, t],
+    [docKey, editing, editorValue, editorBase, layer, router, t],
   );
 
   const saveDoc = useCallback(async () => {
@@ -384,19 +386,22 @@ export default function MemoryWorkbench({
       const res = await apiFetch(apiUrl(`/api/memory/doc/${docId}`), {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ content: editorValue }),
+        body: JSON.stringify({ content: editorValue, base: editorBase }),
       });
       if (!res.ok) throw new Error(await res.text());
-      setDoc({ id: docId, content: editorValue });
+      const stored = ((await res.json()) as DocResponse).content;
+      setDoc({ id: docId, content: stored });
       setEditing(false);
-      setToast(t("Saved"));
+      setToast(
+        t(stored === editorValue ? "Saved" : "Saved. What was noted here meanwhile is kept as well."),
+      );
       void loadLines();
     } catch (e) {
       setToast(calmActionError(e, "save"));
     } finally {
       setSaving(false);
     }
-  }, [editorValue, docId, t, loadLines]);
+  }, [editorValue, editorBase, docId, t, loadLines]);
 
   const nicelabel = useMemo(() => {
     const entry = nav.find((n) => n.key === docKey);
@@ -457,6 +462,7 @@ export default function MemoryWorkbench({
                   disabled={running || !loaded}
                   onClick={() => {
                     setEditorValue(content);
+                    setEditorBase(content);
                     setEditing(true);
                   }}
                   className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--background)] px-2.5 py-1 text-[12px] transition hover:bg-[var(--muted)] disabled:opacity-50"

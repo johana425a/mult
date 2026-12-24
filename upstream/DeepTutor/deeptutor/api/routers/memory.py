@@ -147,14 +147,16 @@ async def get_doc(layer: str, key: str):
 
 class DocWriteRequest(BaseModel):
     content: str
+    #: The text the learner began with.
+    base: str | None = None
 
 
 @router.put("/doc/{layer}/{key}")
 async def put_doc(layer: str, key: str, payload: DocWriteRequest):
     lyr = _validate_layer(layer)
     _validate_doc_key(lyr, key)
-    await get_memory_store().overwrite_doc(lyr, key, payload.content)
-    return {"layer": lyr, "key": key, "saved": True}
+    content = await get_memory_store().overwrite_doc(lyr, key, payload.content, payload.base)
+    return {"layer": lyr, "key": key, "saved": True, "content": content}
 
 
 @router.delete("/doc/{layer}/{key}/entry/{entry_id}")

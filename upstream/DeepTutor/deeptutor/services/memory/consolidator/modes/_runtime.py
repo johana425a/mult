@@ -266,13 +266,15 @@ async def change_doc(
         if not changed:
             return outcome
         path.parent.mkdir(parents=True, exist_ok=True)
-        await _write_whole(path, serialize(doc))
+        written = serialize(doc)
+        await _write_whole(path, written)
         undo_depth = push_undo_checkpoint(
             layer=layer,
             key=key,
             path=path,
             existed=existed,
             previous_content=previous,
+            written_content=written,
             action=action,
             turn=turn,
             label=label,

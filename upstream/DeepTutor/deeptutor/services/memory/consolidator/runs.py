@@ -36,6 +36,7 @@ from deeptutor.services import background_work
 from deeptutor.services.file_io import atomic_write_text as _atomic_write
 from deeptutor.services.memory import paths
 from deeptutor.services.memory.consolidator import tidy_work
+from deeptutor.services.memory.document import merge, parse, serialize
 from integration import background_work as ledger
 
 logger = logging.getLogger(__name__)
@@ -63,6 +64,7 @@ class UndoCheckpoint:
     path: str
     existed: bool
     previous_content: str
+    written_content: str
     action: str
     turn: int | None = None
     label: str | None = None
@@ -208,7 +210,9 @@ class RunManager:
         return True
 
     async def undo_last(self, run_id: str) -> RunEvent | None:
-        """Restore the document snapshot before the latest run write."""
+        """Take back the latest write of the run. What was written after it stays."""
+        from deeptutor.services.memory.store import get_memory_store
+
         run = await self.find(run_id)
         if run is None:
             raise KeyError(run_id)
@@ -219,10 +223,17 @@ class RunManager:
 
         checkpoint = run.undo_stack.pop()
         path = Path(checkpoint.path)
-        if checkpoint.existed:
-            await asyncio.to_thread(_atomic_write, path, checkpoint.previous_content)
-        else:
-            await asyncio.to_thread(_remove_if_exists, path)
+        async with get_memory_store().writing(path):
+            now = path.read_text(encoding="utf-8") if path.exists() else ""
+            restored = checkpoint.previous_content
+            if now != checkpoint.written_content:
+                restored = serialize(
+                    merge(parse(checkpoint.written_content), parse(now), parse(restored))
+                )
+            if checkpoint.existed or parse(restored).all_entries():
+                await asyncio.to_thread(_atomic_write, path, restored)
+            else:
+                await asyncio.to_thread(_remove_if_exists, path)
 
         return await self._emit(
             run,
@@ -427,6 +438,7 @@ def push_undo_checkpoint(
     path: Path,
     existed: bool,
     previous_content: str,
+    written_content: str,
     action: str,
     turn: int | None = None,
     label: str | None = None,
@@ -444,6 +456,7 @@ def push_undo_checkpoint(
             path=str(path),
             existed=existed,
             previous_content=previous_content,
+            written_content=written_content,
             action=action,
             turn=turn,
             label=label,

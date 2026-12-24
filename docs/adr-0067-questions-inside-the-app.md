@@ -43,6 +43,13 @@
 - 画面を離れるときに、最後の 1.5 秒の文字も保存します。
 - 読めなかった文書を空の画面で開きません。開いたままのファイルを「削除された」とも言いません（`co_writer/storage.py`）。
 
+**記憶に手で書いた文。** 記憶のファイルは、学習者も AI も書きます。以前は、目印（`<!--m_…-->`）のない行を読むときに捨てていたので、学習者が手で書いた文は、AI が次に何かを書き留めたときに消えました。今は次のようにします（`services/memory/document.py`）。
+
+- 目印のない行も一つの項目として読みます。目印は文から作るので、保存されるまで何度読んでも同じです（`ids.id_by_hand`）。
+- 「点検」と「重複の整理」は、この項目を書き換えず、消しません。モデルには「学習者が書いた」と伝えます。学習者が会話で頼んだ変更と、画面での削除はできます。
+- 保存するときは、編集を始めたときの文章も送ります（`base`）。その間に会話や整理が加えた項目は残し、同じ項目を両方で変えたときは学習者の文を残します。
+- 整理の「取り消し」は、整理が変えた分だけを戻します。その後に書いた文は残ります。
+
 動画の学習と学習者の情報の設定も同じです。読めなかった設定の代わりに既定の値や空の欄を出すと、一つ変えただけで、保存してあった残りの値も消えます。
 
 ## 制限
@@ -51,4 +58,4 @@
 
 ## 確認
 
-`web/tests/ask-confirm.spec.tsx`、`web/tests/style-and-skill-editors.spec.tsx`、`web/tests/memory-in-plain-words.spec.tsx`、`web/tests/partner-configure.spec.tsx`、`web/tests/settings-not-read.spec.tsx`、`web/tests/architecture-contracts.test.ts`
+`web/tests/ask-confirm.spec.tsx`、`web/tests/style-and-skill-editors.spec.tsx`、`web/tests/memory-in-plain-words.spec.tsx`、`web/tests/partner-configure.spec.tsx`、`web/tests/settings-not-read.spec.tsx`、`web/tests/architecture-contracts.test.ts`、`tests/test_memory_in_the_ledger.py`
