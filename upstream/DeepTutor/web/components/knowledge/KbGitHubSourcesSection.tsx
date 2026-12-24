@@ -72,7 +72,7 @@ export default function KbGitHubSourcesSection({
       setShowForm(false);
       await refresh();
     } catch (err) {
-      setError(calmActionError(err, "action"));
+      setError(settingsErrorText(err, "action"));
     } finally {
       setSubmitting(false);
     }
@@ -98,7 +98,7 @@ export default function KbGitHubSourcesSection({
       if (failed.length > 0) {
         setError(
           failed
-            .map((r) => `${r.repo}: ${r.error ?? "unknown error"}`)
+            .map((r) => `${r.repo}: ${settingsErrorText(r.error, "load")}`)
             .join("\n"),
         );
       }

@@ -101,7 +101,7 @@ export default function KbWebSourcesSection({
       setShowForm(false);
       await refresh();
     } catch (err) {
-      setError(calmActionError(err, "action"));
+      setError(settingsErrorText(err, "action"));
     } finally {
       setSubmitting(false);
     }

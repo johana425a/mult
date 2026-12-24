@@ -1,13 +1,17 @@
-"""Core sync logic: pull Markdown from a GitHub repo into a KB's raw/ dir."""
+"""Core sync logic: pull Markdown and MDX from a GitHub repo into a KB's raw/ dir."""
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
+import hashlib
 import logging
 from pathlib import Path
 import re
 from urllib.parse import urlsplit, urlunsplit
+
+import httpx
 
 from deeptutor.knowledge.add_documents import DEFAULT_BASE_DIR
 from deeptutor.services.github_source.client import (
@@ -18,7 +22,11 @@ from deeptutor.services.github_source.client import (
 logger = logging.getLogger(__name__)
 
 SYNC_INTERVAL_HOURS = 24
-MARKDOWN_EXTENSIONS = (".md", ".markdown")
+# MDX is Markdown plus JSX.
+MARKDOWN_EXTENSIONS = (".md", ".markdown", ".mdx")
+# What Windows does not take in the name of a file, and the names it keeps for devices.
+_NOT_IN_A_NAME = re.compile(r'[<>:"\\|?*\x00-\x1f]')
+_DEVICE = re.compile(r"(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?", re.IGNORECASE)
 
 
 @dataclass
@@ -28,6 +36,7 @@ class SyncResult:
     files_added: int = 0
     files_updated: int = 0
     files_removed: int = 0
+    files_in_all: int | None = None
     error: str = ""
 
 
@@ -59,6 +68,26 @@ def redact_sync_error(exc: Exception) -> str:
         message,
     )
     return message[:1000]
+
+
+def _why(exc: Exception) -> str:
+    """What the card of a repository says when it could not be synchronized."""
+    if isinstance(exc, httpx.TransportError):
+        return (
+            "GitHub could not be reached. Check your network or proxy;"
+            " it is tried again by itself within an hour."
+        )
+    if isinstance(exc, GitHubAPIError):
+        if exc.limited:
+            return (
+                "GitHub takes no more requests from this network right now;"
+                " it is tried again by itself within an hour."
+            )
+        if exc.status_code == 404:
+            return "This repository does not exist on GitHub, or it is private."
+        if exc.status_code >= 500:
+            return "GitHub is having trouble right now; it is tried again by itself within an hour."
+    return redact_sync_error(exc)
 
 
 def _record_sync_failure(kb_name: str, source: dict, base_dir: str, error: str) -> None:
@@ -106,15 +135,20 @@ def _record_sync_success(
     )
 
 
-def _is_markdown(path: str) -> bool:
-    return path.lower().endswith(MARKDOWN_EXTENSIONS)
-
-
-def _raw_rel_path(github_path: str, path_prefix: str) -> str:
-    prefix = path_prefix.strip("/")
-    if prefix and github_path.startswith(prefix + "/"):
-        return github_path[len(prefix) + 1 :]
-    return github_path
+def _place_of(raw_dir: Path, source: dict, github_path: str) -> Path | None:
+    """Where a file of the repository is kept, or ``None`` when that is outside of *raw_dir*."""
+    prefix = str(source.get("path") or "").strip("/")
+    rel = github_path.removeprefix(prefix + "/") if prefix else github_path
+    if rel.lower().endswith(".mdx"):
+        rel = rel[:-1]  # every part of the app can read ``.md``
+    names = []
+    for name in rel.split("/"):
+        name = _NOT_IN_A_NAME.sub("_", name)
+        if name not in {".", ".."}:
+            # Windows drops dots and spaces at the end of a name.
+            name = name.rstrip(". ") or "_"
+        names.append(f"_{name}" if _DEVICE.fullmatch(name) else name)
+    return _contained_dest(raw_dir, "/".join([str(source.get("folder") or "."), *names]))
 
 
 def _contained_dest(raw_dir: Path, rel: str) -> Path | None:
@@ -135,34 +169,19 @@ def _contained_dest(raw_dir: Path, rel: str) -> Path | None:
     return candidate
 
 
-def _filter_markdown_changes(changes, path_prefix, glob):
-    from fnmatch import fnmatch
-
-    prefix = path_prefix.strip("/")
-    result = []
-    for ch in changes:
-        p = ch.path
-        if prefix and not p.startswith(prefix + "/") and p != prefix:
-            continue
-        if not (_is_markdown(p) and (fnmatch(p, glob) or fnmatch(p.rsplit("/", 1)[-1], glob))):
-            continue
-        result.append(ch)
-    return result
+def _is_stored(place: Path, blob: str) -> bool:
+    """Whether a file has the content that GitHub names by this hash."""
+    try:
+        content = place.read_bytes()
+    except OSError:
+        return False
+    head = f"blob {len(content)}\0".encode()
+    return hashlib.sha1(head + content, usedforsecurity=False).hexdigest() == blob
 
 
-def _filter_markdown_entries(entries, path_prefix, glob):
-    from fnmatch import fnmatch
-
-    prefix = path_prefix.strip("/")
-    result = []
-    for e in entries:
-        p = e.path
-        if prefix and not p.startswith(prefix + "/") and p != prefix:
-            continue
-        if not (_is_markdown(p) and (fnmatch(p, glob) or fnmatch(p.rsplit("/", 1)[-1], glob))):
-            continue
-        result.append(e)
-    return result
+def _store(place: Path, content: bytes) -> None:
+    place.parent.mkdir(parents=True, exist_ok=True)
+    place.write_bytes(content)
 
 
 async def sync_source(
@@ -206,188 +225,139 @@ async def sync_now(kb_name, source, *, base_dir=DEFAULT_BASE_DIR, client=None):
                 resolve_write_snapshot(kb_dir, base_dir=str(base_dir), kb_name=kb_name), kb_dir
             )
         except Exception as exc:
-            error = redact_sync_error(exc)
-            _record_sync_failure(kb_name, source, base_dir, error)
-            return SyncResult(ok=False, error=error)
+            return await _failed(kb_name, source, base_dir, redact_sync_error(exc))
     indexing_options = (
         {"accepted_indexing_snapshot": accepted_indexing_snapshot}
         if accepted_indexing_snapshot is not None
         else {}
     )
-    client = client or GitHubClient()
-    kb_dir = Path(base_dir) / kb_name
-    raw_dir = kb_dir / "raw"
+    raw_dir = Path(base_dir) / kb_name / "raw"
     raw_dir.mkdir(parents=True, exist_ok=True)
-
-    repo = source["repo"]
-    branch = source.get("branch") or "main"
-    path_prefix = source.get("path") or ""
-    glob = source.get("glob") or "*.md"
     old_sha = source.get("last_synced_sha") or ""
-
     try:
-        latest_sha = await client.get_latest_commit_sha(repo, branch)
-    except GitHubAPIError as exc:
-        error = redact_sync_error(exc)
-        _record_sync_failure(kb_name, source, base_dir, error)
-        return SyncResult(ok=False, error=error)
+        async with client or GitHubClient() as client:
+            source, latest_sha = await _newest_commit(client, kb_name, source, base_dir)
+            if old_sha == latest_sha:
+                result = SyncResult(ok=True, skipped=True)
+            else:
+                result = await _bring_over(
+                    client,
+                    kb_name,
+                    raw_dir,
+                    source,
+                    (old_sha, latest_sha),
+                    base_dir,
+                    indexing_options,
+                )
     except Exception as exc:
-        error = f"Failed to fetch latest SHA: {redact_sync_error(exc)}"
-        _record_sync_failure(kb_name, source, base_dir, error)
-        return SyncResult(ok=False, error=error)
-
-    if old_sha and old_sha == latest_sha:
-        _record_sync_success(kb_name, source, base_dir, sha=latest_sha)
-        return SyncResult(ok=True, skipped=True)
-
-    try:
-        if not old_sha:
-            result = await _full_sync(
-                client,
-                kb_name,
-                raw_dir,
-                repo,
-                branch,
-                path_prefix,
-                glob,
-                latest_sha,
-                base_dir,
-                **indexing_options,
-            )
-        else:
-            result = await _incremental_sync(
-                client,
-                kb_name,
-                raw_dir,
-                repo,
-                branch,
-                path_prefix,
-                glob,
-                old_sha,
-                latest_sha,
-                base_dir,
-                **indexing_options,
-            )
-    except GitHubAPIError as exc:
-        error = redact_sync_error(exc)
-        _record_sync_failure(kb_name, source, base_dir, error)
-        return SyncResult(ok=False, error=error)
-    except Exception as exc:
-        error = redact_sync_error(exc)
-        _record_sync_failure(kb_name, source, base_dir, error)
-        return SyncResult(ok=False, error=error)
-
-    if not result.ok:
-        _record_sync_failure(kb_name, source, base_dir, result.error)
-        return result
-
-    _record_sync_success(
+        logger.warning("GitHub source '%s' was not synchronized: %s", source["repo"], exc)
+        return await _failed(kb_name, source, base_dir, _why(exc))
+    await asyncio.to_thread(
+        _record_sync_success,
         kb_name,
         source,
         base_dir,
         sha=latest_sha,
-        files_synced=result.files_added + result.files_updated,
+        files_synced=result.files_in_all,
     )
     return result
 
 
-async def _full_sync(
-    client,
-    kb_name,
-    raw_dir,
-    repo,
-    branch,
-    path_prefix,
-    glob,
-    latest_sha,
-    base_dir,
-    *,
-    accepted_indexing_snapshot=None,
-):
-    tree = await client.get_tree(repo, branch, path_prefix=path_prefix, glob=glob)
-    entries = _filter_markdown_entries(tree, path_prefix, glob)
-    downloaded = []
-    for entry in entries:
-        rel = _raw_rel_path(entry.path, path_prefix)
-        dest = _contained_dest(raw_dir, rel)
-        if dest is None:
-            continue
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        content = await client.download_file(repo, entry.path, latest_sha)
-        dest.write_bytes(content)
-        downloaded.append(str(dest))
-    if downloaded:
-        await _index_files(
-            kb_name,
-            downloaded,
-            base_dir,
-            **(
-                {"accepted_indexing_snapshot": accepted_indexing_snapshot}
-                if accepted_indexing_snapshot is not None
-                else {}
-            ),
+async def _failed(kb_name, source, base_dir, error: str) -> SyncResult:
+    await asyncio.to_thread(_record_sync_failure, kb_name, source, base_dir, error)
+    return SyncResult(ok=False, error=error)
+
+
+async def _newest_commit(client, kb_name, source, base_dir) -> tuple[dict, str]:
+    """The newest commit of the branch, or of the repository's own when nobody named one."""
+    repo, branch = source["repo"], source.get("branch") or "main"
+    try:
+        return source, await client.get_latest_commit_sha(repo, branch)
+    except GitHubAPIError as exc:
+        if exc.status_code not in (404, 422):
+            raise
+        own = await client.get_default_branch(repo)
+        if branch != "main" or own == branch:
+            raise ValueError("This repository has no branch with this name.") from exc
+    from deeptutor.knowledge.manager import KnowledgeBaseManager
+
+    commit = await client.get_latest_commit_sha(repo, own)
+    await asyncio.to_thread(
+        lambda: KnowledgeBaseManager(base_dir=base_dir).update_github_source_state(
+            kb_name=kb_name, source_id=source["id"], branch=own
         )
-    return SyncResult(ok=True, files_added=len(downloaded))
+    )
+    return {**source, "branch": own}, commit
 
 
-async def _incremental_sync(
-    client,
-    kb_name,
-    raw_dir,
-    repo,
-    branch,
-    path_prefix,
-    glob,
-    old_sha,
-    new_sha,
-    base_dir,
-    *,
-    accepted_indexing_snapshot=None,
-):
-    all_changes = await client.compare_commits(repo, old_sha, new_sha)
-    changes = _filter_markdown_changes(all_changes, path_prefix, glob)
-    added_or_modified = []
-    removed = []
-    for ch in changes:
-        rel = _raw_rel_path(ch.path, path_prefix)
-        if ch.status == "removed":
-            removed.append(rel)
+async def _files_of(client, source, commit: str) -> tuple[dict[str, str], bool]:
+    files, all_of_them = await client.files_at(
+        source["repo"],
+        commit,
+        path_prefix=source.get("path") or "",
+        glob=source.get("glob") or "*.md",
+    )
+    return {
+        path: blob for path, blob in files.items() if path.lower().endswith(MARKDOWN_EXTENSIONS)
+    }, all_of_them
+
+
+async def _bring_over(
+    client, kb_name, raw_dir, source, commits, base_dir, indexing_options
+) -> SyncResult:
+    """Bring over what differs between two *commits*; without an old one, every file.
+
+    What was fetched before a failure is indexed, and not fetched again the next time.
+    """
+    from deeptutor.knowledge.add_documents import remove_raw_document
+
+    old_sha, new_sha = commits
+    now, all_of_them = await _files_of(client, source, new_sha)
+    if not now:
+        raise ValueError(
+            "This repository has no Markdown files that fit the path and the pattern."
+            " Check both, then add the source again."
+        )
+    before: dict[str, str] = {}
+    if old_sha:
+        try:
+            before, _ = await _files_of(client, source, old_sha)
+        except GitHubAPIError as exc:
+            # The history of the branch was rewritten, and the old commit is gone.
+            if exc.status_code not in (404, 409, 422):
+                raise
+    result = SyncResult(ok=True, files_in_all=len(now))
+    fetched: list[str] = []
+    failure: Exception | None = None
+    for path, blob in now.items():
+        place = _place_of(raw_dir, source, path)
+        if place is None or before.get(path) == blob:
+            continue
+        try:
+            if not await asyncio.to_thread(_is_stored, place, blob):
+                content = await client.download_file(source["repo"], path, new_sha)
+                await asyncio.to_thread(_store, place, content)
+        except Exception as exc:
+            failure = exc
+            break
+        fetched.append(str(place))
+        if path in before:
+            result.files_updated += 1
         else:
-            added_or_modified.append(ch.path)
-    downloaded = []
-    for gh_path in added_or_modified:
-        rel = _raw_rel_path(gh_path, path_prefix)
-        dest = _contained_dest(raw_dir, rel)
-        if dest is None:
-            continue
-        content = await client.download_file(repo, gh_path, new_sha)
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(content)
-        downloaded.append(str(dest))
-    if downloaded:
-        await _index_files(
-            kb_name,
-            downloaded,
-            base_dir,
-            **(
-                {"accepted_indexing_snapshot": accepted_indexing_snapshot}
-                if accepted_indexing_snapshot is not None
-                else {}
-            ),
-        )
-    removed_count = 0
-    for rel in removed:
-        target = _contained_dest(raw_dir, rel)
-        if target is not None and target.exists():
-            try:
-                from deeptutor.knowledge.add_documents import remove_raw_document
-
-                kb_dir = Path(base_dir) / kb_name
-                remove_raw_document(kb_dir, target)
-                removed_count += 1
-            except Exception as exc:
-                logger.warning("Failed to remove %s: %s", rel, exc)
-    return SyncResult(ok=True, files_added=len(downloaded), files_removed=removed_count)
+            result.files_added += 1
+    # An empty file has nothing to index.
+    with_text = [path for path in fetched if Path(path).stat().st_size]
+    await _index_files(kb_name, with_text, base_dir, **indexing_options)
+    if failure is not None:
+        raise failure
+    # On Windows a name in other letters is the same file.
+    kept = {str(_place_of(raw_dir, source, path)).casefold() for path in now}
+    for path in before.keys() - now.keys() if all_of_them else ():
+        place = _place_of(raw_dir, source, path)
+        if place is not None and str(place).casefold() not in kept and place.exists():
+            await asyncio.to_thread(remove_raw_document, raw_dir.parent, place)
+            result.files_removed += 1
+    return result
 
 
 async def _index_files(kb_name, file_paths, base_dir, *, accepted_indexing_snapshot=None):

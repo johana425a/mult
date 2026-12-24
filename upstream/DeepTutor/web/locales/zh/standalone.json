@@ -1208,5 +1208,13 @@
   "The website is having trouble right now. Try again later.": "这个网站现在出了问题，请过一会儿再试。",
   "The website could not be reached. Check the address and your network, then try again.": "连不上这个网站。请检查网址和网络，然后重试。",
   "Only public web pages can be read, not addresses in your own network.": "只能读取公开的网页，不能读取你自己网络里的地址。",
-  "This address leads to another website now. Your pages were left as they are.": "这个网址现在通到了别的网站，你原来的页面都没有动。"
+  "This address leads to another website now. Your pages were left as they are.": "这个网址现在通到了别的网站，你原来的页面都没有动。",
+  "GitHub could not be reached. Check your network or proxy; it is tried again by itself within an hour.": "连不上 GitHub。请检查网络或代理；一小时内会自动再试。",
+  "GitHub takes no more requests from this network right now; it is tried again by itself within an hour.": "GitHub 暂时不再接受从你这个网络发来的请求（共用代理时常见）；一小时内会自动再试。",
+  "GitHub is having trouble right now; it is tried again by itself within an hour.": "GitHub 现在出了问题；一小时内会自动再试。",
+  "This repository does not exist on GitHub, or it is private.": "GitHub 上没有这个仓库，或者它是私有的。",
+  "This repository has no branch with this name.": "这个仓库里没有这个名字的分支。",
+  "This repository has no Markdown files that fit the path and the pattern. Check both, then add the source again.": "这个仓库里没有符合路径和匹配模式的 Markdown 文件。请检查这两项，再重新添加。",
+  "Enter the repository as owner/name, or paste its address on GitHub.": "请按“所有者/名称”填写仓库，或者粘贴它在 GitHub 上的网址。",
+  "Web source URL must be an absolute http(s) URL": "请填写完整的网址，比如 https://example.com/docs。"
 }

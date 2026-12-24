@@ -8,44 +8,31 @@ is optional but recommended — it lifts the unauthenticated rate limit from
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
-import logging
+from fnmatch import fnmatch
 import os
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
-logger = logging.getLogger(__name__)
-
 GITHUB_API_BASE = "https://api.github.com"
+GITHUB_RAW_BASE = "https://raw.githubusercontent.com"
 DEFAULT_TIMEOUT_S = 30.0
-MAX_FILE_BYTES = 2 * 1024 * 1024  # 2 MB cap per individual file download
+#: The pauses before a request that found no way through is sent again.
+_PAUSES_S = (1.0, 4.0)
 
 
-@dataclass(frozen=True)
-class TreeEntry:
-    """One entry from a GitHub tree listing."""
-
-    path: str
-    sha: str
-    type: str  # "blob" | "tree"
-
-
-@dataclass(frozen=True)
-class FileChange:
-    """One file changed between two commits."""
-
-    path: str
-    status: str  # "added" | "removed" | "modified" | "renamed" | ...
-    sha: str
-
-
-@dataclass(frozen=True)
+@dataclass
 class GitHubAPIError(Exception):
     """Raised when the GitHub API returns a non-2xx response."""
 
     status_code: int
     message: str
+    #: GitHub takes 60 requests an hour from one network address, and people who
+    #: share a proxy share its address.
+    limited: bool = False
 
     def __str__(self) -> str:
         return f"GitHub API {self.status_code}: {self.message}"
@@ -68,97 +55,83 @@ def _headers() -> dict[str, str]:
 
 
 class GitHubClient:
-    """Thin async wrapper around the handful of REST endpoints we need."""
+    """The few requests we need, over one connection: use it with ``async with``."""
 
-    def __init__(
-        self,
-        *,
-        timeout_s: float = DEFAULT_TIMEOUT_S,
-        client_factory: Any = None,
-    ) -> None:
-        self._timeout_s = timeout_s
-        self._client_factory = client_factory
+    def __init__(self, *, timeout_s: float = DEFAULT_TIMEOUT_S, client_factory: Any = None) -> None:
+        # A repository that was renamed or moved answers from its new address.
+        self._open = client_factory or (
+            lambda: httpx.AsyncClient(timeout=timeout_s, follow_redirects=True)
+        )
+        self._http: httpx.AsyncClient | None = None
 
-    async def _request_json(self, method: str, url: str, **kw: Any) -> Any:
-        factory = self._client_factory or (lambda: httpx.AsyncClient(timeout=self._timeout_s))
-        async with factory() as client:
-            resp = await client.request(method, url, headers=_headers(), **kw)
-        if resp.status_code >= 400:
+    async def __aenter__(self) -> GitHubClient:
+        self._http = self._open()
+        return self
+
+    async def __aexit__(self, *_error: object) -> None:
+        if self._http is not None:
+            await self._http.aclose()
+
+    async def _get(self, url: str, **kw: Any) -> httpx.Response:
+        assert self._http is not None, "use the client with `async with`"
+        for pause in (*_PAUSES_S, None):
             try:
-                body = resp.json()
-                msg = body.get("message", resp.text[:500])
-            except Exception:
-                msg = resp.text[:500]
-            raise GitHubAPIError(resp.status_code, str(msg))
-        return resp.json()
-
-    async def _request_bytes(self, url: str, **kw: Any) -> bytes:
-        factory = self._client_factory or (lambda: httpx.AsyncClient(timeout=self._timeout_s))
-        async with factory() as client:
-            resp = await client.get(url, headers=_headers(), **kw)
-        if resp.status_code >= 400:
-            raise GitHubAPIError(resp.status_code, resp.text[:500])
-        return resp.content
+                resp = await self._http.get(url, headers=_headers(), **kw)
+            except httpx.TransportError:
+                if pause is None:
+                    raise
+            else:
+                if resp.status_code < 500 or pause is None:
+                    break
+            await asyncio.sleep(pause)
+        if resp.status_code < 400:
+            return resp
+        try:
+            message = str(resp.json()["message"])
+        except (ValueError, KeyError, TypeError):
+            message = resp.text[:500]
+        raise GitHubAPIError(
+            resp.status_code,
+            message,
+            limited=resp.status_code == 429
+            or (resp.status_code == 403 and "rate limit" in message.lower()),
+        )
 
     async def get_default_branch(self, repo: str) -> str:
-        data = await self._request_json("GET", f"{GITHUB_API_BASE}/repos/{repo}")
+        data = (await self._get(f"{GITHUB_API_BASE}/repos/{repo}")).json()
         return data.get("default_branch", "main")
 
     async def get_latest_commit_sha(self, repo: str, branch: str) -> str:
-        data = await self._request_json("GET", f"{GITHUB_API_BASE}/repos/{repo}/commits/{branch}")
-        return data["sha"]
+        url = f"{GITHUB_API_BASE}/repos/{repo}/commits/{quote(branch, safe='')}"
+        return (await self._get(url)).json()["sha"]
 
-    async def get_tree(
-        self,
-        repo: str,
-        branch: str,
-        *,
-        path_prefix: str = "",
-        glob: str = "*.md",
-    ) -> list[TreeEntry]:
-        data = await self._request_json(
-            "GET",
-            f"{GITHUB_API_BASE}/repos/{repo}/git/trees/{branch}",
-            params={"recursive": "1"},
-        )
-        entries: list[TreeEntry] = []
+    async def files_at(
+        self, repo: str, commit: str, *, path_prefix: str = "", glob: str = "*.md"
+    ) -> tuple[dict[str, str], bool]:
+        """The files of a commit with the hashes of their content, and whether these are all.
+
+        GitHub cuts the list of a very large repository.
+        """
+        url = f"{GITHUB_API_BASE}/repos/{repo}/git/trees/{commit}"
+        data = (await self._get(url, params={"recursive": "1"})).json()
         prefix = path_prefix.strip("/")
-        for item in data.get("tree", []):
-            if item.get("type") != "blob":
-                continue
-            p = item.get("path", "")
-            if prefix and not p.startswith(prefix + "/") and p != prefix:
-                continue
-            if not _match_glob(p, glob):
-                continue
-            entries.append(TreeEntry(path=p, sha=item.get("sha", ""), type="blob"))
-        return entries
-
-    async def compare_commits(self, repo: str, base: str, head: str) -> list[FileChange]:
-        data = await self._request_json(
-            "GET",
-            f"{GITHUB_API_BASE}/repos/{repo}/compare/{base}...{head}",
-        )
-        changes: list[FileChange] = []
-        for item in data.get("files", []):
-            changes.append(
-                FileChange(
-                    path=item.get("filename", ""),
-                    status=item.get("status", "modified"),
-                    sha=item.get("sha", ""),
-                )
-            )
-        return changes
+        files = {
+            item["path"]: item.get("sha", "")
+            for item in data.get("tree", [])
+            if item.get("type") == "blob"
+            and (not prefix or item["path"] == prefix or item["path"].startswith(prefix + "/"))
+            and _match_glob(item["path"], glob)
+        }
+        return files, not data.get("truncated")
 
     async def download_file(self, repo: str, path: str, ref: str) -> bytes:
-        url = f"https://raw.githubusercontent.com/{repo}/{ref}/{path}"
-        content = await self._request_bytes(url)
-        if len(content) > MAX_FILE_BYTES:
-            content = content[:MAX_FILE_BYTES]
-        return content
+        return (await self._get(f"{GITHUB_RAW_BASE}/{repo}/{ref}/{quote(path)}")).content
 
 
 def _match_glob(path: str, glob: str) -> bool:
-    import fnmatch
-
-    return fnmatch.fnmatch(path, glob) or fnmatch.fnmatch(path.rsplit("/", 1)[-1], glob)
+    # ``**/*.md`` means the files of the topmost folder too.
+    return any(
+        fnmatch(name, pattern)
+        for name in (path, path.rsplit("/", 1)[-1])
+        for pattern in (glob, glob.removeprefix("**/"))
+    )

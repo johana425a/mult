@@ -1208,5 +1208,13 @@
   "The website is having trouble right now. Try again later.": "The website is having trouble right now. Try again later.",
   "The website could not be reached. Check the address and your network, then try again.": "The website could not be reached. Check the address and your network, then try again.",
   "Only public web pages can be read, not addresses in your own network.": "Only public web pages can be read, not addresses in your own network.",
-  "This address leads to another website now. Your pages were left as they are.": "This address leads to another website now. Your pages were left as they are."
+  "This address leads to another website now. Your pages were left as they are.": "This address leads to another website now. Your pages were left as they are.",
+  "GitHub could not be reached. Check your network or proxy; it is tried again by itself within an hour.": "GitHub could not be reached. Check your network or proxy; it is tried again by itself within an hour.",
+  "GitHub takes no more requests from this network right now; it is tried again by itself within an hour.": "GitHub takes no more requests from this network right now; it is tried again by itself within an hour.",
+  "GitHub is having trouble right now; it is tried again by itself within an hour.": "GitHub is having trouble right now; it is tried again by itself within an hour.",
+  "This repository does not exist on GitHub, or it is private.": "This repository does not exist on GitHub, or it is private.",
+  "This repository has no branch with this name.": "This repository has no branch with this name.",
+  "This repository has no Markdown files that fit the path and the pattern. Check both, then add the source again.": "This repository has no Markdown files that fit the path and the pattern. Check both, then add the source again.",
+  "Enter the repository as owner/name, or paste its address on GitHub.": "Enter the repository as owner/name, or paste its address on GitHub.",
+  "Web source URL must be an absolute http(s) URL": "Web source URL must be an absolute http(s) URL"
 }

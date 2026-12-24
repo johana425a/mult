@@ -14,11 +14,12 @@ import hashlib
 import json
 import logging
 from pathlib import Path
+import re
 import shutil
 from threading import RLock
 import time
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 from deeptutor.knowledge.kb_types import (
     IMA_KB_TYPE,
@@ -101,6 +102,14 @@ _CATALOG_CACHE_SECONDS = 2.0
 # to work that has ended, whether its end was saved or not. Accepted work that
 # goes on after a restart (ADR 0104) saves its own state when it begins again.
 _STARTED_AT = datetime.now()
+
+# ``owner/name``, or an address on GitHub as it is copied from a browser.
+_GITHUB_ADDRESS = re.compile(
+    r"(?:(?:https?://)?(?:www\.)?github\.com/|git@github\.com:)?"
+    r"(?P<owner>[\w-]+)/(?P<name>[\w.-]+?)(?:\.git)?"
+    r"(?:/tree/(?P<branch>[^/?#]+)(?:/(?P<path>[^?#]*))?|/[^?#]*)?(?:[?#].*)?",
+    re.IGNORECASE | re.ASCII,
+)
 
 
 def _entry_updated_after(kb_entry: dict | None, cutoff: datetime) -> bool:
@@ -2292,12 +2301,13 @@ class KnowledgeBaseManager:
         """Register a GitHub repo as a document source for a KB."""
         if kb_name not in self.list_knowledge_bases():
             raise ValueError(f"Knowledge base not found: {kb_name}")
-        repo_clean = repo.strip().rstrip("/")
-        if repo_clean.endswith(".git"):
-            repo_clean = repo_clean[:-4]
-        if "github.com/" in repo_clean:
-            repo_clean = repo_clean.split("github.com/", 1)[-1]
-        repo_clean = repo_clean.strip("/")
+        address = _GITHUB_ADDRESS.fullmatch(repo.strip())
+        if address is None:
+            raise ValueError("Enter the repository as owner/name, or paste its address on GitHub.")
+        repo_clean = f"{address['owner']}/{address['name']}"
+        # The address of a folder names the branch and the path.
+        if address["branch"]:
+            branch, path = unquote(address["branch"]), path or unquote(address["path"] or "")
         source_id = hashlib.md5(  # noqa: S324
             f"{repo_clean}:{branch}:{path}".encode(), usedforsecurity=False
         ).hexdigest()[:8]
@@ -2308,8 +2318,13 @@ class KnowledgeBaseManager:
         for existing in sources:
             if existing.get("id") == source_id:
                 return existing
+        # Every repository has a README: each source gets a folder of its own.
+        folder = repo_clean.replace("/", "-")
+        if any(existing.get("folder") == folder for existing in sources):
+            folder = f"{folder}-{source_id}"
         source_info = {
             "id": source_id,
+            "folder": folder,
             "repo": repo_clean,
             "branch": branch,
             "path": path,
@@ -2385,6 +2400,8 @@ class KnowledgeBaseManager:
         if not 1 <= max_pages <= MAX_CRAWL_PAGES:
             raise ValueError(f"Web source crawl page count must be between 1 and {MAX_CRAWL_PAGES}")
         normalized_url = url.strip()
+        if "://" not in normalized_url:
+            normalized_url = f"https://{normalized_url}"
         parsed_url = urlparse(normalized_url)
         if parsed_url.scheme.lower() not in ("http", "https") or not parsed_url.hostname:
             raise ValueError("Web source URL must be an absolute http(s) URL")
