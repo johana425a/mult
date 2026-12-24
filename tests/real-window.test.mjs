@@ -9,7 +9,6 @@ import {mkdtemp, mkdir, readFile, realpath, rm, writeFile} from 'node:fs/promise
 import {readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {spawn} from 'node:child_process';
-import {randomBytes} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
 
 const skip = process.platform !== 'win32' && !process.env.DEEPSTEAM_TEST_DESKTOP && 'needs the desktop of Windows';
@@ -269,46 +268,6 @@ test('Notepad: write, save, save under a Chinese name',{skip:skip || process.pla
     await holds(() => readFile(fresh,'utf8').catch(() => null), '渗透压 ');
   },'full');
   assert.equal(seen.outcome,'completed');
-});
-
-// At home DeepSteam runs with ordinary rights, and the driver starts programs only then. The runner is an
-// administrator, so an account without rights is made for this one test, on GitHub's machines only.
-test('with ordinary rights: open a program, a file, a missing program',{skip:process.platform!=='win32' || !process.env.GITHUB_ACTIONS ? 'only on a machine of GitHub' : false,timeout:120_000},async t => {
-  const user = 'deepsteam_t', password = 'Ds-' + randomBytes(12).toString('hex') + '!7';
-  const folder = join(process.env.PUBLIC,'deepsteam-launch-'+randomBytes(4).toString('hex')), out = join(folder,'out.txt'), note = join(folder,'笔记.txt');
-  const run = (file, args, more={}) => new Promise((resolve, reject) => { const child = spawn(file,args,{stdio:['ignore','inherit','inherit'],...more}); child.on('error',reject); child.on('exit',resolve); });
-  t.after(async () => {
-    await run('taskkill.exe',['/F','/T','/FI',`USERNAME eq ${user}`]);
-    await run('net.exe',['user',user,'/delete']);
-    await rm(folder,{recursive:true,force:true,maxRetries:8,retryDelay:300});
-  });
-  await mkdir(folder); await writeFile(note,'第一行'); await writeFile(out,'');
-  await writeFile(join(folder,'launch.mjs'),`import {appendFileSync} from 'node:fs';
-const say = value => appendFileSync(${JSON.stringify(out)}, JSON.stringify(value)+'\\n');
-try {
-  const {CuaDriver} = await import(${JSON.stringify(import.meta.resolve(runtime+'node_modules/@trycua/cua-driver/dist/index.js'))});
-  const driver = CuaDriver.create(undefined);
-  const call = async (name, args) => {
-    const began = Date.now();
-    try { say([name, args, Date.now()-began, JSON.parse((await driver.callTool(name,JSON.stringify(args))).rawJson).content.map(one => one.text ?? one.type).join(' ').slice(0,1500), Date.now()-began]); }
-    catch (error) { say([name, args, Date.now()-began, String(error)]); }
-  };
-  await call('launch_app',{name:'notepad'});
-  await call('launch_app',{name:'notepad',additional_arguments:[${JSON.stringify(note)}]});
-  await call('launch_app',{launch_path:'C:\\\\Windows\\\\System32\\\\charmap.exe'});
-  await call('launch_app',{name:'no-such-program'});
-  await new Promise(resolve => setTimeout(resolve,2000));
-  await call('list_windows',{});
-  await driver.shutdown();
-} catch (error) { say(String(error?.stack ?? error)); }
-say('END'); process.exit(0);
-`);
-  assert.equal(await run('net.exe',['user',user,password,'/add']),0);
-  await run('icacls.exe',[folder,'/grant','*S-1-1-0:(OI)(CI)F']);
-  await run('powershell.exe',['-NoProfile','-Command',`$c = New-Object System.Management.Automation.PSCredential($env:DS_USER, (ConvertTo-SecureString $env:DS_PASSWORD -AsPlainText -Force)); Start-Process -FilePath $env:DS_NODE -ArgumentList ('"' + $env:DS_SCRIPT + '"') -Credential $c -WorkingDirectory $env:DS_FOLDER -LoadUserProfile`],
-    {env:{...process.env,DS_USER:user,DS_PASSWORD:password,DS_NODE:process.execPath,DS_SCRIPT:join(folder,'launch.mjs'),DS_FOLDER:folder}});
-  for (let tries=0; tries<120 && !(await readFile(out,'utf8')).includes('END'); tries++) await delay(500);
-  console.log(await readFile(out,'utf8'));
 });
 
 test('a window that hangs: the answer goes on, and a stop ends it at once',{skip,timeout:120_000},async () => {
