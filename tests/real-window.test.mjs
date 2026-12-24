@@ -34,7 +34,7 @@ registerHooks({
 const PROGRAM = `param($File, $Title)
 Add-Type -AssemblyName System.Windows.Forms
 $form = New-Object Windows.Forms.Form
-$form.Text = $Title; $form.Width = 460; $form.Height = 260
+$form.Text = $Title; $form.Width = 460; $form.Height = 300
 $note = New-Object Windows.Forms.TextBox
 $note.AccessibleName = 'Note'; $note.Left = 10; $note.Top = 10; $note.Width = 400
 $form.Controls.Add($note)
@@ -45,6 +45,7 @@ function Add-Button($text, $action) {
   $button.Add_Click($action); $form.Controls.Add($button); $script:top += 35
 }
 Add-Button 'Save' { [IO.File]::WriteAllText($File, $note.Text) }
+Add-Button 'Ask' { if ([Windows.Forms.MessageBox]::Show('Sure?', "$Title-ask", 'OKCancel') -eq 'OK') { [IO.File]::WriteAllText($File, 'asked') } }
 Add-Button 'Hang' { Start-Sleep -Seconds 60 }
 Add-Button 'Close' { $form.Close() }
 [Windows.Forms.Application]::Run($form)
@@ -134,7 +135,7 @@ async function start() {
     await host.ctx.fiber.dispose();
     await rm(folder,{recursive:true,force:true,maxRetries:8,retryDelay:300});
   });
-  return {open, ask, requests};
+  return {open, ask, requests, folder};
 }
 
 const show = (name, value) => console.log(`${(performance.now()/1000).toFixed(1)}s ${name}:`, String(typeof value === 'string' ? value : JSON.stringify(value)).slice(0,7000));
@@ -159,7 +160,7 @@ async function* find(title) {
 }
 async function* look(at, more={include_screenshot:false,include_accessibility_tree:true}) {
   const text = yield* call('get_window_state',{...at,...more});
-  const hint = JSON.stringify(rig.requests.at(-1)).match(/snapshot_id=\\+"(s[0-9a-f]{8})/)?.[1];
+  const hint = [...JSON.stringify(rig.requests.at(-1)).matchAll(/snapshot_id=\\+"(s[0-9a-f]{8})/g)].at(-1)?.[1];
   const index = label => { const line = text.split('\n').find(one => one.includes(label)); return line ? Number(/\[(?:element_index )?(\d+)\]/.exec(line)?.[1]) : null; };
   return {text, snapshot_id:hint, index};
 }
@@ -187,7 +188,7 @@ test('background: read, write, press',{skip,timeout:170_000},async () => {
   show('tools', JSON.stringify(seen.requests.at(-1).tools).length + ' of ' + seen.requests.at(-1).tools.length + '; before ' + JSON.stringify(seen.requests[0].tools).length);
 });
 
-test('full: a picture, typing, the window closes',{skip,timeout:170_000},async () => {
+test('full: a picture, typing, a question of the program, the window closes',{skip,timeout:170_000},async () => {
   const two = await rig.open('DeepSteam-two');
   const seen = await rig.ask(async function* () {
     show('loaded', yield load());
@@ -195,38 +196,66 @@ test('full: a picture, typing, the window closes',{skip,timeout:170_000},async (
     let state = yield* look(at,{});
     yield* call('click',{...at,snapshot_id:state.snapshot_id,element_index:state.index('Note')});
     state = yield* look(at,{});
-    yield* call('type_text',{...at,snapshot_id:state.snapshot_id,element_index:state.index('Note'),text:'typed in full'});
+    yield* call('type_text',{...at,snapshot_id:state.snapshot_id,element_index:state.index('Note'),text:'typed in full 你好'});
     state = yield* look(at);
     yield* call('click',{...at,snapshot_id:state.snapshot_id,element_index:state.index('Save'),delivery_mode:'foreground'});
     await delay(1000);
     show('saved', await two.saved());
+    for (const mode of [{}, {delivery_mode:'background'}]) {
+      state = yield* look(at);
+      yield* call('click',{...at,snapshot_id:state.snapshot_id,element_index:state.index('Ask'),...mode});
+      const dialog = yield* find(two.title+'-ask');
+      state = yield* look(dialog);
+      yield* call('click',{...dialog,snapshot_id:state.snapshot_id,element_index:state.index('OK'),...mode});
+      await delay(1000);
+      show('saved', await two.saved());
+    }
     state = yield* look(at);
-    yield* call('click',{...at,snapshot_id:state.snapshot_id,element_index:state.index('Close')});
+    yield* call('click',{...at,snapshot_id:state.snapshot_id,element_index:state.index('"Close"')});
     await delay(1500);
     yield* look(at);
     yield* call('click',{...at,snapshot_id:state.snapshot_id,element_index:state.index('Save')});
     yield* call('click',{...at,x:20,y:20});
     yield* call('type_text',{...at,text:'lost'});
     yield* call('launch_app',{name:'no-such-program-here'});
-    yield* call('launch_app',{name:'notepad'});
-    await delay(3000);
-    const list = yield* call('list_windows',{});
-    const line = list.split('\n').find(one => /notepad/i.test(one));
-    if (line) {
-      const pad = {pid:number(line,'pid'),window_id:number(line,'hwnd|xid|window_id|\\[')};
-      yield* look(pad,{});
-      yield* call('type_text',{...pad,text:'hello 你好'});
-      yield* call('hotkey',{...pad,keys:['ctrl','s']});
-      await delay(1500);
-      yield* call('list_windows',{pid:pad.pid});
-      yield* look(pad);
-    }
-    yield* call('list_apps',{});
-    yield* call('get_desktop_state',{});
-    yield* call('check_permissions',{});
-    yield* call('health_report',{});
   },'full');
   told(seen);
+});
+
+test('Notepad',{skip,timeout:170_000},async () => {
+  const file = join(rig.folder,'note.txt');
+  await writeFile(file,'old');
+  const seen = await rig.ask(async function* () {
+    yield load();
+    yield* call('launch_app',{name:'notepad',args:[file]});
+    const pad = yield* find('note');
+    let state = yield* look(pad);
+    yield* call('type_text',{...pad,snapshot_id:state.snapshot_id,element_index:state.index('Text Editor'),text:'hello 你好 '});
+    state = yield* look(pad);
+    yield* call('set_value',{...pad,snapshot_id:state.snapshot_id,element_index:state.index('Text Editor'),value:'set 渗透压'});
+    state = yield* look(pad);
+    yield* call('hotkey',{...pad,keys:['ctrl','s'],delivery_mode:'foreground'});
+    await delay(1000);
+    show('file', await readFile(file,'utf8'));
+    yield* call('invoke_menu',{...pad,path:['File','Save']});
+    await delay(1000);
+    show('file', await readFile(file,'utf8'));
+  },'full');
+  told(seen);
+  show('schemas', seen.requests.at(-1).tools.filter(one => /launch_app|invoke_menu|hotkey/.test(one.name)));
+});
+
+test('a window that hangs, without a stop',{skip,timeout:170_000},async () => {
+  const five = await rig.open('DeepSteam-five');
+  told(await rig.ask(async function* () {
+    yield load();
+    const at = yield* find(five.title);
+    const state = yield* look(at);
+    yield* call('click',{...at,snapshot_id:state.snapshot_id,element_index:state.index('Hang')});
+    yield* look(at);
+    yield* look(at,{});
+    yield* call('list_windows',{});
+  },'full'));
 });
 
 test('a window that hangs, and a stop',{skip,timeout:170_000},async () => {
