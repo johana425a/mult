@@ -161,6 +161,16 @@ describe('a lesson that stopped', { timeout: 30_000 }, () => {
 });
 
 describe('a lesson that is told as finished', { timeout: 30_000 }, () => {
+  it('does not keep the source for another attempt', async () => {
+    model.answer = () => empty();
+    const failed = await start('source');
+    expect(failed.recovery?.input.pdfContent?.text).toBe(input.pdfContent.text);
+    model.answer = good;
+    const finished = await goOn('source', failed.execution!.attemptId);
+    expect(finished.status).toBe('succeeded');
+    expect(finished).not.toHaveProperty('recovery');
+  });
+
   it('says that it has no quiz, and how many pages show only their points', async () => {
     model.answer = (step, user) => step === 'quiz' || (step === 'page' && topic(user) === '曲线') ? { text: '抱歉。', finishReason: 'stop' } : good(step, user);
     const job = await start('bare');

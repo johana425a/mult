@@ -183,7 +183,7 @@ function reconcile(job: ClassroomGenerationJob): ClassroomGenerationJob {
     lastAttempt: { attemptId: job.execution?.attemptId ?? 'legacy', step: job.step,
       progress: job.progress, scenesGenerated: job.scenesGenerated, stoppedAt: now },
     message: job.recovery
-      ? 'Generation was interrupted. Saved sources and settings are available for an explicit retry from the beginning.'
+      ? 'Generation was interrupted. Saved sources and settings are available, and an explicit retry goes on with the pages that were written.'
       : 'Generation was interrupted. No safe recovery input is available; submit the source again.',
     error: 'CLASSROOM_GENERATION_INTERRUPTED',
   };
@@ -370,6 +370,7 @@ export async function markClassroomGenerationJobSucceeded(
     progress: 100,
     message: result.warning ?? 'Classroom generation completed',
     completedAt: new Date().toISOString(),
+    recovery: undefined, // Up to 12 MB of source pictures, kept only for another attempt.
     scenesGenerated: result.scenesCount,
     result: {
       classroomId: result.id,
