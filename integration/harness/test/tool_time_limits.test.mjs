@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { installToolTimeLimits } from '../tool_time_limits.mjs';
+import { installToolTimeLimits, WINDOW_LIMIT } from '../tool_time_limits.mjs';
 
 function host(timeoutMs) {
   let wrap;
@@ -30,4 +30,13 @@ test('Stop stays a stop, and what came in time stays as it is', async () => {
   // A tool without a limit, such as a question to the learner, may take a day.
   const free = { name: 'ask_user_question', agent: {}, signal: undefined };
   assert.equal((await host(undefined)(free, async signal => String(signal))).content[0].text, 'undefined');
+});
+
+test('a window that never answers ends too, although the driver names no limit', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const click = host(undefined)({ name: 'cua_driver_native__click', agent: {}, signal: new AbortController().signal }, never);
+  t.mock.timers.tick(WINDOW_LIMIT);
+  const result = await click;
+  assert.equal(result.error.info.code, 'TOOL_TIMEOUT');
+  assert.match(result.content[0].text, /stopped after 45 seconds.*window does not answer.*Do not repeat it/);
 });

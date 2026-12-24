@@ -57,7 +57,8 @@ const tools = [
     pid:'integer',window_id:'integer',include_accessibility_tree:'boolean',include_screenshot:'boolean'})},
   {name:'click',description:'Record test metadata only.',inputSchema:schema({
     pid:'integer',window_id:'integer',element_token:'string',
-    target:'object',delivery_mode:'string'})}
+    target:'object',delivery_mode:'string'})},
+  {name:'kill_app',description:'Never offered.',inputSchema:schema({pid:'integer'})}
 ];
 let sequence=0;
 const tool=(name,input)=>({type:'tool_use',id:'offline_'+(++sequence),name,input});
@@ -83,7 +84,7 @@ async function fixture(t) {
   process.env.DSH_HOME=profile;
   process.env.USERPROFILE=process.env.HOME=tmp;
   let host,session,opened=0,closed=0,consent=0;
-  const calls=[],snapshots=[],queue=[],requests=[];
+  const calls=[],snapshots=[],queue=[],requests=[],driver={};
   t.after(async ()=>{
     try {
       if (session) await host.workspaces.cancel(session);
@@ -120,7 +121,7 @@ async function fixture(t) {
           assert.equal(name,'click');
           return {rawJson:JSON.stringify({content:[{type:'text',text:'SIMULATED_ACTION'}]})};
         },
-        async shutdown(){closed++;},uniffiDestroy(){}
+        async shutdown(){await driver.shutdown;closed++;},uniffiDestroy(){}
       };
     }
   };
@@ -145,20 +146,19 @@ async function fixture(t) {
   await ws.setAccess({default_access:'full'});
   const {workspace}=await ws.register({path:folder});
   session=(await ws.createSession({workspace_id:workspace.id})).session.id;
-  async function run(script,metadata=[]) {
+  /** One question; the desktop is asked for first. */
+  async function ask(script) {
     const start=requests.length;
     const task='fixture_'+(++sequence);
-    snapshots.push(...metadata);
     queue.push(tool('load_harness_tools',{capability:'computer'}),...script,{type:'text',text:'FINISHED'});
     const {run_id}=await ws.turn(session,{text:task,access_level:'full',task_context:{task_id:task,
       owner:'fixture',source:'chat',conversation_id:session,native_workspace_id:'offline',
       interaction:{surface:'chat',context_ref:task,tools:[]}}});
-    for(let n=0;n<500;n++){
+    for(let n=0;n<900;n++){
       const state=await host.interactions.state(session,{task_poll:true});
       for(const item of state.pending_questions){
         const q=item.questions[0];
         assert.equal(q.id,'desktop_permission');
-        assert.equal(opened,closed);
         consent++;
         const full=q.options.filter(o=>['Allow this task','允许本次任务'].includes(o.label));
         assert.equal(full.length,1);
@@ -170,19 +170,24 @@ async function fixture(t) {
         const results=events.filter(e=>e.type==='tool/result');
         assert.equal(events.findLast(e=>e.type==='turn/end')?.outcome,'completed',JSON.stringify(events.slice(-2)));
         assert.equal(queue.length,0);
-        assert.equal(snapshots.length,0);
-        assert.equal(opened,closed);
-        assert.equal(opened,consent);
-        const loaded=JSON.parse(results[0].text);
-        assert.equal(loaded.status,'ready');
-        assert.equal(loaded.desktop_mode,'full');
-        return {requests:requests.slice(start),results:results.slice(1)};
+        return {loaded:JSON.parse(results[0].text),requests:requests.slice(start),results:results.slice(1)};
       }
       await delay(20);
     }
     throw Error('Timed out waiting for the synthetic desktop session');
   }
-  return {run,calls,queue,host,session,requests,requestCredential};
+  async function run(script,metadata=[]) {
+    assert.equal(opened,closed);
+    snapshots.push(...metadata);
+    const {loaded,...step}=await ask(script);
+    assert.equal(snapshots.length,0);
+    assert.equal(opened,closed);
+    assert.equal(opened,consent);
+    assert.equal(loaded.status,'ready');
+    assert.equal(loaded.desktop_mode,'full');
+    return step;
+  }
+  return {run,ask,driver,calls,queue,host,session,requests,requestCredential};
 }
 
 test('a scheduled wake gets neither old window context nor a prior desktop grant',async t=>{
@@ -286,4 +291,27 @@ test('only the current element token or a matching explicit window can reference
   assert.deepEqual(f.calls.filter(c=>c.name==='click').map(c=>c.args),
     examples.filter(([,allowed])=>allowed).map(([args])=>({delivery_mode:'background',...args})));
   assert.deepEqual(step.results.map(row=>row.is_error),examples.flatMap(([,allowed])=>[false,!allowed]));
+});
+
+test('the whole desktop does not include ending programs, even when the model names the tool',async t=>{
+  const f=await fixture(t);
+  const step=await f.run([tool('cua_driver_native__kill_app',{pid:701})]);
+  assert.doesNotMatch(JSON.stringify(step.requests.map(request=>request.tools)),/kill_app/);
+  assert.equal(step.results[0].is_error,true);
+  assert.match(step.results[0].text,/not available in DeepSteam/);
+  assert.equal(f.calls.length,0);
+});
+
+test('a driver that does not let go neither holds the answer nor locks the desktop for ever',async t=>{
+  const f=await fixture(t);
+  let letGo;
+  f.driver.shutdown=new Promise(resolve=>{letGo=resolve;});
+  const began=performance.now();
+  assert.equal((await f.ask([])).loaded.status,'ready');
+  assert.ok(performance.now()-began<9000,'the answer waited for the driver');
+  const busy=(await f.ask([])).loaded;
+  assert.equal(busy.status,'busy');
+  assert.match(busy.reason,/its last use has not ended yet/);
+  letGo(); await delay(50);
+  await f.run([observe(),activate()],[current]);
 });
