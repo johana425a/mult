@@ -34,6 +34,7 @@ event — no new stream channel, no change to the chat engine.
 from __future__ import annotations
 
 import asyncio
+import threading
 from typing import Any
 
 from deeptutor.capabilities.reading._tool_base import (
@@ -359,7 +360,13 @@ class ReadMaterialTool(_ReadingToolBase):
 
         store = self._store()
         manifest = await asyncio.to_thread(store.manifest, material_id)
-        rendered = await asyncio.to_thread(render_units, store, material_id, spec, cursor=kwargs.get('cursor'))
+        stopped = threading.Event()
+        try:
+            rendered = await asyncio.to_thread(
+                render_units, store, material_id, spec, cursor=kwargs.get('cursor'), stopped=stopped.is_set
+            )
+        finally:
+            stopped.set()  # A thread goes on when the learner stops the turn.
 
         if rendered.is_empty:
             return ToolResult(

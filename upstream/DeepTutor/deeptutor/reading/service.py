@@ -18,7 +18,7 @@ import base64
 import hashlib
 import json
 import re
-from typing import Sequence
+from typing import Callable, Sequence
 
 from deeptutor.reading.models import MaterialManifest, OutlineEntry, ReadingError
 from deeptutor.reading.office_layout import READING_NOTES
@@ -124,12 +124,16 @@ def render_units(
     *,
     max_chars: int = MAX_READ_CHARS,
     cursor: str | None = None,
+    stopped: Callable[[], bool] = lambda: False,
 ) -> RenderedUnits:
     """Read the requested units and render them with locator headers.
 
     The header format matches what the shared text extractor already emits
     (``--- Page 12 ---``), so a model that has seen a DeepTutor attachment
     recognises the shape without being taught twice.
+
+    Scanned pages take seconds each. Once *stopped* says so, nobody waits for the
+    rest any more, and the next question must not wait behind them.
     """
     manifest = store.manifest(material_id)
     index, offset = 0, 0
@@ -151,8 +155,12 @@ def render_units(
     rows, fragments = [], []
     budget = min(MAX_READ_CHARS, max(1, int(max_chars)))
     while index < len(locators) and len(rows) < MAX_LOCATORS_PER_READ and budget > 0:
+        if stopped():
+            raise ReadingError('Reading stopped.')
         locator = locators[index]
-        text = store.unit_text(material_id, locator)
+        text = store.unit_text(
+            material_id, locator, following=locators[index + 1 : index + MAX_LOCATORS_PER_READ - len(rows)]
+        )
         if offset > len(text):
             raise ReadingError('Read cursor exceeds the current unit text.')
         end = min(len(text), offset + budget)

@@ -17,11 +17,14 @@ import uuid
 EXTRACTOR = 'pdf-on-demand'
 INDEX_NAME = 'pdf-index.json'
 
-# The shared extractor returns its own picture of the page it was given. The
-# selected page is always the first and only one of its file.
-_PAGE_COPIES = ('pdf-page:1', 'source-page-1')
+
+def _page_copies(place: int) -> tuple[str, str]:
+    """The pictures that the shared extractor makes of a whole page itself."""
+    return f'pdf-page:{place}', f'source-page-{place}'
+
+
 _PAGE_COPY_NAMES = tuple(
-    'source-' + hashlib.sha256(asset.encode()).hexdigest()[:16] + '.png' for asset in _PAGE_COPIES
+    'source-' + hashlib.sha256(asset.encode()).hexdigest()[:16] + '.png' for asset in _page_copies(1)
 )
 
 
@@ -58,13 +61,17 @@ def search_text_rows(store, material_id: str):
     pages or formulas as read; read_page still performs selected-page evidence.
     """
     import pymupdf
+    from integration.document_reader_call import recognized_text
     directory = store._dir(material_id)
+    scanned = recognized_text(_digest(directory))
     with pymupdf.open(store.raw_path(material_id)) as document:
         for index in range(document.page_count):
             locator = index + 1
             cached = store._unit_file(directory, locator)
             # Already extracted scans may contribute their verified text too.
             text = cached.read_text('utf-8') if cached.is_file() else document[index].get_text('text')
+            if not text.strip():  # A scan that was read for a course or a message.
+                text = scanned(locator)
             yield locator, text
 
 
@@ -203,12 +210,21 @@ def ingest_pdf(store, source: Path, filename: str | None = None):
         return manifest
 
 
-def read_page(store, material_id: str, locator: int) -> str:
+#: What the reader gets at once. It takes a second to start, and seconds for a scanned
+#: page: whoever waits for one page must not wait for many of those.
+TYPED_TOGETHER, SCANS_TOGETHER, PICTURES_TOGETHER = 24, 4, 100
+#: A page with fewer letters than this may be a picture of a page.
+_TYPED_LETTERS = 120
+
+
+def read_page(store, material_id: str, locator: int, following=()) -> str:
+    """The text of a page, with the marks of its pictures.
+
+    *following* are the pages that will be wanted next. Those that fit in are read
+    with this one, because each reading starts a program (ADR 0089).
+    """
     import pymupdf
-    from deeptutor.utils.document_images import marker_text
-    from integration.shared_document_extraction import extract_document
     from .models import ReadingError
-    from .store import MEDIA_DIR, MEDIA_INDEX_NAME, _atomic_write
 
     manifest = store.manifest(material_id)
     if not 1 <= locator <= manifest.unit_count:
@@ -216,44 +232,103 @@ def read_page(store, material_id: str, locator: int) -> str:
     with content_lock(str(store._dir(material_id))), store._locked(material_id):
         directory = store._dir(material_id)
         text_path = store._unit_file(directory, locator)
-        evidence_path = directory / 'page-evidence' / f'{locator}.json'
-        if evidence_path.is_file() and text_path.is_file():
-            return text_path.read_text('utf-8')
-        original = store.raw_path(material_id)
-        selected = directory / 'page-sources' / f'page-{locator}.pdf'
-        selected.parent.mkdir(parents=True, exist_ok=True)
-        picture_name = page_picture_name(locator)
-        media_dir = directory / MEDIA_DIR
-        media_dir.mkdir(parents=True, exist_ok=True)
-        with pymupdf.open(original) as document:
-            page = document[locator - 1]
-            scale = min(2, 2000 / max(page.rect.width, page.rect.height))
-            # This full page remains available even when extracted formulas
-            # are uncertain. It is evidence, never inferred replacement text.
-            page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=False).save(media_dir / picture_name)
-            if not selected.is_file():
-                with pymupdf.open() as part:
-                    part.insert_pdf(document, from_page=locator - 1, to_page=locator - 1)
-                    part.save(selected, garbage=3, deflate=True)
-        result = extract_document(selected, include_assets=True)
-        if len(result['units']) != 1:
-            raise ReadingError('Selected-page parsing returned an inconsistent page count.')
-        row = result['units'][0]
+        if not _is_read(store, directory, locator):
+            with pymupdf.open(store.raw_path(material_id)) as document:
+                pages = _together(document, [locator, *(
+                    page for page in following
+                    if 1 <= page <= manifest.unit_count and page != locator and not _is_read(store, directory, page))])
+                try:
+                    _read_pages(store, material_id, document, pages)
+                except Exception:
+                    if len(pages) == 1:
+                        raise
+                    _read_pages(store, material_id, document, pages[:1])  # Another one may be to blame.
+        return text_path.read_text('utf-8')
+
+
+def _evidence_file(directory: Path, locator: int) -> Path:
+    return directory / 'page-evidence' / f'{locator}.json'
+
+
+def _is_read(store, directory: Path, locator: int) -> bool:
+    return _evidence_file(directory, locator).is_file() and store._unit_file(directory, locator).is_file()
+
+
+def _together(document, pages: list[int]) -> list[int]:
+    """The first of *pages* and those behind it that go to the reader in one request."""
+    chosen: list[int] = []
+    scans = pictures = 0
+    for number in dict.fromkeys(pages):
+        page = document[number - 1]
+        images, letters = len(page.get_images()), len(page.get_text().strip())
+        scans += not letters or images > 0 and letters < _TYPED_LETTERS
+        pictures += images
+        if chosen and (len(chosen) >= TYPED_TOGETHER or scans > SCANS_TOGETHER or pictures > PICTURES_TOGETHER):
+            break
+        chosen.append(number)
+    return chosen
+
+
+def _read_pages(store, material_id: str, document, pages: list[int]) -> None:
+    import pymupdf
+    from deeptutor.utils.document_images import marker_text
+    from integration.document_reader_call import same_pages
+    from integration.shared_document_extraction import extract_document
+    from .models import ReadingError
+    from .store import MEDIA_DIR, MEDIA_INDEX_NAME, _atomic_write
+
+    directory = store._dir(material_id)
+    media_dir = directory / MEDIA_DIR
+    media_dir.mkdir(parents=True, exist_ok=True)
+    name = f'page-{pages[0]}' if len(pages) == 1 else (
+        f'pages-{pages[0]}-{pages[-1]}-' + hashlib.sha256(repr(pages).encode()).hexdigest()[:8])
+    selected = directory / 'page-sources' / f'{name}.pdf'
+    selected.parent.mkdir(parents=True, exist_ok=True)
+    for locator in pages:
+        page = document[locator - 1]
+        scale = min(2, 2000 / max(page.rect.width, page.rect.height))
+        # This full page remains available even when extracted formulas
+        # are uncertain. It is evidence, never inferred replacement text.
+        page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=False).save(media_dir / page_picture_name(locator))
+    if not selected.is_file():
+        with pymupdf.open() as part:
+            for locator in pages:
+                part.insert_pdf(document, from_page=locator - 1, to_page=locator - 1)
+            part.save(selected, garbage=3, deflate=True)
+    # A scanned page is recognized once, whether it was read in the book or in this part of it.
+    book, part_of_it = _digest(directory), hashlib.sha256(selected.read_bytes()).hexdigest()
+    places = dict(enumerate(pages, 1))
+    same_pages(book, part_of_it, {there: here for here, there in places.items()})
+    copies = [copy for place in places for copy in _page_copies(place)]
+    result = extract_document(selected, include_assets=True, leave_out=copies)
+    same_pages(part_of_it, book, places)
+    if len(result['units']) != len(pages):
+        raise ReadingError('Selected-page parsing returned an inconsistent page count.')
+    for place, locator in places.items():
+        row = result['units'][place - 1]
         text = '' if row.get('text_is_placeholder') else row['text']
         # Prefix per-page media names so distinct pages never overwrite them.
         media = [r for r in store.media_items(material_id) if r.get('locator') != locator]
-        figures = [image for image in result['images'] if image.get('source_asset_id') not in _PAGE_COPIES]
+        figures = [image for image in result['images'] if image['unit_index'] == place - 1]
         for index, image in enumerate(figures, 1):
-            name = f'page-{locator}-' + Path(image['name']).name
-            (media_dir / name).write_bytes(image['data'])
-            text += '\n' + marker_text(index, name)
-            media.append({'name':name,'locator':locator,'mime':image['mime_type'],'bytes':len(image['data'])})
+            stored = f'page-{locator}-' + Path(image['name']).name
+            (media_dir / stored).write_bytes(image['data'])
+            text += '\n' + marker_text(index, stored)
+            media.append({'name':stored,'locator':locator,'mime':image['mime_type'],'bytes':len(image['data'])})
+        picture_name = page_picture_name(locator)
         text += '\n' + marker_text(len(figures) + 1, picture_name)
         media.append({'name':picture_name,'locator':locator,'mime':'image/png',
             'bytes':(media_dir / picture_name).stat().st_size})
         _atomic_write(directory / MEDIA_INDEX_NAME, json.dumps(media, ensure_ascii=False))
-        _atomic_write(text_path, text)
-        _atomic_write(evidence_path, json.dumps({'original_page':locator,'selected_document_page':1,
-            'coverage':result.get('coverage'), 'warnings':result.get('warnings'),
+        _atomic_write(store._unit_file(directory, locator), text)
+        _atomic_write(_evidence_file(directory, locator), json.dumps({'original_page':locator,'selected_document_page':place,
+            'coverage':row.get('coverage') if len(pages) > 1 else result.get('coverage'), 'warnings':result.get('warnings'),
             'original_image':picture_name, 'visual_status':'pending'},ensure_ascii=False))
-        return text
+
+
+def _digest(directory: Path) -> str:
+    """The content of the whole PDF, as the import wrote it down."""
+    try:
+        return str(json.loads((directory / INDEX_NAME).read_text('utf-8')).get('sha256') or '')
+    except (OSError, ValueError, AttributeError):
+        return ''

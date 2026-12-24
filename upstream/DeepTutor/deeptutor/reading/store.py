@@ -958,8 +958,12 @@ class ReadingStore:
                 found.append(manifest)
         return sorted(found, key=lambda m: m.created_at, reverse=True)
 
-    def unit_text(self, material_id: str, locator: int) -> str:
-        """Text of one unit. Raises when the locator is out of range."""
+    def unit_text(self, material_id: str, locator: int, following: Sequence[int] = ()) -> str:
+        """Text of one unit. Raises when the locator is out of range.
+
+        *following* names the units that the caller wants next, for a document
+        that is read when it is wanted.
+        """
         manifest = self.manifest(material_id)
         if not 1 <= locator <= manifest.unit_count:
             raise ReadingError(
@@ -969,7 +973,7 @@ class ReadingStore:
         path = self._unit_file(self._dir(material_id), locator)
         if manifest.extractor == 'pdf-on-demand':
             from .pdf_on_demand import read_page
-            return read_page(self, material_id, locator)
+            return read_page(self, material_id, locator, following)
         try:
             return path.read_text(encoding="utf-8")
         except FileNotFoundError:

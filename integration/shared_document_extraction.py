@@ -12,7 +12,7 @@ import json
 from pathlib import Path
 import subprocess
 import time
-from typing import Any, Callable
+from typing import Any, Callable, Collection
 
 from integration import document_reader_call as reader_call
 
@@ -117,20 +117,22 @@ def warning_note(warnings: list[str]) -> str:
 
 def extract_document(source: Path | str, *, include_assets: bool = True,
                      on_output: Callable[[str], None] | None = None,
-                     cancelled: Callable[[], bool] | None = None) -> dict[str, Any]:
+                     cancelled: Callable[[], bool] | None = None,
+                     leave_out: Collection[str] = ()) -> dict[str, Any]:
     """Return continuously located text and pending original visual assets.
 
 The bridge receives only trusted server-owned source paths. The subprocess
 independently verifies canonical paths and reparse points. Assets are bounded
 previews; a visible note records previews omitted by the existing media budget.
+*leave_out* names pictures that the caller has already.
 """
     source = Path(source).absolute()
     if source.suffix.lower() not in SUPPORTED_FORMATS:
         raise SharedDocumentError('Use the text reader for this format.')
-    return _extract(source, include_assets=include_assets, on_output=on_output, cancelled=cancelled)
+    return _extract(source, include_assets=include_assets, on_output=on_output, cancelled=cancelled, leave_out=leave_out)
 
 
-def _extract(source: Path, *, include_assets: bool, on_output, cancelled=None) -> dict[str, Any]:
+def _extract(source: Path, *, include_assets: bool, on_output, cancelled=None, leave_out=()) -> dict[str, Any]:
     started = time.monotonic()
     calls = 0
     digest = None
@@ -233,6 +235,7 @@ def _extract(source: Path, *, include_assets: bool, on_output, cancelled=None) -
     images: list[dict[str, Any]] = []
     assets: dict[str, dict[str, Any]] = {}
     image_bytes = 0
+    represented: set[int] = set()
     if include_assets or any(row.get('visual_only') for row in rows):
         for index, row in enumerate(rows):
             if not include_assets and not row.get('visual_only'):
@@ -240,6 +243,9 @@ def _extract(source: Path, *, include_assets: bool, on_output, cancelled=None) -
             for metadata in row.get('assets') or []:
                 asset_id = metadata.get('id')
                 if not isinstance(asset_id, str):
+                    continue
+                if asset_id in leave_out:
+                    represented.add(index)
                     continue
                 if asset_id not in assets:
                     if len(assets) >= MAX_ASSETS or image_bytes >= MAX_ASSET_BYTES:
@@ -275,7 +281,7 @@ def _extract(source: Path, *, include_assets: bool, on_output, cancelled=None) -
                     assets[asset_id] = {'name': 'source-' + hashlib.sha256(asset_id.encode()).hexdigest()[:16] + '.png',
                                         'mime_type': 'image/png', 'data': data, 'source_asset_id': asset_id}
                 images.append({**assets[asset_id], 'unit_index': index, 'locator': row.get('locator') or {}})
-    represented = {picture['unit_index'] for picture in images}
+    represented |= {picture['unit_index'] for picture in images}
     if any(row.get('visual_only') and index not in represented for index, row in enumerate(rows)):
         raise SharedDocumentError('No valid original image was retained for an image-only unit. Import is incomplete.')
     unresolved = document_unresolved | {code for row in rows for code in (row.get('coverage') or {}).get('unresolved') or []}
