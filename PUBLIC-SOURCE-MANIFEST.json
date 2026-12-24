@@ -172,9 +172,9 @@
     },
     {
       "path": "PROJECT-LOG.md",
-      "bytes": 62161,
-      "sha256": "881490f8a9c58aa1ccf34bd25d70710ca87e83546c65feaa2e665bca7b967782",
-      "git_blob_sha": "fa35d9a5d87005d3ba87919c13aa29fced3c2bbc"
+      "bytes": 62224,
+      "sha256": "fbd5394d57b4747a4d12a159a48f6da76e556f215d13609d51cd6955a3b64a7d",
+      "git_blob_sha": "0324b61a2ebf93521ebf6e1cc6176d7bf045916e"
     },
     {
       "path": "README.md",
@@ -190,9 +190,9 @@
     },
     {
       "path": "RELEASE.md",
-      "bytes": 74853,
-      "sha256": "d746be120b1fa9dd10660280de372a67aeafb9b20a3151a7c1c82d53c6b8c6c1",
-      "git_blob_sha": "cfa78b3af28548e23d1104fdcca848d29fbb22d0"
+      "bytes": 75318,
+      "sha256": "1163249c45fcaefad0cfa1373f9ec9c56f65190f63f0907961f6cb7e977daaa3",
+      "git_blob_sha": "c329f059011583ca24c3e55d4e2c1e9c061fd5c2"
     },
     {
       "path": "Setup-DeepSteam-Portable.ps1",
@@ -1312,9 +1312,9 @@
     },
     {
       "path": "docs/release-r11.9.1super.md",
-      "bytes": 18429,
-      "sha256": "864804055a6efc0101e13f8b8e9cbf3d4dcbe744248b4f22ee8550758236550e",
-      "git_blob_sha": "21be635b0171485cfa3ea07280158cf4e22c9a5f"
+      "bytes": 18624,
+      "sha256": "510756368828cb0347bda255b79adbc008f6428223b5f5df6c2b18de83bf249b",
+      "git_blob_sha": "245ddb16a2da7c2abf307db8bb5c39dbdb90d456"
     },
     {
       "path": "docs/release-workflow.md",
@@ -2728,9 +2728,9 @@
     },
     {
       "path": "integration/shared_document_extraction.py",
-      "bytes": 19529,
-      "sha256": "93ed8cc4ae7440bdde674f82e32ddd9c843159436cd1628f650e557d6f27fc0d",
-      "git_blob_sha": "84260dd5d61bd0c94d4cab63b96454486ef0822d"
+      "bytes": 20022,
+      "sha256": "3aa21e219f3e3cbe6818ea74d524a6353d49c59ea0b619d9c60673bd9f4395e6",
+      "git_blob_sha": "63526fbb9bda4f42de53211ebbbcfcad5be66097"
     },
     {
       "path": "integration/test_harness_execution.py",
@@ -9040,9 +9040,9 @@
     },
     {
       "path": "tests/test_native_shared_document_extraction.py",
-      "bytes": 15739,
-      "sha256": "ebac7ccfc65c83fd72b082da1ae220b93363891446a1485eaef47a8b0ee07d4c",
-      "git_blob_sha": "0cbd48c6a003ada9ce712a40113b201c6e09bdb7"
+      "bytes": 18411,
+      "sha256": "c49a284336329b4da02ce459dda0150f84f54f049d0cf1850c71f1b63d7b16bf",
+      "git_blob_sha": "2b3c5d7229ffab77225edbd376b0a8ec874a6101"
     },
     {
       "path": "tests/test_next_line.py",
@@ -50467,9 +50467,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/reading/pdf_on_demand.py",
-      "bytes": 12948,
-      "sha256": "ea070f967625770926e07e6314a50899e88b0b3f19f8489fabb30815a79a46cc",
-      "git_blob_sha": "81b321c80e3eae7ba0e73106ead8392c7fa062fc"
+      "bytes": 13166,
+      "sha256": "d0c6e456df3551f91b01586397dd60b53dccbb45cd0ebe749587543d72786dc6",
+      "git_blob_sha": "046ba61c7d7bcc96fd256bfc52ba9d81cabea2ac"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/reading/quiz.py",
