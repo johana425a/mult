@@ -1,7 +1,7 @@
 /** The four rules of the one scheduler (ADR 0104), with work that has no content. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createSeats, SEAT_NEEDED } from '../background_seats.mjs';
 import { defineWork } from '../background_runner.mjs';
@@ -632,6 +632,18 @@ test('work that runs every day does not keep the files of every day', async () =
   for (let n = 0; n < 100 && (names = (await readdir(join(h.directory, id))).sort()).length > 3; n++) await delay(50);
   assert.deepEqual(names.map(name => name.split('-')[0]), ['answer', 'step', 'work.json']);
   assert.deepEqual(h.ledger.get(id).model_calls, { asked: 1, answered: 1 });
+  await h.ledger.close();
+});
+
+test('an old file that cannot be removed does not keep the others', async () => {
+  const h = await host(), names = async id => (await readdir(join(h.directory, id))).sort().map(name => name.split('-')[0]);
+  defineWork(h.ledger, 'daily', { steps: ({ input }) => [{ key: 'day-' + input.day }], product: ({ input, result }) => result('day-' + input.day), run: async one => one.key });
+  const day = async n => { const { id } = await h.ledger.request({ workspace: 'home', key: 'daily', kind: 'daily', input: { day: n }, occurrence: n, wanted_by: 'x' }); await until(() => h.state(id) === 'done' && h.ledger.get(id).round === n); await h.ledger.settled(id); return id; };
+  const id = await day(1);
+  // Comes first in the list, and is a folder with something in it: no removal of a file succeeds.
+  await mkdir(join(h.directory, id, 'answer-' + '0'.repeat(32) + '.json', 'held'), { recursive: true });
+  await day(2);
+  assert.deepEqual(await names(id), ['answer', 'step', 'work.json']);
   await h.ledger.close();
 });
 

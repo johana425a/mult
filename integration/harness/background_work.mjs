@@ -238,8 +238,10 @@ export async function createBackgroundWork({
   async function tidy(work) {
     const steps = new Set(work.steps.map(step => step.key)), files = new Set(['work.json', ...work.steps.map(step => 'step-' + digest(step.key) + '.json')]);
     for (const [key, call] of Object.entries(work.calls)) if (steps.has(call.step)) files.add('answer-' + key + '.json'); else delete work.calls[key];
-    try { for (const name of await readdir(folder(work.id))) if (/^(step|answer)-[a-f0-9]{32}\.json$/.test(name) && !files.has(name)) await rm(join(folder(work.id), name), { force: true }); }
-    catch (cause) { console.warn('Old files of background work are left behind:', work.id, cause.code); }
+    const old = (await readdir(folder(work.id)).catch(() => [])).filter(name => /^(step|answer)-[a-f0-9]{32}\.json$/.test(name) && !files.has(name));
+    // A virus scanner holds a new file for a moment. One that stays held does not keep the others.
+    const kept = (await Promise.allSettled(old.map(name => rm(join(folder(work.id), name), { force: true, maxRetries: 5, retryDelay: 200 })))).filter(one => one.status === 'rejected');
+    if (kept.length) console.warn('Old files of background work are left behind:', work.id, kept.length, kept[0].reason.code);
   }
   function finished(work) {
     work.finished_at = clock(); work.told = false;
