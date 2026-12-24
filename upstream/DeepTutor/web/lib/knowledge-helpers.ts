@@ -15,6 +15,18 @@ export const DEFAULT_UPLOAD_POLICY: KnowledgeUploadPolicy = {
   allow_any_extension: false,
 };
 
+const SYNC_STATES: Readonly<Record<string, string>> = {
+  success: "Success",
+  error: "Failed",
+  cancelled: "Cancelled",
+  interrupted: "Interrupted",
+};
+
+/** How the update of a linked website or repository stands, as a translation key. */
+export function syncStateKey(state: string): string {
+  return Object.hasOwn(SYNC_STATES, state) ? SYNC_STATES[state] : state;
+}
+
 const PAGEINDEX_UPLOAD_EXTENSIONS: Record<string, string[]> = {
   pageindex: [
     ".pdf",

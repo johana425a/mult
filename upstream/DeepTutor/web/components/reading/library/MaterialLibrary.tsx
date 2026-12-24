@@ -381,7 +381,12 @@ function MaterialRow({
       : material.filename;
   // What the file is called (or where it came from), plus its size. The type
   // facts follow only on narrow screens, where the type column is hidden.
-  const secondary = [material.content_workspace_name || t("Default workspace"), identity, size, extent].filter(Boolean).join(" · ");
+  // For one that could not be prepared: which address it was, and why.
+  const reason = failed ? readingFailureMessage(material, t) : "";
+  const secondary = (reason
+    ? [material.source_url && identity, reason]
+    : [material.content_workspace_name || t("Default workspace"), identity, size, extent]
+  ).filter(Boolean).join(" · ");
   const typeTail = [tag, duration].filter(Boolean).join(" · ");
 
   const open = () => {
@@ -448,11 +453,7 @@ function MaterialRow({
                 ·
               </span>
             )}
-            <span className="min-w-0 truncate">
-              {failed && readingFailureMessage(material, t)
-                ? readingFailureMessage(material, t)
-                : secondary}
-            </span>
+            <span className={`min-w-0 ${reason ? "break-words" : "truncate"}`}>{secondary}</span>
           </span>
         </button>
 

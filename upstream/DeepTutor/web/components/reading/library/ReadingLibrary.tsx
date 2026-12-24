@@ -50,7 +50,7 @@ import {
 import { FolderDialog } from "./FolderDialog";
 import { FolderGlyph } from "./FolderGlyph";
 import { LibraryShell } from "./LibraryShell";
-import { relativeDate } from "./shared";
+import { displayUrl, relativeDate } from "./shared";
 
 type SortMode = "recent" | "name";
 
@@ -488,6 +488,9 @@ function UnsettledRow({
   const { t } = useTranslation();
   const [retrying, setRetrying] = useState(false);
   const failed = material.status === "failed";
+  const reason = failed ? readingFailureMessage(material, t) : "";
+  // A page has no title before it has been read.
+  const title = displayUrl(material.source_url) || material.title;
 
   return (
     <div className="mt-3 flex items-center gap-3 rounded-lg border border-[var(--border)] px-3 py-2.5">
@@ -502,14 +505,12 @@ function UnsettledRow({
           className="shrink-0 animate-spin text-[var(--primary)]"
         />
       )}
-      <span className="min-w-0 flex-1 truncate text-[11.5px]">
+      <span className={`min-w-0 flex-1 text-[11.5px] ${failed ? "break-words" : "truncate"}`}>
         {failed
-          ? t("{{title}} could not be prepared", { title: material.title })
-          : t("Preparing {{title}}", { title: material.title })}
-        {failed && readingFailureMessage(material, t) ? (
-          <span className="ml-1.5 text-[10.5px] text-[var(--muted-foreground)]">
-            {readingFailureMessage(material, t)}
-          </span>
+          ? t("{{title}} could not be prepared", { title })
+          : t("Preparing {{title}}", { title })}
+        {reason ? (
+          <span className="ml-1.5 text-[10.5px] text-[var(--muted-foreground)]">{reason}</span>
         ) : null}
       </span>
       {!failed && (

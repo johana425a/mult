@@ -24,7 +24,6 @@ import shutil
 import tempfile
 from typing import Any, Callable, Literal, TypeVar
 from urllib.parse import quote
-import uuid
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, UploadFile
 from fastapi.params import File
@@ -56,11 +55,11 @@ from deeptutor.reading import (
 from deeptutor.reading import import_work
 from deeptutor.reading.captions import caption_material_media, captions_enabled
 from deeptutor.reading.catalog_models import MaterialRecord
+from deeptutor.reading.documents import ingest_document, title_of_its_own
 from deeptutor.reading.ingestion import (
     MAX_TRANSCRIPT_BYTES,
     ReadingIngestionService,
     media_cover_url,
-    url_material_id,
 )
 from deeptutor.reading.knowledge_capture import (
     organize_workspace_notes,
@@ -69,7 +68,7 @@ from deeptutor.reading.knowledge_capture import (
 from deeptutor.reading.models import MAX_TEXT_SELECTOR_CHARS
 from deeptutor.reading.layout_upgrade import upgrade_layout
 from deeptutor.reading.store import _safe_filename, new_material_id
-from deeptutor.services.file_io import _atomic_replace, file_in_use, finish_writing
+from deeptutor.services.file_io import file_in_use, finish_writing
 from deeptutor.services.session.workspace_preferences import WORKSPACE_MODE_READING
 from deeptutor.services.settings.interface_settings import get_ui_language
 from deeptutor.utils.document_validator import DocumentValidator
@@ -541,8 +540,8 @@ async def duplicate_check(payload: DuplicateCheckRequest) -> dict[str, Any]:
     a same-name-different-content upload is the genuinely ambiguous case and
     is reported separately so the client can ask instead of guessing.
     """
-    catalog = _catalog()
-    store = _store()
+    service = _ingestion()
+    catalog, store = service.catalog, service.reading_store
 
     def described(record: Any) -> dict[str, Any]:
         """The match, with the facts that let a user tell two copies apart."""
@@ -572,10 +571,9 @@ async def duplicate_check(payload: DuplicateCheckRequest) -> dict[str, Any]:
             )
         for url in payload.urls:
             try:
-                material_id = url_material_id(url)
-            except Exception:  # noqa: BLE001 - a malformed URL is simply not a match
+                record = service.known_url(url)
+            except ReadingError:  # A malformed URL is simply not a match.
                 continue
-            record = catalog.get_material(material_id)
             if record is None or not _material_allowed(record.material_id):
                 continue
             matches.append(
@@ -1678,7 +1676,7 @@ def _separate_material(
         content_id=manifest.material_id,
         material_id=material_id,
         filename=name,
-        title=_copy_title(catalog, manifest, name),
+        title=title_of_its_own(catalog, manifest, name),
         source_kind=original.source_kind,
         mime=manifest.mime,
         render_mode=manifest.render_mode,
@@ -1686,22 +1684,6 @@ def _separate_material(
         duration_seconds=original.duration_seconds,
         status=IngestionStatus.READY,
     )
-
-
-def _copy_title(catalog: ReadingCatalogStore, manifest: Any, filename: str) -> str:
-    """A title that tells a separate copy from the material it was copied from."""
-    title = Path(filename).stem if filename != manifest.filename else manifest.title
-    taken = {
-        row.title
-        for row in catalog.list_materials()
-        if row.content_id == manifest.material_id
-    }
-    if title not in taken:
-        return title
-    number = 2
-    while f"{title} ({number})" in taken:
-        number += 1
-    return f"{title} ({number})"
 
 
 async def _ingest_uploaded_document(
@@ -1716,32 +1698,7 @@ async def _ingest_uploaded_document(
     """
 
     def ingest() -> MaterialDetail:
-        # A durable job must never depend on the request's temporary upload.
-        # Content-addressed originals stay in this user's Reading store, so a
-        # repeated upload reuses the exact source and resumes cached work.
-        from scripts.storage_paths import assert_plain_path
-        with source.open('rb') as stream:
-            source_hash = hashlib.file_digest(stream, 'sha256').hexdigest()
-        directory = assert_plain_path(store.root / '.document-sources' / source_hash)
-        directory.mkdir(parents=True, exist_ok=True)
-        retained = assert_plain_path(directory / source.name)
-        intact = False
-        if retained.is_file():
-            with retained.open('rb') as stream:
-                intact = hashlib.file_digest(stream, 'sha256').hexdigest() == source_hash
-        if not intact:
-            temporary = directory / (uuid.uuid4().hex + '.upload')
-            try:
-                shutil.copyfile(source, temporary)
-                with temporary.open('rb') as stream:
-                    if hashlib.file_digest(stream, 'sha256').hexdigest() != source_hash:
-                        raise ReadingError('The uploaded material has changed. Upload it again.')
-                _atomic_replace(temporary, retained)
-            finally:
-                temporary.unlink(missing_ok=True)
-        manifest = store.ingest(retained, filename=filename)
-        if upgrade_layout(store, manifest.material_id):
-            manifest = store.manifest(manifest.material_id)
+        manifest = ingest_document(store, source, filename=filename)
         catalog = _catalog()
         original = catalog.get_material(manifest.material_id)
         if reuse or original is None:

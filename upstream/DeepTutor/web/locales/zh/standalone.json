@@ -1194,5 +1194,19 @@
   "The model service takes no requests from this network, or the protection of its website stopped this one; the API key is not the reason. Check where your proxy or VPN leads, or choose a model of another provider.": "模型服务不接受从当前网络位置发来的请求，或者它的网站防护拦下了这一次，和 API 密钥无关。看看代理或 VPN 连到了哪里，或者换一个服务商的模型。",
   "The answer is longer than the selected model can write, and its thinking counts too. Continue to get the rest, or ask for a smaller part.": "这次回答超出了所选模型能写的长度，思考的内容也算在里面。点继续可以接着写，也可以把任务拆小一点。",
   "The model sent back an empty answer. Try again, or choose another model.": "模型返回了空白内容。请再试一次，或者换一个模型。",
-  "The agent ended before completing the task.": "任务还没有做完就停下了。"
+  "The agent ended before completing the task.": "任务还没有做完就停下了。",
+  "Pages that could not be read this time: {{count}}. What was read of them before stays.": "这次有 {{count}} 页没读到，以前读到的内容还留着。",
+  "Indexing failed: {{detail}}": "建立索引时出错：{{detail}}",
+  "Failed to remove deleted pages: {{detail}}": "网站上已经没有的页面，这里没能删掉：{{detail}}",
+  "Synchronization was interrupted": "更新中途停下了，稍后会自动接着做。",
+  "Synchronization was interrupted by a restart": "更新时程序关掉了，稍后会自动重新更新。",
+  "Web synchronization failed": "网站这次没更新成功。",
+  "There is no page at this address any more, or it was mistyped.": "这个网址已经没有页面了，或者网址写错了。",
+  "This address leads to a file, not to a website.": "这个网址是一个文件，不是网站。",
+  "This website shows its text only in a browser, so no page could be read.": "这个网站的文字只在浏览器里才会显示，所以一页也没读到。",
+  "The website does not let programs read its pages.": "这个网站不让程序读取它的页面。",
+  "The website is having trouble right now. Try again later.": "这个网站现在出了问题，请过一会儿再试。",
+  "The website could not be reached. Check the address and your network, then try again.": "连不上这个网站。请检查网址和网络，然后重试。",
+  "Only public web pages can be read, not addresses in your own network.": "只能读取公开的网页，不能读取你自己网络里的地址。",
+  "This address leads to another website now. Your pages were left as they are.": "这个网址现在通到了别的网站，你原来的页面都没有动。"
 }

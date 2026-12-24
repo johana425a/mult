@@ -101,8 +101,8 @@ async def _import(work: ledger.Work) -> None:
     _under_way.setdefault(work.key, work.input["run"])
     try:
         record = service.catalog.get_material(material)
-        if record is None:
-            return
+        if record is None or record.status is IngestionStatus.READY:
+            return  # Deleted, or ready just before the app was closed.
         # From here on it counts as touched, also while it waits for its turn.
         service.catalog.update_material_status(material, record.status, progress=record.progress)
         async with _turn(record):

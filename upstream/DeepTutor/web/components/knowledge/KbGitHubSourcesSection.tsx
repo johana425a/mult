@@ -1,6 +1,6 @@
 "use client";
 
-import { calmActionError } from "@/lib/learner-copy";
+import { calmActionError, settingsErrorText } from "@/lib/learner-copy";
 import Tooltip from "@/shared/ui/Tooltip";
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -13,7 +13,7 @@ import {
   type GitHubSource,
   type GitHubSyncResult,
 } from "@/features/knowledge/api/sources";
-import { formatKnowledgeTimestamp } from "@/lib/knowledge-helpers";
+import { formatKnowledgeTimestamp, syncStateKey } from "@/lib/knowledge-helpers";
 
 const REPOSITORY_EXAMPLE = "owner/repository";
 
@@ -290,7 +290,7 @@ function SourceCard({
             {t("Glob")}: <code className="font-mono">{source.glob}</code>
           </span>
           <span className={statusColor}>
-            {t("Status")}: {source.last_sync_status}
+            {t("Status")}: {t(syncStateKey(source.last_sync_status))}
           </span>
           {source.files_synced > 0 && (
             <span>
@@ -305,7 +305,7 @@ function SourceCard({
         </div>
         {source.last_sync_error && (
           <p className="mt-1 text-[11px] text-red-600 dark:text-red-400">
-            {source.last_sync_error}
+            {settingsErrorText(source.last_sync_error, "load")}
           </p>
         )}
       </div>

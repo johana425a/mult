@@ -61,6 +61,7 @@ DEFAULT_MAX_CHARS = 50_000
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024  # 4 MB — safety cap on raw download
 DEFAULT_TIMEOUT_S = 15.0
 PAGE_TIMEOUT_S = 60.0  # for the whole of a page that arrives drop by drop
+FILE_TIMEOUT_S = 1800.0  # for the whole of a file
 DEFAULT_USER_AGENT = "DeepTutor/1.0 (+https://hkuds.dev/deeptutor)"
 ALLOWED_SCHEMES = {"http", "https"}
 MAX_REDIRECTS = 5
@@ -156,21 +157,24 @@ async def download_file(
     target: Path,
     *,
     max_bytes: int,
-    timeout_s: float = DEFAULT_TIMEOUT_S,
+    timeout_s: float = PAGE_TIMEOUT_S,
     user_agent: str = DEFAULT_USER_AGENT,
     client_factory: Any = None,
     host_validator: Any = None,
 ) -> FetchOutcome:
     """Save what is behind a public address as ``target``, byte for byte."""
     try:
-        async with _answer_of(
-            url,
-            accept="*/*",
-            timeout_s=timeout_s,
-            user_agent=user_agent,
-            client_factory=client_factory,
-            host_validator=host_validator,
-        ) as (response, final_url):
+        async with (
+            asyncio.timeout(FILE_TIMEOUT_S),
+            _answer_of(
+                url,
+                accept="*/*",
+                timeout_s=timeout_s,
+                user_agent=user_agent,
+                client_factory=client_factory,
+                host_validator=host_validator,
+            ) as (response, final_url),
+        ):
             size = 0
             with target.open("wb") as sink:
                 async for piece in response.aiter_bytes(1024 * 1024):
@@ -184,6 +188,10 @@ async def download_file(
                     await asyncio.to_thread(sink.write, piece)
     except NotAPage as exc:
         return _nothing(exc)
+    except TimeoutError:
+        return FetchOutcome(
+            ok=False, url=url, error=f"The file at {url} arrives too slowly.", reason="too_large"
+        )
     return FetchOutcome(ok=True, url=final_url)
 
 

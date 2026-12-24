@@ -1194,5 +1194,19 @@
   "The model service takes no requests from this network, or the protection of its website stopped this one; the API key is not the reason. Check where your proxy or VPN leads, or choose a model of another provider.": "The model service takes no requests from this network, or the protection of its website stopped this one; the API key is not the reason. Check where your proxy or VPN leads, or choose a model of another provider.",
   "The answer is longer than the selected model can write, and its thinking counts too. Continue to get the rest, or ask for a smaller part.": "The answer is longer than the selected model can write, and its thinking counts too. Continue to get the rest, or ask for a smaller part.",
   "The model sent back an empty answer. Try again, or choose another model.": "The model sent back an empty answer. Try again, or choose another model.",
-  "The agent ended before completing the task.": "The agent ended before completing the task."
+  "The agent ended before completing the task.": "The agent ended before completing the task.",
+  "Pages that could not be read this time: {{count}}. What was read of them before stays.": "Pages that could not be read this time: {{count}}. What was read of them before stays.",
+  "Indexing failed: {{detail}}": "Indexing failed: {{detail}}",
+  "Failed to remove deleted pages: {{detail}}": "Failed to remove deleted pages: {{detail}}",
+  "Synchronization was interrupted": "Synchronization was interrupted",
+  "Synchronization was interrupted by a restart": "Synchronization was interrupted by a restart",
+  "Web synchronization failed": "Web synchronization failed",
+  "There is no page at this address any more, or it was mistyped.": "There is no page at this address any more, or it was mistyped.",
+  "This address leads to a file, not to a website.": "This address leads to a file, not to a website.",
+  "This website shows its text only in a browser, so no page could be read.": "This website shows its text only in a browser, so no page could be read.",
+  "The website does not let programs read its pages.": "The website does not let programs read its pages.",
+  "The website is having trouble right now. Try again later.": "The website is having trouble right now. Try again later.",
+  "The website could not be reached. Check the address and your network, then try again.": "The website could not be reached. Check the address and your network, then try again.",
+  "Only public web pages can be read, not addresses in your own network.": "Only public web pages can be read, not addresses in your own network.",
+  "This address leads to another website now. Your pages were left as they are.": "This address leads to another website now. Your pages were left as they are."
 }

@@ -31,9 +31,10 @@ from deeptutor.reading.catalog_models import (
     SourceKind,
 )
 from deeptutor.reading.catalog_store import ReadingCatalogStore
-from deeptutor.reading.extract import split_markdown_by_headings
+from deeptutor.reading.documents import ingest_document, title_of_its_own
+from deeptutor.reading.extract import OLD_OFFICE, split_markdown_by_headings
 from deeptutor.reading.models import MaterialManifest, OutlineEntry, ReadingError, UnitReference
-from deeptutor.reading.store import ReadingStore, content_hash, new_material_id
+from deeptutor.reading.store import ReadingStore, _safe_filename, content_hash, new_material_id
 from deeptutor.reading.domestic_video import domestic_video_source, load_domestic_video
 from deeptutor.services.file_io import atomic_write_json, finish_writing
 from deeptutor.services.voice import VoiceProviderError, patiently
@@ -44,7 +45,10 @@ from deeptutor.services.web_source.snapshot_assets import (
     localize_snapshot_images,
 )
 from deeptutor.services.workspace.activity import workspace_writer
-from deeptutor.tools.web_fetch import FetchOutcome, fetch_url_as_markdown
+from deeptutor.tools.web_answers import NotAPage, refuse_a_page_without_text
+from deeptutor.tools.web_fetch import FetchOutcome, download_file, fetch_url_as_markdown
+from deeptutor.utils.document_validator import DocumentValidator
+from integration.shared_document_extraction import SUPPORTED_FORMATS
 
 logger = logging.getLogger(__name__)
 
@@ -95,6 +99,25 @@ MIN_SEGMENT_SECONDS = 20
 MAX_SEGMENT_SECONDS = 90
 TRANSCRIPT_UNAVAILABLE_TEXT = "[Transcript unavailable for this video.]"
 
+MAX_PAGE_CHARS = 500_000
+#: Files that are fetched from an address, and then read like an upload.
+_FETCHED_SUFFIXES = SUPPORTED_FORMATS | {".epub"}
+#: A website can be busy, and the network of a computer that woke up comes back a moment
+#: later: the address is asked again after so many seconds.
+_PAUSES_S = (2.0, 8.0)
+#: Why an address gave nothing to read, and what the catalogue keeps about it. The screens
+#: have a sentence for each (web/lib/reading-failure.ts).
+_ADDRESS_FAILURES = {
+    "gone": "web_page_gone",
+    "refused": "web_page_refused",
+    "busy": "web_page_busy",
+    "unreachable": "web_page_unreachable",
+    "private": "web_page_private",
+    "empty": "web_page_without_text",
+    "file": "web_page_is_a_file",
+    "too_large": "web_file_too_large",
+}
+
 
 @dataclass(frozen=True, slots=True)
 class TranscriptSegment:
@@ -130,6 +153,7 @@ class BilibiliMedia:
 
 
 WebFetcher = Callable[..., Awaitable[FetchOutcome]]
+FileFetcher = Callable[..., Awaitable[FetchOutcome]]
 YouTubeLoader = Callable[
     [str, Sequence[str]],
     Awaitable[tuple[str, str, list[TranscriptSegment]]],
@@ -143,6 +167,14 @@ MediaChunker = Callable[[Path], Awaitable[list[tuple[float, float, bytes]]]]
 #: provider that cannot report timings, one plain string. ``_rebase_cues``
 #: normalises both, so the alias stays deliberately open at the return.
 Transcriber = Callable[..., Awaitable[Any]]
+
+
+class _NothingToRead(ReadingError):
+    """An address that led to nothing the library can keep."""
+
+    def __init__(self, outcome: FetchOutcome) -> None:
+        super().__init__(outcome.error or "web source could not be fetched")
+        self.code = _ADDRESS_FAILURES.get(outcome.reason, "web_fetch_failed")
 
 
 def url_material_id(url: str) -> str:
@@ -162,6 +194,7 @@ class ReadingIngestionService:
         catalog: ReadingCatalogStore | None = None,
         *,
         web_fetcher: WebFetcher = fetch_url_as_markdown,
+        file_fetcher: FileFetcher = download_file,
         youtube_loader: YouTubeLoader | None = None,
         bilibili_loader: BilibiliLoader | None = None,
         media_chunker: MediaChunker | None = None,
@@ -171,6 +204,7 @@ class ReadingIngestionService:
         self.catalog = catalog or ReadingCatalogStore()
         self.reading_store = reading_store or ReadingStore(self.catalog.root)
         self._web_fetcher = web_fetcher
+        self._file_fetcher = file_fetcher
         self._youtube_loader = youtube_loader or _load_youtube_captions
         self._bilibili_loader = bilibili_loader or _load_bilibili_media
         self._media_chunker = media_chunker or _chunk_media_audio
@@ -200,15 +234,13 @@ class ReadingIngestionService:
         else:
             source_kind = SourceKind.WEB
         material_id = content_id = url_material_id(normalized)
-        known = self.catalog.get_material(material_id)
-        if known and self._can_be_read(known):
-            if reuse:
-                # Notes are fixed to what it says now, and the page may be gone since.
-                return known
+        known = self.known_url(normalized)
+        if known and (reuse or known.status is not IngestionStatus.READY):
+            # Notes are fixed to what it says now, and the page may be gone since.
+            return known
+        if known:
             material_id = new_material_id()
             content_id = material_id.removeprefix("rm_")
-        elif known and known.status is not IngestionStatus.FAILED:
-            return known  # On its way already.
         fallback_title = title.strip() or (urlparse(normalized).hostname or "Web source")
         return self.catalog.upsert_material(
             content_id=content_id,
@@ -226,12 +258,26 @@ class ReadingIngestionService:
             status=IngestionStatus.QUEUED,
         )
 
+    def known_url(self, url: str) -> MaterialRecord | None:
+        """The material of an address that can be read, or is on its way. A failed one is
+        fetched anew, and so is one that an earlier version kept without its text."""
+        known = self.catalog.get_material(url_material_id(url))
+        under_way = known and known.status in (IngestionStatus.QUEUED, IngestionStatus.PROCESSING)
+        return known if known and (under_way or self._can_be_read(known)) else None
+
     def _can_be_read(self, record: MaterialRecord) -> bool:
         if record.status is not IngestionStatus.READY:
             return False
         try:
-            self.reading_store.manifest(record.material_id)
-        except ReadingError:
+            manifest = self.reading_store.manifest(record.material_id)
+            if record.source_kind is SourceKind.WEB and manifest.unit_count:
+                # Up to r11.9 the code of a PDF, or a page that came without its text,
+                # was kept as if it were what the page says.
+                text = self.reading_store.unit_text(record.material_id, 1)
+                if manifest.unit_count == 1:
+                    refuse_a_page_without_text(manifest.title, text, record.source_url)
+                return not text.startswith("%PDF-")
+        except (ReadingError, NotAPage):
             return False
         return True
 
@@ -257,16 +303,9 @@ class ReadingIngestionService:
                 material_id,
                 record.source_kind.value,
             )
-            code = {
-                SourceKind.YOUTUBE: "youtube_transcript_failed",
-                SourceKind.BILIBILI: "bilibili_metadata_failed",
-                SourceKind.EXTERNAL_VIDEO: "domestic_video_metadata_failed",
-            }.get(record.source_kind, "web_fetch_failed")
+            code, detail = _told(exc, record.source_kind)
             return self.catalog.update_material_status(
-                material_id,
-                IngestionStatus.FAILED,
-                error_code=code,
-                error_detail=str(exc),
+                material_id, IngestionStatus.FAILED, error_code=code, error_detail=detail
             )
 
     async def process_all(self, material_ids: Sequence[str]) -> list[MaterialRecord]:
@@ -299,16 +338,29 @@ class ReadingIngestionService:
         raise ReadingError("this material cannot be re-imported; upload it again")
 
     async def _process_web(self, record: MaterialRecord) -> MaterialRecord:
-        outcome = await self._web_fetcher(record.source_url, max_chars=500_000)
+        outcome = await _asked_again(
+            partial(self._web_fetcher, record.source_url, max_chars=MAX_PAGE_CHARS)
+        )
+        if outcome.reason == "file":
+            return await self._fetch_document(record, outcome)
         if not outcome.ok:
-            raise ReadingError(outcome.error or "web source could not be fetched")
-        source_url = outcome.url or record.source_url
-        markdown = strip_leading_snapshot_provenance(outcome.markdown)
+            raise _NothingToRead(outcome)
         markdown, assets = await localize_snapshot_images(
-            markdown,
+            strip_leading_snapshot_provenance(outcome.markdown),
             record.material_id,
             fetcher=self._image_fetcher,
         )
+        # A long page takes a while to store, and nothing else would answer meanwhile.
+        return await finish_writing(self._store_page, record, outcome, markdown, assets)
+
+    def _store_page(
+        self,
+        record: MaterialRecord,
+        outcome: FetchOutcome,
+        markdown: str,
+        assets: dict[str, bytes],
+    ) -> MaterialRecord:
+        source_url = outcome.url or record.source_url
         units, outline = split_markdown_by_headings(markdown)
         if not units:
             raise ReadingError("web source contained no readable article text")
@@ -340,6 +392,53 @@ class ReadingIngestionService:
             render_mode="text",
             status=IngestionStatus.READY,
         )
+
+    async def _fetch_document(self, record: MaterialRecord, found: FetchOutcome) -> MaterialRecord:
+        """The address leads to a file. A document is read as if it had been uploaded."""
+        suffix = Path(found.filename).suffix.lower()
+        if suffix in _MEDIA_MIME:
+            raise _NothingToRead(found)
+        if suffix not in _FETCHED_SUFFIXES:
+            raise ReadingError(
+                found.error, reason="old_office" if suffix in OLD_OFFICE else "unsupported"
+            )
+        self.catalog.update_material_status(
+            record.material_id, IngestionStatus.PROCESSING, progress=30
+        )
+        folder = Path(tempfile.mkdtemp(prefix="dt-reading-"))
+        try:
+            source = folder / _safe_filename(found.filename, fallback=f"document{suffix}")
+            outcome = await _asked_again(
+                partial(
+                    self._file_fetcher,
+                    found.url or record.source_url,
+                    source,
+                    max_bytes=DocumentValidator.MAX_FILE_SIZE,
+                )
+            )
+            if not outcome.ok:
+                raise _NothingToRead(outcome)
+            return await finish_writing(self._store_document, record, found.filename, source)
+        finally:
+            await finish_writing(shutil.rmtree, folder, True)
+
+    def _store_document(
+        self, record: MaterialRecord, filename: str, source: Path
+    ) -> MaterialRecord:
+        manifest = ingest_document(self.reading_store, source, filename=filename)
+        # Whatever was kept under this address before goes, now that the file takes its place.
+        with self.reading_store.staged_delete(record.material_id):
+            return self.catalog.upsert_material(
+                content_id=manifest.material_id,
+                material_id=record.material_id,
+                filename=filename,
+                title=title_of_its_own(self.catalog, manifest, filename),
+                source_kind=SourceKind.FILE,
+                source_url=record.source_url,
+                mime=manifest.mime,
+                render_mode=manifest.render_mode,
+                status=IngestionStatus.READY,
+            )
 
     async def _process_youtube(
         self, record: MaterialRecord, preferred_languages: Sequence[str]
@@ -761,6 +860,30 @@ class ReadingIngestionService:
         """Queue and transcribe in one await, for tests and direct callers."""
         record = await self.queue_media(source, filename=filename)
         return await self._transcribe_media(record.material_id, language=language)
+
+
+async def _asked_again(ask: Callable[[], Awaitable[FetchOutcome]]) -> FetchOutcome:
+    """What an address answers, after a moment when it could not answer at first."""
+    for pause in _PAUSES_S:
+        outcome = await ask()
+        if outcome.ok or outcome.reason not in {"busy", "unreachable"}:
+            return outcome
+        await asyncio.sleep(pause)
+    return await ask()
+
+
+def _told(error: Exception, kind: SourceKind) -> tuple[str, str]:
+    """Code and detail of a failed import: for the screens, and for whoever reads the log."""
+    if isinstance(error, _NothingToRead):
+        return error.code, str(error)
+    if isinstance(error, ReadingError) and error.reason:
+        return "reading_import_failed", error.reason
+    code = {
+        SourceKind.YOUTUBE: "youtube_transcript_failed",
+        SourceKind.BILIBILI: "bilibili_metadata_failed",
+        SourceKind.EXTERNAL_VIDEO: "domestic_video_metadata_failed",
+    }.get(kind, "web_fetch_failed")
+    return code, str(error)
 
 
 def normalize_url(url: str) -> str:

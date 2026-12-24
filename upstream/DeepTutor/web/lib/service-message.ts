@@ -35,6 +35,10 @@ export const SERVICE_MESSAGE_TEMPLATES = [
   // Files attached to a question (deeptutor/utils/document_extractor.py)
   'Only the first {{kept}} of {{total}} characters were read. Attach only the part you need.',
   'Configured parser failed; using local PDF text: {{detail}}',
+  // Websites of a knowledge base (deeptutor/services/web_source)
+  'Pages that could not be read this time: {{count}}. What was read of them before stays.',
+  'Indexing failed: {{detail}}',
+  'Failed to remove deleted pages: {{detail}}',
   // A file that Windows does not let go of (deeptutor/services/file_io.py)
   '"{{title}}" is open in another program. Close it there, then try again.',
   // Files added to a knowledge base (deeptutor/knowledge/uploads.py)

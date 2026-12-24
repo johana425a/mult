@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import i18n from "i18next";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,6 +16,7 @@ import { calmToast } from "@/lib/learner-failure";
 import { fetchMasteryTopics } from "@/lib/learning-api";
 import { type Notification, subscribeNotifications } from "@/lib/notifications";
 import { readingFailureMessage } from "@/lib/reading-failure";
+import { fileProblem } from "@/lib/reading-notes";
 import refusedRequestRows from "./fixtures/refused-requests.json";
 
 const refusedRequests = refusedRequestRows as [string, string][];
@@ -121,6 +124,20 @@ describe("a refusal", () => {
     const quota = "Speech quota or rate limit was reached. Check your balance and quota, or retry later.";
     expect(told(quota)).toBe(i18n.t(quota));
     expect(told("STT request error: sk-1")).toMatch(/^[^A-Za-z]+$/);
+  });
+
+  it("stands beside an address that gave nothing to read", () => {
+    const told = (error_code: string, error_detail = "HTTP 503 from https://example.org") =>
+      readingFailureMessage({ error_code, error_detail }, i18n.t);
+    const importer = readFileSync(path.resolve("../deeptutor/reading/ingestion.py"), "utf8");
+    const codes = [...importer.matchAll(/"(web_(?:page|file)_\w+)"/g)].map((found) => found[1]);
+    expect(codes.length).toBeGreaterThan(7);
+    const sentences = codes.map((code) => told(code).replace("PDF", ""));
+    expect(new Set(sentences).size).toBe(codes.length);
+    for (const sentence of sentences) expect(sentence).toMatch(/^[^A-Za-z]+$/);
+    expect(sentences).not.toContain(told("web_fetch_failed"));
+    // A document behind the address is refused with the words of an upload.
+    expect(told("reading_import_failed", "locked")).toBe(i18n.t(fileProblem("locked")!));
   });
 });
 

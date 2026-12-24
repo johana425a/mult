@@ -76,6 +76,8 @@ _MD_FENCE = re.compile(r"^\s{0,3}(?P<marker>`{3,}|~{3,})(?P<info>.*)$")
 # extracted text. Only PDF today; adding one means teaching the reader pane to
 # render it, not changing this engine.
 RAW_VIEW_EXTENSIONS = frozenset({".pdf"})
+#: Files that a learner has to save anew in their own app before anything here can read them.
+OLD_OFFICE = frozenset({".doc", ".ppt", ".xls", ".wps"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -764,7 +766,7 @@ def _shared_extract(source: Path) -> str:
             UnsupportedDocumentError: "unsupported",
         }
         reason = next((why for kind, why in reasons.items() if isinstance(exc, kind)), "")
-        if reason == "unsupported" and source.suffix.lower() in {".doc", ".ppt", ".xls", ".wps"}:
+        if reason == "unsupported" and source.suffix.lower() in OLD_OFFICE:
             reason = "old_office"
         message = str(exc)
         if not message.startswith(source.name):

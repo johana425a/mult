@@ -6,7 +6,6 @@ from contextlib import contextmanager
 import io
 import sys
 from pathlib import Path
-from types import SimpleNamespace
 from unittest import mock
 
 import pytest
@@ -20,6 +19,7 @@ from deeptutor.reading import import_work, ingestion  # noqa: E402
 from deeptutor.reading.catalog_store import ReadingCatalogStore  # noqa: E402
 from deeptutor.reading.ingestion import ReadingIngestionService  # noqa: E402
 from deeptutor.reading.store import ReadingStore  # noqa: E402
+from deeptutor.tools.web_fetch import FetchOutcome  # noqa: E402
 from integration import background_work as bg  # noqa: E402
 from tests.test_background_work_runner import host, pytestmark  # noqa: E402, F401
 
@@ -56,7 +56,9 @@ class Library:
         self.fetched += 1
         await self._waits(url)
         text = self.pages.get(url)
-        return SimpleNamespace(ok=bool(text), error='' if text else 'HTTP 404', url=url, markdown=text or '', title='酶')
+        if text:
+            return FetchOutcome(ok=True, markdown=text, url=url, title='酶')
+        return FetchOutcome(ok=False, error='HTTP 404', reason='gone')
 
     async def _waits(self, what):
         if what == self.hold:

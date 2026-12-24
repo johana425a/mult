@@ -1,6 +1,6 @@
 "use client";
 
-import { calmActionError, calmActionNotice } from "@/lib/learner-copy";
+import { calmActionError, calmActionNotice, settingsErrorText } from "@/lib/learner-copy";
 import Tooltip from "@/shared/ui/Tooltip";
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -25,7 +25,7 @@ import {
   type WebSource,
   type WebSourceSyncJob,
 } from "@/features/knowledge/api/sources";
-import { formatKnowledgeTimestamp } from "@/lib/knowledge-helpers";
+import { formatKnowledgeTimestamp, syncStateKey } from "@/lib/knowledge-helpers";
 import { interfaceLocale } from "@/lib/datetime";
 
 const DOCUMENTATION_URL_EXAMPLE = "https://docs.example.com/";
@@ -359,6 +359,8 @@ function WebSourceCard({
         : job?.state === "cancelled"
           ? "text-amber-600 dark:text-amber-400"
           : "text-[var(--muted-foreground)]";
+  // The schedule often repeats what the website itself has noted.
+  const notes = [...new Set([source.last_sync_error, job?.error])].filter((note) => !!note);
   const nextRun =
     job?.state === "pending" && job.next_run_at
       ? new Date(job.next_run_at).toLocaleString(interfaceLocale())
@@ -378,7 +380,7 @@ function WebSourceCard({
             {t("Depth")}: {source.max_depth}
           </span>
           <span className={statusColor}>
-            {t("Status")}: {source.last_sync_status}
+            {t("Status")}: {t(syncStateKey(source.last_sync_status))}
           </span>
           {source.page_count > 0 && (
             <span>
@@ -405,7 +407,7 @@ function WebSourceCard({
           )}
           {job && (
             <span className={jobColor}>
-              {t("Schedule")}: {t(job.state === "interrupted" ? "Interrupted" : job.state)}
+              {t("Schedule")}: {t(syncStateKey(job.state))}
             </span>
           )}
           {nextRun && <span>{t("Next run")}: {nextRun}</span>}
@@ -444,16 +446,18 @@ function WebSourceCard({
             />
           </label>
         </div>
-        {source.last_sync_error && (
-          <p className="mt-1 text-[11px] text-red-600 dark:text-red-400">
-            {source.last_sync_error}
+        {notes.map((note) => (
+          <p
+            key={note}
+            className={`mt-1 text-[11px] ${
+              source.last_sync_status === "success"
+                ? "text-amber-600 dark:text-amber-400"
+                : "text-red-600 dark:text-red-400"
+            }`}
+          >
+            {settingsErrorText(note, "load")}
           </p>
-        )}
-        {job?.error && (
-          <p className="mt-1 text-[11px] text-red-600 dark:text-red-400">
-            {job.error}
-          </p>
-        )}
+        ))}
       </div>
       <div className="flex shrink-0 items-center gap-1">
         {job?.state === "running" || job?.state === "pending" ? (

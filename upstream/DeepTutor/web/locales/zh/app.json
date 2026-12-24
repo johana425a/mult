@@ -6250,5 +6250,13 @@
   "The file with your models and keys was damaged. What could be read is back.": "存放模型和密钥的文件损坏了，能读出来的已经恢复。",
   "The file with your models and keys was damaged and could not be read. Connect your model again in the settings.": "存放模型和密钥的文件损坏了，读不出内容。请在设置里重新连接模型。",
   "The provider takes no requests from this network location, or the protection of its website stopped the test; the API key is not the reason. Check where your proxy or VPN leads, then test again.": "服务商不接受从当前网络位置发来的请求，或者它的网站防护拦下了这次测试，和 API 密钥无关。看看代理或 VPN 连到了哪里，再测试一次。",
-  "The embedding service takes no requests from this network location, or the protection of its website stopped them; the API key is not the reason. Check where your proxy or VPN leads, then try again.": "向量服务不接受从当前网络位置发来的请求，或者它的网站防护拦下了请求，和 API 密钥无关。看看代理或 VPN 连到了哪里，再试一次。"
+  "The embedding service takes no requests from this network location, or the protection of its website stopped them; the API key is not the reason. Check where your proxy or VPN leads, then try again.": "向量服务不接受从当前网络位置发来的请求，或者它的网站防护拦下了请求，和 API 密钥无关。看看代理或 VPN 连到了哪里，再试一次。",
+  "There is no page at this address any more, or it was mistyped.": "这个网址已经没有页面了，或者网址写错了。",
+  "This website does not let programs read this page. Save the page as a PDF in your browser and upload that file here.": "这个网站不让程序读取这一页。请在浏览器里把网页存成 PDF，再把文件传到这里。",
+  "The website is having trouble right now. Try again later.": "这个网站现在出了问题，请过一会儿再试。",
+  "The website could not be reached. Check the address and your network, then try again.": "连不上这个网站。请检查网址和网络，然后重试。",
+  "Only public web pages can be imported, not addresses in your own network.": "只能导入公开的网页，不能导入你自己网络里的地址。",
+  "This page shows its text only in a browser. Save the page as a PDF in your browser and upload that file here.": "这一页的文字只在浏览器里才会显示。请在浏览器里把网页存成 PDF，再把文件传到这里。",
+  "This address leads to an audio or video file. Download it in your browser and upload it here.": "这个网址是一个音频或视频文件。请在浏览器里下载，再传到这里。",
+  "The file at this address is too large to fetch. Download it in your browser and upload it here.": "这个网址里的文件太大，没法直接取来。请在浏览器里下载，再传到这里。"
 }

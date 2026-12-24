@@ -1,9 +1,7 @@
 """A website of a knowledge base is brought up to date without losing what is still there (ADR 0046)."""
 import asyncio
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import sys
-import threading
 
 import pytest
 
@@ -12,49 +10,13 @@ sys.path[:0] = [str(ROOT / "upstream" / "DeepTutor"), str(ROOT)]
 
 from deeptutor.services.web_source import crawler, robots  # noqa: E402
 from deeptutor.tools import web_fetch  # noqa: E402
+from tests.small_website import Website  # noqa: E402
 
 LONG = "细胞膜的主要成分是磷脂和蛋白质，物质转运的方式有单纯扩散、易化扩散和主动转运。"
 
 
-class Website:
-    """A small website whose pages can fail, move, disappear or turn into something else."""
-
-    def __init__(self) -> None:
-        self.pages: dict[str, object] = {"/robots.txt": 404}
-        self.asked: list[str] = []
-        site = self
-
-        class Answer(BaseHTTPRequestHandler):
-            def do_GET(self):
-                site.asked.append(self.path)
-                page = site.pages.get(self.path, 404)
-                kind = "text/html; charset=utf-8"
-                if isinstance(page, tuple):
-                    kind, page = page
-                if page is None:  # The line breaks before an answer.
-                    self.close_connection = True
-                    return None
-                if isinstance(page, int):
-                    return self.send_error(page)
-                if isinstance(page, str) and page.startswith("->"):
-                    self.send_response(302)
-                    self.send_header("Location", page[2:])
-                    self.send_header("Content-Length", "0")
-                    return self.end_headers()
-                body = page if isinstance(page, bytes) else page.encode()
-                self.send_response(200)
-                self.send_header("Content-Type", kind)
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-
-            def log_message(self, *_said):
-                pass
-
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Answer)
-        self.port = self.server.server_address[1]
-        self.address = f"http://127.0.0.1:{self.port}"
-        threading.Thread(target=self.server.serve_forever, args=(0.02,), daemon=True).start()
+class Lessons(Website):
+    """Pages with a long sentence each, and links to others."""
 
     def page(self, path: str, title: str, *links: str) -> None:
         led = "".join(f'<li><a href="{link}">{link}</a></li>' for link in links)
@@ -66,7 +28,7 @@ class Website:
 
 @pytest.fixture
 def site(monkeypatch):
-    site = Website()
+    site = Lessons()
     # This computer is the website here, and nobody has to wait between two pages.
     monkeypatch.setattr(web_fetch, "_why_not", lambda host: "")
     monkeypatch.setattr(robots, "_is_disallowed_host", lambda host: False)
@@ -78,8 +40,7 @@ def site(monkeypatch):
     site.page("/docs/c", "丙")
     site.page("/docs/d", "丁")
     yield site
-    site.server.shutdown()
-    site.server.server_close()
+    site.close()
 
 
 class Library:
