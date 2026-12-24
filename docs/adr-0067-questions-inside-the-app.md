@@ -50,6 +50,8 @@
 - 保存するときは、編集を始めたときの文章も送ります（`base`）。その間に会話や整理が加えた項目は残し、同じ項目を両方で変えたときは学習者の文を残します。
 - 整理の「取り消し」は、整理が変えた分だけを戻します。その後に書いた文は残ります。
 
+**何日も置いた設定の下書き。** 設定の下書きは、サービスの一覧を全部持っています。以前は「適用」で一覧をそのまま書き戻したので、下書きを置いた後に会話で替えたモデルや、新しく加えたサービスが元に戻りました。今は、下書きを作ったときの一覧も一緒に残します（`services/config/settings_draft.py` の `base`）。適用するときは、学習者が変えたところだけを今の一覧に加えます。下書きを開いたときも、今の一覧に重ねて見せます。モデルの選択は、サービスとモデルの二つの欄を一組として扱います。
+
 動画の学習と学習者の情報の設定も同じです。読めなかった設定の代わりに既定の値や空の欄を出すと、一つ変えただけで、保存してあった残りの値も消えます。
 
 ## 制限
@@ -58,4 +60,4 @@
 
 ## 確認
 
-`web/tests/ask-confirm.spec.tsx`、`web/tests/style-and-skill-editors.spec.tsx`、`web/tests/memory-in-plain-words.spec.tsx`、`web/tests/partner-configure.spec.tsx`、`web/tests/settings-not-read.spec.tsx`、`web/tests/architecture-contracts.test.ts`、`tests/test_memory_in_the_ledger.py`
+`web/tests/ask-confirm.spec.tsx`、`web/tests/style-and-skill-editors.spec.tsx`、`web/tests/memory-in-plain-words.spec.tsx`、`web/tests/partner-configure.spec.tsx`、`web/tests/settings-not-read.spec.tsx`、`web/tests/architecture-contracts.test.ts`、`tests/test_memory_in_the_ledger.py`、`tests/test_settings_draft_and_live.py`

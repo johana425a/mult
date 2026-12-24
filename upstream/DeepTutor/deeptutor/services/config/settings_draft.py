@@ -20,6 +20,10 @@ that owns state outside it, keyed by the same string the page registers with.
 Payloads are opaque on purpose: the pages that produce them are the only code
 that understands them, and inventing a server-side schema for each one would
 buy validation at the cost of a second definition to keep in sync.
+
+A draft can lie here for days while a conversation or a sign-in changes the
+live catalog. So it is kept together with the catalog it was made from
+(``base``), and only what differs from that one is a change of the learner.
 """
 
 from __future__ import annotations
@@ -43,7 +47,13 @@ DRAFT_VERSION = 1
 
 
 def _empty_draft() -> dict[str, Any]:
-    return {"version": DRAFT_VERSION, "updated_at": "", "catalog": None, "extensions": {}}
+    return {
+        "version": DRAFT_VERSION,
+        "updated_at": "",
+        "catalog": None,
+        "base": None,
+        "extensions": {},
+    }
 
 
 def _now() -> str:
@@ -124,6 +134,53 @@ def is_empty_draft(draft: dict[str, Any] | None) -> bool:
     return not draft.get("catalog") and not draft.get("extensions")
 
 
+_NONE: Any = object()
+
+
+def _merged(base: Any, live: Any, mine: Any) -> Any:
+    if mine == base or mine == live:
+        return live
+    if live == base:
+        return mine
+    known = [value for value in (base, live, mine) if value is not _NONE]
+    if live is _NONE or mine is _NONE:
+        return mine
+    if all(isinstance(value, dict) for value in known):
+        before = {} if base is _NONE else base
+        # A model is named by two fields. They are taken from one side.
+        for pair in (("active_profile_id", "active_model_id"), ("profile_id", "model_id")):
+            if any(mine.get(key) != before.get(key) for key in pair):
+                live = {**live, **{key: mine[key] for key in pair if key in mine}}
+        result = {
+            key: _merged(before.get(key, _NONE), live.get(key, _NONE), mine.get(key, _NONE))
+            for key in (*mine, *(key for key in live if key not in mine))
+        }
+        return {key: value for key, value in result.items() if value is not _NONE}
+    if all(
+        isinstance(value, list) and all(isinstance(item, dict) and item.get("id") for item in value)
+        for value in known
+    ):
+        by_id = [
+            {} if value is _NONE else {item["id"]: item for item in value}
+            for value in (base, live, mine)
+        ]
+        ids = (*by_id[2], *(one for one in by_id[1] if one not in by_id[2]))
+        items = [_merged(*(side.get(one, _NONE) for side in by_id)) for one in ids]
+        return [item for item in items if item is not _NONE]
+    return mine
+
+
+def draft_on_live(draft: dict[str, Any], live_catalog: dict[str, Any]) -> dict[str, Any] | None:
+    """The live catalog with the changes of the draft: what applying it means now."""
+    catalog, base = draft.get("catalog"), draft.get("base")
+    if not isinstance(catalog, dict):
+        return None
+    catalog = restore_catalog_secrets(catalog, live_catalog)
+    if not isinstance(base, dict):
+        return catalog  # Kept by a version that did not store what it was made from.
+    return deepcopy(_merged(base, live_catalog, catalog))
+
+
 def redact_draft(draft: dict[str, Any]) -> dict[str, Any]:
     """Return an API-safe envelope.
 
@@ -133,6 +190,7 @@ def redact_draft(draft: dict[str, Any]) -> dict[str, Any]:
     through the administrator's runtime settings scope.
     """
     safe = deepcopy(draft)
+    safe.pop("base", None)
     catalog = safe.get("catalog")
     if isinstance(catalog, dict):
         safe["catalog"] = redact_catalog_secrets(catalog)
@@ -159,6 +217,8 @@ def merge_draft_secrets(
     if isinstance(stored_catalog, dict):
         catalog = restore_catalog_secrets(catalog, stored_catalog)
     merged["catalog"] = restore_catalog_secrets(catalog, live_catalog)
+    if isinstance(merged.get("base"), dict):
+        merged["base"] = restore_catalog_secrets(merged["base"], live_catalog)
     return merged
 
 
@@ -173,6 +233,7 @@ def get_settings_draft_service() -> SettingsDraftService:
 
 __all__ = [
     "SettingsDraftService",
+    "draft_on_live",
     "get_settings_draft_service",
     "is_empty_draft",
     "merge_draft_secrets",

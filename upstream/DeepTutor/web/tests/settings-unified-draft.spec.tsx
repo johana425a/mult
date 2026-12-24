@@ -137,6 +137,16 @@ const writes = (endpoint: string) =>
     ([url, init]) => url === endpoint && init?.method === "PUT",
   );
 
+it("sends the catalog that the draft was made from", async () => {
+  render(<App />);
+  await ready();
+  const seen = JSON.parse(JSON.stringify(live));
+  act(() => settings.addProfile("tts"));
+  await act(async () => void (await settings.saveDraft()));
+  expect(stored.base).toEqual(seen);
+  expect(stored.catalog.services.tts.profiles).toHaveLength(1);
+});
+
 it("keeps edits across pages, saves a real draft, and applies every page from one toolbar", async () => {
   const view = render(<App />);
   await ready();

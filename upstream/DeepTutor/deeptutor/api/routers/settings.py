@@ -48,6 +48,7 @@ from deeptutor.services.config.runtime_settings import (
     get_ws_max_size,
 )
 from deeptutor.services.config.settings_draft import (
+    draft_on_live,
     get_settings_draft_service,
     is_empty_draft,
     merge_draft_secrets,
@@ -309,6 +310,8 @@ class SettingsDraftPayload(BaseModel):
     """The unapplied settings envelope, as the settings UI holds it."""
 
     catalog: dict[str, Any] | None = None
+    # The live catalog that this one was made from.
+    base: dict[str, Any] | None = None
     # Opaque per-page state, keyed by the string the page registers with.
     extensions: dict[str, Any] = Field(default_factory=dict)
 
@@ -1876,6 +1879,7 @@ async def get_settings_draft():
     draft = get_settings_draft_service().load()
     if is_empty_draft(draft):
         return {"draft": None}
+    draft["catalog"] = draft_on_live(draft, get_model_catalog_service().load())
     return {"draft": redact_draft(draft)}
 
 
@@ -1919,12 +1923,7 @@ async def apply_catalog(payload: CatalogPayload | None = None):
     if payload is not None:
         proposed = restore_catalog_secrets(payload.catalog, current)
     else:
-        draft_catalog = draft_service.load().get("catalog")
-        proposed = (
-            restore_catalog_secrets(draft_catalog, current)
-            if isinstance(draft_catalog, dict)
-            else current
-        )
+        proposed = draft_on_live(draft_service.load(), current) or current
     catalog = reconcile_codex_catalog_update(current, proposed)
     with _runtime_catalog_write():
         applied = service.apply(catalog)
