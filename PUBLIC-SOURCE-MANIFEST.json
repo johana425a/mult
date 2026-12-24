@@ -610,9 +610,9 @@
     },
     {
       "path": "docs/adr-0017-host-permission-owner.md",
-      "bytes": 14331,
-      "sha256": "4fbcc2cd91c6dd71e2a298cc163f90f284f523a3b63eb751fa4839796a69f936",
-      "git_blob_sha": "28f794770a76b8ac8950a7cdd3ee9a8714b9cb9b"
+      "bytes": 14842,
+      "sha256": "00d81675a67e3785f4e7fabb22e1ca29524dec31c29b2ce0b7f8bf60f4620d4c",
+      "git_blob_sha": "5e8f075db3ba30c33145bcd3c215a230c39f6526"
     },
     {
       "path": "docs/adr-0018-public-defaults.md",
@@ -1126,9 +1126,9 @@
     },
     {
       "path": "docs/adr-0101-one-name-for-a-failure-and-one-record-of-use.md",
-      "bytes": 21296,
-      "sha256": "486774f920e2510a5332ab7db46e013132e6a70389d8885eb80a0ec2a9923a7e",
-      "git_blob_sha": "da7b69f0d1c625cec6370a48bba7dcd2c42d8d6b"
+      "bytes": 21593,
+      "sha256": "1a465eddfc0d0533f817b360c1589793685d6c5ce8e3462f0b40b875e3090787",
+      "git_blob_sha": "dd1c98cdb5403b8b10ef7af541c5e57768c811a8"
     },
     {
       "path": "docs/adr-0102-one-place-for-settings-and-rules.md",
@@ -1330,9 +1330,9 @@
     },
     {
       "path": "docs/release-r11.9.2.md",
-      "bytes": 13765,
-      "sha256": "2aefbc2b09da180f941a26e429056ea72f08a5e64f35a06cfd0419ea023a578c",
-      "git_blob_sha": "37897231b7dad19681e766648e29c73fce14a4cc"
+      "bytes": 14050,
+      "sha256": "77253cd3314b1939f5a4c8dde839dea96a4895f596fd56f4a108d1ae155127bd",
+      "git_blob_sha": "762117797258496f9875caf70415bd9a33aa8fd4"
     },
     {
       "path": "docs/release-workflow.md",
@@ -2068,9 +2068,9 @@
     },
     {
       "path": "integration/harness/capabilities.mjs",
-      "bytes": 18816,
-      "sha256": "56126a8db5feda83aa8d23a8ca3699501f0fc476c3ad42374b638641ff709ba7",
-      "git_blob_sha": "3e828e829b90531daf5c51ce8b9feef602d2fdea"
+      "bytes": 19027,
+      "sha256": "4504a4a0848668a55e2b100bbe8a65ff9cb212f2e22a5d91d86ec4b69ec12fc3",
+      "git_blob_sha": "615d241cb09088a6cf5e4d598491bc4cde04fe6b"
     },
     {
       "path": "integration/harness/compaction.mjs",
@@ -2320,9 +2320,9 @@
     },
     {
       "path": "integration/harness/repeated_steps.mjs",
-      "bytes": 4212,
-      "sha256": "545bc75306db53f70337042de8507877d9c8e87e14ee75c4e32e96b1d22ef407",
-      "git_blob_sha": "c66913709c67d0bddb28b6061628e0a273206544"
+      "bytes": 4505,
+      "sha256": "efa34ec3db5ac808ec6b94418d95f8d9a223b173e5fb16dc410b59b9b53095b1",
+      "git_blob_sha": "7c41ae03446ba6189748fdd99575820865effb0e"
     },
     {
       "path": "integration/harness/session_folders.mjs",
@@ -2530,9 +2530,9 @@
     },
     {
       "path": "integration/harness/test/repeated_steps.test.mjs",
-      "bytes": 4613,
-      "sha256": "0395a8d41c59460ae7af795cb657aa348b631ca941431b84c3f92788351f898e",
-      "git_blob_sha": "65f67c99aeb127454a701239853aede4a69f9174"
+      "bytes": 4742,
+      "sha256": "8dbb84c180c2d2f099c1df5fe1a32b8299434eff58c6b0520caf9eddd1b627b9",
+      "git_blob_sha": "073e3323e26a4fb1d2d57a42c7699ef438ada20a"
     },
     {
       "path": "integration/harness/test/review_durability.test.mjs",
@@ -2692,9 +2692,9 @@
     },
     {
       "path": "integration/harness/workspaces.mjs",
-      "bytes": 123514,
-      "sha256": "0b3d5e70b23f1f9c2acb4c608d7df7c47cd5d292cbbc887f07819d7aef55a36a",
-      "git_blob_sha": "cc49f85fa5bee3ddbacdbe08292cd397c5de044e"
+      "bytes": 123663,
+      "sha256": "0f3b98314cba60ffeb0c9f017e232ac657a9f2ef46bb881d5766b95084b6485d",
+      "git_blob_sha": "a58f46d683cf913e5df7b118579372b2ab8e8267"
     },
     {
       "path": "integration/harness_bridge.py",
@@ -7606,9 +7606,9 @@
     },
     {
       "path": "tests/management-background.test.mjs",
-      "bytes": 13516,
-      "sha256": "5878cb322404407c2cb89cfb0e3cb2e419f40ee92b7529b6b10b37475c80f8d0",
-      "git_blob_sha": "7723e97fe3ee5ff14c5fba5516c046c87dda785f"
+      "bytes": 13590,
+      "sha256": "685d3ec9d17d2a73aac82af0f82cd62d7a24ff391f29b53b1145f09d509c8071",
+      "git_blob_sha": "5e64f9288d42c49f9ffc2c472da27de124877963"
     },
     {
       "path": "tests/management-mastery.test.mjs",
@@ -8026,9 +8026,9 @@
     },
     {
       "path": "tests/real-window.test.mjs",
-      "bytes": 17402,
-      "sha256": "6306d3db5a48b6e2425fd5750ebccfc28d84aadb0e4e57293c2086b7e0c42237",
-      "git_blob_sha": "d55bd041904d70065d108946445808a7a82f92d7"
+      "bytes": 20589,
+      "sha256": "6b6b8c8ea4120fe10d876554989e95d6f532d792385b16db045da2e5c1b11762",
+      "git_blob_sha": "2f061166b22439a5106a273309c640c4f941c9d3"
     },
     {
       "path": "tests/release/InstallerExtractTests.cs",
