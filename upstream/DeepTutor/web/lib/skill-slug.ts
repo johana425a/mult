@@ -1,15 +1,25 @@
-export const SKILL_NAME_PATTERN = "^[a-z0-9][a-z0-9-]{0,63}$";
-export const SKILL_NAME_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+/**
+ * Names of answer styles and skills, in any language. They are the names of
+ * their folders too; `services/given_names.py` has the same rule.
+ */
+const NAME = /^[\p{L}\p{N}][\p{L}\p{M}\p{N}-]{0,63}$/u;
+/** Windows has no folder with one of these names. */
+const DEVICE = /^(?:con|prn|aux|nul|(?:com|lpt)[1-9])$/;
 
 export function slugifySkillName(raw: string): string {
   return raw
+    .normalize("NFKC")
     .toLowerCase()
     .replace(/[\s_]+/g, "-")
-    .replace(/[^a-z0-9-]/g, "")
+    .replace(/[^\p{L}\p{M}\p{N}-]/gu, "")
     .replace(/-{2,}/g, "-")
-    .replace(/^-+/, "");
+    .replace(/^[-\p{M}]+/u, "");
 }
 
 export function isValidSkillName(value: string): boolean {
-  return SKILL_NAME_RE.test(value);
+  return (
+    NAME.test(value) &&
+    !DEVICE.test(value) &&
+    value === value.normalize("NFKC").toLowerCase()
+  );
 }

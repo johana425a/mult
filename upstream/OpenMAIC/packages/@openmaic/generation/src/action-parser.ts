@@ -110,10 +110,13 @@ export function parseActionsFromStructuredOutput(
           string,
           unknown
         >;
+        const givenId = typedItem.action_id || typedItem.tool_id || actionParams.id;
+        // DeepSteam: the parameters first. A model also writes `"type":"action"`
+        // among them, which took the place of the action's own name.
         const action = {
-          id: (typedItem.action_id || typedItem.tool_id || `action_${nanoid(8)}`) as string,
-          type: actionName as Action['type'],
           ...actionParams,
+          id: typeof givenId === 'string' && givenId ? givenId : `action_${nanoid(8)}`,
+          type: actionName as Action['type'],
         } as Action;
         // `widget_setState.state` is required by the type, but the LLM may omit it.
         // The former TeacherAction→Action converter always defaulted it to `{}`;

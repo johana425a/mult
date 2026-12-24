@@ -35,10 +35,11 @@ from typing import Any
 import yaml
 
 from deeptutor.services.file_io import atomic_write_text
+from deeptutor.services.given_names import folder_name
+from deeptutor.services.i18n import t
 from deeptutor.services.path_service import get_path_service
 
 _FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n?", re.DOTALL)
-_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 
 PERSONA_FILE = "PERSONA.md"
 
@@ -110,9 +111,8 @@ class PersonaService:
     # ── path helpers ────────────────────────────────────────────────────
 
     def _validate_name(self, name: str) -> str:
-        candidate = (name or "").strip().lower()
-        if not _NAME_RE.match(candidate):
-            raise InvalidPersonaNameError("Persona name must match ^[a-z0-9][a-z0-9-]{0,63}$")
+        if (candidate := folder_name(name)) is None:
+            raise InvalidPersonaNameError(t("api.given_name_invalid", name=name))
         return candidate
 
     def _persona_dir(self, name: str) -> Path:

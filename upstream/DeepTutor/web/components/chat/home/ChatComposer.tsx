@@ -38,6 +38,7 @@ import {
   ATTACHMENT_ACCEPT,
 } from "@/lib/doc-attachments";
 import { useTranslation } from "react-i18next";
+import type { useFileDrop } from "@/hooks/useFileDrop";
 import { releaseFeatureAvailable } from "@/lib/competition-profile";
 import { optionalPart } from "@/lib/optional-part";
 
@@ -210,7 +211,6 @@ export default memo(function ChatComposer({
   capBtnRef,
   spaceMenuRef,
   spaceBtnRef,
-  dragCounter,
   dragging,
   capMenuOpen,
   courses = [],
@@ -296,10 +296,7 @@ export default memo(function ChatComposer({
   onRemoveReadingReference,
   onRemoveNotebook,
   onRemoveQuestion,
-  onDragEnter,
-  onDragLeave,
-  onDragOver,
-  onDrop,
+  dropArea,
   onPaste,
   onAddFiles,
   onSelectCapability,
@@ -322,7 +319,6 @@ export default memo(function ChatComposer({
   capBtnRef: RefObject<HTMLButtonElement | null>;
   spaceMenuRef: RefObject<HTMLDivElement | null>;
   spaceBtnRef: RefObject<HTMLButtonElement | null>;
-  dragCounter: RefObject<number>;
   dragging: boolean;
   capMenuOpen: boolean;
   /* Course binding. Absent on the standalone composers (Mastery Path,
@@ -442,10 +438,7 @@ export default memo(function ChatComposer({
   onRemoveReadingReference?: (materialId: string) => void;
   onRemoveNotebook: (notebookId: string) => void;
   onRemoveQuestion: (entryId: number) => void;
-  onDragEnter: (event: React.DragEvent) => void;
-  onDragLeave: (event: React.DragEvent) => void;
-  onDragOver: (event: React.DragEvent) => void;
-  onDrop: (event: React.DragEvent) => void;
+  dropArea?: ReturnType<typeof useFileDrop>["area"];
   onPaste: (event: React.ClipboardEvent) => void;
   onAddFiles: (files: File[]) => void;
   onSelectCapability: (value: string) => void;
@@ -997,11 +990,7 @@ export default memo(function ChatComposer({
               ? "border-[var(--primary)] bg-[var(--primary)]/[0.03]"
               : "border-[var(--border)]/55"
           }`}
-          onDragEnter={onDragEnter}
-          onDragLeave={onDragLeave}
-          onDragOver={onDragOver}
-          onDrop={onDrop}
-          data-drag-counter={dragCounter.current}
+          {...dropArea}
         >
           {dragging && (
             <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-[26px] border-2 border-dashed border-[var(--primary)]/50 bg-[var(--primary)]/[0.04]">

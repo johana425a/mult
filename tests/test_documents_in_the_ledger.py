@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import asyncio
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
+import threading
+import time
 from unittest import mock
 
 import pytest
@@ -75,6 +77,88 @@ def test_a_reader_that_is_not_there_yet_is_asked_again_later(folder):
         until(work['id'], lambda seen: (seen['reason'] or {}).get('code') == 'later')
     assert '第 20 节' in folder.whole().excerpt
     until(work['id'], lambda seen: seen['state'] == 'done')
+
+
+@pytest.fixture
+def goals(folder, monkeypatch, tmp_path):
+    """Two goals with one scanned book that is just being recognized, and the routes that change them."""
+    from deeptutor.api.routers import mastery_path
+    from deeptutor.learning import workspace_sources
+    from deeptutor.learning.models import LearningModule, TopicMetadata
+    from deeptutor.learning.service import LearningService
+    from deeptutor.learning.storage import LearningStore
+
+    store = LearningStore(root=tmp_path / 'learning')
+    monkeypatch.setattr(mastery_path, 'LearningStore', lambda: store)
+    monkeypatch.setattr(mastery_path, '_exclusive_path_mutation', unlocked)
+    folder.pdf('scan.pdf', 40)
+    folder.scans['scan.pdf'] = bool
+    source = workspace_sources.file_source('scan.pdf', 'scan.pdf')
+    for path in ('bio', 'cell'):
+        LearningService(store).replace_modules_for_path(path, [LearningModule(id=f'{path}_m0', name='酶', order=0)])
+        store.put_topic(TopicMetadata(path_id=path, goal='学酶'), [source.model_copy(update={'id': f'{path}-scan'})])
+    folder.tickets = threading.Semaphore(2)
+    folder.source, folder.routes, folder.store = source, mastery_path, store
+    asyncio.run(workspace_sources.begin_reading([source]))
+    # The recognizer of these tests shuts the network off while it is at a page.
+    assert until_true(lambda: any(folder.answers)) and until_true(folder.work)
+    return folder
+
+
+@asynccontextmanager
+async def unlocked(_path):
+    yield
+
+
+def pages_read(goals):
+    goals.tickets.release(1_000)
+    whole_documents.wait_until_read()
+    work, = goals.work()
+    until(work['id'], lambda seen: seen['state'] == 'done')
+    return len({place['page'] for answer in goals.answers for place in answer})
+
+
+def test_a_deleted_goal_does_not_have_its_scan_recognized_any_further(goals):
+    asyncio.run(goals.routes.delete_progress('bio'))
+    assert until_true(lambda: whole_documents._readings)  # The other goal needs it as well.
+    assert all(reading.wanted for reading in whole_documents._readings.values())
+    asyncio.run(goals.routes.delete_progress('cell'))
+    read = pages_read(goals)
+    assert 0 < read < 40
+    # Whoever asks for the text later goes on from there.
+    goals.answers.clear()
+    assert [unit['locator']['page'] for unit in goals.whole('scan.pdf').metadata['units']] == list(range(1, 41))
+    assert 40 - read <= pages_read(goals) < 40
+
+
+def test_a_book_of_another_goal_is_read_to_its_end(goals):
+    asyncio.run(goals.routes.delete_progress('bio'))
+    assert pages_read(goals) == 40
+
+
+def test_after_a_restart_too_the_book_is_only_looked_at(goals, monkeypatch):
+    asked = []
+    ask = document_work.background_work.ask
+
+    async def noted(kind, key, **options):
+        asked.append((key, options['context']))
+        return await ask(kind, key, **options)
+    monkeypatch.setattr(document_work.background_work, 'ask', noted)
+    for path in ('bio', 'cell'):
+        asyncio.run(goals.routes.delete_progress(path))
+    work, = goals.work()
+    assert asked == [(work['key'], {'whole': False})]
+    pages_read(goals)
+    # What has ended is not begun again for this.
+    asyncio.run(document_work.not_wanted(work['key'], {'path': 'scan.pdf', 'workspace_id': 'w1'}))
+    assert len(asked) == 1
+
+
+def until_true(look):
+    limit = time.monotonic() + 30
+    while not (found := look()) and time.monotonic() < limit:
+        time.sleep(0.02)
+    return found
 
 
 def until(work_id, is_so):

@@ -46,7 +46,7 @@ async function fixture(options = {}) {
     process: { argv: [], pid: 1234, env: { SystemRoot: 'C:\\Windows', TEMP: 'D:\\fixture-temp', PATH: 'fixture-path', OPENAI_API_KEY: 'not-exported', DEEPSEEK_TOKEN: 'not-exported', OPENAI_BASE_URL: 'not-exported' } },
     require(name) {
       if (name === 'electron') return {
-        app, BrowserWindow: Window, dialog: {}, shell: {}, net: {},
+        app, BrowserWindow: Window, screen: { getPrimaryDisplay: () => ({ workAreaSize: { width: 1920, height: 1040 } }) }, dialog: {}, shell: {}, net: {},
         protocol: { registerSchemesAsPrivileged() {}, handle() {} },
         session: { defaultSession: { on() {}, cookies: new EventEmitter(), clearCache: async () => {}, protocol: { handle() {}, unhandle() {} }, webRequest: { onBeforeRequest() {}, onBeforeSendHeaders() {} } } },
         ipcMain: { handle: (name, handler) => handlers.set(name, handler), on: (name, handler) => handlers.set(name, handler) },

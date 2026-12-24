@@ -43,7 +43,7 @@ from deeptutor.learning.objective_relations import (
 from deeptutor.learning.service import LearningService
 from deeptutor.learning.storage import LearningConflictError, LearningStore
 from deeptutor.learning.topic_generation import MAX_MODULE_LIMIT
-from deeptutor.learning.topic_materials import Chosen, chosen_for
+from deeptutor.learning.topic_materials import Chosen, chosen_for, end_unneeded_reading
 from deeptutor.learning.workspace_sources import (
     begin_reading,
     failure_code,
@@ -798,6 +798,7 @@ async def change_topic_sources(path_id: str, body: ChangeTopicSourcesRequest):
     """
     _validate_book_id(path_id)
     added = _topic_sources(body.add)
+    before = await asyncio.to_thread(chosen_for, path_id, LearningStore())
     try:
         await asyncio.to_thread(
             LearningService(LearningStore()).change_topic_sources,
@@ -810,6 +811,8 @@ async def change_topic_sources(path_id: str, body: ChangeTopicSourcesRequest):
         raise HTTPException(status_code=404, detail="Mastery topic not found") from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if body.remove:
+        await end_unneeded_reading(before)
     chosen = await asyncio.to_thread(chosen_for, path_id, LearningStore())
     await begin_reading(chosen.sources, goal=chosen.goal or chosen.name, taught=chosen.taught)
     return await asyncio.to_thread(_topic_payload, LearningStore(), path_id)
@@ -1537,7 +1540,9 @@ async def delete_progress(book_id: str):
     if not await asyncio.to_thread(store.exists, book_id):
         raise HTTPException(status_code=404, detail="Progress not found")
     async with _exclusive_path_mutation(book_id):
+        chosen = await asyncio.to_thread(chosen_for, book_id, store)
         await asyncio.to_thread(store.delete, book_id)
+    await end_unneeded_reading(chosen, store)
     return {"status": "ok"}
 
 

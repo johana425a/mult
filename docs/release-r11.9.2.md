@@ -4,11 +4,11 @@
 
 ## 中文
 
-r11.9.2 是 r11.9 Super 之后的修正版。没有新功能，只修“问着问着报错、卡住不动、答到一半没有下文”这类问题。每一个问题都先重现，再修好。
+r11.9.2 是 r11.9.1 Super 之后的修正版。没有新功能，只修“问着问着报错、卡住不动、答到一半没有下文”这类问题。每一个问题都先重现，再修好。
 
 **这是预发布版。** 还没有在家用电脑上装过，模型服务都是用模拟的程序测试的。
 
-### 和 r11.9 Super 相比
+### 和 r11.9.1 Super 相比
 
 **模型服务和网络**
 
@@ -34,6 +34,10 @@ r11.9.2 是 r11.9 Super 之后的修正版。没有新功能，只修“问着�
 
 **文件、磁盘和工作区**
 
+- 小屏幕的笔记本上（比如 1366×768、缩放 125%），窗口不再比屏幕高，最下面的输入框不会被挡住；窗口也可以拉得更矮。
+- 对话很多时更快了。以前每次回答之后，左边的列表都要重新读一遍全部对话，1300 个对话要近 4 秒，现在不到半秒。
+- 在全部对话里搜索一个常见的词，1300 个对话时从 20 秒降到不到 2 秒。
+- 搜索已归档的对话时，整段对话里说过的内容都能找到，不再只看标题和最后一次回答。
 - 硬盘满了，会说是硬盘满了。腾出空间以后，回答还在。
 - 工作区的文件夹改了名、换了位置，或者 U 盘换了盘符，重新打开后对话都在，也能接着问。
 - U 盘拔掉时，马上说明找不到文件夹。插回去再点一下就能继续，别的工作区不受影响。
@@ -42,24 +46,33 @@ r11.9.2 是 r11.9 Super 之后的修正版。没有新功能，只修“问着�
 
 **资料和工具**
 
+- 自己做的回答风格和技能可以用中文起名了，技能的标签也可以。以前输入的中文会直接消失，也没有说明；名字是中文的技能文件加不进来。
+- 编辑回答风格或技能时，如果原来的内容没读出来，会说明没有打开。以前会打开一个空白的编辑窗口，一保存就把原来的内容清空。写了一半关掉窗口，会先问要不要放弃修改。
+- 记忆页和伙伴的性格也一样：没读出来就不能编辑和保存。以前切换记忆时，上一份的内容可能留在页面上，一保存就覆盖了另一份。视频学习和学习者信息的设置也这样改了。
+- 记忆的设置暂时读不出来时，记忆页不再整页出错。
+- 设成用中文回答的伙伴，在设置里改个名字就会变成用英文回答。现在保持原来的语言；新建的伙伴默认跟随应用的回答语言。
 - AI 正在读资料或者搜索时，不会再误说“模型这次回得比平时慢”。
 - AI 一次读很多页 PDF 时快多了。以前每一页都要单独等，文字版 6 页要 6 秒多，现在约 1 秒；扫描版快了约三成，识别过的页不用再等。为学习目标识别过的扫描页，AI 现在也搜得到。
+- 删掉学习目标，或者把资料从目标里移走以后，后台不再继续识别它的扫描件。以前会一直识别到最后，占用一半处理器，重启后也会继续。别的目标还在用的资料照常读完；已经识别好的部分会留着。
+- 互动课堂里，模型偶尔会把一个动作（比如高亮、写板书）写错。以前这样的一页能看，但保存不了，改动会丢。现在只去掉写错的那个动作；以前做好的课也能正常保存。
+- 把文件拖到对话的任何地方，都会加到要发的消息里。以前只有正好拖到输入框上才行，拖到回答上什么也不会发生。
 - 附件太大时，会说清一个文件最多多少 MB、可以怎么办。在「设置 → 附件」里调高上限后马上生效；以前要重启，否则一发大文件连接就断。
 - 开着 Clash 这类代理软件的 TUN 模式时，AI 以前一个网页都读不了，也没法把网页导入阅读。现在可以了。
 - 开着系统代理时，直接连不上的网页会改走代理再读一次。以前浏览器能打开的网页，AI 却说读不到。
 - 在很慢或者已经断开的磁盘上找文件，最多等 90 秒，然后换别的办法继续。以前会卡住 15 分钟。
 - 搜索失败时，AI 会知道是“没搜成”，不会当成“没有找到”。
 - 在资料里找不到你说的那句原话时，会明确说没有，不再把沾边的地方说成出处。
+- 记忆页的原始记录先显示最近的知识库搜索，以前超过 200 条时只看得到最早的。
 
 完整的清单在 [PR 94](https://github.com/johana425a/mult/pull/94)（英文）。
 
 ### 安装和升级
 
-和 r11.9 Super 一样：先退出旧版，再运行安装程序。新版装在单独的文件夹里，第一次打开时把记录复制过来，旧版原样不动。安装包还没有代码签名，Windows 拦下来时，点“更多信息”，再点“仍要运行”。
+和 r11.9.1 Super 一样：先退出旧版，再运行安装程序。新版装在单独的文件夹里，第一次打开时把记录复制过来，旧版原样不动。安装包还没有代码签名，Windows 拦下来时，点“更多信息”，再点“仍要运行”。
 
 ### 还没有修好的
 
-- [r11.9 Super 的说明](https://github.com/johana425a/mult/blob/main/docs/release-r11.9super.md)里“还没有修好的”，除了看不了图的模型、关掉的代理和 Ollama 这三条，其余仍然有效。
+- [r11.9.1 Super 的说明](https://github.com/johana425a/mult/blob/main/docs/release-r11.9.1super.md)里“还没有修好的”，除了使用次数受限、看不了图的模型、关掉的代理和 Ollama 这四条，其余仍然有效。
 - LM Studio 和 llama.cpp 的上下文太小时，设置里的“连接测试”看不出来，要到提问时才会告诉你。
 
 ### 没有测试过的
@@ -69,7 +82,7 @@ r11.9.2 是 r11.9 Super 之后的修正版。没有新功能，只修“问着�
 
 ## 日本語
 
-r11.9 Super の後の修正版です。新しい機能はありません。質問が失敗する、止まったままになる、回答が途中で終わる問題を直しました。どれも、先に再現してから直しています。
+r11.9.1 Super の後の修正版です。新しい機能はありません。質問が失敗する、止まったままになる、回答が途中で終わる問題を直しました。どれも、先に再現してから直しています。
 
 **プレリリースです。** 家庭のパソコンと、実際のモデルのサービスでは確認していません。確認には、サービスの代わりをするプログラムを使いました。
 
@@ -82,4 +95,4 @@ r11.9 Super の後の修正版です。新しい機能はありません。質�
 
 ## English summary
 
-A repair release after r11.9 Super, without new features. It fixes questions that failed, stood still or ended halfway: busy services, limits per minute, dead proxies, wrong addresses, long answers, models that think long, small windows in Ollama, full disks, moved workspace folders, damaged databases, and files that another program holds open. Each fault was reproduced first. It was tested with stand-ins for the model services, not on a home computer. The whole list is in [PR 94](https://github.com/johana425a/mult/pull/94).
+A repair release after r11.9.1 Super, without new features. It fixes questions that failed, stood still or ended halfway: busy services, limits per minute, dead proxies, wrong addresses, long answers, models that think long, small windows in Ollama, full disks, moved workspace folders, damaged databases, and files that another program holds open. Each fault was reproduced first. It was tested with stand-ins for the model services, not on a home computer. The whole list is in [PR 94](https://github.com/johana425a/mult/pull/94).

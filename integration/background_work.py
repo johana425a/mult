@@ -225,9 +225,10 @@ async def leave_work(work_id: str, workspace: str, wanted_by: str) -> None:
     await _call('POST', f'/{work_id}/leave', {'workspace': workspace, 'wanted_by': wanted_by})
 
 
-async def work_of(workspace: str, wanted_by: str) -> list[dict[str, Any]]:
-    """What this requester has asked for, also what has ended, without the steps."""
-    return (await _call('GET', '', params={'workspace': workspace, 'wanted_by': wanted_by}))['work']
+async def work_of(workspace: str, wanted_by: str | None = None) -> list[dict[str, Any]]:
+    """What this requester has asked for, or everybody, also what has ended, without the steps."""
+    params = {'workspace': workspace, **({'wanted_by': wanted_by} if wanted_by else {})}
+    return (await _call('GET', '', params=params))['work']
 
 
 async def stop_work(work_id: str, workspace: str) -> None:

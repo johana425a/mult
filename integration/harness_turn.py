@@ -598,6 +598,13 @@ async def _invoke(entry, name, args, call_id, *, capture=None, question_details=
                 await entry['stream'].content(detail + '\n\n', source=entry['pipeline'].event_source,
                     stage='responding', metadata={'call_id': detail_id, 'call_kind': 'agent_loop_round',
                         'trace_role': 'response', 'trace_kind': 'llm_output', 'execution_engine': 'harness'})
+                if review is not None:
+                    # The card shows the program itself. It belongs to the steps, not to the
+                    # answer, which is copied, read aloud, exported and remembered whole.
+                    await entry['stream'].progress('', source=entry['pipeline'].event_source,
+                        stage='responding', metadata={'call_id': detail_id, 'call_kind': 'agent_loop_round',
+                            'trace_role': 'response', 'trace_kind': 'call_status', 'call_state': 'complete',
+                            'answer_visible': False, 'execution_engine': 'harness'})
             async def capture_reply():
                 reply = await waiter()
                 capture.append(reply)

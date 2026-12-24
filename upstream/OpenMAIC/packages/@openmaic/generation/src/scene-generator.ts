@@ -14,7 +14,7 @@ import type {
   SlideBackground,
   WidgetType,
 } from '@openmaic/dsl';
-import { isWidgetType, normalizeElement } from '@openmaic/dsl';
+import { isWidgetType, normalizeElement, validateAction } from '@openmaic/dsl';
 import { MAX_VISION_IMAGES } from './constants.js';
 import katex from './katex.js';
 import {
@@ -1784,12 +1784,13 @@ export async function generateSceneActions(
     }
 
     const response = await aiCall(prompts.system, prompts.user);
-    const actions = parseActionsFromStructuredOutput(response, outline.type, undefined, log);
-
-    if (actions.length > 0) {
-      // Validate and fill in Action IDs
-      return processActions(actions, content.elements, agents, log);
-    }
+    const actions = processActions(
+      parseActionsFromStructuredOutput(response, outline.type, undefined, log),
+      content.elements,
+      agents,
+      log,
+    );
+    if (actions.length > 0) return actions;
 
     return generateDefaultSlideActions(outline, content.elements);
   }
@@ -1813,11 +1814,13 @@ export async function generateSceneActions(
     }
 
     const response = await aiCall(prompts.system, prompts.user);
-    const actions = parseActionsFromStructuredOutput(response, outline.type, undefined, log);
-
-    if (actions.length > 0) {
-      return processActions(actions, [], agents, log);
-    }
+    const actions = processActions(
+      parseActionsFromStructuredOutput(response, outline.type, undefined, log),
+      [],
+      agents,
+      log,
+    );
+    if (actions.length > 0) return actions;
 
     return generateDefaultQuizActions(outline);
   }
@@ -1850,16 +1853,13 @@ export async function generateSceneActions(
     }
 
     const response = await aiCall(prompts.system, prompts.user);
-    const actions = parseActionsFromStructuredOutput(
-      response,
-      outline.type,
-      INTERACTIVE_WIDGET_ACTIONS,
+    const actions = processActions(
+      parseActionsFromStructuredOutput(response, outline.type, INTERACTIVE_WIDGET_ACTIONS, log),
+      [],
+      agents,
       log,
     );
-
-    if (actions.length > 0) {
-      return processActions(actions, [], agents, log);
-    }
+    if (actions.length > 0) return actions;
 
     return generateDefaultInteractiveActions(outline);
   }
@@ -1885,11 +1885,13 @@ export async function generateSceneActions(
     }
 
     const response = await aiCall(prompts.system, prompts.user);
-    const actions = parseActionsFromStructuredOutput(response, outline.type, undefined, log);
-
-    if (actions.length > 0) {
-      return processActions(actions, [], agents, log);
-    }
+    const actions = processActions(
+      parseActionsFromStructuredOutput(response, outline.type, undefined, log),
+      [],
+      agents,
+      log,
+    );
+    if (actions.length > 0) return actions;
 
     return generateDefaultPBLActions(outline);
   }
@@ -1967,7 +1969,7 @@ function processActions(
   const studentAgents = agents?.filter((a) => a.role === 'student') || [];
   const nonTeacherAgents = agents?.filter((a) => a.role !== 'teacher') || [];
 
-  return actions.map((action) => {
+  const processed = actions.map((action) => {
     // Ensure each action has an ID
     const processedAction: Action = {
       ...action,
@@ -2006,6 +2008,15 @@ function processActions(
     }
 
     return processedAction;
+  });
+  // DeepSteam: one action that the DSL does not accept keeps the whole page
+  // from being stored, so it is left out and the page keeps the others.
+  return processed.filter((action) => {
+    const checked = validateAction(action);
+    if (!checked.valid) {
+      log.warn(`Action left out: ${checked.errors.map((error) => error.message).join('; ')}`);
+    }
+    return checked.valid;
   });
 }
 

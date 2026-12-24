@@ -300,7 +300,8 @@ def _read_pages(store, material_id: str, document, pages: list[int]) -> None:
     places = dict(enumerate(pages, 1))
     same_pages(book, part_of_it, {there: here for here, there in places.items()})
     copies = [copy for place in places for copy in _page_copies(place)]
-    result = extract_document(selected, include_assets=True, leave_out=copies)
+    # Many books have blank pages: behind the title, or between two chapters.
+    result = extract_document(selected, include_assets=True, may_be_empty=True, without=copies)
     same_pages(part_of_it, book, places)
     if len(result['units']) != len(pages):
         raise ReadingError('Selected-page parsing returned an inconsistent page count.')
@@ -316,9 +317,10 @@ def _read_pages(store, material_id: str, document, pages: list[int]) -> None:
             text += '\n' + marker_text(index, stored)
             media.append({'name':stored,'locator':locator,'mime':image['mime_type'],'bytes':len(image['data'])})
         picture_name = page_picture_name(locator)
-        text += '\n' + marker_text(len(figures) + 1, picture_name)
-        media.append({'name':picture_name,'locator':locator,'mime':'image/png',
-            'bytes':(media_dir / picture_name).stat().st_size})
+        if row.get('status') != 'empty':  # Otherwise there is nothing to look at.
+            text += '\n' + marker_text(len(figures) + 1, picture_name)
+            media.append({'name':picture_name,'locator':locator,'mime':'image/png',
+                'bytes':(media_dir / picture_name).stat().st_size})
         _atomic_write(directory / MEDIA_INDEX_NAME, json.dumps(media, ensure_ascii=False))
         _atomic_write(store._unit_file(directory, locator), text)
         _atomic_write(_evidence_file(directory, locator), json.dumps({'original_page':locator,'selected_document_page':place,

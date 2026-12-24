@@ -2,10 +2,11 @@
 
 import { useSettings } from "@/features/settings/store/SettingsStore";
 import { useStagedSettings } from "@/features/settings/store/useStagedSettings";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { CheckCircle2, Loader2, Server, Youtube } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import LoadFailed from "@/components/common/LoadFailed";
 import { SettingsPageHeader } from "@/components/settings/shared";
 import {
   getVideoLearningSettings,
@@ -32,13 +33,22 @@ export default function VideoLearningSettingsPage() {
   );
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState("");
+  // The form would show the defaults, and applying one change would store them all.
+  const [unread, setUnread] = useState(false);
 
+  const load = useCallback(async () => {
+    try {
+      setLive(await getVideoLearningSettings());
+      setUnread(false);
+    } catch {
+      setUnread(true);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
   useEffect(() => {
-    void getVideoLearningSettings()
-      .then(setLive)
-      .catch((error) => setMessage(settingsErrorText(error, "load")))
-      .finally(() => setLoading(false));
-  }, [t, draftRevision]);
+    void load();
+  }, [load, draftRevision]);
 
   const test = async () => {
     setMessage(t("Testing Invidious…"));
@@ -72,6 +82,8 @@ export default function VideoLearningSettingsPage() {
       />
       {loading ? (
         <Loader2 className="h-5 w-5 animate-spin" />
+      ) : unread ? (
+        <LoadFailed onRetry={() => void load()} />
       ) : (
         <>
           <div className="grid gap-3 sm:grid-cols-2">

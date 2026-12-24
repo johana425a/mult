@@ -56,8 +56,8 @@ async def session_index(limit: int, offset: int, query: str | None = None) -> di
         rows = []
         # Read only the prefix needed for the globally sorted page. Store APIs
         # have their own page caps; never pass an unbounded offset+limit to them.
-        for start in range(0, offset + limit, 100):
-            size = min(100, offset + limit - start)
+        for start in range(0, offset + limit, 500):
+            size = min(500, offset + limit - start)
             if query is None:
                 page = await store.list_sessions(limit=size, offset=start)
             else:
@@ -72,6 +72,11 @@ async def session_index(limit: int, offset: int, query: str | None = None) -> di
 
     rows, unavailable = await read_workspace_indexes(read)
     rows.sort(key=lambda row: (-row["updated_at"], row["content_workspace_id"], row["session_id"]))
+    for row in rows:
+        # The page reads the whole index after every answer: a line for each
+        # conversation, and not what the model remembers of it.
+        row.pop("compressed_summary", None)
+        row["last_message"] = str(row.get("last_message") or "")[:400]
     return {
         "sessions": rows[offset : offset + limit],
         "total": total,

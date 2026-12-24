@@ -1144,8 +1144,7 @@
   "Create a skill to define reusable guidance (e.g. a patient tutor, a rigorous research assistant).": "Create a skill to define reusable guidance (e.g. a patient tutor, a rigorous research assistant).",
   "No description.": "No description.",
   "Markdown body": "Markdown body",
-  "Lowercase letters, digits, and hyphens only.": "Lowercase letters, digits, and hyphens only.",
-  "Name must use only lowercase letters, digits, and hyphens, and must start with a letter or digit.": "Name must use only lowercase letters, digits, and hyphens, and must start with a letter or digit.",
+  "Letters, digits, and hyphens, at most 64 characters.": "Letters, digits, and hyphens, at most 64 characters.",
   "Short summary used by Auto mode": "Short summary used by Auto mode",
   "YAML frontmatter is optional and is auto-managed for name, description, and tags.": "YAML frontmatter is optional and is auto-managed for name, description, and tags.",
   "e.g. socratic-math-mentor": "e.g. socratic-math-mentor",
@@ -6258,5 +6257,6 @@
   "Only public web pages can be imported, not addresses in your own network.": "Only public web pages can be imported, not addresses in your own network.",
   "This page shows its text only in a browser. Save the page as a PDF in your browser and upload that file here.": "This page shows its text only in a browser. Save the page as a PDF in your browser and upload that file here.",
   "This address leads to an audio or video file. Download it in your browser and upload it here.": "This address leads to an audio or video file. Download it in your browser and upload it here.",
-  "The file at this address is too large to fetch. Download it in your browser and upload it here.": "The file at this address is too large to fetch. Download it in your browser and upload it here."
+  "The file at this address is too large to fetch. Download it in your browser and upload it here.": "The file at this address is too large to fetch. Download it in your browser and upload it here.",
+  "Only DeepSteam's own pages": "Only DeepSteam's own pages"
 }

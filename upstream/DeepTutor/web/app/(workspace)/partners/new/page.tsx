@@ -61,7 +61,7 @@ export default function NewPartnerPage() {
     color: "",
     avatar: "",
   });
-  const [language, setLanguage] = useState("en");
+  const [language, setLanguage] = useState("");
   const [soul, setSoul] = useState<SoulSpec>({ source: "default" });
   const [selection, setSelection] = useState<LLMSelection | null>(null);
   const [backupSelection, setBackupSelection] = useState<LLMSelection | null>(

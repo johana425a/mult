@@ -17,6 +17,7 @@ import { useTranslation } from "react-i18next";
 
 import { apiFetch, apiUrl } from "@/lib/api";
 import { askConfirm } from "@/lib/ask-confirm";
+import LoadFailed from "@/components/common/LoadFailed";
 import MemoryRunPanel from "@/components/memory/MemoryRunPanel";
 import {
   MEMORY_LAYERS,
@@ -208,8 +209,15 @@ export default function MemoryWorkbench({
   }, [initialKey]);
 
   const [overview, setOverview] = useState<Record<string, DocOverview>>({});
-  const [content, setContent] = useState("");
-  const [lines, setLines] = useState<LineRowDTO[]>([]);
+  // Every text is kept with the name of its document. Under another name it is
+  // neither shown nor offered for editing: saving it would overwrite that one.
+  const docId = `${layer}/${docKey}`;
+  const [doc, setDoc] = useState<{ id: string; content: string } | null>(null);
+  const [unread, setUnread] = useState<string | null>(null);
+  const [numbered, setNumbered] = useState<{ id: string; lines: LineRowDTO[] } | null>(null);
+  const loaded = doc?.id === docId;
+  const content = loaded ? doc.content : "";
+  const lines = numbered?.id === docId ? numbered.lines : [];
   const [view, setView] = useState<ViewMode>("plain");
   const [editing, setEditing] = useState(false);
   const [editorValue, setEditorValue] = useState("");
@@ -231,8 +239,15 @@ export default function MemoryWorkbench({
     if (initialFocus) setPendingFocus(initialFocus);
   }, [initialFocus]);
 
+  // The document that was chosen last: an answer for an earlier one is left.
+  const wanted = useRef(docId);
+  useEffect(() => {
+    wanted.current = docId;
+  }, [docId]);
+
   const loadOverview = useCallback(async () => {
-    const res = await apiFetch(apiUrl("/api/memory/overview"));
+    const res = await apiFetch(apiUrl("/api/memory/overview")).catch(() => null);
+    if (!res?.ok) return; // The counts beside the names stay as they are.
     const data = await res.json();
     const map: Record<string, DocOverview> = {};
     for (const d of data.docs || []) {
@@ -242,24 +257,23 @@ export default function MemoryWorkbench({
   }, [layer]);
 
   const loadDoc = useCallback(async () => {
+    setUnread(null);
     try {
-      const res = await apiFetch(apiUrl(`/api/memory/doc/${layer}/${docKey}`));
+      const res = await apiFetch(apiUrl(`/api/memory/doc/${docId}`));
       if (!res.ok) throw new Error(await res.text());
       const data = (await res.json()) as DocResponse;
-      setContent(data?.content || "");
-      setEditorValue(data?.content || "");
-    } catch (e) {
-      setToast(calmActionError(e, "load"));
+      if (wanted.current === docId) setDoc({ id: docId, content: data?.content || "" });
+    } catch {
+      if (wanted.current === docId) setUnread(docId);
     }
-  }, [layer, docKey]);
+  }, [docId]);
 
   const loadLines = useCallback(async () => {
-    const res = await apiFetch(
-      apiUrl(`/api/memory/doc/${layer}/${docKey}/lines`),
-    );
+    const res = await apiFetch(apiUrl(`/api/memory/doc/${docId}/lines`)).catch(() => null);
+    if (!res?.ok) return;
     const data = (await res.json()) as { lines: LineRowDTO[] };
-    setLines(data?.lines || []);
-  }, [layer, docKey]);
+    if (wanted.current === docId) setNumbered({ id: docId, lines: data?.lines || [] });
+  }, [docId]);
 
   // Sources are listed by the title of the record they point to. Without
   // these titles the list still works; it then only names the place.
@@ -367,13 +381,13 @@ export default function MemoryWorkbench({
   const saveDoc = useCallback(async () => {
     setSaving(true);
     try {
-      const res = await apiFetch(apiUrl(`/api/memory/doc/${layer}/${docKey}`), {
+      const res = await apiFetch(apiUrl(`/api/memory/doc/${docId}`), {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ content: editorValue }),
       });
       if (!res.ok) throw new Error(await res.text());
-      setContent(editorValue);
+      setDoc({ id: docId, content: editorValue });
       setEditing(false);
       setToast(t("Saved"));
       void loadLines();
@@ -382,7 +396,7 @@ export default function MemoryWorkbench({
     } finally {
       setSaving(false);
     }
-  }, [editorValue, layer, docKey, t, loadLines]);
+  }, [editorValue, docId, t, loadLines]);
 
   const nicelabel = useMemo(() => {
     const entry = nav.find((n) => n.key === docKey);
@@ -440,8 +454,11 @@ export default function MemoryWorkbench({
                 <button
                   data-anim="view"
                   type="button"
-                  disabled={running}
-                  onClick={() => setEditing(true)}
+                  disabled={running || !loaded}
+                  onClick={() => {
+                    setEditorValue(content);
+                    setEditing(true);
+                  }}
                   className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--background)] px-2.5 py-1 text-[12px] transition hover:bg-[var(--muted)] disabled:opacity-50"
                 >
                   <Pencil className="h-3.5 w-3.5" />
@@ -451,10 +468,7 @@ export default function MemoryWorkbench({
                 <div data-anim="view" className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => {
-                      setEditorValue(content);
-                      setEditing(false);
-                    }}
+                    onClick={() => setEditing(false)}
                     className="rounded-md border border-[var(--border)] bg-[var(--background)] px-3 py-1 text-[12px]"
                   >
                     {t("Cancel")}
@@ -486,6 +500,15 @@ export default function MemoryWorkbench({
                   aria-label={t("Edit raw")}
                   className="h-full w-full resize-none rounded-md border border-[var(--border)] bg-[var(--background)] p-3 font-mono text-[12.5px] outline-none focus:border-[var(--primary)]"
                 />
+              ) : unread === docId && !loaded ? (
+                <LoadFailed
+                  onRetry={() => {
+                    void loadDoc();
+                    void loadLines();
+                  }}
+                />
+              ) : !loaded ? (
+                <Loader2 className="mx-auto h-4 w-4 animate-spin text-[var(--muted-foreground)]" />
               ) : view === "lines" ? (
                 <LineNumberedView lines={lines} layer={layer} t={t} />
               ) : content.trim().length > 0 ? (

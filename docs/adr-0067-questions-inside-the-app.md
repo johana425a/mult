@@ -24,10 +24,24 @@
 - 記憶の初期化に失敗したときの `window.alert` も、アプリの通知に変えました。
 - `window.confirm`、`window.alert`、`window.prompt` を直接使うと、テストが失敗します。
 
+## 書きかけの文章
+
+回答のスタイルとスキルを編集する画面は、次のように動きます。
+
+- 保存してある文章を読めたときだけ開きます。以前は、読めなかったときも空の文章で開き、保存すると元のファイルが空になりました。
+- 続けて二つ開いたときは、後に選んだほうを出します。遅れて届いた前の文章で、書いているものを置き換えません。
+- 変更があるまま閉じるときは、`askConfirm` で確認します。変更がなければ、Esc でそのまま閉じます。
+
+二つの画面は `components/space/SpaceDialog.tsx` を共有します。
+
+記憶の画面とパートナーの設定も、読めなかった文章を空の文章として編集に出しません。`LoadFailed` で理由とやり直しのボタンを出し、保存は押せなくします。記憶の画面は、文章をいつも文書の名前と一緒に持ちます。以前は、次の文書を読めなかったときに前の文書の文章が残り、保存すると別の文書を上書きしました。
+
+動画の学習と学習者の情報の設定も同じです。読めなかった設定の代わりに既定の値や空の欄を出すと、一つ変えただけで、保存してあった残りの値も消えます。
+
 ## 制限
 
 - Windows に入れたアプリでは確認していません。
 
 ## 確認
 
-`web/tests/ask-confirm.spec.tsx`、`web/tests/architecture-contracts.test.ts`
+`web/tests/ask-confirm.spec.tsx`、`web/tests/style-and-skill-editors.spec.tsx`、`web/tests/memory-in-plain-words.spec.tsx`、`web/tests/partner-configure.spec.tsx`、`web/tests/settings-not-read.spec.tsx`、`web/tests/architecture-contracts.test.ts`

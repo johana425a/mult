@@ -3,11 +3,13 @@
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const { test } = require('node:test');
-const { createFileWindows } = require('./file-window.cjs');
+const { createFileWindows, sizeOnScreen } = require('./file-window.cjs');
 const { applicationOrigin } = require('./transport.cjs');
 const { isExternalPage } = require('./policy.cjs');
 
 const PDF = 'deepsteam://app/files/attachments/s/a/notes.pdf?dt_workspace=';
+
+const display = (width, height) => ({ getPrimaryDisplay: () => ({ workAreaSize: { width, height } }) });
 
 function fixture({ load = async () => {} } = {}) {
   const windows = [];
@@ -28,9 +30,17 @@ function fixture({ load = async () => {} } = {}) {
     isDestroyed() { return Boolean(this.destroyed); }
     destroy() { this.destroyed = true; this.emit('closed'); }
   }
-  const files = createFileWindows({ BrowserWindow: TestWindow, applicationOrigin, isExternalPage, openExternalPage: async (url) => { opened.push(url); }, icon: 'icon.png' });
+  const files = createFileWindows({ BrowserWindow: TestWindow, screen: display(1920, 1040), applicationOrigin, isExternalPage, openExternalPage: async (url) => { opened.push(url); }, icon: 'icon.png' });
   return { files, windows, opened };
 }
+
+test('a window is not larger than the screen beside the taskbar', () => {
+  const wanted = { width: 1320, height: 900 };
+  assert.deepEqual(sizeOnScreen(wanted, display(1920, 1040)), wanted);
+  // 1366 x 768 at 125 %, and 1920 x 1080 at 150 %.
+  assert.deepEqual(sizeOnScreen(wanted, display(1092, 566)), { width: 1092, height: 566 });
+  assert.deepEqual(sizeOnScreen(wanted, display(1280, 672)), { width: 1280, height: 672 });
+});
 
 test('files get a window of their own and pages do not', () => {
   const { files } = fixture();

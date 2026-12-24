@@ -19,4 +19,15 @@ assert(grouped.find(page=>page.elements.some(e=>e.id==='enzyme')).elements.some(
 assert.equal(grouped.flatMap(p=>p.elements).filter(e=>e.id==='label').length,1);
 const narrow = layoutGeneratedSlidePages({type:'slide',elements:[title,text('narrow',50,150,35,'Longer paragraph')]});
 assert(narrow.flatMap(p=>p.elements).some(e=>e.id==='narrow'&&e.width===900));
+// A route as two blocks of lines with arrows beside them, with the sizes a model gave it: the boxes share
+// their empty edges and no letter touches another one. It used to be refused and ended as plain text.
+const block = (id,top,height,lines) => ({...text(id,60,top,244,''),height,groupId:'route',
+  content:lines.map(line=>`<p style="font-size:24px">${line}</p>`).join('')});
+const arrow = (id,top) => ({id,type:'line',groupId:'route',left:315,top,width:2,start:[0,0],end:[0,33],style:'solid',color:'#333',points:['','arrow']});
+const route = lower => [title,block('upper',120,202,['Preparation','Glucose','Glucose 6-P','Fructose 6-P','Fructose 1,6-P']),
+  arrow('step1',185),arrow('step2',221),arrow('step3',257),block('lower',lower,94,['DHAP','GAP'])];
+const drawn = layoutGeneratedSlidePages({type:'slide',elements:route(322)});
+assert.equal(drawn.length,1);
+assert.deepEqual(drawn[0].elements.map(e=>e.id).sort(),route(322).map(e=>e.id).sort());
+assert.throws(()=>layoutGeneratedSlidePages({type:'slide',elements:route(290)}),/overlaps/);
 console.log(JSON.stringify({result:'PASS',readableTwoColumnsPages:compact.length,labelsStayWithDiagram:true,narrowBoxReflow:true}));

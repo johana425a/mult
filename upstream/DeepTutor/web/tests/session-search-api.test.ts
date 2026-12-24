@@ -46,7 +46,7 @@ test("history search fetches every account-scoped result page", async () => {
     const url = new URL(String(input), "http://deeptutor.local");
     urls.push(url.pathname + url.search);
     const offset = Number(url.searchParams.get("offset"));
-    const count = offset === 0 ? 100 : 50;
+    const count = offset === 0 ? 1000 : 50;
     return new Response(
       JSON.stringify({
         sessions: Array.from({ length: count }, (_, index) => ({
@@ -59,8 +59,8 @@ test("history search fetches every account-scoped result page", async () => {
           last_message: "match",
           match_excerpt: "match",
         })),
-        total: 150,
-        limit: 100,
+        total: 1050,
+        limit: 1000,
         offset,
       }),
       { status: 200, headers: { "Content-Type": "application/json" } },
@@ -71,7 +71,7 @@ test("history search fetches every account-scoped result page", async () => {
     const sessions = await searchAllSessions("Bayes", undefined, {
       allWorkspaces: true,
     });
-    assert.equal(sessions.length, 150);
+    assert.equal(sessions.length, 1050);
     assert.equal(urls.length, 2);
     assert.equal(
       new URL(urls[0], "http://deeptutor.local").searchParams.get(
@@ -81,7 +81,7 @@ test("history search fetches every account-scoped result page", async () => {
     );
     assert.equal(
       new URL(urls[1], "http://deeptutor.local").searchParams.get("offset"),
-      "100",
+      "1000",
     );
   } finally {
     (globalThis as { fetch: typeof fetch }).fetch = original;

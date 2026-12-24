@@ -176,7 +176,7 @@ it("takes a question file that is dropped on it", async () => {
   render(<PracticeImport onClose={vi.fn()} onImported={vi.fn()} initialTarget="mistakes" />);
   const file = new File(["q,a"], "mistakes.csv");
   const area = screen.getByRole("button", { name: /Drop a question file here/ }).parentElement!;
-  fireEvent.dragOver(area);
+  fireEvent.dragOver(area, { dataTransfer: { types: ["Files"], files: [] } });
   expect(area).toHaveClass("border-primary");
   fireEvent.drop(area, { dataTransfer: { files: [file] } });
   expect(await screen.findByText(/mistakes\.csv/)).toHaveTextContent("1 of 1 rows are valid");
