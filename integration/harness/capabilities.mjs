@@ -23,6 +23,7 @@ import { isExternalMcpTool, blockedBrowserCall, FULL_ACCESS_ONLY } from './permi
 
 /** Milliseconds that the end of an answer waits for the driver. A window that hangs can hold it much longer. */
 const RELEASE_WAIT = 5000;
+const DENIED = 'The user did not allow windows to be operated for this question. Do not ask again and do not reach the same windows another way, such as with a command. Say what was left undone.';
 const BUSY = 'Another answer is using the desktop, or its last use has not ended yet, for example because a window does not answer. Say so, and ask the user to try again a little later.';
 
 export const CAPABILITY_GROUPS = ['subagents', 'skills', 'goals', 'schedule', 'browser', 'computer', 'mcp'];
@@ -222,7 +223,7 @@ export async function createCapabilities(ctx, options) {
         return {capability:group,status:'busy',tools:[],reason:BUSY};
       mode = await requestDesktop(agent,runSignal,exec);
       if (!mode)
-        return {capability:group,status:'denied',tools:[]};
+        return {capability:group,status:'denied',tools:[],reason:DENIED};
       exec.signal.throwIfAborted();
       runSignal.throwIfAborted();
       if (!options.allowDesktop?.(agent)) return {capability:group,status:'unavailable',tools:[]};

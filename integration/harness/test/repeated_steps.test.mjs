@@ -53,7 +53,10 @@ test('a window that is looked at again and again without a change is a circle', 
   // A window that changes is work.
   for (let i = 1; i < 200; i++) await run.step(look(i, 'line ' + i));
   await run.step(look(200)); await run.step(click(200));
-  for (let i = 0; i < END_TRIES_AFTER; i++) await run.step(i % 2 ? click(200 + i) : look(201 + i));
+  for (let i = 0; i < END_TRIES_AFTER; i++) {
+    const [text] = await run.step(i % 2 ? click(200 + i) : look(201 + i));
+    assert.equal(text.includes('brought nothing new'), i % 2 === 0 && i + 1 >= END_AFTER, `step ${i}`);
+  }
   await assert.rejects(run.step(), ends);
 });
 

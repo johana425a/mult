@@ -194,6 +194,7 @@ async function fixture(t) {
         const loaded=JSON.parse(results[0].text);
         assert.equal(loaded.status,mode==='denied'?'denied':'ready');
         assert.equal(loaded.desktop_mode,mode==='denied'?undefined:mode);
+        if (mode==='denied') assert.match(loaded.reason,/did not allow/);
         assert.deepEqual(names(loaded.tools),expectedTools[mode]);
         const turn=requests.slice(start);
         assert.deepEqual(names(turn[0].tools.map(t=>t.name)),[],'new turn must wait for consent');

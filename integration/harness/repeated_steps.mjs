@@ -23,6 +23,8 @@ const NOTE = `[The last ${TELL_AFTER} steps or more brought nothing new: every c
 const WATCHING = new Set(['job_output', 'job_list', 'document_queue', 'document_engine_status', 'prepare_documents', 'read_task_progress']);
 /** Tools that act on a screen: they say the same, and the screen has changed. */
 const ON_SCREEN = /^(?:cua_driver_native__|mcp__playwright-mcp__)/;
+/** Some of them only look. A program may take a while, so the model is told later than for a file. */
+const LOOKING = /__(?:browser_snapshot|browser_take_screenshot|get_desktop_state|get_window_state|list_apps|list_windows|verify_state)$/;
 
 /** Every failure has a number of its own, and many results the time of day. */
 const lasting = text => text.replace(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi, 'id').replace(/\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:\.\d+)?/g, 'time');
@@ -58,7 +60,7 @@ export function installRepeatedSteps(ctx) {
     if (fresh || acted) state.tried = true;
     const moved = !result.isError && (fresh || WATCHING.has(exec.name));
     if (moved) state.moved = true;
-    return moved || acted || state.idle + 1 < TELL_AFTER;
+    return moved || state.idle + 1 < (acted ? (LOOKING.test(exec.name) ? END_AFTER : Infinity) : TELL_AFTER);
   };
   ctx.on('tools/post-execute', async (exec, result, next) => {
     const decision = await next();
