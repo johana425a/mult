@@ -117,7 +117,7 @@ export async function createCapabilities(ctx, options) {
     if (!owns(agent) || !desktop.snapshot) return '';
     const {pid,window_id,snapshot_id} = desktop.snapshot;
     return 'Current native window snapshot: pid=' + pid + ', window_id=' + window_id +
-      ', snapshot_id="' + snapshot_id + '". For an enabled button use its element_index and this snapshot_id ' +
+      ', snapshot_id="' + snapshot_id + '". An enabled control in row [N] has element_token "' + snapshot_id + ':N": use it ' +
       'together with pid and window_id, without x/y. A posted mouse message may have no effect. ' +
       'Inspect a fresh window state before reporting success or considering another action.' +
       (desktop.snapshot.editable?.size === 0 ? ' ' + noTextControl : '');
@@ -178,22 +178,18 @@ export async function createCapabilities(ctx, options) {
       }
       owner.snapshot = undefined;
       const args = execution.arguments;
-      if (args && (args.snapshot_id != null || args.element_index != null || args.element_token != null)) {
-        // Session history may still contain an earlier window and index.
-        // Neither a historical ID nor an element number alone grants input.
+      if (args?.element_token != null) {
+        // Session history may still contain the tokens of an earlier window.
+        // Only a control of the reading just before this call may be used.
         const target = args.target ?? args;
-        const token = args.element_token;
-        const known = token != null && prior?.tokens.has(token);
-        const mismatch = !prior || (args.target != null && (target.kind !== 'window' ||
-          args.pid != null || args.window_id != null)) ||
-          (target.pid != null ? target.pid !== prior.pid : !known) ||
-          (target.window_id != null ? target.window_id !== prior.window_id : !known) ||
-          (args.snapshot_id != null ? args.snapshot_id !== prior.snapshot_id : !known) ||
-          (args.element_index != null && !prior.indices.has(args.element_index)) ||
-          (token != null && (!known ||
-            (args.element_index != null && prior.tokens.get(token) !== args.element_index)));
+        const mismatch = !prior || !prior.tokens.has(args.element_token) ||
+          (args.target != null && (target.kind !== 'window' || args.pid != null || args.window_id != null)) ||
+          (target.pid != null && target.pid !== prior.pid) ||
+          (target.window_id != null && target.window_id !== prior.window_id);
         if (mismatch) throw new Error('Stale or mismatched desktop target. Take a new get_window_state snapshot before acting.');
       }
+      // The model reads the tree as text; the checks above and below need the controls themselves.
+      if (execution.name === 'cua_driver_native__get_window_state') execution.arguments = {...args, tree_format: 'both'};
       const result = await next();
       if (execution.name === 'cua_driver_native__get_window_state' && !result.isError &&
           owner === desktop && owns(execution.agent) && !execution.signal.aborted) {
@@ -201,16 +197,8 @@ export async function createCapabilities(ctx, options) {
         if (Number.isSafeInteger(pid) && pid > 0 && pid === execution.arguments.pid &&
             Number.isSafeInteger(window_id) && window_id > 0 && window_id === execution.arguments.window_id &&
             typeof snapshot_id === 'string' && /^s[0-9a-f]{8}$/.test(snapshot_id)) {
-          const elements = result.value.structuredContent.elements;
-          const {indices,editable} = observedControls(elements);
-          const tokens = new Map();
-          for (const e of Array.isArray(elements) ? elements : []) {
-            const index = e?.element_index ?? e?.index;
-            if (indices.has(index) && e.enabled !== false && e.disabled !== true &&
-                typeof e.element_token === 'string' && e.element_token.length)
-              tokens.set(e.element_token, index);
-          }
-          owner.snapshot = {pid, window_id, snapshot_id, tokens, indices,
+          const {tokens,editable} = observedControls(result.value.structuredContent.elements);
+          owner.snapshot = {pid, window_id, snapshot_id, tokens,
             ...(owner.mode === 'background' ? {editable} : {})};
         }
       }
@@ -318,5 +306,5 @@ export async function createCapabilities(ctx, options) {
   }
   return { enable, release, finishRun, mcpServers, owns, fullDesktop, projectTools, windowHint, status: () => ({ available: CAPABILITY_GROUPS, loaded: [...live.values()], mcp_default_servers: 0,
     browser: { provider: 'playwright-mcp', version: '0.0.80', isolated_profile: true },
-    computer: { provider: 'cua-driver-native', version: '0.28.0', platform: process.platform, on_demand: true } }) };
+    computer: { provider: 'cua-driver-native', version: '0.81.1', platform: process.platform, on_demand: true } }) };
 }

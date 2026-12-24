@@ -808,7 +808,7 @@ export function EducationStudio() {
                   <div className={`${panelClass} overflow-hidden`}>
                     <iframe
                       key={selectedLesson.classroom_id}
-                      title={standaloneCopy('{{title}} · Interactive classroom player', { title: selectedLesson.title })}
+                      aria-label={standaloneCopy('{{title}} · Interactive classroom player', { title: selectedLesson.title })}
                       src={classroomPage(selectedLesson.classroom_id)}
                       className="h-[76vh] min-h-[540px] w-full bg-[var(--background)]"
                       allow="fullscreen; autoplay; microphone"

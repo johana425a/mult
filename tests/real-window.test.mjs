@@ -160,9 +160,9 @@ async function* find(title) {
 }
 async function* look(at, more={include_screenshot:false,include_accessibility_tree:true}) {
   const text = yield* call('get_window_state',{...at,...more});
-  const hint = [...JSON.stringify(rig.requests.at(-1)).matchAll(/snapshot_id=\\+"(s[0-9a-f]{8})/g)].at(-1)?.[1];
-  const index = label => { const line = text.split('\n').find(one => one.includes(label)); return line ? Number(/\[(?:element_index )?(\d+)\]/.exec(line)?.[1]) : null; };
-  return {text, snapshot_id:hint, index};
+  const snapshot = /snapshot_id=(s[0-9a-f]{8})/.exec(text)?.[1];
+  const token = label => { const line = text.split('\n').find(one => one.includes(label)); return line ? `${snapshot}:${/\[(\d+)\]/.exec(line)?.[1]}` : null; };
+  return {text, token};
 }
 const told = seen => { show('outcome', {outcome:seen.outcome, seconds:seen.seconds}); show('results', seen.results.map(one => one.slice(0,300))); };
 
@@ -172,15 +172,15 @@ test('background: read, write, press',{skip,timeout:170_000},async () => {
     show('loaded', yield load());
     const at = yield* find(one.title);
     let state = yield* look(at);
-    yield* call('set_value',{...at,snapshot_id:state.snapshot_id,element_index:state.index('Note'),value:'渗透压 37 ℃'});
+    yield* call('set_value',{...at,element_token:state.token('Note'),value:'渗透压 37 ℃'});
     state = yield* look(at);
-    yield* call('click',{...at,snapshot_id:state.snapshot_id,element_index:state.index('Save'),delivery_mode:'background'});
+    yield* call('click',{...at,element_token:state.token('Save'),delivery_mode:'background'});
     await delay(1000);
     show('saved', await one.saved());
     state = yield* look(at);
-    yield* call('type_text',{...at,snapshot_id:state.snapshot_id,element_index:state.index('Note'),text:' and more',delivery_mode:'background'});
+    yield* call('type_text',{...at,element_token:state.token('Note'),text:' and more',delivery_mode:'background'});
     state = yield* look(at);
-    yield* call('click',{...at,snapshot_id:state.snapshot_id,element_index:state.index('Save'),delivery_mode:'background'});
+    yield* call('click',{...at,element_token:state.token('Save'),delivery_mode:'background'});
     await delay(1000);
     show('saved', await one.saved());
   },'background');
@@ -194,27 +194,27 @@ test('full: a picture, typing, a question of the program, the window closes',{sk
     show('loaded', yield load());
     const at = yield* find(two.title);
     let state = yield* look(at,{});
-    yield* call('click',{...at,snapshot_id:state.snapshot_id,element_index:state.index('Note')});
+    yield* call('click',{...at,element_token:state.token('Note')});
     state = yield* look(at,{});
-    yield* call('type_text',{...at,snapshot_id:state.snapshot_id,element_index:state.index('Note'),text:'typed in full 你好'});
+    yield* call('type_text',{...at,element_token:state.token('Note'),text:'typed in full 你好'});
     state = yield* look(at);
-    yield* call('click',{...at,snapshot_id:state.snapshot_id,element_index:state.index('Save'),delivery_mode:'foreground'});
+    yield* call('click',{...at,element_token:state.token('Save'),delivery_mode:'foreground'});
     await delay(1000);
     show('saved', await two.saved());
     for (const mode of [{}, {delivery_mode:'background'}]) {
       state = yield* look(at);
-      yield* call('click',{...at,snapshot_id:state.snapshot_id,element_index:state.index('Ask'),...mode});
+      yield* call('click',{...at,element_token:state.token('Ask'),...mode});
       const dialog = yield* find(two.title+'-ask');
       state = yield* look(dialog);
-      yield* call('click',{...dialog,snapshot_id:state.snapshot_id,element_index:state.index('OK'),...mode});
+      yield* call('click',{...dialog,element_token:state.token('OK'),...mode});
       await delay(1000);
       show('saved', await two.saved());
     }
     state = yield* look(at);
-    yield* call('click',{...at,snapshot_id:state.snapshot_id,element_index:state.index('"Close"')});
+    yield* call('click',{...at,element_token:state.token('"Close"')});
     await delay(1500);
     yield* look(at);
-    yield* call('click',{...at,snapshot_id:state.snapshot_id,element_index:state.index('Save')});
+    yield* call('click',{...at,element_token:state.token('Save')});
     yield* call('click',{...at,x:20,y:20});
     yield* call('type_text',{...at,text:'lost'});
     yield* call('launch_app',{name:'no-such-program-here'});
@@ -230,9 +230,9 @@ test('Notepad',{skip,timeout:170_000},async () => {
     yield* call('launch_app',{name:'notepad',args:[file]});
     const pad = yield* find('note');
     let state = yield* look(pad);
-    yield* call('type_text',{...pad,snapshot_id:state.snapshot_id,element_index:state.index('Text Editor'),text:'hello 你好 '});
+    yield* call('type_text',{...pad,element_token:state.token('Text Editor'),text:'hello 你好 '});
     state = yield* look(pad);
-    yield* call('set_value',{...pad,snapshot_id:state.snapshot_id,element_index:state.index('Text Editor'),value:'set 渗透压'});
+    yield* call('set_value',{...pad,element_token:state.token('Text Editor'),value:'set 渗透压'});
     state = yield* look(pad);
     yield* call('hotkey',{...pad,keys:['ctrl','s'],delivery_mode:'foreground'});
     await delay(1000);
@@ -251,7 +251,7 @@ test('a window that hangs, without a stop',{skip,timeout:170_000},async () => {
     yield load();
     const at = yield* find(five.title);
     const state = yield* look(at);
-    yield* call('click',{...at,snapshot_id:state.snapshot_id,element_index:state.index('Hang')});
+    yield* call('click',{...at,element_token:state.token('Hang')});
     yield* look(at);
     yield* look(at,{});
     yield* call('list_windows',{});
@@ -266,7 +266,7 @@ test('a window that hangs, and a stop',{skip,timeout:170_000},async () => {
     const at = yield* find(three.title);
     const state = yield* look(at);
     hanging = performance.now();
-    yield* call('click',{...at,snapshot_id:state.snapshot_id,element_index:state.index('Hang'),delivery_mode:'background'});
+    yield* call('click',{...at,element_token:state.token('Hang'),delivery_mode:'background'});
     yield* look(at);
     yield* look(at,{});
   },'full',{async during({cancel}) {
@@ -285,9 +285,9 @@ test('the next question has the desktop again',{skip,timeout:170_000},async () =
     show('loaded', yield load());
     const at = yield* find(four.title);
     let state = yield* look(at);
-    yield* call('set_value',{...at,snapshot_id:state.snapshot_id,element_index:state.index('Note'),value:'again'});
+    yield* call('set_value',{...at,element_token:state.token('Note'),value:'again'});
     state = yield* look(at);
-    yield* call('click',{...at,snapshot_id:state.snapshot_id,element_index:state.index('Save'),delivery_mode:'background'});
+    yield* call('click',{...at,element_token:state.token('Save'),delivery_mode:'background'});
     await delay(1000);
     show('saved', await four.saved());
   },'background');
