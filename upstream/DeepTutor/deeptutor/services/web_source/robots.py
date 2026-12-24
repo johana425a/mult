@@ -140,7 +140,7 @@ class CrawlAccess:
             if (
                 parsed.scheme not in {"http", "https"}
                 or not parsed.hostname
-                or _is_disallowed_host(parsed.hostname)
+                or await asyncio.to_thread(_is_disallowed_host, parsed.hostname)
             ):
                 return RobotsPolicy(available=False)
             await self._pace(url)

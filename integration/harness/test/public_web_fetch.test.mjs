@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { connect } from 'node:net';
 import test from 'node:test';
 
+import { proxyOf } from '../model_network.mjs';
 import { pageEncoding, PublicPinnedHttpFetch } from '../public_web_fetch.mjs';
 
 // "光合作用" in GBK, and the same words in Shift_JIS as a Japanese page would hold them.
@@ -48,4 +51,75 @@ test('a page that is cut inside a character keeps its encoding and is said to be
 
 test('a picture is still refused', async () => {
   await assert.rejects(read(GBK, 'image/png'), /unsupported content type/);
+});
+
+/** A proxy on this computer, and behind it a name service and a page. */
+async function behind(t, { answers = { 'page.test': ['93.184.216.34'] }, off = false } = {}) {
+  const asked = [], listen = async server => {
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => { server.closeAllConnections(); server.close(); });
+    return server.address().port;
+  };
+  const answer = (req, res) => {
+    const url = new URL(req.url, `http://${req.headers.host}`);
+    if (url.pathname === '/resolve') return res.end(JSON.stringify({ Status: 0, Answer: [{ type: 5, data: 'elsewhere.test.' },
+      ...(answers[url.searchParams.get('name')] ?? []).map(data => ({ type: 1, data }))] }));
+    asked.push(`${req.headers.host}${req.url}`);
+    res.writeHead(200, { 'content-type': 'text/plain' }); res.end('ATP synthase');
+  };
+  const inner = await listen(createServer(answer)), proxy = createServer((req, res) => off ? req.destroy() : answer(req, res));
+  proxy.on('connect', (req, socket) => {
+    asked.push(`CONNECT ${req.url}`);
+    if (off) return socket.destroy();
+    const way = connect(inner, '127.0.0.1', () => { socket.write('HTTP/1.1 200 OK\r\n\r\n'); way.pipe(socket); socket.pipe(way); });
+    for (const end of [way, socket]) end.on('error', () => { way.destroy(); socket.destroy(); });
+  });
+  return { asked, inner, env: { HTTP_PROXY: `http://127.0.0.1:${await listen(proxy)}`, NO_PROXY: '127.0.0.1,localhost,open.test' } };
+}
+const LIMITS = { userAgent: 'test', maxResponseBytes: 5_000_000, maxBodyChars: 100_000, timeoutMs: 5_000, maxRedirects: 5 };
+const unknown = async name => { throw Object.assign(new Error(`getaddrinfo ENOTFOUND ${name}`), { code: 'ENOTFOUND' }); };
+
+test('a proxy program that answers every name itself does not make every page private', async t => {
+  const { inner } = await behind(t, { answers: { 'page.test': ['93.184.216.34'], 'trap.test': ['93.184.216.34', '192.168.1.1'] } });
+  const signal = AbortSignal.timeout(5_000), found = address => async () => [{ address, family: 4 }];
+  const names = ['http://127.0.0.1:9/resolve', `http://127.0.0.1:${inner}/resolve`];
+  const clash = new PublicPinnedHttpFetch(LIMITS, { look: found('198.18.0.5'), names, env: {} });
+  assert.deepEqual(await clash.resolveAddresses('page.test', signal), [{ address: '93.184.216.34', family: 4 }]);
+  await assert.rejects(clash.resolveAddresses('trap.test', signal), { code: 'WEB_BLOCKED_URL' });
+  await assert.rejects(clash.resolveAddresses('nobody.test', signal), /no addresses/);
+  await assert.rejects(clash.resolveAddresses('198.18.0.5', signal), { code: 'WEB_BLOCKED_URL' });
+  const alone = new PublicPinnedHttpFetch(LIMITS, { look: found('198.18.0.5'), names: names.slice(0, 1), env: {} });
+  await assert.rejects(alone.resolveAddresses('page.test', signal), /could not be looked up/);
+});
+
+test('a page that cannot be reached directly is read through the proxy, at its checked address', async t => {
+  const { asked, env } = await behind(t, { answers: { 'page.test': ['93.184.216.34'], 'trap.test': ['192.168.1.1'] } });
+  const names = ['http://name.test/resolve'], fetcher = new PublicPinnedHttpFetch(LIMITS, { look: unknown, names, env });
+  const { body, url } = await fetcher.fetch({ url: 'http://page.test/atp' });
+  assert.deepEqual([body.content, url], ['ATP synthase', 'http://page.test/atp']);
+  assert.deepEqual(asked.splice(0), ['CONNECT 93.184.216.34:80', 'page.test/atp']);
+  await assert.rejects(fetcher.fetch({ url: 'http://trap.test/' }), { code: 'WEB_BLOCKED_URL' });
+  assert.ok(!asked.some(line => line.includes('192.168') || line.startsWith('trap.test')), 'nothing went to a private address');
+  asked.length = 0;
+  await assert.rejects(fetcher.fetch({ url: 'http://open.test/' }), /ENOTFOUND/);
+  assert.deepEqual(asked, [], 'a host that needs no proxy never goes there');
+});
+
+test('a private address is refused at once, and a proxy that is off is named', async t => {
+  const { asked, env } = await behind(t, { off: true });
+  const home = new PublicPinnedHttpFetch(LIMITS, { look: async () => [{ address: '192.168.1.1', family: 4 }], env });
+  for (const url of ['http://router.test/', 'http://192.168.1.1/', 'http://127.0.0.1/']) await assert.rejects(home.fetch({ url }), { code: 'WEB_BLOCKED_URL' });
+  assert.deepEqual(asked, []);
+  await assert.rejects(new PublicPinnedHttpFetch(LIMITS, { look: unknown, names: ['http://name.test/resolve'], env }).fetch({ url: 'http://page.test/' }),
+    /"page\.test" could not be reached, neither directly .* nor through the proxy/);
+});
+
+test('the proxy of the computer counts for every address that is not left out', () => {
+  const env = { HTTPS_PROXY: 'http://127.0.0.1:7890', ALL_PROXY: 'http://127.0.0.1:7891', NO_PROXY: 'localhost, 127.0.0.1,::1,.school.test,*.lab.test,odd.test:8443' };
+  const proxy = url => proxyOf(new URL(url), env);
+  for (const url of ['https://page.test/', 'https://notschool.test/', 'https://odd.test/']) assert.equal(proxy(url), 'http://127.0.0.1:7890', url);
+  assert.equal(proxy('http://page.test/'), 'http://127.0.0.1:7891');
+  for (const url of ['http://localhost:3796/', 'https://127.0.0.1/', 'https://www.school.test/', 'https://school.test/', 'https://a.lab.test/', 'https://odd.test:8443/']) assert.equal(proxy(url), null, url);
+  assert.equal(proxyOf(new URL('https://page.test/'), { ...env, no_proxy: '*' }), null);
+  assert.equal(proxyOf(new URL('https://page.test/'), {}), null);
 });

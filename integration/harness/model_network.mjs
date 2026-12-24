@@ -34,6 +34,16 @@ export function trustThisComputer() {
   catch (error) { console.warn(`The certificates of this computer could not be read: ${error.code ?? error.name}`); }
 }
 trustThisComputer();
+export const proxyAddress = proxy => proxy.replace(/^socks5h:/, 'socks5:');
+/** The proxy for this address in the environment, where the learner's Windows setting arrives (scripts/storage_paths.py). */
+export function proxyOf({ protocol, hostname, port }, env = process.env) {
+  const read = name => env[name.toLowerCase()]?.trim() || env[name]?.trim();
+  const open = (read('NO_PROXY') ?? '').split(/[\s,]+/).filter(Boolean).some(entry => {
+    const [, host, only] = /^(?:\*?\.)?(\*|\[.*\]|[^:]*)(?::(\d+))?$/.exec(entry.toLowerCase()) ?? [];
+    return host && (!only || only === (port || (protocol === 'https:' ? '443' : '80'))) && (host === '*' || hostname === host || hostname.endsWith(`.${host}`));
+  });
+  return open ? null : read(protocol === 'https:' ? 'HTTPS_PROXY' : 'HTTP_PROXY') ?? read('ALL_PROXY') ?? null;
+}
 const ways = new Map();
 
 export function wayOut({ proxy = null, verify = true, ca_file = null }) {
@@ -43,7 +53,7 @@ export function wayOut({ proxy = null, verify = true, ca_file = null }) {
       ...(ca_file ? { ca: [...tls.getCACertificates('default'), readFileSync(ca_file, 'utf8')] } : {}) };
     const limits = { headersTimeout: 0, bodyTimeout: 0 };
     ways.set(key, proxy
-      ? new ProxyAgent({ ...limits, uri: proxy.replace(/^socks5h:/, 'socks5:'), requestTls: { ...secure, timeout: CONNECT_MS }, proxyTls: secure, connectTimeout: CONNECT_MS })
+      ? new ProxyAgent({ ...limits, uri: proxyAddress(proxy), requestTls: { ...secure, timeout: CONNECT_MS }, proxyTls: secure, connectTimeout: CONNECT_MS })
       : new Agent({ ...limits, connect: { ...secure, timeout: CONNECT_MS } }));
   }
   return ways.get(key);

@@ -213,7 +213,7 @@ async def _fetch_page(
         # Validate every redirect hop before sending its request. Automatic
         # redirects followed by a final-host check have already contacted a
         # private target by the time they can be rejected.
-        if _is_disallowed_host(host):
+        if await asyncio.to_thread(_is_disallowed_host, host):
             logger.warning("Crawl: request to disallowed host %s blocked", host)
             return None
         if access is not None and not await access.permits_request(current_url):
@@ -241,7 +241,7 @@ async def _fetch_page(
 
                 final_url = str(response.url)
                 final_host = (urlparse(final_url).hostname or "").strip()
-                if not final_host or _is_disallowed_host(final_host):
+                if not final_host or await asyncio.to_thread(_is_disallowed_host, final_host):
                     logger.warning("Crawl: response from disallowed host %s blocked", final_host)
                     return None
 
@@ -383,7 +383,7 @@ async def crawl_docs_site(
     if not base_host:
         result.errors.append("Missing host in base URL")
         return result
-    if _is_disallowed_host(base_host):
+    if await asyncio.to_thread(_is_disallowed_host, base_host):
         result.errors.append(f"Disallowed host: {base_host}")
         return result
 
