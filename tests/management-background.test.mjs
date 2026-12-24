@@ -50,7 +50,7 @@ const prefix='cua_driver_native__';
 const target={pid:701,window_id:991};
 const read={...target,include_screenshot:false,include_accessibility_tree:true};
 const windowFields={pid:'integer',window_id:'integer'};
-const control={...windowFields,element_index:'integer',element_token:'string',snapshot_id:'string'};
+const control={...windowFields,element_token:'string'};
 const input={...control,delivery_mode:'string',x:'integer',y:'integer',target:'object'};
 const catalog={
   list_windows:{pid:'integer',on_screen_only:'boolean'},
@@ -74,8 +74,9 @@ const expectedTools={
 const names=tools=>tools.filter(n=>n.startsWith(prefix)).map(n=>n.slice(prefix.length)).sort();
 const step=(name,args,allowed=true)=>({name,args,allowed});
 const observe=()=>step('get_window_state',read);
-const indexed=(i,element_index=4)=>({...target,snapshot_id:'s'+i.toString(16).padStart(8,'0'),element_index});
-const click=(i,overrides={},allowed=true)=>step('click',{...indexed(i),delivery_mode:'background',...overrides},allowed);
+const id=i=>'s'+i.toString(16).padStart(8,'0');
+const ofRow=(i,row=4)=>({...target,element_token:id(i)+':'+row});
+const click=(i,overrides={},allowed=true)=>step('click',{...ofRow(i),delivery_mode:'background',...overrides},allowed);
 let sequence=0;
 const tool=(name,input)=>({type:'tool_use',id:'offline_'+(++sequence),name,input});
 function stream(block) {
@@ -125,10 +126,11 @@ async function fixture(t) {
           const args=JSON.parse(input);
           calls.push({name,args});
           if (name==='get_window_state') {
-            assert.deepEqual(args,read);
-            const structuredContent={...target,snapshot_id:indexed(++snapshot).snapshot_id,elements:[
-              {element_index:4,role:'button',label:'Test',element_token:'token_'+snapshot},
-              {element_index:7,role:'edit'},{element_index:8,role:'button',enabled:false}
+            assert.deepEqual(args,{...read,tree_format:'both'});
+            calls.at(-1).args=read;
+            const structuredContent={...target,snapshot_id:id(++snapshot),elements:[
+              {element_token:id(snapshot)+':4',role:'button',label:'Test'},{element_token:id(snapshot)+':7',role:'edit'},
+              {element_token:id(snapshot)+':8',role:'button',enabled:false}
             ]};
             return {rawJson:JSON.stringify({structuredContent,content:[{type:'text',text:'[4] Test [7] Edit'}]})};
           }
@@ -222,21 +224,21 @@ test('background limits the published tools and the actual SDK calls, with fresh
     step('clipboard_write',{text:'fixture'},false),
     observe(),click(1,{delivery_mode:'foreground'},false),
     observe(),click(2,{x:40,y:55},false),
-    observe(),click(3,{element_index:999},false),
-    observe(),click(4,{element_index:8},false),
+    observe(),click(3,{element_token:id(3)+':999'},false),
+    observe(),click(4,{element_token:id(4)+':8'},false),
     observe(),click(5,{pid:702},false),
-    observe(),click(6,{element_token:'token_6'},false),
+    observe(),click(6,{snapshot_id:id(6),element_index:4},false),
     observe(),click(7),click(7,{},false),
-    observe(),step('type_text',{...indexed(8,7),text:'无网络',delivery_mode:'background'}),
-    observe(),step('set_value',{...indexed(9,7),value:'fixture'}),
+    observe(),step('type_text',{...ofRow(8,7),text:'无网络',delivery_mode:'background'}),
+    observe(),step('set_value',{...ofRow(9,7),value:'fixture'}),
     observe()
   ]);
   for (const name of ['click','type_text']) {
     const {properties,required,additionalProperties}=schema(name);
     assert.deepEqual(properties.delivery_mode.enum,['background']);
-    assert.ok(required.includes('element_index') && required.includes('snapshot_id'));
+    assert.ok(required.includes('element_token'));
     assert.equal(additionalProperties,false);
-    for (const key of ['x','y','target','element_token']) assert.ok(!(key in properties));
+    for (const key of ['x','y','target']) assert.ok(!(key in properties));
   }
   assert.deepEqual(schema('get_window_state').properties.include_screenshot.enum,[false]);
   // The previous turn deliberately finished with a fresh, unused snapshot.
@@ -247,8 +249,8 @@ test('background limits the published tools and the actual SDK calls, with fresh
   assert.deepEqual(full('click').properties.delivery_mode.enum,['foreground','background']);
   await run('denied',[step('clipboard_read',{},false),step('get_window_state',read,false)]);
   await run('background',[
-    observe(),step('type_text',{...indexed(12,4),text:'button',delivery_mode:'background'},false),
-    observe(),step('set_value',{...indexed(13,4),value:'button'},false),
+    observe(),step('type_text',{...ofRow(12),text:'button',delivery_mode:'background'},false),
+    observe(),step('set_value',{...ofRow(13),value:'button'},false),
     observe(),click(14)
   ],'zh');
 });

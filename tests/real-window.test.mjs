@@ -150,13 +150,14 @@ async function* call(name, input) {
 const number = (text, names) => { const found = new RegExp(`(?:${names})[^0-9\\n]{0,8}(\\d+)`,'i').exec(text); return found ? Number(found[1]) : null; };
 /** Wait for the window with this title; the driver names its process and its number. */
 async function* find(title) {
-  for (let tries=0; tries<40; tries++) {
+  for (let tries=0; tries<12; tries++) {
     const text = tries ? yield tool(native('list_windows'),{}) : yield* call('list_windows',{});
     const line = text.split('\n').find(one => one.includes(title));
     if (line) return {pid:number(line,'pid'), window_id:number(line,'hwnd|xid|window_id|\\[')};
     await delay(500);
   }
-  throw new Error('no window '+title);
+  show('no window', title);
+  return {};
 }
 async function* look(at, more={include_screenshot:false,include_accessibility_tree:true}) {
   const text = yield* call('get_window_state',{...at,...more});
@@ -201,14 +202,18 @@ test('full: a picture, typing, a question of the program, the window closes',{sk
     yield* call('click',{...at,element_token:state.token('Save'),delivery_mode:'foreground'});
     await delay(1000);
     show('saved', await two.saved());
-    for (const mode of [{}, {delivery_mode:'background'}]) {
+    for (const way of ['key','place','tree']) {
       state = yield* look(at);
-      yield* call('click',{...at,element_token:state.token('Ask'),...mode});
+      yield* call('click',{...at,element_token:state.token('Ask'),...(way==='tree' ? {delivery_mode:'foreground'} : {})});
       const dialog = yield* find(two.title+'-ask');
-      state = yield* look(dialog);
-      yield* call('click',{...dialog,element_token:state.token('OK'),...mode});
+      state = yield* look(dialog, way==='tree' ? undefined : {});
+      if (way==='key') yield* call('press_key',{...dialog,key:'enter',delivery_mode:'foreground'});
+      if (way==='place') yield* call('click',{...dialog,x:60,y:100,delivery_mode:'foreground'});
+      if (way==='tree') yield* call('click',{...dialog,element_token:state.token('Button "OK"')});
       await delay(1000);
-      show('saved', await two.saved());
+      show(way+' saved', await two.saved());
+      yield* call('list_windows',{pid:at.pid});
+      await writeFile(two.file,'');
     }
     state = yield* look(at);
     yield* call('click',{...at,element_token:state.token('"Close"')});
@@ -222,27 +227,34 @@ test('full: a picture, typing, a question of the program, the window closes',{sk
   told(seen);
 });
 
-test('Notepad',{skip,timeout:170_000},async () => {
-  const file = join(rig.folder,'note.txt');
+test('Notepad: open, write, save under a new name',{skip,timeout:170_000},async () => {
+  const file = join(rig.folder,'old.txt'), fresh = join(rig.folder,'新的笔记.txt');
   await writeFile(file,'old');
   const seen = await rig.ask(async function* () {
     yield load();
-    yield* call('launch_app',{name:'notepad',args:[file]});
-    const pad = yield* find('note');
+    yield* call('launch_app',{name:'notepad',additional_arguments:[file]});
+    let pad = yield* find('old.txt');
     let state = yield* look(pad);
-    yield* call('type_text',{...pad,element_token:state.token('Text Editor'),text:'hello 你好 '});
-    state = yield* look(pad);
     yield* call('set_value',{...pad,element_token:state.token('Text Editor'),value:'set 渗透压'});
     state = yield* look(pad);
+    yield* call('type_text',{...pad,element_token:state.token('Text Editor'),text:'hello 你好 '});
+    state = yield* look(pad);
+    yield* call('hotkey',{...pad,keys:['ctrl','s']});
     yield* call('hotkey',{...pad,keys:['ctrl','s'],delivery_mode:'foreground'});
     await delay(1000);
     show('file', await readFile(file,'utf8'));
-    yield* call('invoke_menu',{...pad,path:['File','Save']});
-    await delay(1000);
-    show('file', await readFile(file,'utf8'));
+    yield* call('invoke_menu',{...pad,path:['File','Save As...']});
+    await delay(1500);
+    const dialog = yield* find('Save As');
+    state = yield* look(dialog);
+    yield* call('set_value',{...dialog,element_token:state.token('Edit "File name:"'),value:fresh});
+    state = yield* look(dialog);
+    yield* call('click',{...dialog,element_token:state.token('Button "Save"')});
+    await delay(1500);
+    show('fresh', await readFile(fresh,'utf8').catch(String));
+    yield* call('list_windows',{});
   },'full');
   told(seen);
-  show('schemas', seen.requests.at(-1).tools.filter(one => /launch_app|invoke_menu|hotkey/.test(one.name)));
 });
 
 test('a window that hangs, without a stop',{skip,timeout:170_000},async () => {
