@@ -8014,9 +8014,9 @@
     },
     {
       "path": "tests/real-window.test.mjs",
-      "bytes": 15608,
-      "sha256": "84110af3df1e9ba4d7ebc5d3868edbc66e515960931409762ef71b500e09aa4e",
-      "git_blob_sha": "a77d61955ec09f8e827dd5b310ea4cf373982f14"
+      "bytes": 17173,
+      "sha256": "09f8e970c1ef8108b5e40bb33bf67e03970cf459604932f166478d51e3bd77c3",
+      "git_blob_sha": "15f123489ff2cc29be86437e5e97a4e0fb05c221"
     },
     {
       "path": "tests/release/InstallerExtractTests.cs",
