@@ -160,9 +160,9 @@
     },
     {
       "path": "GUIDE.md",
-      "bytes": 33402,
-      "sha256": "b20e38bea26e08366e312312130e53b625d2a76c45dda687fa59bb5f0dd78ba1",
-      "git_blob_sha": "8381a190de7c81a54085a59fa12ddae4c4520681"
+      "bytes": 33405,
+      "sha256": "85c3ee2b34d27214d35f3b69f89a03098c408e88a768d8d10b0107b63923f543",
+      "git_blob_sha": "dd3cbb44abad13ceb611dbdff3ac8a5147d9ce05"
     },
     {
       "path": "HANDOFF.md",
@@ -184,9 +184,9 @@
     },
     {
       "path": "README.md",
-      "bytes": 10010,
-      "sha256": "ee725d20e3c4fd80dd85259a2c6bd8713e672069379314875e845ba283847418",
-      "git_blob_sha": "497db6124bcfbc1a07cb18f93821aaf81124d2de"
+      "bytes": 10186,
+      "sha256": "e3fcb5f4eebbc6e2a0932738e3033009636b57b4e68b38596985b4628bcc7556",
+      "git_blob_sha": "6437b858df6b1d2eaab5207be54ff011f4a8e029"
     },
     {
       "path": "RELEASE-IDENTITY.json",
