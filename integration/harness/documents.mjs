@@ -4,7 +4,8 @@ import { opendir, lstat } from 'node:fs/promises';
 import { isAbsolute, join, relative, extname, dirname } from 'node:path';
 
 const failure = (code, message) => ({ ok: false, status: 'error', error: { code, message } });
-const omitted = new Set(['.git', 'node_modules', '.deeptutor', '__pycache__', '.dsh', '.codex', '.ssh']);
+// The same folders as EXCLUDED_DIRS in workspace_document_inventory.py.
+const omitted = new Set(['.git', 'node_modules', '.deeptutor', '__pycache__', '.dsh', '.codex', '.ssh', '.harness-deliveries', '.deepsteam-execution']);
 const readableFormats = new Set(['.pdf', '.docx', '.pptx', '.xlsx', '.md', '.markdown', '.txt', '.csv', '.tsv', '.json', '.rst', '.log', '.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.tif', '.tiff']);
 function environment() {
   const allowed = new Set(['SYSTEMROOT', 'WINDIR', 'COMSPEC', 'PATH', 'PATHEXT', 'TEMP', 'TMP']);

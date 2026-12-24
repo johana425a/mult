@@ -23,8 +23,10 @@ from scripts.storage_paths import assert_plain_path, select_storage
 from scripts.workspace_document_reader import SUPPORTED_FORMATS, leads_elsewhere
 
 ROOT = Path(__file__).resolve().parents[1]
+#: Among them the app's own copies of delivered files and the programs it ran: a folder is
+#: listed anew each time, so the learner's file would stand there again after every change.
 EXCLUDED_DIRS = frozenset({'.git', 'node_modules', '.deeptutor', '__pycache__',
-                           '.dsh', '.codex', '.ssh'})
+                           '.dsh', '.codex', '.ssh', '.harness-deliveries', '.deepsteam-execution'})
 SCAN_BATCH = 250
 KEPT_LISTS = 5
 _iterators = {}

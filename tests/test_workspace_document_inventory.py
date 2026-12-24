@@ -65,6 +65,15 @@ class InventoryTests(unittest.TestCase):
             self.assertEqual({row['path']: row['bytes'] for row in rows}, {'a.md': 10, 'b.pdf': 3})
             self.assertNotEqual(old['inventory_id'], new['inventory_id'])
 
+    def test_the_apps_own_copies_are_no_materials(self):
+        for name in ('summary.md', 'outputs/chat/s/t/plot.md', 'outputs/.harness-deliveries/0152/summary.md',
+                     'outputs/.deepsteam-execution/run.txt'):
+            file = self.workspace / name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text('x')
+        rows, _ = self.all_pages()
+        self.assertEqual({row['path'] for row in rows}, {'summary.md', 'outputs/chat/s/t/plot.md'})
+
     def test_a_list_under_way_goes_on_beside_newer_ones(self):
         for n in range(300):
             (self.workspace / ('%d.txt' % n)).write_text('x')
