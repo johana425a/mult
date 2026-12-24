@@ -41,6 +41,7 @@ import {
   overlongPasteAsFile,
   type PendingAttachment,
 } from "@/features/chat/controllers/pending-attachments";
+import { useDroppedFiles } from "@/components/common/FileDropArea";
 import { useAttachmentFiles } from "@/features/chat/controllers/useAttachmentFiles";
 import { REPLY_LEFT_ATTACHMENTS } from "@/lib/ask-user-state";
 import { notify } from "@/lib/notifications";
@@ -258,7 +259,6 @@ function StandaloneComposerImpl({
   const capBtnRef = useRef<HTMLButtonElement>(null);
   const spaceMenuRef = useRef<HTMLDivElement>(null);
   const spaceBtnRef = useRef<HTMLButtonElement>(null);
-  const dragCounter = useRef(0);
 
   // ── Composer local state ──────────────────────────────────────
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
@@ -274,7 +274,7 @@ function StandaloneComposerImpl({
       [],
     ),
   });
-  const [dragging, setDragging] = useState(false);
+  const { dragging, area: dropArea } = useDroppedFiles(addFiles);
   const [capMenuOpen, setCapMenuOpen] = useState(false);
   const resourceReuse = useResourceReusePolicy("standalone");
   const [spaceMenuOpen, setSpaceMenuOpen] = useState(false);
@@ -456,37 +456,6 @@ function StandaloneComposerImpl({
       }
     },
     [addFiles, attachments, t],
-  );
-
-  // ── Drag-and-drop on the composer surface ─────────────────────
-  const handleDragEnter = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    dragCounter.current += 1;
-    if (e.dataTransfer.types.includes("Files")) setDragging(true);
-  }, []);
-  const handleDragLeave = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    dragCounter.current -= 1;
-    if (dragCounter.current <= 0) {
-      dragCounter.current = 0;
-      setDragging(false);
-    }
-  }, []);
-  const handleDragOver = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-  }, []);
-  const handleDrop = useCallback(
-    (e: React.DragEvent) => {
-      e.preventDefault();
-      e.stopPropagation();
-      dragCounter.current = 0;
-      setDragging(false);
-      addFiles(Array.from(e.dataTransfer.files));
-    },
-    [addFiles],
   );
 
   // ── Picker handlers ───────────────────────────────────────────
@@ -774,7 +743,6 @@ function StandaloneComposerImpl({
         capBtnRef={capBtnRef}
         spaceMenuRef={spaceMenuRef}
         spaceBtnRef={spaceBtnRef}
-        dragCounter={dragCounter}
         dragging={dragging}
         capMenuOpen={capMenuOpen}
         spaceMenuOpen={spaceMenuOpen}
@@ -842,10 +810,7 @@ function StandaloneComposerImpl({
         onRemoveBookReference={handleRemoveBookReference}
         onRemoveNotebook={handleRemoveNotebook}
         onRemoveQuestion={handleRemoveQuestion}
-        onDragEnter={handleDragEnter}
-        onDragLeave={handleDragLeave}
-        onDragOver={handleDragOver}
-        onDrop={handleDrop}
+        dropArea={dropArea}
         onPaste={handlePaste}
         onAddFiles={addFiles}
         onSelectCapability={selectCapability}

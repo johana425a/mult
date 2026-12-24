@@ -31,7 +31,7 @@ test("course organization fetches every session page", async () => {
     const url = new URL(String(input), "http://deeptutor.local");
     const offset = Number(url.searchParams.get("offset") || 0);
     offsets.push(offset);
-    const count = offset === 0 ? 200 : offset === 200 ? 3 : 0;
+    const count = offset === 0 ? 1000 : offset === 1000 ? 3 : 0;
     return new Response(
       JSON.stringify({
         sessions: Array.from({ length: count }, (_, index) => ({
@@ -50,8 +50,8 @@ test("course organization fetches every session page", async () => {
 
   try {
     const sessions = await listAllSessions({ force: true });
-    assert.equal(sessions.length, 203);
-    assert.deepEqual(offsets, [0, 200]);
+    assert.equal(sessions.length, 1003);
+    assert.deepEqual(offsets, [0, 1000]);
   } finally {
     (globalThis as { fetch: typeof fetch }).fetch = original;
   }

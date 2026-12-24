@@ -23,12 +23,11 @@ function Harness({ bases = library, saved }: { bases?: KnowledgeBase[]; saved: s
   const capBtnRef = useRef<HTMLButtonElement>(null);
   const spaceMenuRef = useRef<HTMLDivElement>(null);
   const spaceBtnRef = useRef<HTMLButtonElement>(null);
-  const dragCounter = useRef(0);
   return (
     <>
       <output>{selected.join(" ")}</output>
       <ChatComposer
-        {...{ composerRef, capMenuRef, capBtnRef, spaceMenuRef, spaceBtnRef, dragCounter }}
+        {...{ composerRef, capMenuRef, capBtnRef, spaceMenuRef, spaceBtnRef }}
         dragging={false}
         capMenuOpen={false}
         spaceMenuOpen={open}
@@ -74,10 +73,6 @@ function Harness({ bases = library, saved }: { bases?: KnowledgeBase[]; saved: s
         onRemoveBookReference={nothing}
         onRemoveNotebook={nothing}
         onRemoveQuestion={nothing}
-        onDragEnter={nothing}
-        onDragLeave={nothing}
-        onDragOver={nothing}
-        onDrop={nothing}
         onPaste={nothing}
         onAddFiles={nothing}
         onSelectCapability={nothing}

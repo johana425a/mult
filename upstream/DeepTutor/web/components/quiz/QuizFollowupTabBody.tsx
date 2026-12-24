@@ -22,6 +22,7 @@ import {
 } from "react";
 import { GraduationCap, Sparkles } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { FileDropArea } from "@/components/common/FileDropArea";
 import MarkdownRenderer from "@/components/common/MarkdownRenderer";
 import FollowupChatComposer, { followupConfig, followupHint } from "@/components/quiz/FollowupChatComposer";
 import { SideChatAnswer, SideChatEndLine } from "@/features/chat/side-chat/SideChatAnswer";
@@ -135,7 +136,7 @@ export default function QuizFollowupTabBody({
   const isSelectionTutor = Boolean(context.tutorSelection);
 
   return (
-    <div className="flex h-full flex-col bg-[var(--card)]">
+    <FileDropArea className="flex h-full flex-col bg-[var(--card)]">
       {/* Header strip — mimics a chat-page title bar but with quiz crumbs. */}
       <div className="flex shrink-0 items-center gap-2 border-b border-[var(--border)]/40 bg-[var(--card)] px-4 py-2.5">
         <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-[var(--primary)]/12">
@@ -313,6 +314,6 @@ export default function QuizFollowupTabBody({
       <div className="shrink-0 border-t border-[var(--border)]/50 bg-[var(--card)] px-4 pt-3">
         <FollowupChatComposer context={context} />
       </div>
-    </div>
+    </FileDropArea>
   );
 }

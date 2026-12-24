@@ -11,6 +11,7 @@
  * the same retraction rules as chat.
  */
 
+import { FileDropArea } from "@/components/common/FileDropArea";
 import { calmActionError } from "@/lib/learner-copy";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -1179,7 +1180,7 @@ export default function PartnerChat({
   );
 
   return (
-    <div className={`flex h-full min-h-0 flex-col ${embedded ? "px-4" : ""}`}>
+    <FileDropArea className={`flex h-full min-h-0 flex-col ${embedded ? "px-4" : ""}`}>
       <div
         ref={scrollRef}
         data-chat-scroll-root="true"
@@ -1373,6 +1374,6 @@ export default function PartnerChat({
           restoreDraft={restoreDraft ?? undefined}
         />
       </div>
-    </div>
+    </FileDropArea>
   );
 }

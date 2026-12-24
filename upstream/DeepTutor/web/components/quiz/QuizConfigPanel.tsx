@@ -278,9 +278,8 @@ export default memo(function QuizConfigPanel({
                 }}
                 onDragLeave={() => setDragOver(false)}
                 onDrop={(e) => {
-                  // The page takes dropped files as well: they must not come twice.
+                  // The box around it leaves files alone that were taken here.
                   e.preventDefault();
-                  e.stopPropagation();
                   setDragOver(false);
                   onAddPapers(Array.from(e.dataTransfer.files));
                 }}
