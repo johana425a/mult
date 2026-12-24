@@ -94,3 +94,29 @@ class ProxySwitchedWhileRunning(unittest.TestCase):
         self.assertEqual(model_connection._proxy(OPENAI), 'socks5://127.0.0.1:7891')
         self.assertEqual(model_connection._proxy('http://models.test/v1'), 'http://127.0.0.1:7890')
         self.assertIsNone(model_connection._proxy('http://127.0.0.1:11434/v1'))
+
+
+class SignInWithAChatGPTAccount(unittest.IsolatedAsyncioTestCase):
+    async def test_the_sign_in_is_renewed_through_the_present_proxy(self):
+        from deeptutor.services.codex_auth import service
+        asked = []
+
+        class Way(httpx.AsyncBaseTransport):
+            def __init__(self, proxy=None, **_more):
+                self.proxy = proxy
+
+            async def handle_async_request(self, request):
+                asked.append(self.proxy)
+                return httpx.Response(200, json={})
+
+        with (patch.dict(os.environ, {storage_paths.PROXY_COPIED: '1'}),
+              patch.object(urlrequest, 'getproxies_registry', lambda: dict(self.setting), create=True),
+              patch.object(urlrequest, 'proxy_bypass_registry', lambda host: False, create=True),
+              patch.object(httpx, 'AsyncHTTPTransport', Way),
+              # Without the Host the service goes out itself, by the same choice.
+              patch('integration.host_transport._host_token', side_effect=OSError)):
+            self.setting = {}
+            async with service._account_client() as client:
+                for self.setting in ({}, CLASH, {}):
+                    await client.post('https://auth.openai.test/oauth/token', data={'grant_type': 'refresh_token'})
+        self.assertEqual(asked, [None, 'http://127.0.0.1:7890', None])
