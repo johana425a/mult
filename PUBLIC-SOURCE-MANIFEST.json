@@ -2680,9 +2680,9 @@
     },
     {
       "path": "integration/harness/workspaces.mjs",
-      "bytes": 123336,
-      "sha256": "a8ba7892748dadbd9b970a25c8c8f63e43104761cd75797e2ac1baaf8a2675a3",
-      "git_blob_sha": "7a64d3b2b0107ebab671b164164a2c1bedbc36a4"
+      "bytes": 123514,
+      "sha256": "0b3d5e70b23f1f9c2acb4c608d7df7c47cd5d292cbbc887f07819d7aef55a36a",
+      "git_blob_sha": "cc49f85fa5bee3ddbacdbe08292cd397c5de044e"
     },
     {
       "path": "integration/harness_bridge.py",
@@ -7498,9 +7498,9 @@
     },
     {
       "path": "tests/desktop-snapshot.test.mjs",
-      "bytes": 15299,
-      "sha256": "cc6f14167c17f054d88b0c0f94c7e2c5afa884479e226ed6eaf1e8861e931970",
-      "git_blob_sha": "46805be1605516dbe8d875981229ce3a05426384"
+      "bytes": 15212,
+      "sha256": "101b520ea5bb6f822d0027fcb8d7aa4221495e90d1f29b8bc15e9dc5c09d9275",
+      "git_blob_sha": "72421056dde312cd71e7deb47256d164b9bf1602"
     },
     {
       "path": "tests/fixture-harness-transport.mjs",
@@ -7594,9 +7594,9 @@
     },
     {
       "path": "tests/management-background.test.mjs",
-      "bytes": 13537,
-      "sha256": "df287d7ed5465ff87318125419ae30d8b0b02a6cd20aeb6efa58681cefdeb38f",
-      "git_blob_sha": "c442ce87ca4bf72991cb9fc31fee86b72d93995a"
+      "bytes": 13516,
+      "sha256": "5878cb322404407c2cb89cfb0e3cb2e419f40ee92b7529b6b10b37475c80f8d0",
+      "git_blob_sha": "7723e97fe3ee5ff14c5fba5516c046c87dda785f"
     },
     {
       "path": "tests/management-mastery.test.mjs",
@@ -8014,9 +8014,9 @@
     },
     {
       "path": "tests/real-window.test.mjs",
-      "bytes": 14823,
-      "sha256": "9f7b0863ae2f4219772945f25a9dafbf0e1b31de1d1627fa6adfb915ef762708",
-      "git_blob_sha": "3e25455d5f983b17eed624f9432d14c0c0e28b57"
+      "bytes": 15608,
+      "sha256": "84110af3df1e9ba4d7ebc5d3868edbc66e515960931409762ef71b500e09aa4e",
+      "git_blob_sha": "a77d61955ec09f8e827dd5b310ea4cf373982f14"
     },
     {
       "path": "tests/release/InstallerExtractTests.cs",
