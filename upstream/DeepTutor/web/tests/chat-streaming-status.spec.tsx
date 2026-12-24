@@ -163,6 +163,29 @@ describe("chat activity status", () => {
     }
   });
 
+  it("does not call the model slow while one of its tools is at work", () => {
+    const at = (type: string, secondsAgo: number, call_id: string, metadata = {}) => ({
+      type, source: "chat", stage: "executing", content: "",
+      metadata: { call_id, ...metadata }, timestamp: Date.now() / 1000 - secondsAgo,
+    });
+    const show = (...events: unknown[]) =>
+      <StreamingStatus events={events as StreamEvent[]} isStreaming content="" />;
+    const called = [
+      at("tool_call", 100, "a"), at("tool_call", 100, "b"),
+      at("progress", 99, "a", { trace_kind: "call_status", call_state: "running" }),
+      at("progress", 99, "b", { trace_kind: "call_status", call_state: "running" }),
+    ];
+    const { rerender } = render(show(...called));
+    const status = screen.getByRole("status");
+    expect(status).toHaveTextContent("Tool Calling");
+    const one = [...called, at("tool_result", 60, "a")];
+    rerender(show(...one));
+    expect(status).toHaveTextContent("Tool Calling");
+    // Both are back, and now it is the model that takes its time.
+    rerender(show(...one, at("tool_result", 50, "b")));
+    expect(status).toHaveTextContent("The model is slower than usual");
+  });
+
   it("says that a long conversation is being condensed, until that is done", () => {
     const step = (metadata: Record<string, unknown>) => ({
       type: "progress", source: "chat", stage: "responding", content: "",

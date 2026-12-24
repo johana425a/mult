@@ -1588,6 +1588,20 @@ function getQuietPhaseStatusLabel(
   return null;
 }
 
+/** Whether a tool is still at work. A call is followed by its own notes, and by
+ * the results of others that were called together with it. */
+function isToolWorking(events: StreamEvent[]) {
+  const over = new Set<unknown>();
+  for (let idx = events.length - 1; idx >= 0; idx -= 1) {
+    const { type, metadata: meta } = events[idx];
+    // The model spoke again, so whatever it had called before is done.
+    if (type === "content" || type === "thinking") return false;
+    if (type === "tool_result") over.add(meta?.call_id);
+    if (type === "tool_call" && !over.has(meta?.call_id)) return true;
+  }
+  return false;
+}
+
 /** A model that has said nothing for this long gets a word of explanation. */
 const SLOW_MODEL_SECONDS = 45;
 
@@ -1604,7 +1618,7 @@ function getSlowModelStatusLabel(
 ) {
   const last = events.at(-1);
   if (!isStreaming || !last || !(last.timestamp > 0)) return null;
-  if (["content", "thinking", "tool_call"].includes(last.type)) return null;
+  if (["content", "thinking"].includes(last.type) || isToolWorking(events)) return null;
   return nowSeconds - last.timestamp >= SLOW_MODEL_SECONDS
     ? t("The model is slower than usual. Still waiting for it…")
     : null;
