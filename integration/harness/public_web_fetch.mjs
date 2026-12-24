@@ -60,7 +60,7 @@ export class PublicPinnedHttpFetch extends HttpFetchProvider {
   /** Hosts that were reached through the proxy only. */
   #behind = new Set();
 
-  constructor(limits, { look = lookup, names = NAME_SERVICES, env = process.env } = {}) {
+  constructor(limits, { look = lookup, names = NAME_SERVICES, env } = {}) {
     super(limits);
     this.#checked = this.resolveAddresses;
     this.#names = names;

@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import { connect } from 'node:net';
 import test from 'node:test';
 
-import { proxyOf } from '../model_network.mjs';
+import { followProxy, proxyOf } from '../model_network.mjs';
 import { pageEncoding, PublicPinnedHttpFetch } from '../public_web_fetch.mjs';
 
 // "光合作用" in GBK, and the same words in Shift_JIS as a Japanese page would hold them.
@@ -122,4 +122,19 @@ test('the proxy of the computer counts for every address that is not left out', 
   for (const url of ['http://localhost:3796/', 'https://127.0.0.1/', 'https://www.school.test/', 'https://school.test/', 'https://a.lab.test/', 'https://odd.test:8443/']) assert.equal(proxy(url), null, url);
   assert.equal(proxyOf(new URL('https://page.test/'), { ...env, no_proxy: '*' }), null);
   assert.equal(proxyOf(new URL('https://page.test/'), {}), null);
+});
+
+test('a proxy that is switched on or off while the Host runs counts from the next question on', t => {
+  t.after(() => followProxy({}));
+  const url = new URL('https://page.test/');
+  followProxy({ http: 'http://127.0.0.1:7890', https: 'http://127.0.0.1:7890' });
+  assert.equal(proxyOf(url), 'http://127.0.0.1:7890');
+  assert.equal(process.env.HTTPS_PROXY, 'http://127.0.0.1:7890', 'a program that the model starts');
+  followProxy(undefined);
+  assert.equal(proxyOf(url), 'http://127.0.0.1:7890', 'a learning service that says nothing changes nothing');
+  followProxy({ http: 'socks5://127.0.0.1:1080', https: 'socks5://127.0.0.1:1080' });
+  assert.equal(proxyOf(url), 'socks5://127.0.0.1:1080');
+  assert.equal(process.env.HTTPS_PROXY || '', '', 'most programs know no SOCKS');
+  followProxy({});
+  assert.equal(proxyOf(url), null);
 });

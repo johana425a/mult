@@ -11,7 +11,7 @@ import { DECLINED, failureDetails, ProviderError, readsNoPictures, withRecovery,
 import { AnswerReader, readChat, readResponses } from './model_answers.mjs';
 import { KeptThoughts, countOn } from './kept_thoughts.mjs';
 import { RequestLimits } from './model_limits.mjs';
-import { postJson } from './model_network.mjs';
+import { followProxy, postJson } from './model_network.mjs';
 import { providerRequest } from './model_requests.mjs';
 import { refuseWhatIsCut, showsOllama } from './ollama_window.mjs';
 import { connectionName, modelSeats, takeSeat } from './model_seats.mjs';
@@ -96,6 +96,7 @@ export class ModelConnections {
   /** Keep the plan of one execution. */
   open(id, guard, plan) {
     if (plan?.version !== PLAN_VERSION) throw Object.assign(new Error('Unknown model connection plan'), { code: 'MODEL_CONNECTION_INVALID' });
+    followProxy(plan.network?.computer);
     const now = elapsed();
     for (const [key, item] of this.#open) if (now - item.created > LIFETIME_MS) this.#open.delete(key);
     while (this.#open.size >= MOST_OPEN) this.#open.delete(this.#open.keys().next().value);

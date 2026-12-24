@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { getDefaultResultOrder } from 'node:dns';
-import { connect, getDefaultAutoSelectFamily, getDefaultAutoSelectFamilyAttemptTimeout, Socket } from 'node:net';
+import { connect, createServer as createTcpServer, getDefaultAutoSelectFamily, getDefaultAutoSelectFamilyAttemptTimeout, Socket } from 'node:net';
 import { mkdtemp, mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -253,6 +253,31 @@ test('a service that is far away has time to answer the first packet', () => {
   // the trial with a lost first packet is in docs/adr-0100-the-host-calls-the-model.md.
   assert.ok(!getDefaultAutoSelectFamily() || getDefaultAutoSelectFamilyAttemptTimeout() >= 2000);
   assert.equal(getDefaultResultOrder(), 'ipv4first');
+});
+
+test('a question goes through a SOCKS5 proxy, which is given the name of the service', async t => {
+  const provider = await serve(t, (body, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    res.end(piece({ content: 'Hi' }) + piece({}, 'stop') + 'data: [DONE]\n\n');
+  }), port = Number(new URL(provider.url).port), named = [];
+  const proxy = createTcpServer(socket => {
+    socket.on('error', () => {});
+    socket.once('data', () => {
+      socket.write(Buffer.from([5, 0]));
+      socket.once('data', request => {
+        named.push(request.subarray(5, 5 + request[4]).toString());
+        const way = connect(port, '127.0.0.1', () => { socket.write(Buffer.from([5, 0, 0, 1, 0, 0, 0, 0, 0, 0])); socket.pipe(way).pipe(socket); });
+        way.on('error', () => socket.destroy());
+      });
+    });
+  });
+  await new Promise(resolve => proxy.listen(0, '127.0.0.1', resolve));
+  t.after(() => proxy.close());
+  let said = '';
+  const network = { proxy: `socks5://127.0.0.1:${proxy.address().port}`, verify: true, ca_file: null };
+  await new ModelConnections({ readCalls: async () => [] }).ask(plan('http://models.test/v1', network), QUESTION, { onContent: text => { said += text; } });
+  assert.equal(said, 'Hi');
+  assert.deepEqual(named, ['models.test']);
 });
 
 test('a quiet connection is soon asked whether it is still there, also the one to a proxy', async t => {

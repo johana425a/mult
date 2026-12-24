@@ -12,7 +12,7 @@
  */
 import { pipeline } from 'node:stream/promises';
 import { request } from 'undici';
-import { wayOut } from './model_network.mjs';
+import { followProxy, wayOut } from './model_network.mjs';
 import { isCertificateCode, ProviderError } from './model_failures.mjs';
 import { connectionName, SEAT_NEEDED, takeSeat, tellAsked, workOf } from './model_seats.mjs';
 import { mayBeCut, refuseWhatIsCut, showsOllama } from './ollama_window.mjs';
@@ -66,6 +66,7 @@ function refused(res, { status, text }) {
 export async function relayModelRequest(req, res, signal, seats) {
   const envelope = envelopeOf(req);
   if (!envelope) { res.writeHead(422, { 'Content-Type': 'application/json' }); res.end('{"error":{"code":"INVALID_REQUEST"}}'); return; }
+  followProxy(envelope.network?.computer);
   const headers = {};
   for (const [name, value] of envelope.headers) {
     const key = name.toLowerCase();

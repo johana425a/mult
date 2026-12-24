@@ -5,6 +5,8 @@ configure_environment()
 initialize()
 from integration.computer_certificates import trust_this_computer
 trust_this_computer()
+from storage_paths import follow_computer_proxies
+follow_computer_proxies()
 from integration.embedding_route_guard import install_embedding_guard
 install_embedding_guard()
 from initialize_deepsteam import initialize as initialize_deepsteam

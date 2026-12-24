@@ -34,15 +34,30 @@ export function trustThisComputer() {
   catch (error) { console.warn(`The certificates of this computer could not be read: ${error.code ?? error.name}`); }
 }
 trustThisComputer();
-export const proxyAddress = proxy => proxy.replace(/^socks5h:/, 'socks5:');
-/** The proxy for this address in the environment, where the learner's Windows setting arrives (scripts/storage_paths.py). */
+/** Windows says only "socks", which some programs take for SOCKS4. The proxies of today answer SOCKS5 there, and the library speaks nothing else. */
+export const proxyAddress = proxy => (proxy.includes('://') ? proxy : `http://${proxy}`).replace(/^socks(?:4a?|5h)?:/, 'socks5:');
+let computer;
+/** The proxy in the Windows settings, which a proxy program switches on and off while the Host runs. The learning service
+ * reads it for every question (integration/model_connection.py); the copy in the environment is from the start. */
+export function followProxy(now) {
+  if (!now) return;
+  computer = {};
+  for (const scheme of ['http', 'https', 'all']) {
+    const name = `${scheme.toUpperCase()}_PROXY`, route = now[scheme] ?? '';
+    computer[name] = route;
+    // The programs that the model starts read it here, and most of them know no SOCKS.
+    if ((process.env[name] ?? '') !== route) process.env[name] = route.startsWith('http') ? route : '';
+  }
+}
+/** The proxy for this address: the setting of this computer, or what the learner's own environment names. */
 export function proxyOf({ protocol, hostname, port }, env = process.env) {
   const read = name => env[name.toLowerCase()]?.trim() || env[name]?.trim();
   const open = (read('NO_PROXY') ?? '').split(/[\s,]+/).filter(Boolean).some(entry => {
     const [, host, only] = /^(?:\*?\.)?(\*|\[.*\]|[^:]*)(?::(\d+))?$/.exec(entry.toLowerCase()) ?? [];
     return host && (!only || only === (port || (protocol === 'https:' ? '443' : '80'))) && (host === '*' || hostname === host || hostname.endsWith(`.${host}`));
   });
-  return open ? null : read(protocol === 'https:' ? 'HTTPS_PROXY' : 'HTTP_PROXY') ?? read('ALL_PROXY') ?? null;
+  const route = name => computer && env === process.env ? computer[name] : read(name);
+  return open ? null : route(protocol === 'https:' ? 'HTTPS_PROXY' : 'HTTP_PROXY') || route('ALL_PROXY') || null;
 }
 const ways = new Map();
 
@@ -52,8 +67,11 @@ export function wayOut({ proxy = null, verify = true, ca_file = null }) {
     const secure = { rejectUnauthorized: verify, keepAliveInitialDelay: QUIET_MS,
       ...(ca_file ? { ca: [...tls.getCACertificates('default'), readFileSync(ca_file, 'utf8')] } : {}) };
     const limits = { headersTimeout: 0, bodyTimeout: 0 };
+    const uri = proxy && proxyAddress(proxy);
     ways.set(key, proxy
-      ? new ProxyAgent({ ...limits, uri: proxyAddress(proxy), requestTls: { ...secure, timeout: CONNECT_MS }, proxyTls: secure, connectTimeout: CONNECT_MS })
+      // To a SOCKS proxy the library speaks TLS as soon as it gets `proxyTls`, and there it forgets the limits.
+      ? new ProxyAgent({ ...limits, uri, requestTls: { ...secure, timeout: CONNECT_MS }, connectTimeout: CONNECT_MS, ...(uri.startsWith('socks') ? {} : { proxyTls: secure }) })
+        .compose(send => (options, handler) => send({ ...limits, ...options }, handler))
       : new Agent({ ...limits, connect: { ...secure, timeout: CONNECT_MS } }));
   }
   return ways.get(key);

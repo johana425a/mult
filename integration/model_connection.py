@@ -14,6 +14,9 @@ from __future__ import annotations
 import logging
 import os
 from typing import Any
+from urllib import request as urlrequest
+
+from scripts.storage_paths import PROXY_SCHEMES, computer_proxies
 
 log = logging.getLogger(__name__)
 
@@ -142,15 +145,24 @@ def _network(base):
     """The way out that the backend's own client would take to ``base``."""
     from deeptutor.services.llm.openai_http_client import disable_ssl_verify_enabled, sanitize_invalid_ssl_env
     sanitize_invalid_ssl_env()
+    computer = computer_proxies()
     return {'proxy': _proxy(base), 'verify': not disable_ssl_verify_enabled(),
-            'ca_file': os.environ.get('SSL_CERT_FILE') or None}
+            'ca_file': os.environ.get('SSL_CERT_FILE') or None,
+            # The Host reads web pages as well, and cannot see the Windows setting itself.
+            **({} if computer is None else {'computer': computer})}
 
 
 def _proxy(base):
     import httpx
     from httpx._utils import URLPattern, get_environment_proxies
     url = httpx.URL(base)
-    for pattern, proxy in sorted((URLPattern(name), proxy) for name, proxy in get_environment_proxies().items()):
+    computer = computer_proxies()
+    if computer is not None:
+        direct = urlrequest.proxy_bypass_environment(url.host) or urlrequest.proxy_bypass_registry(url.host)
+        return None if direct else computer.get(url.scheme) or computer.get('all')
+    aside = {f'{scheme}://': os.environ.get(f'DEEPSTEAM_{scheme.upper()}_PROXY') for scheme in PROXY_SCHEMES}
+    named = {**{scheme: route for scheme, route in aside.items() if route}, **get_environment_proxies()}
+    for pattern, proxy in sorted((URLPattern(name), proxy) for name, proxy in named.items()):
         if pattern.matches(url):
             return proxy
     return None

@@ -21,7 +21,7 @@ from runtime_paths import node_executable
 from installation_identity import command_in_install
 from runtime_lifecycle import atomic_record, process_rows, record_child, serialized, terminate_owned
 from offline_tokenizer import configure_tokenizer_cache
-from storage_paths import select_storage
+from storage_paths import select_storage, set_socks_aside
 
 ROOT = Path(__file__).resolve().parents[1]
 STORAGE = select_storage(ROOT)
@@ -44,6 +44,7 @@ def configure_environment():
         if name.startswith(("DEEPTUTOR_", "AUTH_", "CORS_", "POCKETBASE_", "LLM_", "EMBEDDING_")) or name.endswith("_API_KEY") or name in {"OPENAI_BASE_URL", "OPENAI_ORG_ID", "OPENAI_PROJECT_ID", "BACKEND_PORT", "FRONTEND_PORT", "NEXT_PUBLIC_API_BASE", "NEXT_PUBLIC_API_BASE_EXTERNAL", "NEXT_PUBLIC_AUTH_ENABLED", "PUBLIC_API_BASE", "DISABLE_SSL_VERIFY"}:
             os.environ.pop(name, None)
     os.environ.update(STORAGE.child_environment())
+    set_socks_aside()
     language = "zh" if os.environ.get("DEEPSTEAM_DEFAULT_LANGUAGE") == "zh" else "en"
     os.environ.update({
         "DEEPTUTOR_HOME": str(HOME), "DEEPTUTOR_WORKSPACE_ROOT": str(CONTENT),
