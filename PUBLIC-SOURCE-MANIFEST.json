@@ -1,7 +1,7 @@
 {
   "product": "DeepSteam",
   "edition": "public-source",
-  "version": "2026.12.24-r11.9.2",
+  "version": "2026.12.24-r11.9.2super",
   "source_base_commit": "47f7a6a1b8dcd8e75f3d5bf5195fdda921b5912d",
   "default_interface_language": "en",
   "documentation_language": "ja",
@@ -12,7 +12,7 @@
     "PACKAGE-MANIFEST.json",
     "PUBLIC-SOURCE-MANIFEST.json"
   ],
-  "file_count": 13128,
+  "file_count": 13130,
   "files": [
     {
       "path": ".gitattributes",
@@ -178,27 +178,27 @@
     },
     {
       "path": "PROJECT-LOG.md",
-      "bytes": 62831,
-      "sha256": "53dc86db897f9377a57bc55168cd7ab67bc864d64d702957c20e1b4a4b5ad9b3",
-      "git_blob_sha": "54b5af13f470c31d4c85c3152f51d7a5b54ccfbc"
+      "bytes": 63758,
+      "sha256": "08209598632bb60bc834c254ab263440c0e9fe7084f3275191337c7b045c929b",
+      "git_blob_sha": "7172a36550b8004725dd9646efc16b168ebb4bcc"
     },
     {
       "path": "README.md",
-      "bytes": 10240,
-      "sha256": "068f45b05ac6e629c07fadb2e060035e8d091c062f42fdd6a9bcd295e7b18bdd",
-      "git_blob_sha": "e2e57ed112173ad73395d4bb13a52e65aff2d54e"
+      "bytes": 10245,
+      "sha256": "52b5f499307447ac2085151969983411541f287dc128926333d16668181cb355",
+      "git_blob_sha": "bdbbdc3bf0519fded473d28f75930e96a9eb55bd"
     },
     {
       "path": "RELEASE-IDENTITY.json",
-      "bytes": 1598,
-      "sha256": "d9a59020c9a86f2c01a20f2f9017176886c5879f6e4882f0a918b14b562098a7",
-      "git_blob_sha": "46ade6639d98e5f380da6e3ae60235fa432311b1"
+      "bytes": 1608,
+      "sha256": "456d7e36c7d3b32dfdb2d5e9f580dd9d975b2d10642303a684b26b88589b8c16",
+      "git_blob_sha": "bbb6d0645e54adae348286c971b696ce499badae"
     },
     {
       "path": "RELEASE.md",
-      "bytes": 77571,
-      "sha256": "b3305ca914126ff690f4904ef45b07b7f6b947ae25c892fbd06e5997dcb68a17",
-      "git_blob_sha": "756887d262d85d291160708859ee65b00ca6c954"
+      "bytes": 77581,
+      "sha256": "ad4f8ea0b348ccb9db19e36f5f731d65dc362b79ce7e4d8af8c7aea3d2427298",
+      "git_blob_sha": "b74e663b1836b4781377a4865b35964003c6b85f"
     },
     {
       "path": "Setup-DeepSteam-Portable.ps1",
@@ -1294,9 +1294,9 @@
     },
     {
       "path": "docs/project-status.md",
-      "bytes": 23212,
-      "sha256": "03aae9c53f7a778a78ce467112e2de5b68c0bbc183bd1e179b34fc3a29df896e",
-      "git_blob_sha": "67daa0c63a5fa86b7a8e39a8a1fac016d9b48179"
+      "bytes": 23222,
+      "sha256": "7dfef26a932f9f24adee7da905d608dfdc4751ded3165c016688fb0bb8f5f80b",
+      "git_blob_sha": "e00340511fa8a827e80cccc297bd4db12efa4110"
     },
     {
       "path": "docs/release-gate.md",
@@ -1329,10 +1329,10 @@
       "git_blob_sha": "245ddb16a2da7c2abf307db8bb5c39dbdb90d456"
     },
     {
-      "path": "docs/release-r11.9.2.md",
-      "bytes": 14050,
-      "sha256": "77253cd3314b1939f5a4c8dde839dea96a4895f596fd56f4a108d1ae155127bd",
-      "git_blob_sha": "762117797258496f9875caf70415bd9a33aa8fd4"
+      "path": "docs/release-r11.9.2super.md",
+      "bytes": 14067,
+      "sha256": "2f78f66cc7538b060b6e660d92e9dee7bc58920f0b185be245b551b9928d2dd3",
+      "git_blob_sha": "9a9e805064e6392b08843d3400e49c7becfbd1a5"
     },
     {
       "path": "docs/release-workflow.md",
@@ -1360,9 +1360,9 @@
     },
     {
       "path": "docs/source-provenance.md",
-      "bytes": 8941,
-      "sha256": "efa345c1bf8acdc44ef21d90c9be3255492d8d02153d62508e1968ccc8aff770",
-      "git_blob_sha": "a4f5afdcb718b3c82013f0c8193ba02a1401f01b"
+      "bytes": 8946,
+      "sha256": "6d515ee223278bc913b59d4c7dbf112250410b9482a5905f77b1e5792c86f13b",
+      "git_blob_sha": "9554e6295a9149451d9c8924de360f3e757c3040"
     },
     {
       "path": "docs/standalone-localization.md",
@@ -1396,9 +1396,9 @@
     },
     {
       "path": "installer/DeepSteamSetup.cs",
-      "bytes": 303496,
-      "sha256": "082e0cd59e37e74a5a0c69abf765e118c6ce9dbb37deeabd55132232710cc129",
-      "git_blob_sha": "ec0be0440fa64aca22293c9277d960e28f369790"
+      "bytes": 303501,
+      "sha256": "9782d2fa0ff351a4b4e49f8bec8a867e8d9c0509e7774a43ac7302fd27510a63",
+      "git_blob_sha": "d464bc213318da558f45147046e7fd8838c9e168"
     },
     {
       "path": "installer/INSTALLATION.txt",
@@ -7396,9 +7396,9 @@
     },
     {
       "path": "scripts/workspace_document_reader.py",
-      "bytes": 136333,
-      "sha256": "7e43b440229499bb5194d9c5b8f5b1127a140dea703c36f82db4f9d76f588cdc",
-      "git_blob_sha": "7b535abe322651b4613222601bb8dae9226fd726"
+      "bytes": 161123,
+      "sha256": "cd7ea05b920ef779ccba28b359b87c4bd620657df347da503049bc8bd8824ebe",
+      "git_blob_sha": "6a55aff14d69bd1ae2294340793efbf397fd6350"
     },
     {
       "path": "scripts/workspace_maintenance.py",
@@ -8026,9 +8026,9 @@
     },
     {
       "path": "tests/real-window.test.mjs",
-      "bytes": 20589,
-      "sha256": "6b6b8c8ea4120fe10d876554989e95d6f532d792385b16db045da2e5c1b11762",
-      "git_blob_sha": "2f061166b22439a5106a273309c640c4f941c9d3"
+      "bytes": 17402,
+      "sha256": "6306d3db5a48b6e2425fd5750ebccfc28d84aadb0e4e57293c2086b7e0c42237",
+      "git_blob_sha": "d55bd041904d70065d108946445808a7a82f92d7"
     },
     {
       "path": "tests/release/InstallerExtractTests.cs",
@@ -9301,6 +9301,18 @@
       "bytes": 8489,
       "sha256": "2a1bb597148fe41b0b17dbcf091b344bd1e99bc6dc4a9ae495d9c6c5ac8cb1ed",
       "git_blob_sha": "f7110156fc132b13ee44c67f556dcbedfc7d3d99"
+    },
+    {
+      "path": "tests/test_pdf_reading_order.py",
+      "bytes": 8817,
+      "sha256": "9f3828aa9079d1b3f83013a39764bd8c42fb6b2f4f04787bea737f5371e4b75e",
+      "git_blob_sha": "9fa8c49de7b275195f952d6a87ad9b8df5318908"
+    },
+    {
+      "path": "tests/test_pdf_signs.py",
+      "bytes": 8248,
+      "sha256": "d8db5723e00b20661a4c840205196cfca60a590611345fa8feda4c97cd184d82",
+      "git_blob_sha": "7f939b23311933b919ac1e02138b83685fd1c7b3"
     },
     {
       "path": "tests/test_plain_math.py",
