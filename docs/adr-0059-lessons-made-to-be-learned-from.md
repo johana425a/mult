@@ -25,9 +25,11 @@
 
 **速さ。** クラウドのモデルでは 2 ページずつ並べて作ります。資料は毎回同じ順で要求の先頭に置き、サービス側のキャッシュが効くようにします。
 
+**動作。** 語りに付く動作（強調、板書など）は、モデルの返事から読みます。名前は動作の名前の欄で決め、引数の中の `type` では変えません。DSL の検査（`validateAction`）に通らない動作は、記録に残して外し、ほかの動作は残します。1 つでも通らない動作があると、そのページ全体が学習者の端末に保存できず、後からの変更も失われるためです。前の版で作った授業は、開くときに同じ検査で外します。
+
 ## 確認
 
-`tests/lesson-*.test.ts`、`tests/deepsteam-lesson-pages.test.ts`、`tests/r11/test_page_arrangement.mjs`、`test_picture_beside_text.mjs`、`tests/test_lesson_figures.py`、`tests/release/test_classroom_contract.mjs`。
+`tests/deepsteam-lesson-actions.test.ts`、`tests/lesson-*.test.ts`、`tests/deepsteam-lesson-pages.test.ts`、`tests/r11/test_page_arrangement.mjs`、`test_picture_beside_text.mjs`、`tests/test_lesson_figures.py`、`tests/release/test_classroom_contract.mjs`。
 
 本物の `gpt-6-luna` で同じ資料から作り直した授業は、19 ページから 9 ページに、247 秒から 118 秒に、費用は約 0.06 ドルから 0.04 ドルになりました。内容、計算、グラフ、問題を全部読み、画面でもページを見ました。1 回目の読み直しが、印のない補足 1 か所と、軸の取り方を誤ったグラフ 1 つを見つけて直しています。図の切り出しは、論文のページとスキャン風のページの図 20 点で確かめました。
 
