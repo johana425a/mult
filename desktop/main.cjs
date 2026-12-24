@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, WebContentsView, dialog, ipcMain, shell, protocol, session, net, Tray, Menu, nativeImage, clipboard } = require('electron');
+const { app, BrowserWindow, WebContentsView, dialog, ipcMain, shell, protocol, session, net, Tray, Menu, nativeImage, clipboard, screen } = require('electron');
 const { Buffer } = require('node:buffer');
 const { spawn, spawnSync } = require('node:child_process');
 const tcp = require('node:net');
@@ -10,7 +10,7 @@ const { createHash, randomBytes } = require('node:crypto');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { isLocalPage, canonicalLocalPage, isOfficialLink, isExternalPage } = require('./policy.cjs');
-const { createFileWindows } = require('./file-window.cjs');
+const { createFileWindows, sizeOnScreen } = require('./file-window.cjs');
 const { attachEditMenu } = require('./edit-menu.cjs');
 const { SCHEME, PRIVILEGES, SERVICES, applicationOrigin, forwardRequest, socketUrl, websocketHeaders, sessionFetcher, verifyRetainedCookies, allowApplicationRequest, applicationHeaders, loopbackFetch } = require('./transport.cjs');
 const { MIGRATION_PATH, MIGRATION_HTML, migrateOwnedOriginStorage } = require('./storage-migration.cjs');
@@ -366,7 +366,7 @@ function currentUiToken() {
 }
 
 const addEditMenu = (owner) => attachEditMenu(owner, { Menu, clipboard, isExternalPage, words: currentWords });
-const fileWindows = createFileWindows({ BrowserWindow, applicationOrigin, isExternalPage, openExternalPage, icon: path.join(__dirname, 'icon.png'), onOpen: addEditMenu });
+const fileWindows = createFileWindows({ BrowserWindow, screen, applicationOrigin, isExternalPage, openExternalPage, icon: path.join(__dirname, 'icon.png'), onOpen: addEditMenu });
 
 function installApplicationTransport() {
   const fetchOwnedService = sessionFetcher(session.defaultSession);
@@ -787,7 +787,7 @@ function askCloseAction() {
 function makeWindow() {
   const loginPlaceholders = new Set();
   workspaceDirectoryWindowClosing = false;
-  window = new BrowserWindow({ width: 1320, height: 900, minWidth: 860, minHeight: 640, title: 'DeepSteam', backgroundColor: '#1c1814', icon: path.join(__dirname, 'icon.png'), show: !startInBackground,
+  window = new BrowserWindow({ ...sizeOnScreen({ width: 1320, height: 900 }, screen), minWidth: 860, minHeight: 480, title: 'DeepSteam', backgroundColor: '#1c1814', icon: path.join(__dirname, 'icon.png'), show: !startInBackground,
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true, allowRunningInsecureContent: false } });
   window.setMenuBarVisibility(false);
   addEditMenu(window);

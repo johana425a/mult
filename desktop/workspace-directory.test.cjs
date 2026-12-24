@@ -59,7 +59,7 @@ async function pickerFixture(options = {}) {
         return socket;
       }};
       if (module === 'electron') return {
-        app, BrowserWindow: TestWindow, protocol: { registerSchemesAsPrivileged() {}, handle() {} }, session: { defaultSession: { on() {}, cookies: new EventEmitter(), async clearCache() {}, protocol: { handle() {}, unhandle() {} }, webRequest: { onBeforeRequest() {}, onBeforeSendHeaders() {} } } }, net: { fetch() {} },
+        app, BrowserWindow: TestWindow, screen: { getPrimaryDisplay: () => ({ workAreaSize: { width: 1920, height: 1040 } }) }, protocol: { registerSchemesAsPrivileged() {}, handle() {} }, session: { defaultSession: { on() {}, cookies: new EventEmitter(), async clearCache() {}, protocol: { handle() {}, unhandle() {} }, webRequest: { onBeforeRequest() {}, onBeforeSendHeaders() {} } } }, net: { fetch() {} },
         ipcMain: { handle: (name, handler) => ipc.set(name, handler), on: (name, handler) => ipc.set(name, handler) },
         dialog: { showErrorBox() {}, showOpenDialog: async (...args) => {
           dialogs.push(args);

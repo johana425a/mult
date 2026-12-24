@@ -10,7 +10,16 @@
 // kind of file is therefore served to it with a sandbox policy.
 const FILE_HEADER = 'x-deepsteam-file-window';
 
-function createFileWindows({ BrowserWindow, applicationOrigin, isExternalPage, openExternalPage, icon, onOpen = () => {} }) {
+/** The size that is wanted, or as much of it as the screen has beside the taskbar.
+ *
+ * A laptop with 1366 x 768 at 125 % has 566 px for a window. One that is higher
+ * has the box for the next question below the edge of the screen. */
+function sizeOnScreen(wanted, screen) {
+  const { width, height } = screen.getPrimaryDisplay().workAreaSize;
+  return { width: Math.min(wanted.width, width), height: Math.min(wanted.height, height) };
+}
+
+function createFileWindows({ BrowserWindow, screen, applicationOrigin, isExternalPage, openExternalPage, icon, onOpen = () => {} }) {
   const opened = new Map(); // contents id -> { url, window }
   const plain = (url) => String(url).split('#')[0];
 
@@ -21,7 +30,7 @@ function createFileWindows({ BrowserWindow, applicationOrigin, isExternalPage, o
   function open(url) {
     const again = [...opened.values()].find((entry) => entry.url === plain(url));
     if (again) { again.window.show(); again.window.focus(); return; }
-    const window = new BrowserWindow({ width: 1000, height: 760, minWidth: 480, minHeight: 360, title: 'DeepSteam', icon, show: false,
+    const window = new BrowserWindow({ ...sizeOnScreen({ width: 1000, height: 760 }, screen), minWidth: 480, minHeight: 360, title: 'DeepSteam', icon, show: false,
       webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true, plugins: true } });
     window.setMenuBarVisibility(false);
     onOpen(window);
@@ -73,4 +82,4 @@ function createFileWindows({ BrowserWindow, applicationOrigin, isExternalPage, o
   return { isFile, open, allows, requestHeaders, present, downloading, close };
 }
 
-module.exports = { createFileWindows };
+module.exports = { createFileWindows, sizeOnScreen };
