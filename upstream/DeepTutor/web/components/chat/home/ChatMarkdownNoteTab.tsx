@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { calmActionError } from "@/lib/learner-copy";
 import { useCallback, useEffect, useState, type KeyboardEvent } from "react";
 import {
@@ -158,13 +159,13 @@ export default function ChatMarkdownNoteTab({
           </span>
         ) : null}
         {saved ? (
-          <a
+          <Link
             href={scopedUrl(`/co-writer/${encodeURIComponent(saved.id)}`)}
             className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-[var(--border)]/55 px-2 text-[11px] font-medium text-[var(--muted-foreground)] transition-colors hover:border-[var(--primary)]/35 hover:text-[var(--primary)]"
           >
             <ExternalLink size={11} strokeWidth={1.9} />
             {t("Open in Co-Writer")}
-          </a>
+          </Link>
         ) : null}
         <button
           type="submit"
