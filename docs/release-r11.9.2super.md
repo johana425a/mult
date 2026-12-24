@@ -4,11 +4,26 @@
 
 ## 中文
 
-r11.9.2 Super 是 r11.9.1 Super 之后的修正版。没有新功能，只修“问着问着报错、卡住不动、答到一半没有下文”这类问题，再加上让 AI 操作电脑时会卡死的问题。每一个问题都先重现，再修好。
+r11.9.2 Super 是 r11.9.1 Super 之后的修正版。没有新功能，只修毛病，主要是三类：AI 把论文读乱、读错；让 AI 操作电脑时会卡死；问着问着报错、卡住不动、答到一半没有下文。每一个问题都先重现，再修好。
 
-**这是预发布版。** 还没有在家用电脑上装过，模型服务都是用模拟的程序测试的。
+**这是预发布版，检查比 r11.9.1 Super 做得少。** 少了哪些，写在下面的“这一版没做的检查”里。旧版会原样留着，新版有问题时可以回去用。
 
 ### 和 r11.9.1 Super 相比
+
+**看论文**
+
+- 双栏的论文，以前 AI 读到的是左右两栏一行一行拼在一起的文字，句子几乎都是断的。现在先读完左栏，再读右栏。拿 39 篇名刊论文和出版社的全文对照，7695 句里完整的从 1633 句升到 7224 句。15 篇中文论文里，1797 句中完整的从 82 句升到 1696 句。表格仍然一行一行读。
+- 很多论文的 PDF 里，符号的“字”和“样子”对不上。页面上是 10 μg/mL、10–20 mM、p = 0.05，AI 读到的却是 10 mg/mL、10e20 mM、p Z 0:05。老一点的 JBC、JCB 论文里，α、β、μ、+、± 常常整个丢掉，10 μM 会读成 10 M。现在大多数都读对了：同样 39 篇里抽查 2230 个符号，读对的从 1459 个升到 2106 个。
+- 这两处对新放进来的论文有效。以前在阅读页打开过的论文，暂时还是旧的文字。
+
+**让 AI 操作电脑**（访问范围选“整个电脑”，每个问题都会先问你允不允许）
+
+- AI 点了一个会弹出对话框的按钮后，以前会一直卡住，那个程序的窗口也读不了、点不了。现在几秒内就知道弹出了对话框，可以看图后继续回答它。
+- 窗口卡死、被关掉，或者要打开的程序不存在时，AI 会马上知道原因，换别的办法或告诉你。一个卡死的窗口最多等 45 秒。
+- 点“停止”会立刻停下，不等那个窗口；下一个问题可以再次使用。
+- AI 反复看同一个没有变化的窗口时，会先提醒它，再不行就自己停下来。以前会一直看下去，一直花钱，直到你点“停止”。
+- 回答里的步骤用中文写清楚，比如“查看窗口”“在窗口里输入”。以前是一串英文。
+- 每次提问附带的操作说明少了一大半，小一点的模型也装得下。不再提供录屏、安装程序、强行结束程序和接管你的浏览器这几样，因为询问你的时候没有写明。
 
 **模型服务和网络**
 
@@ -44,15 +59,6 @@ r11.9.2 Super 是 r11.9.1 Super 之后的修正版。没有新功能，只修“
 - 对话记录、课程进度或者设置的文件坏了，软件照样能打开，把能读的内容救回来，坏掉的文件留在旁边。
 - 杀毒软件或备份程序正好占着文件时，会等一下，不再误报“没有可用的模型”。
 
-**让 AI 操作电脑**（访问范围选“整个电脑”，每个问题都会先问你允不允许）
-
-- AI 点了一个会弹出对话框的按钮后，以前会一直卡住，那个程序的窗口也读不了、点不了。现在几秒内就知道弹出了对话框，可以看图后继续回答它。
-- 窗口卡死、被关掉，或者要打开的程序不存在时，AI 会马上知道原因，换别的办法或告诉你。一个卡死的窗口最多等 45 秒。
-- 点“停止”会立刻停下，不等那个窗口；下一个问题可以再次使用。
-- AI 反复看同一个没有变化的窗口时，会先提醒它，再不行就自己停下来。以前会一直看下去，一直花钱，直到你点“停止”。
-- 回答里的步骤用中文写清楚，比如“查看窗口”“在窗口里输入”。以前是一串英文。
-- 每次提问附带的操作说明少了一大半，小一点的模型也装得下。不再提供录屏、安装程序、强行结束程序和接管你的浏览器这几样，因为询问你的时候没有写明。
-
 **资料和工具**
 
 - 自己做的回答风格和技能可以用中文起名了，技能的标签也可以。以前输入的中文会直接消失，也没有说明；名字是中文的技能文件加不进来。
@@ -87,34 +93,59 @@ r11.9.2 Super 是 r11.9.1 Super 之后的修正版。没有新功能，只修“
 
 ### 安装和升级
 
-和 r11.9.1 Super 一样：先退出旧版，再运行安装程序。新版装在单独的文件夹里，第一次打开时把记录复制过来，旧版原样不动。安装包还没有代码签名，Windows 拦下来时，点“更多信息”，再点“仍要运行”。
+1. 下载 `DeepSteam-Setup-2026.12.24-r11.9.2super-x64.exe`，约 1 GB。需要 64 位的 Windows 10 或 11。
+2. 退出正在运行的旧版，再运行安装程序。还没有代码签名，所以 Windows 可能会拦一下：点“更多信息”，再点“仍要运行”。
+3. 打开新版。
+
+从 r11.7 或 r11.9.1 Super 升级，都不用先卸载旧版。新版装在单独的文件夹里，第一次打开时把学习记录、对话、工作区、课程、设置、API 密钥和 ChatGPT 登录复制过来，旧版原样不动。电脑上有几个旧版时，搬的是最后用过的那一个。只有 MCP 服务器设置里写的令牌（token）要重新填。新版万一有问题，随时可以回去用旧版。
 
 ### 还没有修好的
 
-- [r11.9.1 Super 的说明](https://github.com/johana425a/mult/blob/main/docs/release-r11.9.1super.md)里“还没有修好的”，除了使用次数受限、看不了图的模型、关掉的代理和 Ollama 这四条，其余仍然有效。
+- 论文里的符号还不是每一个都读得对。2000 到 2015 年的老论文里，抽查时大约每 12 个还有 1 个不对。剂量、浓度、误差这样的数字，请对着原文看一眼。
 - LM Studio 和 llama.cpp 的上下文太小时，设置里的“连接测试”看不出来，要到提问时才会告诉你。
+- 下面这些已经修好，但没有赶上这一版，放在下一版：
+  - 用网址导入 PDF 论文时，存进去的是一堆代码。请先把 PDF 下载下来，再放进 DeepSteam。
+  - 导入的网页会丢字，公式和表格会乱，划的线存不下来。存下来的网页文件（.html）也一样。
+  - 阅读页换成夜间或羊皮纸底色以后，标题和表格看不清；电子书里的上标、下标是平的，10⁻⁷ 会显示成 10-7。
+  - 导入网页或视频到一半关掉软件，再打开后一直停在“处理中”。
+  - 正在显示的资料删不掉，或者移动以后变成两份。
+  - 更新知识库里关联的网站时断了网，没读到的页面会从知识库里消失。
+- [r11.9.1 Super 的说明](https://github.com/johana425a/mult/blob/main/docs/release-r11.9.1super.md)里“还没有修好的”，除了使用次数受限、看不了图的模型、关掉的代理和 Ollama 这四条，其余仍然有效。
 
-### 没有测试过的
+### 这一版没做的检查
 
-- 家用的 Windows 电脑、笔记本合上再打开以后的情况、真实的杀毒软件和学校网络
-- 真实的模型服务。本机的 Ollama 用真实的程序试过，模型是一个很小的
-- 让 AI 操作电脑：在 GitHub 的 Windows 上用真实的窗口和记事本试过找窗口、填中文、存盘、另存为、答对话框、停止，但模型是按剧本回答的。真实的模型、你自己的电脑、Word 和浏览器都没有试过；用普通权限打开程序这一步，那台电脑上也试不了
+- 除了论文的修复和操作电脑的最后几处改动，其余的合在一起，在 GitHub 的 Windows 上[全部自动测过](https://github.com/johana425a/mult/actions/runs/51504825025)。加上这两部分以后，没有等全部测试再跑完一遍，就放进了主版本。
+- 没有人把整个软件从头到尾用过一遍。
+- 从 r11.9.1 Super 升级还没有试过。从 r11.6.8 和 r11.7 升级、全新安装和卸载，在做安装包的时候自动检查。
+- 家用的 Windows 电脑、笔记本合上再打开以后的情况、真实的杀毒软件和学校网络，都没有试过。
+- 真实的模型服务没有试过，用的是模拟的程序。本机的 Ollama 用真实的程序试过，模型是一个很小的。
+- 让 AI 操作电脑：在 GitHub 的 Windows 上用真实的窗口和记事本试过找窗口、填中文、存盘、另存为、答对话框、停止，但模型是按剧本回答的。真实的模型、你自己的电脑、Word 和浏览器都没有试过；用普通权限打开程序这一步，那台电脑上也试不了。
 
 ## 日本語
 
-r11.9.1 Super の後の修正版です。新しい機能はありません。質問が失敗する、止まったままになる、回答が途中で終わる問題を直しました。どれも、先に再現してから直しています。
+r11.9.1 Super の後の修正版です。新しい機能はありません。論文の文字を読み違える問題、パソコンの操作が止まったままになる問題、質問が失敗する、止まる、回答が途中で終わる問題を直しました。どれも、先に再現してから直しています。
 
-**プレリリースです。** 家庭のパソコンと、実際のモデルのサービスでは確認していません。確認には、サービスの代わりをするプログラムを使いました。
+**プレリリースです。r11.9.1 Super より確認が少ない版です。** 行っていない確認は、この節の終わりにあります。
 
+- **論文の読み取り**　2 段組みの論文を、左右の行をつないで読んでいました。段ごとに読むようにしました。39 本の論文を出版社の全文と比べると、7,695 文のうち正しくつながって届く文は 1,633 から 7,224 に増えました。記号を違う文字として読む問題（μg/mL が mg/mL、10–20 が 10e20 になる）も、ほとんど直りました。同じ論文の記号 2,230 個のうち、正しく読めるのは 1,459 個から 2,106 個になりました。読書の画面で開いたことのある論文は、まだ前の文字のままです。
+- **パソコンの操作**　質問のウィンドウを出すボタンを押しても止まりません。固まったウィンドウ、閉じたウィンドウ、ないプログラムは、理由を伝えます。「停止」はウィンドウを待ちません。本物のウィンドウで確認しましたが、実際のモデル、Word、ブラウザーでは確認していません（[ADR 0017](https://github.com/johana425a/mult/blob/main/docs/adr-0017-host-permission-owner.md)）。
 - **モデルのサービスとネットワーク**　混雑と回数の制限は、質問の中で待って頼み直します。つながらない、接続先が違う、キーが違う、地域や経路のために断られた、を別々に伝えます（[ADR 0101](https://github.com/johana425a/mult/blob/main/docs/adr-0101-one-name-for-a-failure-and-one-record-of-use.md)）。
 - **長い回答と、長く考えるモデル**　長さの上限に達した回答は、自分で続きを書きます。短い作業も、モデルが書いている間は待ちます（[ADR 0057](https://github.com/johana425a/mult/blob/main/docs/adr-0057-what-openai-models-accept.md)）。
 - **パソコンの中で動くモデル**　Ollama が黙って捨てる前に、実際の大きさを調べて会話を縮めます（[ADR 0036](https://github.com/johana425a/mult/blob/main/docs/adr-0036-long-conversations-and-turn-continuity.md)）。
 - **ファイルと作業フォルダー**　ディスクがいっぱい、フォルダーの移動、壊れたデータベース、ほかのプログラムが開いているファイルに対応しました（[ADR 0025](https://github.com/johana425a/mult/blob/main/docs/adr-0025-host-recovery-and-state-files.md)）。
-- **パソコンの操作**　質問のウィンドウを出すボタンを押しても止まりません。固まったウィンドウ、閉じたウィンドウ、ないプログラムは、理由を伝えます。「停止」はウィンドウを待ちません。本物のウィンドウで確認しましたが、実際のモデル、Word、ブラウザーでは確認していません（[ADR 0017](https://github.com/johana425a/mult/blob/main/docs/adr-0017-host-permission-owner.md)）。
 - **互動授業**　回数の制限、切れた接続、スリープで授業を捨てません。失敗した後は、書けたページを使って続きから作ります（[ADR 0059](https://github.com/johana425a/mult/blob/main/docs/adr-0059-lessons-made-to-be-learned-from.md)）。
 
-残っている問題と、確認していないことは、上の中国語の節にあります。変更の一覧は [PR 94](https://github.com/johana425a/mult/pull/94) です。
+**この版で行っていない確認**
+
+- 論文の読み取りの修正と、パソコンの操作の最後の変更を加える前のソースは、GitHub の Windows 環境で[すべてのテスト](https://github.com/johana425a/mult/actions/runs/51504825025)に合格しました。加えた後は、すべてのテストの終わりを待たずに `main` へ入れました。
+- アプリ全体を最初から最後まで使う確認は、まだ誰もしていません。
+- r11.9.1 Super からの引き継ぎは試していません。r11.6.8 と r11.7 からの引き継ぎ、新規インストール、アンインストールは、インストーラーを作るときに自動で確認します。
+- 家庭のパソコン、実際のモデルのサービス、実際のモデルによるパソコンの操作、Word、ブラウザーでは確認していません。
+
+残っている問題は、上の中国語の節にあります。論文の記号は、まだすべてを正しく読めるわけではありません。変更の一覧は [PR 94](https://github.com/johana425a/mult/pull/94) です。
 
 ## English summary
 
-A repair release after r11.9.1 Super, without new features. It fixes questions that failed, stood still or ended halfway: busy services, limits per minute, dead proxies, wrong addresses, long answers, models that think long, small windows in Ollama, full disks, moved workspace folders, damaged databases, files that another program holds open, and computer control that stood still when a program showed a dialog. Each fault was reproduced first. It was tested with stand-ins for the model services, not on a home computer. The whole list is in [PR 94](https://github.com/johana425a/mult/pull/94).
+A repair release after r11.9.1 Super, without new features. Papers in two columns are now read column by column, no longer row by row, and most Greek letters and signs of a PDF arrive as the page shows them (μg/mL used to arrive as mg/mL); check doses and concentrations against the page all the same. Computer control no longer stands still when a program shows a dialog. It also fixes questions that failed, stood still or ended halfway: busy services, limits per minute, dead proxies, wrong addresses, long answers, models that think long, small windows in Ollama, full disks, moved workspace folders, damaged databases and files that another program holds open. Each fault was reproduced first.
+
+This version got fewer checks than r11.9.1 Super. Everything but the reading of papers and the last changes to computer control passed the [whole test suite](https://github.com/johana425a/mult/actions/runs/51504825025) on GitHub's Windows; with these two it went to `main` before that suite had ended once more, nobody has walked through the whole app, and the move from r11.9.1 Super has not been tried. It was tested with stand-ins for the model services, not on a home computer. The whole list is in [PR 94](https://github.com/johana425a/mult/pull/94).
