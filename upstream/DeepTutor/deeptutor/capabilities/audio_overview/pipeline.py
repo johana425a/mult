@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from functools import partial
 import io
 from pathlib import Path
 import logging
@@ -557,6 +558,8 @@ class AudioOverviewPipeline:
         request the same voice speaks both parts. It used to be an error, found
         after the whole script was written.
         """
+        from deeptutor.services.voice import patiently
+
         speech = self._speech_func
         host_voice, expert_voice = request_config.host_voice, request_config.expert_voice
         response_format: str | None = "mp3"
@@ -576,10 +579,13 @@ class AudioOverviewPipeline:
         else:
             host_voice, expert_voice = host_voice or "host", expert_voice or "expert"
         return [
-            await speech(
-                segment.text,
-                voice=host_voice if segment.speaker == "host" else expert_voice,
-                response_format=response_format,
+            await patiently(
+                partial(
+                    speech,
+                    segment.text,
+                    voice=host_voice if segment.speaker == "host" else expert_voice,
+                    response_format=response_format,
+                )
             )
             for segment in script.segments
         ]

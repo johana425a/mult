@@ -24,10 +24,15 @@ logger = logging.getLogger(__name__)
 class VoiceProviderError(RuntimeError):
     """Raised when a TTS/STT provider request fails or is misconfigured."""
 
-    def __init__(self, message: str, *, public_message: str | None = None) -> None:
+    def __init__(
+        self, message: str, *, public_message: str | None = None, passing: bool = False
+    ) -> None:
         super().__init__(message)
         # Only application-authored text belongs here, never an upstream body.
         self.public_message = public_message
+        # The service is busy, or the connection was lost: known to the adapter
+        # alone where neither a status nor an error of the HTTP library says it.
+        self.passing = passing
 
 
 class VoiceProviderTimeout(VoiceProviderError):

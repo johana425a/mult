@@ -274,8 +274,13 @@ class DashScopeSTTAdapter(BaseSTTAdapter):
                     heartbeat=30,
                 ) as websocket:
                     return await self._run_recognition(websocket, wav_audio, config)
+        except aiohttp.WSServerHandshakeError as exc:
+            raise VoiceProviderHTTPError(
+                f"DashScope STT request error: {exc}", status_code=exc.status
+            ) from exc
         except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
-            raise VoiceProviderError(f"DashScope STT request error: {exc}") from exc
+            lost = isinstance(exc, (aiohttp.ClientConnectionError, asyncio.TimeoutError))
+            raise VoiceProviderError(f"DashScope STT request error: {exc}", passing=lost) from exc
 
     async def _prepare_wav(self, audio: bytes, filename: str, content_type: str) -> bytes:
         source_suffix = self._audio_suffix(filename, content_type)
@@ -412,7 +417,9 @@ class DashScopeSTTAdapter(BaseSTTAdapter):
             message = await websocket.receive()
             message_type = getattr(message, "type", None)
             if message_type in {aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR}:
-                raise VoiceProviderError("DashScope STT websocket closed unexpectedly.")
+                raise VoiceProviderError(
+                    "DashScope STT websocket closed unexpectedly.", passing=True
+                )
             if message_type != aiohttp.WSMsgType.TEXT:
                 continue
             data = message.json()
@@ -425,7 +432,10 @@ class DashScopeSTTAdapter(BaseSTTAdapter):
             elif event == "task-failed":
                 code = header.get("error_code") or "unknown"
                 detail = header.get("error_message") or "no detail provided"
-                raise VoiceProviderError(f"DashScope STT failed ({code}): {detail}")
+                raise VoiceProviderError(
+                    f"DashScope STT failed ({code}): {detail}",
+                    passing=str(code).startswith(("Throttling", "InternalError", "SystemError")),
+                )
             elif event == "task-finished":
                 self._hear((data.get("payload") or {}).get("output"), heard)
                 break
@@ -444,7 +454,9 @@ class DashScopeSTTAdapter(BaseSTTAdapter):
     @staticmethod
     def _require_started(message: Any, task_id: str) -> None:
         if getattr(message, "type", None) != aiohttp.WSMsgType.TEXT:
-            raise VoiceProviderError("DashScope STT websocket closed before task started.")
+            raise VoiceProviderError(
+                "DashScope STT websocket closed before task started.", passing=True
+            )
         data = message.json()
         header = data.get("header") or {}
         if header.get("task_id") != task_id:

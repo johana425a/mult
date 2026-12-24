@@ -55,7 +55,9 @@ def _failure(code: object, config: TTSConfig | STTConfig) -> VoiceProviderError:
     # Do not echo provider response bodies: gateways can echo credentials or input text.
     return VoiceProviderError(
         f"Volcengine Speech request failed (code {code}). "
-        "Check the Speech credentials, resource entitlement, model and voice."
+        "Check the Speech credentials, resource entitlement, model and voice.",
+        # HTTP's own numbers, and 550xxxxx for a service that is overloaded or in trouble.
+        passing=code in {"408", "429"} or code.startswith(("50", "55")),
     )
 
 

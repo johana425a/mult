@@ -11,6 +11,7 @@ from __future__ import annotations
 from typing import Any
 
 from deeptutor.services.voice.adapters import get_stt_adapter, get_tts_adapter
+from deeptutor.services.voice.again import patiently
 from deeptutor.services.voice.base import (
     TranscriptCue,
     VoiceProviderError,
@@ -18,6 +19,9 @@ from deeptutor.services.voice.base import (
     synthesize_with_timeout,
 )
 from deeptutor.services.voice.config import STTConfig, TTSConfig
+
+#: A model on this computer listens to ten minutes of a lecture for minutes.
+_PIECE_OF_A_LECTURE_SECONDS = 900
 
 
 def _math_speak_from_settings() -> bool:
@@ -93,7 +97,7 @@ async def transcribe_audio_cues(
     content_type: str = "application/octet-stream",
     language: str | None = None,
 ) -> list[TranscriptCue]:
-    """Transcribe ``audio`` into timed cues using the active STT selection.
+    """Transcribe a piece of a recording into timed cues using the active STT selection.
 
     Providers that cannot report timings answer with a single untimed cue, so
     the caller decides how to place it rather than losing the transcript.
@@ -101,6 +105,7 @@ async def transcribe_audio_cues(
     from deeptutor.services.config.provider_runtime import resolve_stt_runtime_config
 
     config = resolve_stt_runtime_config(catalog=catalog)
+    config.request_timeout = max(config.request_timeout, _PIECE_OF_A_LECTURE_SECONDS)
     if language:
         config.language = language
     adapter = get_stt_adapter(config.adapter)
@@ -114,6 +119,7 @@ __all__ = [
     "VoiceProviderError",
     "TTSConfig",
     "STTConfig",
+    "patiently",
     "synthesize_speech",
     "transcribe_audio",
     "transcribe_audio_cues",

@@ -7,9 +7,20 @@ from typing import Any
 
 import httpx
 
-from deeptutor.services.voice.base import BaseTTSAdapter, VoiceProviderError, join_audio_path
+from deeptutor.services.voice.base import (
+    BaseTTSAdapter,
+    VoiceProviderError,
+    VoiceProviderHTTPError,
+    join_audio_path,
+)
 from deeptutor.services.voice.config import TTSConfig
 from integration.host_transport import model_http_client
+
+#: https://platform.minimax.io/docs/api-reference/errorcode (checked 2026-12-23):
+#: too many requests or a service in trouble, not a fault of the request.
+_BUSY = frozenset(
+    {1000, 1001, 1002, 1024, 1033, 1039, 1041, 1045, 2045, 2046, 2047, 2064, 2066}
+)
 
 
 class MiniMaxTTSAdapter(BaseTTSAdapter):
@@ -56,8 +67,9 @@ class MiniMaxTTSAdapter(BaseTTSAdapter):
             async with model_http_client(timeout=config.request_timeout) as client:
                 response = await client.post(url, headers=headers, json=payload)
             if response.status_code >= 400:
-                raise VoiceProviderError(
-                    f"MiniMax TTS request failed (HTTP {response.status_code})."
+                raise VoiceProviderHTTPError(
+                    f"MiniMax TTS request failed (HTTP {response.status_code}).",
+                    status_code=response.status_code,
                 )
             result = response.json()
         except httpx.HTTPError as exc:
@@ -70,7 +82,8 @@ class MiniMaxTTSAdapter(BaseTTSAdapter):
         if not isinstance(status, dict) or status.get("status_code") != 0:
             # Provider bodies can echo private text or credentials; do not expose them.
             raise VoiceProviderError(
-                "MiniMax TTS synthesis failed; check the credentials, model and voice."
+                "MiniMax TTS synthesis failed; check the credentials, model and voice.",
+                passing=isinstance(status, dict) and status.get("status_code") in _BUSY,
             )
         data = result.get("data")
         if not isinstance(data, dict) or data.get("status") != 2:

@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import astuple, dataclass
+from functools import partial
 import hashlib
 import json
 import logging
@@ -35,6 +36,8 @@ from deeptutor.reading.models import MaterialManifest, OutlineEntry, ReadingErro
 from deeptutor.reading.store import ReadingStore, content_hash, new_material_id
 from deeptutor.reading.domestic_video import domestic_video_source, load_domestic_video
 from deeptutor.services.file_io import atomic_write_json, finish_writing
+from deeptutor.services.voice import VoiceProviderError, patiently
+from deeptutor.services.voice.failure import RECOGNITION_FAILED, voice_failure_message
 from deeptutor.services.web_source.markdown import strip_leading_snapshot_provenance
 from deeptutor.services.web_source.snapshot_assets import (
     ImageFetcher,
@@ -83,6 +86,7 @@ _MEDIA_MIME = {
 # are a transport detail: cue timings come back from the provider and are
 # rebased onto the clip, so this number no longer sets transcript granularity.
 MEDIA_CHUNK_SECONDS = 600
+MAX_WAIT_FOR_LIMIT_SECONDS = 1800
 MEDIA_PENDING_TEXT = "[Transcribing this media…]"
 MEDIA_COVER_ASSET = "cover.jpg"
 MAX_TRANSCRIPT_CUES = 20_000
@@ -660,12 +664,16 @@ class ReadingIngestionService:
                 kept = self.reading_store.heard_path(material_id, piece)
                 heard = _heard_before(kept)
                 if heard is None:
-                    spoken = await self._transcriber(
+                    listen = partial(
+                        self._transcriber,
                         audio,
                         filename=f"{stem}-{index:04d}.mp3",
                         content_type="audio/mpeg",
                         language=language,
                     )
+                    # Nobody waits in front of a lecture: some services take so
+                    # many minutes of sound an hour, and say when they go on.
+                    spoken = await patiently(listen, longest_wait=MAX_WAIT_FOR_LIMIT_SECONDS)
                     heard = _rebase_cues(spoken, start, end)
                     # Paid for. After a failure or a restart only the rest is asked for.
                     await finish_writing(_keep_heard, kept, heard)
@@ -680,11 +688,14 @@ class ReadingIngestionService:
             )
         except Exception as exc:
             logger.exception("Reading media ingestion failed for material %s", material_id)
+            detail = str(exc)
+            if isinstance(exc, VoiceProviderError):
+                detail = voice_failure_message(exc, RECOGNITION_FAILED)
             self.catalog.update_material_status(
                 material_id,
                 IngestionStatus.FAILED,
                 error_code="media_transcription_failed",
-                error_detail=str(exc),
+                error_detail=detail,
             )
             raise
 

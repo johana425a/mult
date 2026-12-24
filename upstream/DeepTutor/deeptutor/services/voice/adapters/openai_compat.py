@@ -43,6 +43,9 @@ _FORMAT_CONTENT_TYPES = {
     "pcm16": "audio/pcm",
 }
 
+#: Answers that say nothing about the format that was asked for.
+_BUSY = frozenset({408, 429, 502, 503, 504})
+
 _OPENAI_TTS_VOICES = {
     "alloy",
     "ash",
@@ -344,8 +347,9 @@ class OpenAICompatSTTAdapter(BaseSTTAdapter):
         Whisper-compatible endpoints return per-utterance ``segments`` for this
         response format; asking for plain ``json`` throws that away, which is
         what forced timed media to fall back to whole-chunk timestamps. Any
-        provider that rejects the format — or answers without segments — is
-        served by the untimed base implementation instead of failing.
+        provider that rejects the format is served by the untimed base
+        implementation instead of failing. A provider that is busy has not
+        rejected it: ten minutes of a lecture would lose their times for good.
         """
         if config.request_style == STT_BASE64_JSON or not config.base_url:
             return await super().transcribe_cues(
@@ -369,6 +373,8 @@ class OpenAICompatSTTAdapter(BaseSTTAdapter):
                 )
         except httpx.HTTPError as exc:
             raise VoiceProviderError(f"STT request error: {exc}") from exc
+        if resp.status_code in _BUSY:
+            _raise_for_provider(resp, "Transcription")
         if resp.status_code >= 400:
             logger.info(
                 "STT verbose_json rejected (%s); falling back to plain transcript",
@@ -380,9 +386,14 @@ class OpenAICompatSTTAdapter(BaseSTTAdapter):
         cues = _parse_cues(resp)
         if cues:
             return cues
-        return await super().transcribe_cues(
-            audio, config, filename=filename, content_type=content_type
-        )
+        try:
+            # Heard, and paid for: only the times are missing.
+            text = self._parse_text(resp)
+        except (VoiceProviderError, ValueError):
+            return await super().transcribe_cues(
+                audio, config, filename=filename, content_type=content_type
+            )
+        return [TranscriptCue(0.0, 0.0, text, timed=False)] if text else []
 
     async def _post_multipart(
         self,

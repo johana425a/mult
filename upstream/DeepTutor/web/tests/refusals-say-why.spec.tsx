@@ -13,6 +13,7 @@ import { calmActionError, settingsErrorText } from "@/lib/learner-copy";
 import { calmToast } from "@/lib/learner-failure";
 import { fetchMasteryTopics } from "@/lib/learning-api";
 import { type Notification, subscribeNotifications } from "@/lib/notifications";
+import { readingFailureMessage } from "@/lib/reading-failure";
 import refusedRequestRows from "./fixtures/refused-requests.json";
 
 const refusedRequests = refusedRequestRows as [string, string][];
@@ -112,6 +113,14 @@ describe("a refusal", () => {
     const speech = "Speech authentication failed. Check the API key and its region.";
     expect(settingsErrorText(new Error(speech))).toBe(i18n.t(speech));
     expect(i18n.t(speech)).toMatch(/[\u3400-\u9fff]/);
+  });
+
+  it("stands beside a recording that could not be written down, but not what was meant for the log", () => {
+    const told = (error_detail: string) =>
+      readingFailureMessage({ error_code: "media_transcription_failed", error_detail }, i18n.t);
+    const quota = "Speech quota or rate limit was reached. Check your balance and quota, or retry later.";
+    expect(told(quota)).toBe(i18n.t(quota));
+    expect(told("STT request error: sk-1")).toMatch(/^[^A-Za-z]+$/);
   });
 });
 
