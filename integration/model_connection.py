@@ -149,10 +149,7 @@ def _network(base):
 def _proxy(base):
     import httpx
     from httpx._utils import URLPattern, get_environment_proxies
-    from scripts.storage_paths import proxy_from_windows, windows_way_out
     url = httpx.URL(base)
-    if proxy_from_windows():
-        return windows_way_out(url.scheme, url.host)
     for pattern, proxy in sorted((URLPattern(name), proxy) for name, proxy in get_environment_proxies().items()):
         if pattern.matches(url):
             return proxy

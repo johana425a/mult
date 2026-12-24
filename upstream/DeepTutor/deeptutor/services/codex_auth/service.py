@@ -419,19 +419,6 @@ def remove_codex_catalog(catalog_service: ModelCatalogService) -> dict[str, Any]
     return catalog_service.update(mutate)
 
 
-class _AnewForEachRequest(httpx.AsyncClient):
-    """Sends every request through a client of its own.
-
-    A client keeps the proxy that was set when it was made. This one lives as long as
-    the app: when the learner switched their proxy on because signing in had failed, it
-    went on failing until the app was started again.
-    """
-
-    async def send(self, request: httpx.Request, **options: Any) -> httpx.Response:
-        async with httpx.AsyncClient(timeout=self.timeout) as http:
-            return await http.send(request, **options)
-
-
 class CodexOAuthService:
     """Coordinate independent Codex login, refresh, catalog sync, and logout."""
 
@@ -458,7 +445,11 @@ class CodexOAuthService:
         self._catalog = catalog
         self._model_catalog = model_catalog
         self._callback_forward_port = callback_forward_port
-        self._oauth = oauth_client or CodexOAuthClient(_AnewForEachRequest(timeout=30))
+        self._owned_http: httpx.AsyncClient | None = None
+        if oauth_client is None:
+            self._owned_http = httpx.AsyncClient(timeout=30)
+            oauth_client = CodexOAuthClient(self._owned_http)
+        self._oauth = oauth_client
         self._callback_factory = callback_factory or self._start_default_callback
         self._clock = clock
         self._operation: _LoginOperation | None = None
@@ -1293,7 +1284,7 @@ def get_codex_oauth_service() -> CodexOAuthService:
     if service is None:
         callback_forward_port = load_system_settings()["frontend_port"]
         store = CodexCredentialStore(secrets_root)
-        http = _AnewForEachRequest(timeout=30)
+        http = httpx.AsyncClient(timeout=30)
         catalog = CodexModelCatalog(store, http=http)
         service = CodexOAuthService(
             store,
