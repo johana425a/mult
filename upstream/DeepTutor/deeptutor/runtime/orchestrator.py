@@ -742,6 +742,7 @@ class ChatOrchestrator:
             # The answer is only longer than one message of the model.
             cut = cause == recovery.OUTPUT_LIMIT
             limited = recovery.is_rate_limited(text=diagnostic, code=failure_code)
+            asked = recovery.asked_wait(failure, diagnostic)
             plan = (
                 None
                 if recovery.cause_blocks_retry(cause, failure_code)
@@ -755,7 +756,7 @@ class ChatOrchestrator:
                     side_effects=bus.attempt_side_effects or _mastery_side_effects(context),
                     resumable=resumable,
                     rate_limited=limited,
-                    asked=recovery.asked_wait(failure, diagnostic),
+                    asked=asked,
                     goes_on=cut and (visible or bus.attempt_side_effects),
                 )
             )
@@ -796,6 +797,8 @@ class ChatOrchestrator:
 
             if kind == recovery.REJECTED and not cause and recovery.is_oversized_request(diagnostic):
                 cause = recovery.CONTENT_TOO_LONG
+            if kind == recovery.TRANSIENT and not cause and limited and idle_retry_seconds + asked >= deadline:
+                cause = recovery.MODEL_LIMITED
             explicit_code = getattr(failure, "error_code", None) if failure is not None else None
             code = explicit_code if isinstance(explicit_code, str) and explicit_code else host_code
             shown = partial_seen or bool(bus.answer_text)

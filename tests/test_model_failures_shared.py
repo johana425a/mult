@@ -153,6 +153,18 @@ def test_a_page_hears_what_a_feature_waits_for(monkeypatch):
     assert len(told) == 2
 
 
+def test_a_connection_lost_without_a_word_is_known_as_one():
+    import ssl
+    import httpx
+    for error in (httpx.ReadError(''), httpx.WriteError(''), httpx.CloseError(''), ConnectionResetError(), BrokenPipeError(),
+                  ConnectionAbortedError(10053, '你的主机中的软件中止了一个已建立的连接。'), ssl.SSLEOFError(8, 'EOF occurred in violation of protocol')):
+        details = failure_details(error)
+        assert (details['code'], details['again']) == ('model_connection_interrupted', 'soon'), error
+        assert recovery.classify_failure(error) == recovery.TRANSIENT, error
+    # A file that cannot be read is something else.
+    assert failure_details(type('PdfReadError', (Exception,), {})('broken file'))['code'] == 'model_execution_failed'
+
+
 def test_the_learners_own_limit_has_a_name_too():
     from deeptutor.services.llm.spending_limit import SpendingLimitReached
     details = failure_details(SpendingLimitReached())

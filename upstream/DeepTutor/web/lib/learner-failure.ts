@@ -42,6 +42,7 @@ export type LearnerFailureKind =
   | "no_answer"
   /** The model provider was briefly unavailable. */
   | "busy"
+  | "limited"
   /** DeepSteam's own task service did not answer. The model is not at fault. */
   | "service_down"
   /** The turn ended without a complete answer (internal error, budget, card missing). */
@@ -243,6 +244,7 @@ const CODE_KINDS: Record<string, LearnerFailureKind> = {
   authentication_error: "setup_needed",
   // A plain rate limit clears by itself; see `refineKind` for the quota case.
   model_rate_or_quota_limit: "busy",
+  model_limited_for_minutes: "limited",
   // The Host's own names; turns saved by an earlier version still carry them.
   auth: "setup_needed",
   invalid_credential: "setup_needed",
@@ -317,6 +319,7 @@ const SELF_EXPLAINED_KINDS = new Set<LearnerFailureKind>([
   "limit_reached",
   "declined",
   "no_tools",
+  "limited",
   "usage_limit",
   "input_required",
 ]);
@@ -548,6 +551,10 @@ const LEAD: Record<LearnerFailureKind, Pair> = {
   busy: {
     zh: "模型服务这会儿有点忙，这次回复没完成。",
     en: "The model service was busy for a moment, so this reply didn't finish.",
+  },
+  limited: {
+    zh: "模型服务限制了提问的次数，这个账号要再等好几分钟才能继续用。过一会儿再试，或者换一个模型；你的问题已经保留。",
+    en: "The model service limits the number of questions, and this account has to wait for several minutes. Try again after a while, or choose another model; your question is kept.",
   },
   service_down: {
     zh: "负责执行任务的本机服务刚才没有响应，这次回复没完成。",
