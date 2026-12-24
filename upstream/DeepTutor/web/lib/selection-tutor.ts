@@ -137,8 +137,9 @@ function rewriteRangePreferringKatexLatex(selection: Selection): string {
     );
   });
 
+  holder.querySelectorAll("td, th").forEach((cell) => cell.after("\t"));
   holder
-    .querySelectorAll("p, li, h1, h2, h3, h4, h5, h6, tr, pre, blockquote")
+    .querySelectorAll("p, li, h1, h2, h3, h4, h5, h6, tr, pre, blockquote, br")
     .forEach((element) => element.after("\n"));
   return holder.textContent ?? range.toString();
 }

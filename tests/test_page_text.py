@@ -114,7 +114,7 @@ def test_the_title_comes_from_where_the_page_names_it():
     "", " ", "\x00\x01", "<", "<html>", "只有一句话", "<p>" * 3000 + LINE, "<div>" * 1500 + LINE + "</div>" * 1500,
     f'<?xml version="1.0" encoding="gbk"?><html><body><p>{LINE}</p></body></html>',
     f"<html><body><p>{LINE}</p></html><!-- --><table><tr><p>{LINE}", "<table>" * 50 + LINE, "<ul><li>" * 200 + LINE,
-])
+], ids=lambda page: page[:12].encode("unicode_escape").decode())
 def test_a_broken_page_is_read_as_far_as_it_goes(page):
     _, markdown = page_markdown(page)
     assert (LINE in markdown) == (LINE in page)

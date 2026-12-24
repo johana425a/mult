@@ -178,6 +178,7 @@ const OPERAND_REGEX = /[\p{L}\p{N})\]}%‰′]$/u;
 const BLOCK_START = /^(?:[ \t>]|[-*+][ \t]|\d{1,9}[.)][ \t])*/.source;
 const BLOCK_START_REGEX = new RegExp(`${BLOCK_START}$`);
 const HTML_BLOCK_REGEX = new RegExp(`${BLOCK_START}<[A-Za-z/!?]`, "m");
+const ESCAPE_REGEX = /(?<!\\)(?:\\\\)*\\$/;
 const AUTOLINK_REGEX = /^<(?:[A-Za-z][A-Za-z\d+.-]+:[^\s<>]*|[^\s<>@]+@[^\s<>@]+)>$/;
 const HTML_EVENT_ATTR_REGEX = new RegExp(
   String.raw`\s+on[a-z]+\s*=\s*${HTML_ATTR_VALUE}`,
@@ -302,6 +303,8 @@ function escapeUnknownHtmlTags(content: string): string {
     .replace(HTML_LIKE_TAG_REGEX, (match: string, name: string, at: number, text: string) => {
       if (AUTOLINK_REGEX.test(match)) return match;
       const before = text.slice(text.lastIndexOf("\n", at) + 1, at);
+      // `\<T>` is text already, and its backslash would show a sign of the code.
+      if (ESCAPE_REGEX.test(before)) return match;
       const comparison = comparisonText(match, before, hasHtml);
       return ALLOWED_HTML_TAGS.has(name.toLowerCase()) || CHECKBOX_REGEX.test(match)
         ? sanitizeAllowedHtmlTag(comparison ?? match)

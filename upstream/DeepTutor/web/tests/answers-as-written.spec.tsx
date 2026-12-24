@@ -45,6 +45,8 @@ it("shows a tag outside code instead of dropping it", () => {
   expect(shown('Write <input type="text"> here.')).toBe('Write `<input type="text">` here.');
   expect(shown("<select><option>A</option></select>")).toBe("`<select><option>`A`</option></select>`");
   expect(shown("`a`<foo>`b`")).toBe("`a` `<foo>` `b`");
+  // What is escaped is text already.
+  expect(shown("Vec\\<T> and a\\\\<T>")).toBe("Vec\\<T> and a\\\\`<T>`");
   expect(shown("- <input type=\"checkbox\" checked> done")).toBe('- <input type="checkbox" checked> done');
 });
 

@@ -30,7 +30,7 @@ from deeptutor.reading.catalog_models import (
     MaterialRecord,
     SourceKind,
 )
-from deeptutor.reading.catalog_store import ReadingCatalogStore
+from deeptutor.reading.catalog_store import ReadingCatalogStore, name_of_address
 from deeptutor.reading.documents import ingest_document, title_of_its_own
 from deeptutor.reading.extract import OLD_OFFICE, split_markdown_by_headings
 from deeptutor.reading.models import MaterialManifest, OutlineEntry, ReadingError, UnitReference
@@ -241,12 +241,11 @@ class ReadingIngestionService:
         if known:
             material_id = new_material_id()
             content_id = material_id.removeprefix("rm_")
-        fallback_title = title.strip() or (urlparse(normalized).hostname or "Web source")
         return self.catalog.upsert_material(
             content_id=content_id,
             material_id=material_id,
             filename=f"{material_id}.url",
-            title=fallback_title,
+            title=title.strip() or name_of_address(normalized),
             source_kind=source_kind,
             source_url=normalized,
             mime="text/html" if source_kind is SourceKind.WEB else "text/vtt",

@@ -16,6 +16,10 @@ _PLAIN_EXPONENTS = str.maketrans(
 )
 
 
+#: A web page is kept as Markdown, and nobody quotes the addresses of its links.
+LINK_TARGET = re.compile(r"\]\((?:https?:|/api/)[^()\s]*\)")
+
+
 def plain_exponents(text: str) -> str:
     """DeepSteam: "10⁻⁷" as a browser copies it and a model quotes it, "10-7".
 
@@ -43,6 +47,13 @@ def normalized_with_map(value: str) -> tuple[str, list[int]]:
     return "".join(normalized), source_positions
 
 
+def _words_with_map(value: str) -> tuple[str, list[int]]:
+    """Letters and digits alone, each with its place."""
+    value = LINK_TARGET.sub(lambda target: " " * len(target[0]), plain_exponents(value))
+    places = [index for index, character in enumerate(value) if character.isalnum()]
+    return "".join(value[index] for index in places), places
+
+
 def selection_range(text: str, selection: str) -> tuple[int, int] | None:
     if not selection:
         return None
@@ -50,16 +61,14 @@ def selection_range(text: str, selection: str) -> tuple[int, int] | None:
     if exact >= 0:
         return exact, exact + len(selection)
 
-    normalized_text, positions = normalized_with_map(text)
-    normalized_selection, _ = normalized_with_map(selection)
-    if not normalized_selection:
-        return None
-    found = normalized_text.find(normalized_selection)
-    if found < 0 or found + len(normalized_selection) > len(positions):
-        return None
-    start = positions[found]
-    end = positions[found + len(normalized_selection) - 1] + 1
-    return start, end
+    # At last as a web page shows it, without the signs of its Markdown.
+    for reduced in (normalized_with_map, _words_with_map):
+        reduced_text, positions = reduced(text)
+        wanted, _ = reduced(selection)
+        found = reduced_text.find(wanted) if wanted else -1
+        if found >= 0:
+            return positions[found], positions[found + len(wanted) - 1] + 1
+    return None
 
 
 _LINE_NUMBER = re.compile(r"^[ \t]*\d{1,4}[ \t]*$", re.MULTILINE)

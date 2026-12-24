@@ -11,6 +11,7 @@ import {
   MIN_LINE_WIDTH,
   normaliseReaderDisplayPreferences,
   readerDisplayShortcut,
+  readerPaper,
 } from "../lib/reading-display-preferences";
 
 const reader = readFileSync("components/reading/TextUnitView.tsx", "utf8");
@@ -74,6 +75,28 @@ test("stored preferences are bounded and malformed values fall back", () => {
       spreadMode: "none",
     },
   );
+});
+
+function brightness(colour: string): number {
+  const [red, green, blue] = [1, 3, 5].map((at) => {
+    const part = parseInt(colour.slice(at, at + 2), 16) / 255;
+    return part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+}
+
+test("everything on a paper of its own can be read, whatever theme the app has", () => {
+  assert.equal(readerPaper("auto"), null);
+  for (const theme of ["sepia", "night"] as const) {
+    const paper = readerPaper(theme)! as unknown as Record<string, string>;
+    for (const ink of ["color", "accent", "--foreground", "--muted-foreground", "--primary", "--destructive"]) {
+      for (const ground of ["background", "--card", "--muted"]) {
+        const [light, dark] = [brightness(paper[ink]), brightness(paper[ground])].sort((a, b) => b - a);
+        const contrast = (light + 0.05) / (dark + 0.05);
+        assert.ok(contrast >= 4.5, `${ink} on ${ground} of ${theme}: ${contrast.toFixed(1)}`);
+      }
+    }
+  }
 });
 
 test("keyboard zoom is handled only while the reader is active", () => {
@@ -157,4 +180,24 @@ test("the reader states its position once", () => {
   assert.doesNotMatch(view, /of \{\{total\}\}/);
   assert.match(view, /Previous \{\{unit\}\}/);
   assert.match(view, /Next \{\{unit\}\}/);
+});
+
+test("every part of a web page is measured from the size chosen in the reader", () => {
+  const css = readFileSync("app/globals.css", "utf8");
+  const rules = [...css.matchAll(/^([.[][^{}]*)\{([^{}]*)\}/gm)].map(([, selector, body]) => ({
+    selector: selector.trim(),
+    body,
+  }));
+  const fixed = rules
+    .filter(({ selector, body }) =>
+      /^\.(prose|md-renderer) /.test(selector) && /text-(xs|sm|base|lg|\dxl|xl)\b|size: [\d.]+rem/.test(body))
+    // The reader's pages give inline code a class of its own.
+    .map(({ selector }) => selector.split(" ")[1])
+    .filter((part) => !part.startsWith("code:"));
+  assert.ok(fixed.includes("h1") && fixed.includes(".md-code-block__code"));
+  const measured = rules
+    .filter(({ selector, body }) =>
+      selector.startsWith("[data-reader-unit] .md-renderer.prose ") && /size: [\d.]+em/.test(body))
+    .flatMap(({ selector }) => selector.split(".prose ")[1].match(/[.\w][\w-]*/g) ?? []);
+  assert.deepEqual(fixed.filter((part) => !measured.includes(part)), []);
 });

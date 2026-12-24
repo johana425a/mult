@@ -45,6 +45,7 @@ from deeptutor.capabilities.reading.tools import (
     WORKSPACE_KWARG,
 )
 from deeptutor.core.context import UnifiedContext
+from deeptutor.reading._grounding import selection_range
 from deeptutor.reading.page_words import without_pictures
 from deeptutor.runtime.stream_bus import StreamBus
 
@@ -530,9 +531,8 @@ class ReadingCapability:
             return ""
         start = 0
         selection = str(viewport.get("selection") or "").strip()
-        if len(text) > PAGE_TEXT_CHARS and selection:
-            start = max(0, min(text.find(selection) - PAGE_TEXT_CHARS // 3,
-                               len(text) - PAGE_TEXT_CHARS))
+        if len(text) > PAGE_TEXT_CHARS and (place := selection_range(text, selection)):
+            start = max(0, min(place[0] - PAGE_TEXT_CHARS // 3, len(text) - PAGE_TEXT_CHARS))
         shown = text[start : start + PAGE_TEXT_CHARS]
         rest = str(own.get("page_cut") or "") if len(shown) < len(text) else ""
         return "\n".join(filter(None, [

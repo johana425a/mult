@@ -40,7 +40,7 @@ import re
 import socket
 import time
 from typing import Any
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import unquote, urljoin, urlsplit
 from urllib.request import getproxies
 
 import httpx
@@ -140,6 +140,8 @@ async def fetch_url_as_markdown(
         # A large page takes half a second, and nothing else would answer meanwhile.
         title, body = await asyncio.to_thread(_extract_readable, raw, final_url, plain=plain)
         refuse_a_page_without_text(title, body, final_url)
+        if plain:
+            title = Path(unquote(urlsplit(final_url).path)).name
     except NotAPage as exc:
         return _nothing(exc)
     except Exception as exc:  # pragma: no cover — defensive

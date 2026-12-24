@@ -92,6 +92,14 @@ class TheTextOnScreen(unittest.TestCase):
         self.assertIn("read_material", text.split("</page_text>")[1])
         self.assertLess(len(text), PAGE_TEXT_CHARS + 600)
 
+    def test_a_passage_selected_on_a_web_page_is_found_in_its_markdown(self):
+        filler = "别的内容。" * PAGE_TEXT_CHARS
+        page = f"{filler}\n\n米氏常数是[反应速率](https://x.test/v)达到**最大速率一半**时的\\[S]。\n\n{filler}"
+        material = self.units(page, content_format="web_markdown")
+        text, _ = self.block(material, locator=1, selection="反应速率达到最大速率一半时的[S]")
+        self.assertIn("**最大速率一半**", text)
+        self.assertNotIn("最大速率一半", self.block(material, locator=1, selection="页面上没有的话")[0])
+
     def test_a_pdf_page_is_taken_from_its_text_layer_without_a_full_reading(self):
         import pymupdf
 

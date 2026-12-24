@@ -132,6 +132,31 @@ def test_a_page_is_read_as_a_page(site, library):
     assert "反应速率达到最大速率一半" in library.words(record)
 
 
+def test_a_text_is_called_like_its_file(site, library):
+    site.pages["/notes/%E9%85%B6.txt"] = ("text/plain; charset=utf-8", "米氏常数与酶的浓度无关。")
+    assert library.bring(site.address + "/notes/%E9%85%B6.txt").title == "酶.txt"
+
+
+def test_a_collection_is_called_like_its_first_page(site, library):
+    """Every collection made from an address kept the name of the website."""
+    site.pages["/second"] = PAGE.replace("酶动力学", "糖酵解")
+    pages = [library.service.queue_url(site.address + path) for path in ("/page", "/second")]
+    ids = [page.material_id for page in pages]
+    unnamed = library.catalog.create_workspace(pages[0].title, ids).workspace_id
+    named = library.catalog.create_workspace("期末复习", ids).workspace_id
+    title = lambda collection: library.catalog.get_workspace(collection).title  # noqa: E731
+    library.bring(site.address + "/second")
+    assert title(unnamed) == pages[0].title == "127.0.0.1"
+    library.bring(site.address + "/page")
+    assert title(unnamed) == "酶动力学" and title(named) == "期末复习"
+    # It is asked for anew, and has no title for a while.
+    library.catalog.upsert_material(
+        content_id=pages[0].content_id, material_id=ids[0], filename="page.url", title="127.0.0.1",
+        source_kind=SourceKind.WEB, source_url=pages[0].source_url,
+    )
+    assert title(unnamed) == "酶动力学"
+
+
 def test_the_address_of_a_pdf_brings_the_pdf(site, library):
     site.pages["/moved"] = "->/lecture.pdf"
     record = library.bring(site.address + "/moved")

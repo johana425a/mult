@@ -1,7 +1,7 @@
 import React from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { AddMaterialsDialog } from "@/components/reading/library/AddMaterialsDialog";
+import { AddMaterialsDialog, type PendingItem } from "@/components/reading/library/AddMaterialsDialog";
 import { readingFailureMessage } from "@/lib/reading-failure";
 
 const ADDRESS = "https://example.org/enzymes";
@@ -31,9 +31,9 @@ vi.mock("@/lib/reading-workspace-api", () => ({
   readingContentId: vi.fn(),
 }));
 
-function addAddress() {
+function addAddress(before: PendingItem[] = []) {
   const onDone = vi.fn();
-  render(<AddMaterialsDialog mode="create" onClose={vi.fn()} onDone={onDone} />);
+  render(<AddMaterialsDialog mode="create" onClose={vi.fn()} onDone={onDone} initialItems={before} />);
   const field = screen.getByPlaceholderText(/paste a link/);
   fireEvent.change(field, { target: { value: ADDRESS } });
   fireEvent.keyDown(field, { key: "Enter" });
@@ -64,6 +64,45 @@ describe("an address that is in the library already", () => {
     expect(mock.importUrls).toHaveBeenCalledWith(
       expect.objectContaining({ urls: [ADDRESS], reuse: false }),
     );
+  });
+});
+
+describe("a new collection without a name of its own", () => {
+  const create = async (onDone: ReturnType<typeof vi.fn>) => {
+    fireEvent.click(screen.getByRole("button", { name: "Create and start reading" }));
+    await waitFor(() => expect(onDone).toHaveBeenCalled());
+  };
+
+  it("is called like the page, which nobody has read yet", async () => {
+    const onDone = addAddress();
+    fireEvent.click(await screen.findByText("Add a separate copy instead"));
+    await create(onDone);
+    expect(mock.importUrls.mock.lastCall![0].workspace_title).toBeUndefined();
+  });
+
+  it("is called like the page that the library has already", async () => {
+    const onDone = addAddress();
+    await screen.findByText("Add a separate copy instead");
+    await create(onDone);
+    expect(mock.create.mock.lastCall![0].title).toBe("酶");
+  });
+
+  it("has the whole title of the first material", async () => {
+    const onDone = addAddress([{
+      key: "library:m9", kind: "library", label: "3.2 酶的动力学", decision: "reuse",
+      material: { material_id: "m9", title: "3.2 酶的动力学" } as PendingItem["material"],
+    }]);
+    await screen.findByText("Add a separate copy instead");
+    await create(onDone);
+    expect(mock.create.mock.lastCall![0].title).toBe("3.2 酶的动力学");
+  });
+
+  it("keeps the name that the learner gave it", async () => {
+    const onDone = addAddress();
+    fireEvent.change(screen.getByPlaceholderText(/taken from the first material/), { target: { value: "期末" } });
+    fireEvent.click(await screen.findByText("Add a separate copy instead"));
+    await create(onDone);
+    expect(mock.importUrls.mock.lastCall![0].workspace_title).toBe("期末");
   });
 });
 

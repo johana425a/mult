@@ -213,6 +213,27 @@ it("overrides a publisher's explicit paragraph and span ink and font", async () 
     .toMatchObject({ fontSize: 17, readerTheme: "auto", spreadMode: "none" });
 });
 
+it("keeps raised signs raised, and leaves nothing pale on the paper of the night", async () => {
+  publisherParagraph = document.createElement("p");
+  publisherParagraph.innerHTML =
+    '约 10<sup>-7</sup><h2 style="color: #003366">标题</h2><table><tr><td style="background-color: #fff; color: #000">格</td></tr></table><b>粗</b>';
+  document.body.appendChild(publisherParagraph);
+  themeStyle = document.createElement("style");
+  document.head.appendChild(themeStyle);
+  fixture.rendition.themes.registerCss.mockImplementation((_name, css) => {
+    themeStyle!.textContent = css;
+  });
+  localStorage.setItem("dt.reader.textPreferences", JSON.stringify({ readerTheme: "night" }));
+  render(<EpubDocumentView materialId="book" unitCount={1} unitRefs={[]} annotations={[]}
+    jump={null} onSelection={() => undefined} />);
+  const styleOf = (tag: string) => getComputedStyle(publisherParagraph!.querySelector(tag)!);
+  await waitFor(() => expect(styleOf("h2").color).toBe("rgb(232, 229, 223)"));
+  expect(styleOf("sup").verticalAlign).not.toBe("baseline");
+  expect(styleOf("b").verticalAlign).toBe("baseline");
+  expect(styleOf("td").color).toBe("rgb(232, 229, 223)");
+  expect(styleOf("td").backgroundColor).toBe("rgba(0, 0, 0, 0)");
+});
+
 it("drops a previous book's pending CFI before the next book relayout", async () => {
   const onSelection = () => undefined;
   const props = {

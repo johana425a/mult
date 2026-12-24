@@ -107,6 +107,13 @@ class PdfPageText(unittest.TestCase):
                 self.assertEqual(_find_quote_span(text, selector), (start, end))
                 self.assertEqual(_find_all_quote_spans(text, selector), [(start, end)])
 
+    def test_a_formula_is_found_without_its_lowered_numbers(self) -> None:
+        text = '溶液里有 SO₄²⁻ 和 Ca2+。'
+        for quote in ('SO42- 和 Ca2+', 'SO42− 和 Ca2+', 'SO₄²⁻ 和 Ca2+'):
+            with self.subTest(quote):
+                self.assertEqual(text[slice(*selection_range(text, quote))], 'SO₄²⁻ 和 Ca2+')
+                self.assertIn(evidence_key(quote), evidence_key(text))
+
 
 if __name__ == '__main__':
     unittest.main()

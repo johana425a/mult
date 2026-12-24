@@ -32,6 +32,7 @@ import {
   MIN_FONT_SIZE,
   loadReaderDisplayPreferences,
   readerDisplayShortcut,
+  readerPaper,
   saveReaderDisplayPreferences,
   type EpubSpreadMode,
   type ReaderDisplayPreferences,
@@ -56,6 +57,7 @@ import {
 import { collapsedLineBreaks } from "@/lib/reading-line-breaks";
 import { readingViewNotes } from "@/lib/reading-notes";
 import { toRecogitoTextAnnotation } from "@/lib/reading-w3c-annotations";
+import { textFromDomSelection } from "@/lib/selection-tutor";
 import type { JumpRequest, SelectionPayload } from "./PdfDocumentView";
 import { PreferenceButton, ReaderDisplayControls } from "./ReaderDisplayControls";
 
@@ -71,6 +73,9 @@ const COLOR_INK: Record<string, string> = {
   pink: "250 161 199",
   purple: "199 174 250",
 };
+
+/** What one mark may hold (MAX_TEXT_SELECTOR_CHARS of the service). */
+const MAX_MARK_CHARS = 2000;
 
 export interface TextUnitViewProps {
   materialId: string;
@@ -118,7 +123,7 @@ export function TextUnitView({
   const { t } = useTranslation();
   const readerRootRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const articleRef = useRef<HTMLElement | null>(null);
+  const textRef = useRef<HTMLDivElement | null>(null);
   const textSelectorToolsRef = useRef<{
     rangeToSelector: (
       range: Range,
@@ -200,6 +205,9 @@ export function TextUnitView({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [changeFontSize, fontSize, resetPreferences]);
+  // A web page gets its formulas and code blocks one after the other. A mark is a place
+  // in the text on the page, so the marks and headings follow each time it changes.
+  const [shownText, setShownText] = useState("");
   const headingsChangeRef = useRef(onHeadingsChange);
   const activeHeadingChangeRef = useRef(onActiveHeadingChange);
 
@@ -284,7 +292,17 @@ export function TextUnitView({
   }, [jump, unitCount]);
 
   useEffect(() => {
-    const article = articleRef.current;
+    const article = textRef.current;
+    if (!article || loading || error) return;
+    const read = () => setShownText(article.textContent ?? "");
+    read();
+    const observer = new MutationObserver(read);
+    observer.observe(article, { childList: true, characterData: true, subtree: true });
+    return () => observer.disconnect();
+  }, [error, loading]);
+
+  useEffect(() => {
+    const article = textRef.current;
     if (!article || loading || error) return;
     let cancelled = false;
     let annotator: { destroy: () => void } | null = null;
@@ -324,9 +342,7 @@ export function TextUnitView({
         annotator = instance;
         const rows = annotations
           .filter((annotation) => annotation.locator === locator)
-          .map((annotation) =>
-            toRecogitoTextAnnotation(annotation, article.textContent ?? ""),
-          )
+          .map((annotation) => toRecogitoTextAnnotation(annotation, shownText))
           .filter((annotation) => annotation !== null);
         instance.setAnnotations(rows);
         instance.on("clickAnnotation", (selected) => {
@@ -360,7 +376,7 @@ export function TextUnitView({
     loading,
     locator,
     onAnnotationClick,
-    text,
+    shownText,
   ]);
 
   const pageHeadings = useMemo(() => {
@@ -372,7 +388,7 @@ export function TextUnitView({
 
   useEffect(() => {
     if (!isWebMarkdown) return;
-    const article = articleRef.current;
+    const article = textRef.current;
     if (!article || loading || error) return;
     article
       .querySelectorAll<HTMLElement>("h1,h2,h3,h4,h5,h6")
@@ -382,7 +398,7 @@ export function TextUnitView({
         element.id = heading.id;
         element.dataset.readerHeadingId = heading.id;
       });
-  }, [error, isWebMarkdown, loading, pageHeadings]);
+  }, [error, isWebMarkdown, loading, pageHeadings, shownText]);
 
   useEffect(() => {
     headingsChangeRef.current?.(pageHeadings);
@@ -431,17 +447,18 @@ export function TextUnitView({
     const range = selection.getRangeAt(0);
     if (
       !text.trim() ||
-      !articleRef.current?.contains(range.commonAncestorContainer)
+      !textRef.current?.contains(range.commonAncestorContainer)
     ) {
       onSelection(null);
       return;
     }
     const tools = textSelectorToolsRef.current;
-    const selector = tools?.rangeToSelector(range, articleRef.current);
-    const quote =
-      selector && selector.quote.length <= 2000
-        ? selector.quote
-        : cleanQuote(selection.toString());
+    const found = tools?.rangeToSelector(range, textRef.current);
+    const context = tools?.getQuoteContext(range, textRef.current);
+    const exact = found?.quote.slice(0, MAX_MARK_CHARS) ?? "";
+    const quote = isWebMarkdown
+      ? textFromDomSelection(selection).slice(0, MAX_MARK_CHARS)
+      : exact || cleanQuote(selection.toString());
     if (!quote) {
       onSelection(null);
       return;
@@ -454,17 +471,19 @@ export function TextUnitView({
       // No geometry: a reflowing text view has none worth storing.
       rects: [],
       selectors:
-        selector && selector.quote === quote
+        found && exact.trim()
           ? [
               {
                 type: "TextQuoteSelector",
-                exact: selector.quote,
-                ...tools?.getQuoteContext(range, articleRef.current),
+                exact,
+                prefix: context?.prefix ?? "",
+                // Of a longer passage its beginning is marked, and its rest follows.
+                suffix: found.quote.slice(MAX_MARK_CHARS).slice(0, 10) || (context?.suffix ?? ""),
               },
               {
                 type: "TextPositionSelector",
-                start: selector.start,
-                end: selector.end,
+                start: found.start,
+                end: found.start + exact.length,
               },
             ]
           : [],
@@ -472,7 +491,7 @@ export function TextUnitView({
         ? { x: last.left + last.width / 2, y: last.top }
         : { x: 0, y: 0 },
     });
-  }, [locator, onSelection, text]);
+  }, [isWebMarkdown, locator, onSelection, text]);
 
   const canPrev = locator > 1;
   const canNext = locator < unitCount;
@@ -486,15 +505,11 @@ export function TextUnitView({
       }
       className="flex h-full flex-col"
       style={
-        readerTheme === "sepia"
-          ? { background: "#f4ecd8", color: "#473c2c" }
-          : readerTheme === "night"
-            ? { background: "#16181d", color: "#e8e5df" }
-            // A desk, not a page — the page is the article below, the same
-            // relationship a scrolled PDF already has between its grey field
-            // and the white sheets on it. Sepia and Night are whole-surface
-            // paper by design, so they keep painting edge to edge.
-            : { background: "var(--secondary)" }
+        // A desk, not a page — the page is the article below, the same
+        // relationship a scrolled PDF already has between its grey field
+        // and the white sheets on it. Sepia and Night are whole-surface
+        // paper by design, so they keep painting edge to edge.
+        readerPaper(readerTheme) ?? { background: "var(--secondary)" }
       }
     >
       {/* Display controls on the left, position on the right.
@@ -562,7 +577,6 @@ export function TextUnitView({
             </p>
           )}
           <article
-            ref={articleRef}
             // The sheet. Text used to run edge to edge on the same white as
             // everything around it, so the chosen line width was invisible and
             // the reading column had no boundary to sit inside — four white
@@ -592,6 +606,10 @@ export function TextUnitView({
               color: readerTheme === "auto" ? "var(--foreground)" : "inherit",
             }}
           >
+            {/* The marks are drawn on this element, by a library that puts a class of
+                its own on it. React writes a changed class anew, so with another paper
+                or typeface that one was lost, and every mark with it: no class here. */}
+            <div ref={textRef}>
             {!text.trim() ? (
               <span className="text-[var(--muted-foreground)]">
                 {t("This section has no extractable text.")}
@@ -616,6 +634,7 @@ export function TextUnitView({
                 materialId={materialId}
               />
             )}
+            </div>
             </article>
             {fallbackMedia.length > 0 && (
               <div

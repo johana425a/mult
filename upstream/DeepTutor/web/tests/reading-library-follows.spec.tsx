@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { MaterialLibraryPage } from "@/components/reading/library/MaterialLibrary";
@@ -6,7 +6,7 @@ import { ReadingLibraryPage } from "@/components/reading/library/ReadingLibrary"
 import { initI18n } from "@/i18n/init";
 
 initI18n("en");
-const mock = vi.hoisted(() => ({ library: vi.fn(), router: { push: vi.fn(), replace: vi.fn() } }));
+const mock = vi.hoisted(() => ({ library: vi.fn(), remove: vi.fn(), router: { push: vi.fn(), replace: vi.fn() } }));
 vi.mock("next/navigation", () => ({
   useRouter: () => mock.router,
   usePathname: () => "/learning/reading",
@@ -15,6 +15,10 @@ vi.mock("next/navigation", () => ({
 vi.mock("@/lib/learning-library", async (original) => ({
   ...(await original<typeof import("@/lib/learning-library")>()),
   learningLibrary: mock.library,
+}));
+vi.mock("@/lib/reading-workspace-api", async (original) => ({
+  ...(await original<typeof import("@/lib/reading-workspace-api")>()),
+  deleteReadingMaterial: mock.remove,
 }));
 
 const lecture = {
@@ -112,4 +116,21 @@ it("finds a collection by what is in it, without asking again", async () => {
   await after(200);
   expect(screen.queryByText("Biochemistry")).toBeNull();
   expect(mock.library).toHaveBeenCalledTimes(asked);
+});
+
+it("lets go of an address that never can be read", async () => {
+  mock.remove.mockImplementation(async () => { shown = { ...lecture, status: "ready" }; });
+  shown = {
+    ...lecture, status: "failed", title: "example.org", source_kind: "web",
+    source_url: "https://example.org/gone", error_code: "web_page_gone", content_workspace_id: "w7",
+  };
+  render(<ReadingLibraryPage />);
+  await after(200);
+  const notice = screen.getByText(/example.org\/gone could not be prepared/).parentElement!;
+  fireEvent.click(within(notice).getByRole("button", { name: "Remove" }));
+  expect(screen.getByText("“example.org/gone” and its annotations will be deleted.")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+  await after(200);
+  expect(mock.remove).toHaveBeenCalledWith("m1", "w7");
+  expect(screen.queryByText(/could not be prepared/)).toBeNull();
 });

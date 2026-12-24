@@ -47,6 +47,7 @@ import {
   useCourseScope,
 } from "@/components/courses/CourseScope";
 
+import { DeleteMaterialDialog } from "./DeleteMaterialDialog";
 import { FolderDialog } from "./FolderDialog";
 import { FolderGlyph } from "./FolderGlyph";
 import { LibraryShell } from "./LibraryShell";
@@ -243,7 +244,7 @@ export function ReadingLibraryPage() {
         <UnsettledRow
           key={libraryItemKey(material, material.material_id)}
           material={material}
-          onRetried={() => void refresh()}
+          onChanged={refresh}
         />
       ))}
 
@@ -480,13 +481,14 @@ function FolderTile({
 
 function UnsettledRow({
   material,
-  onRetried,
+  onChanged,
 }: {
   material: ReadingLibraryMaterial;
-  onRetried: () => void;
+  onChanged: () => Promise<void>;
 }) {
   const { t } = useTranslation();
   const [retrying, setRetrying] = useState(false);
+  const [removing, setRemoving] = useState(false);
   const failed = material.status === "failed";
   const reason = failed ? readingFailureMessage(material, t) : "";
   // A page has no title before it has been read.
@@ -527,20 +529,40 @@ function UnsettledRow({
         </>
       )}
       {failed && (
-        <button
-          type="button"
-          disabled={retrying}
-          onClick={() => {
-            setRetrying(true);
-            void doneOrTold(async () => {
-              await retryReadingMaterial(material.material_id, material.content_workspace_id ?? "");
-              onRetried();
-            }).then(() => setRetrying(false));
+        <>
+          {/* Some never can be read: without this the notice stayed here for good. */}
+          <button
+            type="button"
+            onClick={() => setRemoving(true)}
+            className="shrink-0 text-[11px] text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
+          >
+            {t("Remove")}
+          </button>
+          <button
+            type="button"
+            disabled={retrying}
+            onClick={() => {
+              setRetrying(true);
+              void doneOrTold(async () => {
+                await retryReadingMaterial(material.material_id, material.content_workspace_id ?? "");
+                await onChanged();
+              }).then(() => setRetrying(false));
+            }}
+            className="shrink-0 text-[11px] font-semibold text-[var(--primary)] disabled:opacity-50"
+          >
+            {retrying ? t("Retrying…") : t("Retry")}
+          </button>
+        </>
+      )}
+      {removing && (
+        <DeleteMaterialDialog
+          material={material}
+          onClose={() => setRemoving(false)}
+          onDeleted={async () => {
+            setRemoving(false);
+            await onChanged();
           }}
-          className="shrink-0 text-[11px] font-semibold text-[var(--primary)] disabled:opacity-50"
-        >
-          {retrying ? t("Retrying…") : t("Retry")}
-        </button>
+        />
       )}
     </div>
   );

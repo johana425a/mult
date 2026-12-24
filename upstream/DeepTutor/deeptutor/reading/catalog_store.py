@@ -15,6 +15,7 @@ import sqlite3
 import threading
 import time
 from typing import Iterator, Sequence
+from urllib.parse import urlsplit
 import uuid
 
 from deeptutor.reading.catalog_models import (
@@ -39,6 +40,11 @@ def _value(value: str | Enum) -> str:
 
 def _new_id(prefix: str) -> str:
     return f"{prefix}_{uuid.uuid4().hex}"
+
+
+def name_of_address(url: str) -> str:
+    """What a page is called before it has been read."""
+    return urlsplit(url).hostname or "Web source"
 
 
 def _page(limit: int | None, offset: int) -> tuple[int, int]:
@@ -312,6 +318,7 @@ class ReadingCatalogStore:
         resolved_progress = 100 if status_value == "ready" else max(0, min(progress or 0, 99))
         now = time.time()
         with self._lock, self._connect() as conn:
+            self._name_collections(conn, resolved_id, title.strip())
             conn.execute(
                 """
                 INSERT INTO reading_materials (
@@ -358,6 +365,25 @@ class ReadingCatalogStore:
         if row is None:  # pragma: no cover
             raise ReadingError("material could not be stored")
         return self._material(row)
+
+    @staticmethod
+    def _name_collections(conn: sqlite3.Connection, material_id: str, title: str) -> None:
+        """Give collections named after an address the title of what was found there.
+
+        A page that is to be read has no title yet. A collection that begins with one
+        was called like its website, and so were all others from the same website.
+        """
+        before = conn.execute(
+            "SELECT title, source_url FROM reading_materials WHERE material_id = ?", (material_id,)
+        ).fetchone()
+        if not title or before is None or before["title"] != name_of_address(before["source_url"]):
+            return
+        conn.execute(
+            """UPDATE reading_workspaces SET title = ? WHERE title = ? AND workspace_id IN (
+                   SELECT workspace_id FROM reading_workspace_materials
+                   WHERE material_id = ? AND tab_order = 0)""",
+            (title[:300], before["title"], material_id),
+        )
 
     def register_manifest(self, manifest) -> MaterialRecord:
         """Register an existing ReadingStore manifest without re-extracting it."""

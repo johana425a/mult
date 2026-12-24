@@ -11,6 +11,49 @@ export interface ReaderDisplayPreferences {
   spreadMode: EpubSpreadMode;
 }
 
+/**
+ * A paper brings all of its colours, under the names of those of the app: a heading, a
+ * table or a link on it would otherwise take the ink of the app, as pale as the paper.
+ */
+const PAPERS: Record<Exclude<ReaderTheme, "auto">, Record<`--${string}`, string>> = {
+  sepia: {
+    "--background": "#f4ecd8",
+    "--foreground": "#473c2c",
+    "--card": "#faf5e8",
+    "--muted": "#e8dec7",
+    "--muted-foreground": "#66583f",
+    "--border": "#d6c9ac",
+    "--primary": "#8a4318",
+    "--destructive": "#9c2f24",
+    "--reader-mark-blend": "multiply",
+    "--reader-mark-strength": "1",
+  },
+  night: {
+    "--background": "#16181d",
+    "--foreground": "#e8e5df",
+    "--card": "#1d2027",
+    "--muted": "#282c34",
+    "--muted-foreground": "#aeaaa2",
+    "--border": "#3a3f49",
+    "--primary": "#e6a273",
+    "--destructive": "#f08a80",
+    "--reader-mark-blend": "screen",
+    "--reader-mark-strength": "0.55",
+  },
+};
+
+/** What a reading surface wears, or null where it follows the theme of the app. */
+export function readerPaper(theme: ReaderTheme) {
+  if (theme === "auto") return null;
+  const colours = PAPERS[theme];
+  return {
+    ...colours,
+    background: colours["--background"],
+    color: colours["--foreground"],
+    accent: colours["--primary"],
+  };
+}
+
 export const DEFAULT_FONT_SIZE = 17;
 export const MIN_FONT_SIZE = 12;
 export const MAX_FONT_SIZE = 28;

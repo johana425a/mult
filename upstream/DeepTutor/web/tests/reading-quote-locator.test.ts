@@ -26,6 +26,13 @@ test("the plain form of the same quote is still found", () => {
   assert.equal(found("Kd = 3.2 × 10-8 mol/L"), "Kd = 3.2 × 10−8 mol/L");
 });
 
+test("a formula with lowered numbers is found where they are plain ones", () => {
+  const page = ["反应生成 H", "2", "SO", "4", "，而 SO₄²⁻ 不变。"];
+  const range = findQuoteRange(page, "生成 H₂SO₄");
+  assert.deepEqual([range?.start.segment, range?.end.segment], [0, 3]);
+  assert.equal(findQuoteRange(page, "SO42-")?.start.segment, 4);
+});
+
 test("another number is not taken for the exponent", () => {
   assert.equal(found("每毫升 10⁷ 个细胞"), null);
 });

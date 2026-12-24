@@ -1508,6 +1508,31 @@ a[href^="#dt-locator-"]:hover {
   background: transparent;
 }
 
+/* A web page in the Reader has the size and the typeface chosen there. Everything in
+   it is measured from that size: the shared text styles name fixed ones. */
+[data-reader-unit] .md-renderer.prose {
+  font-family: inherit;
+  font-size: inherit;
+}
+[data-reader-unit] .md-renderer.prose h1 {
+  font-size: 1.5em;
+}
+[data-reader-unit] .md-renderer.prose h2 {
+  font-size: 1.25em;
+}
+[data-reader-unit] .md-renderer.prose h3 {
+  font-size: 1.125em;
+}
+[data-reader-unit] .md-renderer.prose h4 {
+  font-size: 1em;
+}
+[data-reader-unit] .md-renderer.prose :is(h5, h6, table, figcaption, .footnotes, .md-inline-code) {
+  font-size: 0.875em;
+}
+[data-reader-unit] .md-renderer.prose .md-code-block__code {
+  font-size: 0.875em !important;
+}
+
 /* Recogito Text Annotator's required overlay styles, scoped to the Reader.
    The package's global stylesheet also changes html/body overscroll and every
    selection in the app, so importing it would leak reader behaviour into chat.
@@ -1530,7 +1555,14 @@ a[href^="#dt-locator-"]:hover {
   overflow: hidden;
   pointer-events: none;
   user-select: none;
-  mix-blend-mode: multiply;
+  /* On a dark ground a multiplied mark is as dark as the ground: there it is light. */
+  mix-blend-mode: var(--reader-mark-blend, multiply);
+  opacity: var(--reader-mark-strength, 1);
+}
+
+.dark {
+  --reader-mark-blend: screen;
+  --reader-mark-strength: 0.55;
 }
 
 .dt-reader-scroll .r6o-annotatable .r6o-span-highlight-layer.hidden {

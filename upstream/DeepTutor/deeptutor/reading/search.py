@@ -24,7 +24,7 @@ import re
 import unicodedata
 from typing import Iterable, Literal, Sequence
 
-from deeptutor.reading._grounding import plain_exponents
+from deeptutor.reading._grounding import LINK_TARGET, plain_exponents
 from deeptutor.reading.models import SearchHit
 
 MatchMode = Literal["exact", "normalised", "terms"]
@@ -39,8 +39,6 @@ _WS_RUN = re.compile(r"\s+")
 _SOFT_PUNCT = re.compile(
     r"[*\\~$|‘’“”–—\-_'\"`,\uff0c\u3001;\uff1b:\uff1a.\u3002!\uff01?\uff1f()\uff08\uff09\[\]\u3010\u3011]"
 )
-# A web page is kept as Markdown, and nobody quotes the addresses of its links.
-_LINK_TARGET = re.compile(r"\]\((?:https?:|/api/)[^()\s]*\)")
 # ``\w`` is Unicode-aware for str patterns, so this keeps CJK together too.
 _TERM_SPLIT = re.compile(r"\W+", re.UNICODE)
 # Terms this short carry no signal in the ranking fallback (English stop-ish
@@ -85,7 +83,7 @@ class SearchResult:
 
 def normalise(text: str) -> str:
     """Collapse whitespace and soften punctuation for tolerant comparison."""
-    words = _LINK_TARGET.sub("]", plain_exponents(text or ""))
+    words = LINK_TARGET.sub("]", plain_exponents(text or ""))
     return _WS_RUN.sub(" ", _SOFT_PUNCT.sub("", words)).strip().lower()
 
 

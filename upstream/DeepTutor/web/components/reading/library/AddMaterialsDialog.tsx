@@ -83,6 +83,14 @@ export function pendingFiles(files: File[], before = 0): PendingItem[] {
   }));
 }
 
+/** What a new collection is called whose name was left open, "taken from the first material".
+ *  A page has no title before it has been read: then the service names the collection. */
+function nameFrom({ decision, file, label, match, url }: PendingItem): string | undefined {
+  if (decision === "reuse" && match?.material) return match.material.title;
+  if (url) return undefined;
+  return file ? label.replace(/\.[^.]+$/, "") : label;
+}
+
 /** The same files in another library: what is known there about them is asked again. */
 function forAnotherPlace(items: PendingItem[]): PendingItem[] {
   return items
@@ -168,14 +176,12 @@ export function AddMaterialsDialog({
       setWorking(true);
       setError("");
       try {
-        const label = url.replace(/^https?:\/\//, "").slice(0, 80);
         const imported =
           mode === "add" && workspaceId
             ? await importReadingUrls({ urls: [url], workspace_id: workspaceId })
             : await importReadingUrls({
                 urls: [url],
-                workspace_title:
-                  mode === "create" && title.trim() ? title.trim() : label,
+                workspace_title: title.trim() || undefined,
               });
         const workspace = imported.workspace;
         onDone({ workspace });
@@ -346,8 +352,7 @@ export function AddMaterialsDialog({
       );
       let workspace: ReadingWorkspace | undefined;
       if (mode === "create") {
-        const name =
-          title.trim() || usable[0].label.replace(/\.[^.]+$/, "").slice(0, 80);
+        const name = title.trim() || nameFrom(usable[0])?.slice(0, 80);
         if (urlsToImport.length) {
           const imported = await importReadingUrls({
             urls: urlsToImport,
@@ -363,7 +368,7 @@ export function AddMaterialsDialog({
           }
         } else {
           workspace = await createReadingWorkspace({
-            title: name,
+            title: name ?? "",
             material_ids: materialIds,
           });
         }
@@ -388,7 +393,6 @@ export function AddMaterialsDialog({
         // so a plain upload of links makes one named after the first link.
         await importReadingUrls({
           urls: urlsToImport,
-          workspace_title: usable[0].label.slice(0, 80),
           reuse,
         });
       }

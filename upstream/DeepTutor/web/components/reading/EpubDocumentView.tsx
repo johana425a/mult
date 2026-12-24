@@ -24,6 +24,7 @@ import { extractEpubHeadings, type ReaderHeading } from "@/lib/reading-outline";
 import {
   DEFAULT_READER_DISPLAY_PREFERENCES,
   loadReaderDisplayPreferences,
+  readerPaper,
   saveReaderDisplayPreferences,
   type ReaderDisplayPreferences,
 } from "@/lib/reading-display-preferences";
@@ -107,6 +108,13 @@ const HIGHLIGHT_COLORS: Record<string, string> = {
   purple: "rgba(199, 174, 250, 0.55)",
 };
 
+/** What takes the colours of the paper: a black heading or a white box of the publisher too. */
+const WORN = ":not(img, picture, video, canvas, mark, mark *, svg, svg *)";
+/** Black formulas and drawings without a ground of their own keep one that shows them. */
+const FIGURES_AT_NIGHT = "body :is(img, svg) { background-color: #f4f1ea !important; color: #1c1b19 !important; }";
+/** 10⁻⁷ and H₂O of a book stay above and below the line, and the cells of a table as they are. */
+const SET_ON_THE_LINE = ":where(:not(sub, sup, sub *, sup *, img, svg, math, math *, td, th))";
+
 function applyEpubDisplayPreferences(
   rendition: EpubRendition,
   preferences: ReaderDisplayPreferences,
@@ -114,12 +122,7 @@ function applyEpubDisplayPreferences(
   const fontFamily = preferences.serif
       ? "ui-serif, Georgia, serif"
       : "ui-sans-serif, system-ui, -apple-system, sans-serif";
-  const paper =
-    preferences.readerTheme === "sepia"
-      ? { background: "#f4ecd8", color: "#473c2c" }
-      : preferences.readerTheme === "night"
-        ? { background: "#16181d", color: "#e8e5df" }
-        : null;
+  const paper = readerPaper(preferences.readerTheme);
 
   // The theme stylesheet is replaced on each preference change. EPUB
   // publishers often set font and ink directly on paragraphs or spans; a
@@ -127,9 +130,12 @@ function applyEpubDisplayPreferences(
   rendition.themes.registerCss(
     "deeptutor",
     `body { font-family: ${fontFamily} !important; font-size: ${preferences.fontSize}px !important; ${paper ? `background-color: ${paper.background} !important; color: ${paper.color} !important;` : ""} }
-     body :is(p, span, div, li, blockquote) { font-family: ${fontFamily} !important; font-size: inherit !important; ${paper ? `color: ${paper.color} !important;` : ""} }
-     body :is(h1, h2, h3, h4, h5, h6) { font-family: ${fontFamily} !important; ${paper ? `color: ${paper.color} !important;` : ""} }
-     body * { vertical-align: baseline; }
+     body :is(p, span, div, li, blockquote) { font-family: ${fontFamily} !important; font-size: inherit !important; }
+     body :is(h1, h2, h3, h4, h5, h6) { font-family: ${fontFamily} !important; }
+     ${paper ? `body ${WORN} { color: ${paper.color} !important; background-color: transparent !important; }
+     body a:any-link, body a:any-link * { color: ${paper.accent} !important; }` : ""}
+     ${preferences.readerTheme === "night" ? FIGURES_AT_NIGHT : ""}
+     body ${SET_ON_THE_LINE} { vertical-align: baseline; }
      img { max-width: 100% !important; max-height: 85vh !important; height: auto !important; object-fit: contain !important; }`,
   );
   rendition.themes.select("deeptutor");
@@ -629,12 +635,7 @@ export function EpubDocumentView({
     });
   }, [jump, loading, unitRefs]);
 
-  const surface =
-    preferences.readerTheme === "sepia"
-      ? { background: "#f4ecd8", color: "#473c2c" }
-      : preferences.readerTheme === "night"
-        ? { background: "#16181d", color: "#e8e5df" }
-        : { background: "var(--background)" };
+  const surface = readerPaper(preferences.readerTheme) ?? { background: "var(--background)" };
 
   return (
     <div
