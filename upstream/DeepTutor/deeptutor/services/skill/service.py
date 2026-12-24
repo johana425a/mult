@@ -59,11 +59,12 @@ from typing import Any
 import yaml
 
 from deeptutor.services.file_io import atomic_write_text, read_text
+from deeptutor.services.given_names import as_folder_name, folder_name, is_letter
+from deeptutor.services.i18n import t
 from deeptutor.services.path_service import get_path_service
 
 _FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n?", re.DOTALL)
-_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
-_TAG_RE = re.compile(r"^[a-z0-9][a-z0-9\- _]{0,31}$")
+_MAX_TAG_CHARS = 32
 _DEFAULT_TAGS: tuple[str, ...] = ("style", "tool")
 _TAGS_FILE = ".tags.json"
 
@@ -238,9 +239,8 @@ class SkillService:
     # ── path helpers ────────────────────────────────────────────────────
 
     def _validate_name(self, name: str) -> str:
-        candidate = (name or "").strip().lower()
-        if not _NAME_RE.match(candidate):
-            raise InvalidSkillNameError("Skill name must match ^[a-z0-9][a-z0-9-]{0,63}$")
+        if (candidate := folder_name(name)) is None:
+            raise InvalidSkillNameError(t("api.given_name_invalid", name=name))
         return candidate
 
     def _skill_dir(self, name: str) -> Path:
@@ -268,10 +268,11 @@ class SkillService:
         candidate = str(raw or "").strip().lower()
         if not candidate:
             raise InvalidTagError("Tag name must not be empty.")
-        if not _TAG_RE.match(candidate):
-            raise InvalidTagError(
-                "Tag must match ^[a-z0-9][a-z0-9- _]{0,31}$ (letters/digits/dash/space/underscore)."
-            )
+        plain = is_letter(candidate[0]) and all(
+            char in "- _" or is_letter(char) for char in candidate
+        )
+        if not plain or len(candidate) > _MAX_TAG_CHARS:
+            raise InvalidTagError(t("api.skill_tag_invalid", name=candidate))
         return candidate
 
     @staticmethod
@@ -418,7 +419,7 @@ class SkillService:
             for entry in sorted(self._root.iterdir()):
                 if not entry.is_dir() or not (entry / "SKILL.md").exists():
                     continue
-                if not _NAME_RE.match(entry.name):
+                if folder_name(entry.name) != entry.name:
                     continue
                 info = self._load_info(entry, "user")
                 if info is not None:
@@ -428,7 +429,7 @@ class SkillService:
             for entry in sorted(self._builtin_root.iterdir()):
                 if not entry.is_dir() or not (entry / "SKILL.md").exists():
                     continue
-                if entry.name in seen or not _NAME_RE.match(entry.name):
+                if entry.name in seen or folder_name(entry.name) != entry.name:
                     continue
                 info = self._load_info(entry, "builtin")
                 if info is not None:
@@ -666,7 +667,9 @@ class SkillService:
         text = skill_md.read_text(encoding="utf-8", errors="replace")
         meta, body = self._parse_frontmatter(text)
 
-        slug = self._validate_name(self._slugify(str(rename_to or meta.get("name") or source.name)))
+        slug = self._validate_name(
+            as_folder_name(str(rename_to or meta.get("name") or source.name))
+        )
         description = (
             str(meta.get("description") or "").strip() or (fallback_description or "").strip()
         )
@@ -711,11 +714,6 @@ class SkillService:
             info=SkillInfo(name=slug, description=description, tags=tags),
             skipped=skipped,
         )
-
-    @staticmethod
-    def _slugify(raw: str) -> str:
-        candidate = re.sub(r"[^a-z0-9-]+", "-", (raw or "").strip().lower())
-        return re.sub(r"-{2,}", "-", candidate).strip("-")[:64]
 
     @staticmethod
     def _as_str_list(value: Any) -> list[str]:

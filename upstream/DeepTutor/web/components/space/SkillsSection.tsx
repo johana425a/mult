@@ -32,6 +32,7 @@ import { SkillLibraryScope } from "@/components/space/SkillLibraryScope";
 import SpaceSectionHeader from "@/components/space/SpaceSectionHeader";
 import EduHubImportModal from "@/components/space/EduHubImportModal";
 import { isValidSkillName, slugifySkillName } from "@/lib/skill-slug";
+import GivenNameField from "@/components/space/GivenNameField";
 import {
   createSkill,
   createSkillTag,
@@ -240,7 +241,7 @@ export default function SkillsSection() {
 
   const handleSave = useCallback(async () => {
     if (!editor) return;
-    const trimmedName = editor.name.trim();
+    const trimmedName = slugifySkillName(editor.name);
     if (!trimmedName) {
       setEditor({ ...editor, error: t("Name is required") });
       return;
@@ -248,9 +249,7 @@ export default function SkillsSection() {
     if (!isValidSkillName(trimmedName)) {
       setEditor({
         ...editor,
-        error: t(
-          "Name must use only lowercase letters, digits, and hyphens, and must start with a letter or digit.",
-        ),
+        error: t("Letters, digits, and hyphens, at most 64 characters."),
       });
       return;
     }
@@ -401,10 +400,6 @@ export default function SkillsSection() {
       ),
     [editor?.tags, tagVocab],
   );
-  const editorNameInvalid = Boolean(
-    editor?.name && !isValidSkillName(editor.name),
-  );
-
   return (
     <div className="space-y-6">
       <SpaceSectionHeader
@@ -850,35 +845,11 @@ export default function SkillsSection() {
             </div>
 
             <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
-              <div>
-                <label className="mb-1 block text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
-                  {t("Name")}
-                </label>
-                <input
-                  value={editor.name}
-                  onChange={(e) =>
-                    setEditor({
-                      ...editor,
-                      name: slugifySkillName(e.target.value),
-                    })
-                  }
-                  placeholder={t("e.g. socratic-math-mentor")}
-                  className={`w-full rounded-lg border bg-[var(--background)] px-3 py-2 text-[13px] outline-none transition-colors focus:border-[var(--foreground)]/25 ${
-                    editorNameInvalid
-                      ? "border-red-400 dark:border-red-600"
-                      : "border-[var(--border)]"
-                  }`}
-                />
-                <p
-                  className={`mt-1 text-[11px] transition-colors ${
-                    editorNameInvalid
-                      ? "text-red-500 dark:text-red-400"
-                      : "text-[var(--muted-foreground)]/70"
-                  }`}
-                >
-                  {t("Lowercase letters, digits, and hyphens only.")}
-                </p>
-              </div>
+              <GivenNameField
+                value={editor.name}
+                onChange={(name) => setEditor({ ...editor, name })}
+                placeholder={t("e.g. socratic-math-mentor")}
+              />
 
               <div>
                 <label className="mb-1 block text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">

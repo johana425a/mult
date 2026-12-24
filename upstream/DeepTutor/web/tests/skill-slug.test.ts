@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 
 import {
   isValidSkillName,
-  SKILL_NAME_PATTERN,
   slugifySkillName,
 } from "../lib/skill-slug";
 
@@ -22,7 +21,6 @@ test("slugifySkillName preserves valid hyphenated names", () => {
 });
 
 test("isValidSkillName mirrors backend skill name contract", () => {
-  assert.equal(SKILL_NAME_PATTERN, "^[a-z0-9][a-z0-9-]{0,63}$");
   assert.equal(isValidSkillName("socratic-math-mentor"), true);
   assert.equal(isValidSkillName("a".repeat(64)), true);
   assert.equal(isValidSkillName(""), false);
@@ -30,4 +28,15 @@ test("isValidSkillName mirrors backend skill name contract", () => {
   assert.equal(isValidSkillName("Teacher"), false);
   assert.equal(isValidSkillName("math_tutor"), false);
   assert.equal(isValidSkillName("a".repeat(65)), false);
+});
+
+test("a name is kept in the language it was typed in", () => {
+  assert.equal(slugifySkillName("生化 教授"), "生化-教授");
+  assert.equal(slugifySkillName("耐心的老师！"), "耐心的老师");
+  assert.equal(slugifySkillName("ＡＢＣ老师"), "abc老师");
+  assert.equal(slugifySkillName("한국어 선생님"), "한국어-선생님");
+  for (const name of ["生化-教授", "耐心的老师", "せんせい", "учитель", "教".repeat(64)])
+    assert.equal(isValidSkillName(name), true, name);
+  for (const name of ["教".repeat(65), "-教授", "教授/上课", "教授。", "con", "lpt1"])
+    assert.equal(isValidSkillName(name), false, name);
 });
