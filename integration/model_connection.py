@@ -16,6 +16,7 @@ import os
 from typing import Any
 from urllib import request as urlrequest
 
+from integration import proxy_script
 from scripts.storage_paths import PROXY_SCHEMES, computer_proxies
 
 log = logging.getLogger(__name__)
@@ -146,6 +147,10 @@ def _network(base):
     from deeptutor.services.llm.openai_http_client import disable_ssl_verify_enabled, sanitize_invalid_ssl_env
     sanitize_invalid_ssl_env()
     computer = computer_proxies()
+    if computer == {} and (script := proxy_script.script_address()):
+        # The Host asks for a proxy only where the direct way does not reach a page: what the script says about such a page.
+        blocked = proxy_script.proxy_by_script(script, 'https://www.google.com/')
+        computer = {'http': blocked, 'https': blocked} if blocked else {}
     return {'proxy': _proxy(base), 'verify': not disable_ssl_verify_enabled(),
             'ca_file': os.environ.get('SSL_CERT_FILE') or None,
             # The Host reads web pages as well, and cannot see the Windows setting itself.
@@ -158,8 +163,12 @@ def _proxy(base):
     url = httpx.URL(base)
     computer = computer_proxies()
     if computer is not None:
-        direct = urlrequest.proxy_bypass_environment(url.host) or urlrequest.proxy_bypass_registry(url.host)
-        return None if direct else computer.get(url.scheme) or computer.get('all')
+        if urlrequest.proxy_bypass_environment(url.host) or urlrequest.proxy_bypass_registry(url.host):
+            return None
+        if computer:
+            return computer.get(url.scheme) or computer.get('all')
+        script = proxy_script.script_address()
+        return proxy_script.proxy_by_script(script, base) if script else None
     aside = {f'{scheme}://': os.environ.get(f'DEEPSTEAM_{scheme.upper()}_PROXY') for scheme in PROXY_SCHEMES}
     named = {**{scheme: route for scheme, route in aside.items() if route}, **get_environment_proxies()}
     for pattern, proxy in sorted((URLPattern(name), proxy) for name, proxy in named.items()):

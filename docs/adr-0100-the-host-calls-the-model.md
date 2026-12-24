@@ -21,6 +21,7 @@
 - プロキシの設定は、質問のたびに Windows から読みます（`scripts/storage_paths.py` の `computer_proxies`）。プロキシのプログラムは、起動すると設定を入れ、終わると消します。前は、DeepSteam が起動したときの設定を環境変数に写し、そのまま使い続けていました。後からプロキシを起動しても、終わらせても、すべての質問がつながらず、案内どおりに「再試行」を押しても、DeepSteam を起動し直すまで直りませんでした。
   - 学習サービスが読んだ設定は、接続計画と一緒に Host に渡ります。Host は、ウェブページと、モデルが起動するプログラムにも使います。学習サービスのほかの通信には、5 秒ごとに同じ設定を環境変数へ写します。
   - Windows の設定にある例外（`192.168.*`、`<local>` など）には、直接つなぎます。前は、例外を読んでいませんでした。
+  - Windows の設定が、プロキシではなくスクリプト（PAC）のアドレスのときは、Windows の WinHTTP に、提供元のアドレスごとの行き先を尋ねます（`integration/proxy_script.py`）。答えは 20 秒だけ覚えます。前は、スクリプトを読まず、いつも直接つないでいました。
   - 環境変数にプロキシを自分で書いている人には、前と同じく、それを使います。`DEEPSTEAM_PROXY_COPIED` は、環境変数の値が Windows の設定の写しであることを示します。
   - SOCKS のプロキシは、Host だけが話します。同梱の httpx は、環境変数に SOCKS があるだけで動かないため、学習サービスの環境変数からは外します。前は、Host も SOCKS のプロキシに TLS で話しかけていたため、すべての質問が失敗しました。
 - モデルが開くウェブページは、公開されたアドレスからだけ読みます（`integration/harness/public_web_fetch.mjs`）。名前を一度だけ調べ、一つでも公開でないアドレスがあれば断り、確かめたアドレスにつなぎます。
@@ -48,7 +49,7 @@
 
 `tests/test_host_models.py` は、同じ会話を前の道と新しい道の両方で同じ模擬の提供元に送り、届いた要求と返った回答が等しいことを確かめます。提供元とモデルの組み合わせは 19 通り、会話の形は 9 通りです。ほかに、道具の呼び出しの書き方、途切れた回答、断られた設定、キーの交代、エラーの名前を比べます。
 
-`tests/test_proxy_switched_while_running.py` は、DeepSteam の実行中にプロキシを起動し、終わらせ、例外と SOCKS も確かめます。`tests/test_web_pages_behind_a_proxy.py` と `integration/harness/test/public_web_fetch.test.mjs` は、プロキシの後ろにあるウェブページを確かめます。
+`tests/test_proxy_script.py` は、スクリプトの答えを確かめ、Windows では本物の WinHTTP に小さなスクリプトを実行させます。`tests/test_proxy_switched_while_running.py` は、DeepSteam の実行中にプロキシを起動し、終わらせ、例外と SOCKS も確かめます。`tests/test_web_pages_behind_a_proxy.py` と `integration/harness/test/public_web_fetch.test.mjs` は、プロキシの後ろにあるウェブページを確かめます。
 
 `tests/test_host_transport.py` は、同じ要求を直接と Host 経由の両方で送り、届いた内容が等しいことを確かめます。分割された回答、途中の切断、停止、証明書、プロキシ、Host がないときも確かめます。`httpx` を使う版と `httpx2` を使う版の SDK で実行しました。
 
