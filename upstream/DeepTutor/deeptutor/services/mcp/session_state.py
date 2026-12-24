@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import logging
 
+from deeptutor.services.file_io import atomic_write_text
 from deeptutor.services.path_service import get_path_service
 
 logger = logging.getLogger(__name__)
@@ -48,10 +49,7 @@ def record_loaded_tools(session_id: str, names: set[str]) -> None:
     try:
         path = _state_file(session_id)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(
-            json.dumps({"loaded_tools": sorted(names)}, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
+        atomic_write_text(path, json.dumps({"loaded_tools": sorted(names)}, ensure_ascii=False, indent=2))
     except Exception:
         logger.warning("failed to persist loaded-tools state for %s", session_id, exc_info=True)
 

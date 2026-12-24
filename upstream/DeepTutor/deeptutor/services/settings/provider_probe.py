@@ -9,7 +9,9 @@ from urllib.parse import urlsplit, urlunsplit
 import aiohttp
 import requests
 
+from deeptutor.services.config.pasted_values import clean_address
 from deeptutor.services.llm.cloud_provider import _auth_binding, _get_aiohttp_connector
+from deeptutor.services.llm.turn_recovery import is_access_blocked
 from deeptutor.services.llm.utils import build_auth_headers, collect_model_names
 
 
@@ -206,7 +208,7 @@ async def probe_provider(
     """
     if binding == "volcengine_speech":
         return {"status": "unavailable", "models": []}
-    base_url = base_url.strip().rstrip("/")
+    base_url = clean_address(base_url).rstrip("/")
     try:
         parsed = urlsplit(base_url)
         valid = parsed.scheme in {"http", "https"} and parsed.hostname and not parsed.username
@@ -252,6 +254,10 @@ async def probe_provider(
                 async with session.get(
                     url, headers=headers, params=dict(params) or None, allow_redirects=False
                 ) as response:
+                    if response.status != 200 and is_access_blocked(
+                        response.status, await response.text(errors="replace")
+                    ):
+                        return {"status": "blocked", "models": [], "http_status": response.status}
                     if response.status in {401, 403}:
                         return {
                             "status": "auth_error",

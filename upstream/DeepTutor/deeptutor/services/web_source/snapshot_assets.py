@@ -105,7 +105,7 @@ async def fetch_snapshot_image(
                 host = (parsed.hostname or "").strip()
                 if parsed.scheme.lower() not in ALLOWED_SCHEMES or not host:
                     return None
-                if validator(host):
+                if await asyncio.to_thread(validator, host):
                     return None
                 async with client.stream(
                     "GET",

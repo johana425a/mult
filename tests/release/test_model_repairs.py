@@ -3,6 +3,8 @@ import sys,unittest,asyncio,importlib.util
 from types import SimpleNamespace as NS
 APP=Path(__file__).resolve().parents[2]
 sys.path[:0]=[str(APP),str(APP/'upstream/DeepTutor')]
+from openai.types.chat import ChatCompletionChunk
+from integration.answers_in_one_piece import _events
 from integration.model_failures import invoke_with_recovery,failure_details,ModelExecutionFailure
 from deeptutor.services.llm.provider_core.base import LLMResponse
 from deeptutor.services.llm.provider_core import openai_compat_provider as module
@@ -24,9 +26,10 @@ class Compatibility(unittest.TestCase):
         self.assertEqual(len(cleaned[0]['tool_calls'][0]['id']),9)
         self.assertEqual(cleaned[0]['tool_calls'][0]['id'],cleaned[1]['tool_call_id'])
     def test_nonstream_response_keeps_provider_id(self):
-        response=NS(choices=[NS(finish_reason='tool_calls',message=NS(content=None,tool_calls=[NS(id='call_00_original',function=NS(name='read',arguments='{}'))]))],usage=None)
-        client=object.__new__(module.OpenAICompatProvider)
-        self.assertEqual(client._parse(response).tool_calls[0].id,'call_00_original')
+        # A whole answer is read as the stream it would have been.
+        answer={'object':'chat.completion','choices':[{'finish_reason':'tool_calls','message':{'content':None,'tool_calls':[{'id':'call_00_original','function':{'name':'read','arguments':'{}'}}]}}]}
+        chunks=[ChatCompletionChunk.construct(**event) for event in _events(answer)]
+        self.assertEqual(module.OpenAICompatProvider._parse_chunks(chunks).tool_calls[0].id,'call_00_original')
     def test_stream_response_keeps_provider_id(self):
         tc=NS(index=0,id='call_00_original',function=NS(name='read',arguments='{}'))
         response=NS(choices=[NS(finish_reason='tool_calls',delta=NS(content=None,tool_calls=[tc]))],usage=None)

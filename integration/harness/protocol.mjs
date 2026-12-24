@@ -5,7 +5,7 @@ import Ajv from 'ajv';
 import Ajv2020 from 'ajv/dist/2020.js';
 import Ajv2019 from 'ajv/dist/2019.js';
 import addFormats from 'ajv-formats';
-import { libraryFailure } from './model_failures.mjs';
+import { libraryFailure, UNREACHABLE } from './model_failures.mjs';
 
 function invalid(message) { return Object.assign(new Error(message), { status: 400, code: 'INVALID_REQUEST' }); }
 function responseValidation(format) {
@@ -105,7 +105,7 @@ export function failureInfo(failure) {
  * Inspect the assembled block, never the partial deltas or the user's history.
  */
 export async function* checkedDeepSeekStream(stream, signal) {
-  let invalidArguments = false;
+  let invalidArguments = false, begun = false;
   for await (const chunk of stream) {
     if (chunk.type === 'block-end' && chunk.block.type === 'tool-call') {
       try {
@@ -124,7 +124,13 @@ export async function* checkedDeepSeekStream(stream, signal) {
         yield { type: 'finish', reason: { kind: 'error', failure: failureInfo({ code:'INVALID_TOOL_ARGUMENTS' }) } };
         return;
       }
+      // The library says no more than this when it could not connect. After the first words the connection only broke.
+      if (!begun && failure?.code === 'TRANSPORT' && /transport failed$/.test(failure.message)) {
+        yield { ...chunk, reason: { ...chunk.reason, failure: { ...failure, message: UNREACHABLE } } };
+        return;
+      }
     }
+    begun = true;
     yield chunk;
   }
 }

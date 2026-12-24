@@ -22,12 +22,15 @@ import json
 import logging
 import os
 from pathlib import Path
+import re
 import ssl
 from types import ModuleType
 from typing import Any
 from urllib.parse import unquote
 
 import httpx
+
+from integration.answers_in_one_piece import as_a_stream, as_the_service_takes_it, asks_for_a_stream
 
 log = logging.getLogger(__name__)
 
@@ -160,9 +163,12 @@ class HostWay:
         self._direct: dict[str | None, Any] = {}
 
     async def handle_async_request(self, request: Any) -> Any:
+        streamed = asks_for_a_stream(request)
+        if streamed:
+            request = as_the_service_takes_it(request, self.http)
         response = await _cancelled_once(self._send(request))
         response.stream = _answer_class(self.http)(response.stream)
-        return response
+        return await as_a_stream(response, self.http) if streamed else response
 
     async def _send(self, request: Any) -> Any:
         http = self.http
@@ -254,11 +260,45 @@ def model_http_client(**kwargs: Any) -> httpx.AsyncClient:
     return httpx.AsyncClient(**kwargs, **({'transport': transport} if transport else {}))
 
 
-def sdk_http_client(sdk: ModuleType, *, verify: bool = True, **kwargs: Any) -> Any | None:
-    """The HTTP client for the SDK of OpenAI or Anthropic, or ``None`` when its own one does."""
+async def refuse_a_web_page(response: Any) -> None:
+    """A mistyped address often leads to the website of the service, which answers everything with its start page.
+
+    The SDK passed that page on as the words of the model, and the connection test succeeded.
+    """
+    if response.is_success and response.headers.get('content-type', '').strip().lower().startswith('text/html'):
+        from integration.model_failures import WRONG_ADDRESS
+        raise ConnectionError(WRONG_ADDRESS)
+
+
+async def give_a_refusal_its_status(response: Any) -> None:
+    """MiniMax and GLM refuse with the status 200. The SDK then found an answer without a word in it."""
+    if response.is_success and 'json' in response.headers.get('content-type', '').lower():
+        from integration.model_failures import refusal_status
+        await response.aread()
+        try:
+            status = refusal_status(response.json())
+        except ValueError:
+            return
+        if status:
+            response.status_code = status
+
+
+async def in_our_own_name(request: Any) -> None:
+    """Some relays let their website protection refuse everything that calls itself the SDK of OpenAI.
+
+    Questions, which the Host sends as DeepSteam, were answered there, while books, quizzes and the
+    connection test were refused with 403 and blamed on the key. A name that a provider asks for stays.
+    """
+    if re.match(r'(Async)?(Azure)?(OpenAI|Anthropic)/', request.headers.get('user-agent', '')):
+        request.headers['user-agent'] = 'DeepSteam'
+
+
+def sdk_http_client(sdk: ModuleType, *, verify: bool = True, **kwargs: Any) -> Any:
+    """The HTTP client for the SDK of OpenAI or Anthropic."""
     client = sdk.DefaultAsyncHttpxClient
+    kwargs = {'event_hooks': {'request': [in_our_own_name], 'response': [refuse_a_web_page, give_a_refusal_its_status]}, **kwargs}
     library = next(name for cls in client.__mro__ if (name := cls.__module__.partition('.')[0]) in ('httpx', 'httpx2'))
     transport = model_transport(verify=verify, http=importlib.import_module(library))
     if transport:
         return client(transport=transport, **kwargs)
-    return None if verify else client(verify=False, **kwargs)  # nosec B501
+    return client(verify=verify, **kwargs)  # nosec B501

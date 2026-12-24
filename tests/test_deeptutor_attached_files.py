@@ -329,6 +329,21 @@ class ReadSourceTests(unittest.TestCase):
         self.text = "intro\n" * 3000 + "The Km value equals half of Vmax.\n" + "end\n" * 3000
         self.assertIn("half of Vmax", self.read(query="Vmax and Km").content)
 
+    def test_a_phrase_that_the_source_does_not_hold_is_named_as_such(self):
+        self.text = "前言。\n" * 3000 + "氧化还原反应需要辅酶。\n" + "The Krebs cycle runs here.\n" * 2
+        for query in ("氧化磷酸化", "pyruvate cycle"):
+            content = self.read(query=query).content
+            self.assertIn(f"{query!r} does not occur in this source as written", content)
+            self.assertIn("places with parts of it", content)
+        self.assertNotIn("does not occur", self.read(query="Krebs cycle").content)
+
+    def test_a_phrase_is_found_where_a_line_ends_inside_it(self):
+        self.text = "前言。\n" * 3000 + "这里讲氧化磷\n酸化。\nSee oxidative phosphory-\nlation and the Krebs\ncycle.\n"
+        for query in ("氧化磷酸化", "oxidative phosphorylation", "Krebs cycle"):
+            result = self.read(query=query)
+            self.assertIn("1 of 1 matching places", result.content)
+            self.assertNotIn("does not occur", result.content)
+
     def test_a_search_without_a_hit_says_so(self):
         result = self.read(query="quantum chromodynamics")
         self.assertIn("Nothing in this source matches", result.content)

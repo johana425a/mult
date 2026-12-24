@@ -4,7 +4,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { contextBudget, denseTokens, digestMessages, evenLimit, keepFinishedAnswer, quoteMessages, readableStart, shortenMessages, statedWindow, writtenSummary } from '../compaction.mjs';
+import { contextBudget, digestMessages, evenLimit, keepFinishedAnswer, quoteMessages, readableStart, shortenMessages, statedWindow, writtenSummary } from '../compaction.mjs';
+import { denseTokens } from '../token_estimate.mjs';
 import { conversation, python } from './support/conversation.mjs';
 
 const FACT = 'My exam is on March 9. Always answer with a table.';
@@ -132,6 +133,60 @@ test('a refusal without a size is understood when a request leaves out parts of 
       assert.equal(state.status, 'completed', `turn ${i}: ${JSON.stringify(state.error)} ${sizes(sent)}`);
       assert.ok(sent.at(-1).text.includes(FACT), `turn ${i} lost the first requirement`);
     }
+  } finally { await f.close(); }
+});
+
+// After "regenerate", on a branch, or when a stored session is gone: nothing comes before the first question, so there is
+// nothing to summarize. Before, that question and all later ones of the conversation failed.
+for (const [name, declared, silent, refused] of [['declared', 0, false, 0], ['undeclared', 1000000, false, 1], ['unstated', 1000000, true, 2]]) {
+  // The Host asks for a shorter answer where it knows that there is less room.
+  const answer = declared ? 4096 : 0;
+  test(`a new session starts from a shorter conversation when the model has no room for all of it, its size being ${name}`, { skip: !python, timeout: 120000 }, async () => {
+    const f = await conversation({ window: 1000000, answer: 'Yes.' });
+    try {
+      const fixed = (await f.ask('Hello.')).sent[0].tokens, window = fixed + answer + 4000;
+      Object.assign(f.limits, { window, declared: declared || window, silent });
+      const history = JSON.stringify(Array.from({ length: 14 }, (_, n) => ({ role: n % 2 ? 'assistant' : 'user', content: `row-${n} ` + 'x'.repeat(1600) })));
+      const branch = (turn, parent) => ({ history, runtime_context: 'NOTES', native_branch: { turn, path: turn, ...(parent ? { parent_turn: parent, parent_path: parent } : {}) } });
+      const { state, sent, events } = await f.ask('Which row was the last one?', branch('two'));
+      assert.equal(state.status, 'completed', JSON.stringify(state.error));
+      assert.ok(sent.filter(item => item.refused).length <= refused, sizes(sent));
+      const { text } = sent.at(-1);
+      for (const part of ['row-13 ', 'of 14 messages', 'section=history', 'NOTES', 'Which row was the last one?']) assert.ok(text.includes(part), part);
+      assert.ok(!text.includes('row-0 '));
+      // The learner wrote one question. The shorter copy is for the model alone.
+      assert.deepEqual(events.filter(event => event.type === 'user/message').map(event => event.text), ['Which row was the last one?']);
+      // The session goes on, and learns what the store condenses of the part that it does not hold.
+      const next = await f.ask('And before that?', { ...branch('three', 'two'), history_summary: 'ROWS-CONDENSED' });
+      assert.equal(next.state.status, 'completed', JSON.stringify(next.state.error));
+      assert.equal(next.state.session_id, state.session_id);
+      assert.ok(next.sent.at(-1).text.includes('has not seen in full:\nROWS-CONDENSED'));
+    } finally { await f.close(); }
+  });
+}
+
+test('a window that the learner has made larger counts at the next question', { skip: !python, timeout: 60000 }, async () => {
+  const f = await conversation({ window: 8192, declared: 65536 });
+  try {
+    const { state, sent } = await f.ask('Hello.');
+    assert.equal(state.status, 'failed');
+    assert.ok(sent.length && sent.every(item => item.refused));
+    f.limits.window = 200000;
+    for (const text of ['Again.', 'And now?']) {
+      const next = await f.ask(text);
+      assert.equal(next.state.status, 'completed', JSON.stringify(next.state.error));
+      assert.deepEqual(next.sent.map(item => [item.refused, item.summary]), [[undefined, false]], 'one request, and nothing was summarized');
+    }
+  } finally { await f.close(); }
+});
+
+test('a question that is longer than the declared window is sent once as it is', { skip: !python, timeout: 60000 }, async () => {
+  const f = await conversation({ window: 1000000, declared: 24576 });
+  try {
+    const question = 'Summarize: ' + 'A protein is a chain of amino acids. '.repeat(3500);
+    const { state, sent } = await f.ask(question);
+    assert.equal(state.status, 'completed', JSON.stringify(state.error));
+    assert.ok(sent.length === 1 && sent[0].text.includes(question));
   } finally { await f.close(); }
 });
 

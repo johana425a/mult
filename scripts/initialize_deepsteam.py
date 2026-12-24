@@ -136,9 +136,42 @@ def release_first_run_reply_language(saved: dict) -> bool:
     return True
 
 
+def read_marker(marker: Path, catalog) -> dict | None:
+    """What the first run wrote down, or ``None`` before the first run.
+
+    A marker that was cut off, as by a full disk, kept the app from ever
+    starting again. What it says about the workspace is in the catalog too.
+    """
+    from deeptutor.services.file_io import read_text
+
+    try:
+        saved = json.loads(read_text(marker))
+        if isinstance(saved, dict) and saved:
+            return saved
+    except FileNotFoundError:
+        return None
+    except ValueError:
+        pass
+    current = str(runtime.CONTENT.resolve())
+    with catalog._catalog_connection() as conn:
+        rows = [json.loads(raw) for (raw,) in conn.execute("SELECT payload FROM workspaces").fetchall()]
+    # The content folder of this installation, or of the place it was moved from.
+    ours = [row for row in rows if row.get("kind") == "workspace"
+            and str(row.get("path", "")).replace("\\", "/").lower().endswith("/data/deeptutor")]
+    row = next((row for row in ours if row["path"] == current), ours[0] if len(ours) == 1 else None)
+    if row:
+        workspace_id, path = row["workspace_id"], row["path"]
+    else:
+        made = catalog.create_workspace("DeepSteam", path=str(runtime.CONTENT))
+        workspace_id, path = made["workspace_id"], made["path"]
+    return {"initialized": True, "version": 1, "restored": True, "reply_language_released": True,
+            "workspace_id": workspace_id, "workspace_name": "DeepSteam", "workspace_path": path}
+
+
 def initialize() -> dict:
     marker = runtime.HOME / ".deepsteam-defaults-v1.json"
     runtime.initialize()
+    from deeptutor.services.file_io import atomic_write_json
     from deeptutor.services.settings.interface_settings import (
         REPLY_LANGUAGE_IS_DEFAULT, update_ui_settings)
     from deeptutor.services.workspace import get_content_workspace_service
@@ -146,12 +179,13 @@ def initialize() -> dict:
 
     migration = retire_native_local_model()
     catalog = get_content_workspace_service()
-    if marker.is_file():
-        saved = json.loads(marker.read_text(encoding="utf-8"))
+    saved = read_marker(marker, catalog)
+    if saved is not None:
+        restored = saved.pop("restored", False)
         relocated = rebind_workspace(catalog, saved)
         released = release_first_run_reply_language(saved)
-        if relocated or released:
-            marker.write_text(json.dumps(saved, ensure_ascii=False, indent=2), encoding="utf-8")
+        if relocated or released or restored:
+            atomic_write_json(marker, saved)
         return {"initialized": False, "reason": "Existing DeepSteam preferences preserved",
                 "workspace_relocated": relocated, "workspace_id": saved.get("workspace_id"),
                 "model_migration": migration}
@@ -170,7 +204,7 @@ def initialize() -> dict:
               "workspace_id": workspace["workspace_id"],
               "workspace_name": workspace["display_name"],
               "workspace_path": workspace["path"], "model_migration": migration}
-    marker.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+    atomic_write_json(marker, result)
     return result
 
 

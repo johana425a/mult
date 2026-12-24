@@ -18,6 +18,7 @@ import uuid
 from typing import Any, Callable
 
 from integration import document_jobs as jobs
+from scripts.storage_paths import when_released
 
 DEFAULT_TIER = jobs.DEFAULT_MINERU_TIER
 TIERS = jobs.MINERU_TIERS
@@ -124,7 +125,7 @@ def parse_to_workdir(source: Path | str, output_base: Path | str, *, tier: str =
     result = parse_to_directory(source, directory, tier=tier, on_output=on_output)
     markdown = directory / 'markdown.md'
     if markdown.is_file():
-        os.replace(markdown, directory / f'{stem}.md')
+        when_released(lambda: os.replace(markdown, directory / f'{stem}.md'))
     (directory / f'{stem}_content_list.json').write_text(json.dumps(content_list(result), ensure_ascii=False), encoding='utf-8')
     # The worker's private home (caches, engine log) is not a parse artifact
     # and must not be picked up as content by "*.md" discovery.

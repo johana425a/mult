@@ -20,6 +20,7 @@ import httpx
 
 from deeptutor.services.config.model_catalog import ModelCatalogService
 from deeptutor.services.config.runtime_settings import load_system_settings
+from integration.host_transport import model_http_client
 
 from .catalog import CodexModelCatalog
 from .constants import (
@@ -51,6 +52,15 @@ logger = logging.getLogger(__name__)
 
 MANAGED_BY = "openai_codex_oauth"
 CODEX_PROFILE_ID = "llm-profile-openai-codex-managed"
+
+
+def _account_client() -> httpx.AsyncClient:
+    """The one client for signing in and for renewing the sign-in, which may be days old when it is used.
+
+    A plain httpx client keeps the proxy of the moment it was made. This one takes the
+    present one for every request, like the questions do (ADR 0100).
+    """
+    return model_http_client(timeout=30)
 
 
 @dataclass(frozen=True)
@@ -447,7 +457,7 @@ class CodexOAuthService:
         self._callback_forward_port = callback_forward_port
         self._owned_http: httpx.AsyncClient | None = None
         if oauth_client is None:
-            self._owned_http = httpx.AsyncClient(timeout=30)
+            self._owned_http = _account_client()
             oauth_client = CodexOAuthClient(self._owned_http)
         self._oauth = oauth_client
         self._callback_factory = callback_factory or self._start_default_callback
@@ -1284,7 +1294,7 @@ def get_codex_oauth_service() -> CodexOAuthService:
     if service is None:
         callback_forward_port = load_system_settings()["frontend_port"]
         store = CodexCredentialStore(secrets_root)
-        http = httpx.AsyncClient(timeout=30)
+        http = _account_client()
         catalog = CodexModelCatalog(store, http=http)
         service = CodexOAuthService(
             store,

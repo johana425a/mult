@@ -60,7 +60,7 @@ it("loads later pages and selects only the visible search matches", async () => 
   }));
   const onApply = vi.fn();
   render(<QuestionBankPicker open initialSelected={[]} onApply={onApply} onClose={vi.fn()} />);
-  await screen.findByRole("button", { name: /Question 201/ });
+  await screen.findByRole("button", { name: "Select all (201)" });
   expect(listNotebookEntries).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 200, limit: 200 }));
   fireEvent.change(screen.getByPlaceholderText("Search questions by content"), { target: { value: "Question 201" } });
   fireEvent.click(screen.getByRole("button", { name: "Select all (1)" }));
@@ -77,4 +77,23 @@ it("names the types of imported questions", async () => {
   await screen.findByRole("button", { name: /Question 1/ });
   for (const name of ["Single Choice", "Multiple Select", "True or False"]) expect(screen.getByText(name)).toBeInTheDocument();
   expect(screen.queryByText(/_choice|true_false/)).toBeNull();
+});
+
+it("draws a long list step by step and still offers all of it", async () => {
+  const rows = Array.from({ length: 230 }, (_, i) => entry(i + 1));
+  vi.mocked(listNotebookEntries).mockImplementation(async (filter = {}) => ({
+    items: rows.slice(filter.offset ?? 0, (filter.offset ?? 0) + 200), total: rows.length,
+  }));
+  render(<QuestionBankPicker open initialSelected={[]} onApply={vi.fn()} onClose={vi.fn()} />);
+  await screen.findByRole("button", { name: "Select all (230)" });
+  const drawn = () => screen.getAllByRole("button", { name: /Question \d/ });
+  expect(drawn()).toHaveLength(100);
+  const list = drawn()[0].parentElement!.parentElement!;
+  fireEvent.scroll(list);
+  expect(drawn()).toHaveLength(200);
+  fireEvent.scroll(list);
+  fireEvent.scroll(list);
+  expect(drawn()).toHaveLength(230);
+  fireEvent.change(screen.getByPlaceholderText("Search questions by content"), { target: { value: "Question" } });
+  expect(drawn()).toHaveLength(100);
 });

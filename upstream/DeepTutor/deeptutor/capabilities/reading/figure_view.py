@@ -8,10 +8,13 @@ beside the other reading tools; ``tools`` re-exports the class.
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import Any
 
 from deeptutor.capabilities.reading._tool_base import _guard, _ReadingToolBase
 from deeptutor.core.tool_protocol import ToolDefinition, ToolParameter, ToolResult
+
+logger = logging.getLogger(__name__)
 
 # A missing-name failure lists the figures the model could have asked for, capped
 # so a media-heavy material does not answer one typo with a wall of file names.
@@ -79,6 +82,8 @@ class ViewFigureTool(_ReadingToolBase):
 
         from deeptutor.services.llm.client import LLMClient
         from deeptutor.services.llm.config import get_llm_config
+        from deeptutor.services.llm.patience import while_it_writes
+        from integration.model_failures import failure_details
         from integration.model_image_verification import require_verified_image_config, image_unverified_message
         from deeptutor.services.rag.pipelines.llamaindex.config import image_description_limits
         from deeptutor.utils.document_images import MAX_IMAGE_BYTES
@@ -159,17 +164,22 @@ class ViewFigureTool(_ReadingToolBase):
         _, timeout_seconds = image_description_limits()
         data = await asyncio.to_thread(path.read_bytes)
         encoded = base64.b64encode(data).decode("ascii")
-        text = await asyncio.wait_for(
-            client.complete(
-                question,
-                system_prompt=_FIGURE_SYSTEM_PROMPT,
-                image_data=encoded,
-                image_mime_type=mime,
-                image_filename=name,
-                allow_image_fallback=False,
-            ),
-            timeout=timeout_seconds,
-        )
+        try:
+            async with while_it_writes(timeout_seconds):
+                text = await client.complete(
+                    question,
+                    system_prompt=_FIGURE_SYSTEM_PROMPT,
+                    image_data=encoded,
+                    image_mime_type=mime,
+                    image_filename=name,
+                    allow_image_fallback=False,
+                )
+        except Exception as exc:  # noqa: BLE001 - the tutor has to know that nobody saw the figure
+            logger.warning("Figure %s could not be viewed", name, exc_info=True)
+            return self._failure(
+                f"The figure “{name}” was not seen: {failure_details(exc)['message']} "
+                f"The caption on record is: {caption or '(none)'}"
+            )
         answer = str(text or "").strip()
         if not answer:
             return self._failure(

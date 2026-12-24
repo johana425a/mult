@@ -46,7 +46,7 @@ export async function takeSeat(seats, name, { model, signal, ...work }) {
   const seat = await seats.acquire(name, { ...work, model, signal });
   return { signal: seat.signal, release(outcome) {
     const cut = signal?.aborted || seat.signal.aborted;
-    seat.release(outcome instanceof Error ? cut ? undefined : new ModelFailure({ ...failureDetails(outcome), full: isFull(outcome) }, outcome) : outcome);
+    return seat.release(outcome instanceof Error ? cut ? undefined : new ModelFailure({ ...failureDetails(outcome), full: isFull(outcome) }, outcome) : outcome);
   } };
 }
 

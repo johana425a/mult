@@ -26,6 +26,20 @@
 export type LearnerFailureKind =
   /** The socket dropped, the worker or its lease was lost, the server restarted. */
   | "connection"
+  /** The model service was never reached: no network, or a proxy that is not running. */
+  | "unreachable"
+  /** The disk of this computer has no room for anything new. */
+  | "disk_full"
+  /** The folder of the workspace is gone: an unplugged drive, a renamed or moved folder. */
+  | "folder_missing"
+  /** Nothing can be saved in the folder of the workspace. */
+  | "folder_read_only"
+  /** The model went in circles, and the Host ended the answer. */
+  | "repeating"
+  /** The answer is longer than the model can write; the rest comes with "continue". */
+  | "too_much"
+  /** The model sent back nothing, several times. */
+  | "no_answer"
   /** The model provider was briefly unavailable. */
   | "busy"
   /** DeepSteam's own task service did not answer. The model is not at fault. */
@@ -56,6 +70,10 @@ export type LearnerFailureKind =
   | "model_needed"
   /** The message itself is longer than the selected model can read. */
   | "too_long"
+  | "window_small"
+  | "address_wrong"
+  /** The service takes nothing from this network, or its website protection stopped the request. */
+  | "blocked"
   /** The selected model reads text only and the message has a picture. */
   | "image_unsupported"
   /** The certificate of the model service was refused (clock, proxy, security software). */
@@ -167,7 +185,7 @@ const CODE_KINDS: Record<string, LearnerFailureKind> = {
   model_overloaded: "busy",
   model_connection_failed: "connection",
   model_stream_incomplete: "incomplete",
-  model_output_limit: "incomplete",
+  model_output_limit: "too_much",
   malformed_response: "incomplete",
   structured_output_invalid: "incomplete",
   tool_stream_invalid: "incomplete",
@@ -194,6 +212,9 @@ const CODE_KINDS: Record<string, LearnerFailureKind> = {
   // Backend turn recovery (deeptutor/services/llm/turn_recovery.py)
   transport: "connection",
   model_connection_interrupted: "connection",
+  model_unreachable: "unreachable",
+  disk_full: "disk_full",
+  model_repeats_itself: "repeating",
   execution_connection_interrupted: "connection",
   execution_interrupted: "connection",
   execution_turn_incomplete: "incomplete",
@@ -204,9 +225,12 @@ const CODE_KINDS: Record<string, LearnerFailureKind> = {
   context_window_exceeded: "too_long",
   model_context_exceeded: "too_long",
   content_too_long: "too_long",
+  model_window_too_small: "window_small",
   image_input_unsupported: "image_unsupported",
   model_vision_unsupported: "image_unsupported",
   model_not_found: "model_missing",
+  model_address_wrong: "address_wrong",
+  model_access_blocked: "blocked",
   model_selection_required: "model_needed",
   model_selection_unavailable: "model_needed",
   model_not_allowed: "model_needed",
@@ -227,7 +251,7 @@ const CODE_KINDS: Record<string, LearnerFailureKind> = {
   rate_limit: "busy",
   server: "busy",
   timeout: "connection",
-  empty_response: "incomplete",
+  empty_response: "no_answer",
   insufficient_quota: "usage_limit",
   insufficient_balance: "usage_limit",
   billing_hard_limit_reached: "usage_limit",
@@ -244,6 +268,8 @@ const CODE_KINDS: Record<string, LearnerFailureKind> = {
   turn_in_progress: "in_progress",
   updating: "busy",
   conversation_unavailable: "setup_changed",
+  workspace_folder_missing: "folder_missing",
+  workspace_folder_read_only: "folder_read_only",
   not_sent: "unsent",
   not_regenerated: "incomplete",
   connection_interrupted: "connection",
@@ -274,9 +300,19 @@ const SELF_EXPLAINED_KINDS = new Set<LearnerFailureKind>([
   "source_changed",
   "setup_needed",
   "model_missing",
+  "address_wrong",
+  "blocked",
   "model_needed",
   "too_long",
+  "window_small",
   "image_unsupported",
+  "disk_full",
+  "folder_missing",
+  "folder_read_only",
+  "repeating",
+  "too_much",
+  "no_answer",
+  "unreachable",
   "unverified",
   "limit_reached",
   "declined",
@@ -295,9 +331,16 @@ const SPECIFIC_SUBMISSION_KINDS = new Set<LearnerFailureKind>([
   "setup_changed",
   "setup_needed",
   "model_missing",
+  "address_wrong",
+  "blocked",
   "model_needed",
   "too_long",
+  "window_small",
   "image_unsupported",
+  "disk_full",
+  "folder_missing",
+  "folder_read_only",
+  "unreachable",
   "unverified",
   "limit_reached",
   "declined",
@@ -354,8 +397,12 @@ function kindFromProse(text: string): [string, LearnerFailureKind] | null {
   if (lower.includes("reports a usage limit for this account")) return ["quota", "usage_limit"];
   if (lower.includes("model service is busy") || lower.includes("model service is overloaded")) return ["model_overloaded", "busy"];
   if (lower.includes("certificate could not be verified")) return ["model_tls_failed", "unverified"];
+  if (lower.includes("model service could not be reached")) return ["model_unreachable", "unreachable"];
   if (lower.includes("safety check declined")) return ["model_declined", "declined"];
-  if (lower.includes("model does not support tools")) return ["model_tools_unsupported", "no_tools"];
+  if (lower.includes("model_access_blocked")) return ["model_access_blocked", "blocked"];
+  if (lower.includes("model_address_wrong")) return ["model_address_wrong", "address_wrong"];
+  if (lower.includes("model_tools_unsupported") || lower.includes("model does not support tools")) return ["model_tools_unsupported", "no_tools"];
+  if (lower.includes("model_window_too_small")) return ["model_window_too_small", "window_small"];
   if (lower.includes("exceeds the context window")) return ["model_context_exceeded", "too_long"];
   if (lower.includes("could not accept this request as sent")) return ["model_request_rejected", "rejected"];
   if (lower.includes("model selection changed or expired")) return ["model_configuration_changed", "setup_changed"];
@@ -478,6 +525,26 @@ const LEAD: Record<LearnerFailureKind, Pair> = {
     zh: "网络刚才断开了一下，这次回复没完成。",
     en: "The connection dropped for a moment, so this reply didn't finish.",
   },
+  unreachable: {
+    zh: "试了几次都连不上模型服务。请检查网络，再看看代理、VPN 或本机的模型程序有没有在运行；已经不用代理的话，在系统设置里关掉它。然后继续就好，你的问题已经保留。",
+    en: "The model service couldn't be reached, also after several attempts. Check the network, and that your proxy or VPN, or a model on your own computer, is running. If you no longer use a proxy, switch it off in the system settings. Then continue; your question is kept.",
+  },
+  disk_full: {
+    zh: "这台电脑的硬盘满了，新的内容存不下来；以前的对话都还在。请先腾出一些空间，再重新提问。",
+    en: "The disk of this computer is full, so nothing new can be saved. Your earlier chats are safe. Make some room on it, then ask again.",
+  },
+  repeating: {
+    zh: "模型一直在重复同一个步骤，没有进展，所以停下了这次回答。换个说法再问，或者换一个模型；你的问题已经保留。",
+    en: "The model kept repeating the same step without getting further, so this answer was stopped. Word the question differently, or choose another model; your question is kept.",
+  },
+  too_much: {
+    zh: "这次回答超出了模型能写的长度，思考的内容也算在里面。如果已经写出一部分，发送「继续」就能接着写；也可以把问题拆小一点，或者调低思考强度再试。",
+    en: "This answer is longer than the model can write, and its thinking counts too. If part of it is there already, send “continue” to get the rest. Or ask about a smaller part, or lower the thinking strength.",
+  },
+  no_answer: {
+    zh: "模型连续几次都只返回了空白内容。稍后再试，或者换一个模型；你的问题已经保留。",
+    en: "The model sent back an empty answer several times. Try again a little later, or choose another model; your question is kept.",
+  },
   busy: {
     zh: "模型服务这会儿有点忙，这次回复没完成。",
     en: "The model service was busy for a moment, so this reply didn't finish.",
@@ -530,6 +597,14 @@ const LEAD: Record<LearnerFailureKind, Pair> = {
     zh: "服务商那边找不到所选的模型。在「设置」里检查模型名称和接口地址，或者换一个模型后再继续，你的问题已经保留。",
     en: "The provider doesn't offer the selected model. Check its name and address in Settings, or pick another model; your question is kept.",
   },
+  address_wrong: {
+    zh: "这个连接的接口地址上没有模型服务，它打开的可能是服务商的网页。在「设置」里填服务商文档写的 base URL（通常以 /v1 结尾）后再继续就好，你的问题已经保留。",
+    en: "There is no model service at the address of this connection; it may lead to the provider's website. Enter the base URL from the provider's documentation in Settings, which usually ends in /v1, then continue; your question is kept.",
+  },
+  blocked: {
+    zh: "模型服务不接受从当前网络位置发来的请求，或者它的网站防护拦下了这一次，和 API 密钥无关。看看代理或 VPN 是不是连到了服务商不提供服务的地区，或者换一个服务商的模型，再继续就好，你的问题已经保留。",
+    en: "The model service takes no requests from this network location, or the protection of its website stopped this one; the API key is not the reason. Check whether your proxy or VPN leads to a place the service does not serve, or pick a model of another provider, then continue; your question is kept.",
+  },
   model_needed: {
     zh: "这个对话还没有可用的模型。先选择一个模型，或者在「设置」里连接一个，再重新发送就好，你的消息已经保留。",
     en: "No model is ready for this conversation. Choose a model or connect one in Settings, then send again; your message is kept.",
@@ -537,6 +612,14 @@ const LEAD: Record<LearnerFailureKind, Pair> = {
   too_long: {
     zh: "这次的内容超过了当前模型一次能读的长度。分成几段发送、作为文件附上，或者换一个上下文更长的模型就好，你的问题已经保留。",
     en: "This is more text than the current model can read at once. Send it in parts, attach it as a file, or pick a model with a larger context; your question is kept.",
+  },
+  window_small: {
+    zh: "当前模型的上下文长度太小，DeepSteam 用不了。如果模型在这台电脑上运行（Ollama、LM Studio），在那个程序的设置里把上下文长度（Context length）调到 32K 或更大，再点“重新发送”；否则换一个上下文更长的模型。你的问题已经保留。",
+    en: "The context length of the current model is too small for DeepSteam. If the model runs on this computer (Ollama, LM Studio), raise its context length to 32K or more in the settings of that program, then send again; otherwise pick a model with a larger context. Your question is kept.",
+  },
+  no_tools: {
+    zh: "当前模型不能调用工具，而对话要靠工具来打开资料、记录学习。换一个支持工具调用的模型再问就好，你的问题已经保留。",
+    en: "The current model can't call tools, which a conversation needs to open materials and keep your records. Pick a model that supports tool calling; your question is kept.",
   },
   image_unsupported: {
     zh: "当前模型只能读文字，看不了图片。换一个支持图片的模型，或者去掉图片再问就好，你的问题已经保留。",
@@ -554,9 +637,13 @@ const LEAD: Record<LearnerFailureKind, Pair> = {
     zh: "模型的安全检查拦下了这次回答，用同样的说法再问，多半还会被拦下。换个说法再问，或者换一个模型后重试就好，你的问题已经保留。",
     en: "The model's safety check stopped this answer, and the same words will probably be stopped again. Word the question differently, or pick another model and try again; your question is kept.",
   },
-  no_tools: {
-    zh: "当前模型不能调用工具，而对话要靠工具来打开资料、记录学习。换一个支持工具调用的模型再问就好，你的问题已经保留。",
-    en: "The current model can't call tools, which a conversation needs to open materials and keep your records. Pick a model that supports tool calling; your question is kept.",
+  folder_missing: {
+    zh: "找不到这个工作区的文件夹，消息还没发出去，内容已经保留。接上它所在的磁盘，或把文件夹放回原处，再点“重新发送”。如果文件夹改了名或换了位置，用“添加工作区”打开它，里面的对话会一起回来。",
+    en: "The folder of this workspace was not found. Your message hasn't been sent; its text is kept. Connect its drive or put the folder back, then try again. If the folder has a new place, choose “Add workspace” and open it there; its conversations come along.",
+  },
+  folder_read_only: {
+    zh: "这个工作区的文件夹里无法保存内容，消息还没发出去，内容已经保留。看看磁盘是不是写保护了，安全软件有没有拦住 DeepSteam，再点“重新发送”。",
+    en: "Nothing can be saved in the folder of this workspace. Your message hasn't been sent; its text is kept. Check that the drive is not write-protected and that no security software blocks DeepSteam, then try again.",
   },
   unsent: {
     zh: "消息还没发出去，内容已经保留。",

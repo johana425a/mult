@@ -3,6 +3,8 @@
 The expected levels and refusals are OpenAI's own answers of 2026-12-22.
 """
 import asyncio
+import json
+from pathlib import Path
 from types import SimpleNamespace as NS
 
 import httpx
@@ -256,6 +258,21 @@ def test_a_text_without_room_for_an_answer_is_for_the_host_to_shorten(text):
     with pytest.raises(BadRequestError):
         send(create, max_tokens=131072)
     assert len(sent) == 1
+
+
+LENGTHS = json.loads((Path(__file__).parent / 'fixtures/answer_lengths.json').read_text(encoding='utf-8'))['cases']
+
+
+@pytest.mark.parametrize('case', LENGTHS, ids=lambda case: case['from'])
+def test_a_refused_length_becomes_a_shorter_one_and_nothing_else(case):
+    then = request_limits.refused_setting(refusal(case['text'], case['status']), {'messages': [], 'stream': True, 'max_tokens': case['asked']})
+    assert then == (tuple(case['then']) if case['then'] else None)
+
+
+def test_a_length_that_was_only_our_guess_can_become_shorter_once_more():
+    create, sent = relay(refusal('Invalid value for max_tokens.'), refusal('max_tokens must be less than or equal to 4096'))
+    assert send(create, max_tokens=32768) == 'ok' == send(create, max_tokens=32768)
+    assert [row['max_tokens'] for row in sent] == [32768, 8192, 4096, 4096]
 
 
 @pytest.mark.parametrize('text', ['invalid temperature: only 1 is allowed for this model', '`temperature` is deprecated for this model.'])

@@ -16,8 +16,17 @@
  *   before its last message, so they go first, the oldest ones first. A result
  *   that it has not read yet stays whole unless the request cannot fit without
  *   cutting it, and then it says what was not read;
+ * - how much of the earlier conversation a new session gets with its first
+ *   question (conversation_seed.mjs). The question itself stays whole;
  * - how large the window really is. The declared size may only be a default, so
- *   what a provider refused is remembered for the next requests to that model.
+ *   what a provider refused is remembered for the next requests to that model,
+ *   but not for long: the learner can give a model on this computer a larger one.
+ *
+ * The official compaction measures a turn before its question is in the session.
+ * A long question, or the conversation that a new session starts from, is
+ * therefore measured again when the request is ready. One that cannot fit is not
+ * sent: a cloud service would refuse it, and a program on this computer may cut
+ * its beginning, with the instructions in it, and not say so.
  *
  * What a request leaves out, because a later message replaces it
  * (superseded_context.mjs), counts for nothing here and is not summarized.
@@ -30,7 +39,9 @@ import { toolPairingBalancedBefore } from '@deepseek-ai/dsh-compaction';
 import { PRUNE_MARKER } from '@deepseek-ai/dsh-compaction-tool-result-pruner';
 import { CONTEXT_WINDOW_EXCEEDED_CODE, freezeMessage } from '@deepseek-ai/dsh-llm';
 import { awake } from './awake.mjs';
-import { shareSent, withoutSuperseded } from './superseded_context.mjs';
+import { SEED, shorterSeed } from './conversation_seed.mjs';
+import { BEFORE_QUESTION, shareSent, withoutSuperseded } from './superseded_context.mjs';
+import { denseTokens } from './token_estimate.mjs';
 
 const THRESHOLD_RATIO = 0.8;
 const RETAIN_RATIO = 0.16;
@@ -48,6 +59,8 @@ const MAX_SUMMARIES = 3;
 const RELIEF_RATIO = 0.7;
 // Part of a refused size to aim at when the provider does not say its limit.
 const GUESS_RATIO = 0.7;
+/** How long a refused size counts. After that the next request finds out again, which costs one refusal. */
+const LEARNED_MS = 600_000;
 const USED_RESULT_MARKER = '\n\n[... The middle of this tool result was removed after you had read it, to make room. '
   + 'Call the tool again if you need that part. ...]\n\n';
 const MIN_RESULT_CHARS = 1000;
@@ -58,17 +71,12 @@ const DIGEST_ROW_CHARS = 800;
 const QUOTES_OPEN = '<earlier-messages-from-the-user>';
 const QUOTES_CLOSE = '</earlier-messages-from-the-user>';
 const CHECKPOINT_OPEN = '<compacted-summary>';
+/** How the failure of a request begins that never left the Host. */
+const NOT_SENT = 'Not sent:';
 
 const textOf = content => (content ?? []).filter(block => block?.type === 'text').map(block => block.text).join('\n');
 const clip = (text, limit) => text.length <= limit ? text
   : `${text.slice(0, Math.ceil(limit * 0.7))} [...] ${text.slice(-Math.floor(limit * 0.3))}`;
-
-/** The official meter counts four characters per token. A Chinese character
- * costs more than half a token, so Chinese text needs a correction. */
-export function denseTokens(text) {
-  const dense = text.match(/[\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uffef]/gu)?.length ?? 0;
-  return Math.ceil(dense * 0.35);
-}
 
 /** The largest limit for which these lengths, each cut to it, fit in `space`. */
 export function evenLimit(lengths, space) {
@@ -109,6 +117,9 @@ export function contextBudget(window, output) {
   const threshold = Math.floor(Math.max(hard / 2, Math.min(window * THRESHOLD_RATIO, hard - HEADROOM_TOKENS)));
   return { window, hard, threshold, retain: Math.floor(hard * RETAIN_RATIO), summary: Math.min(SUMMARY_TOKENS, Math.floor(window / 8)) };
 }
+
+/** In a small window most answers need less than what is reserved for them. */
+const largestRequest = ({ hard, window }) => Math.max(hard, window * 7 / 8);
 
 /** The size of the window, if a refusal names it. Our model service puts the
  * wording of every provider into this one (integration/model_failures.py). */
@@ -175,12 +186,18 @@ export function keepFinishedAnswer(chunk, delivered) {
  * @param routeFor - (agent, signal) => the configured route of the coming request, or null.
  * @param outputTokens - route => output tokens that a request on it reserves.
  * @param userText - (agent, event) => what the user wrote in one user message, or ''.
+ * @param seedShortened - agent => its session no longer holds the whole conversation that it started from.
+ * @param agentOf - session id => its agent.
  */
-export function sessionCompaction({ routeFor, outputTokens, userText }) {
+export function sessionCompaction({ routeFor, outputTokens, userText, seedShortened = () => {}, agentOf = () => {} }) {
   /** Agent -> why its last request failed. */
   const failures = new WeakMap();
-  /** Model -> the smallest window that its provider showed by refusing a request. */
+  /** Model -> the smallest window that its provider showed by refusing a request, and when. */
   const windows = new Map();
+  /** Agent -> the model in `windows` that refused its last request. */
+  const refusedBy = new WeakMap();
+  /** The signals of the turns whose first request was held back once. */
+  const heldBack = new WeakSet();
   return class SessionCompaction extends BasicCompaction {
     /** Agent -> state of the compaction that is running for it. */
     work = new WeakMap();
@@ -190,8 +207,42 @@ export function sessionCompaction({ routeFor, outputTokens, userText }) {
 
     constructor(ctx, config) {
       // Before the official recovery, which does not pass the reason on.
-      ctx.on('agent/request-error', ({ agent, failure }, next) => { failures.set(agent, failure.message); return next(); });
+      ctx.on('agent/request-error', async ({ agent, failure, signal }, next) => {
+        failures.set(agent, failure.message);
+        const answer = await next();
+        // The question failed for its size. The learner may change that before the next one, so it is asked anew.
+        if (failure.code === CONTEXT_WINDOW_EXCEEDED_CODE && answer?.kind !== 'retry') windows.delete(refusedBy.get(agent));
+        if (!failure.message?.startsWith(NOT_SENT) || signal.aborted) return answer;
+        // The service has not refused anything yet. When nothing got shorter it still
+        // gets the request, because the declared window may be smaller than the real one.
+        this.overflowRetries.delete(agent);
+        return { kind: 'retry' };
+      });
+      // Before the hooks that count a request and record it.
+      ctx.on('llm/stream', (payload, next) => {
+        const agent = !payload.purpose && payload.signal && !heldBack.has(payload.signal) && agentOf(payload.sessionId);
+        return agent ? this.sendIfItFits(agent, payload.signal, next) : next();
+      }, { prepend: true });
       super(ctx, config);
+    }
+
+    async * sendIfItFits(agent, signal, next) {
+      // The service decides when there is no estimate.
+      const message = await this.tooLarge(agent, signal).catch(error => { if (!signal.aborted) console.warn('Request size unknown:', error?.message); });
+      if (!message) return yield* next();
+      heldBack.add(signal);
+      yield { type: 'finish', reason: { kind: 'error', failure: { code: CONTEXT_WINDOW_EXCEEDED_CODE, message } } };
+    }
+
+    /** Why the first request of a turn cannot fit, or ''. The later ones were measured before their step. */
+    async tooLarge(agent, signal) {
+      const route = await routeFor(agent, signal);
+      if (!route) return '';
+      const { nodes, total: size } = this.price(agent.session);
+      if (questionAt(nodes) < unreadFrom(nodes)) return '';
+      const budget = await this.budgetFor(route, signal);
+      return budget && size >= largestRequest(budget) ? `${NOT_SENT} the request has about ${Math.ceil(size)} tokens and leaves too little room for the answer. `
+        + `The model's maximum context length is ${budget.window} tokens.` : '';
     }
 
     /** Budgets of the next request on a route. A request of `size` tokens that
@@ -205,11 +256,12 @@ export function sessionCompaction({ routeFor, outputTokens, userText }) {
       const output = outputTokens(route) ?? info.defaultMaxTokens;
       const stated = statedWindow(reason);
       // An estimate has a fraction: only a part of some messages is sent. A budget is in whole tokens.
-      const window = Math.floor(Math.min(declared, windows.get(key) ?? Infinity, stated, size));
-      if (Number.isFinite(size)) windows.set(key, window);
+      const known = windows.get(key), learned = known && performance.now() - known.at < LEARNED_MS ? known.window : Infinity;
+      const window = Math.floor(Math.min(declared, learned, stated, size));
+      if (Number.isFinite(size)) windows.set(key, { window, at: performance.now() });
       const budget = contextBudget(window, output);
       // Without a stated size, the window may be much smaller than what was refused.
-      return budget && { ...budget, output, guessed: Number.isFinite(size) && stated >= size };
+      return budget && { ...budget, output, key, guessed: Number.isFinite(size) && stated >= size };
     }
 
     async compactIfNeeded(agent, trigger, signal) {
@@ -219,19 +271,29 @@ export function sessionCompaction({ routeFor, outputTokens, userText }) {
       const forced = trigger === 'context-overflow';
       let sizes = this.price(session);
       const budget = await this.budgetFor(route, signal, ...(forced ? [sizes.total + outputTokens(route), failures.get(agent)] : []));
+      if (forced && budget) refusedBy.set(agent, budget.key);
       if (!budget || (!forced && sizes.total < budget.threshold)) return null;
       // Without room for the next request, a failed summary must not end the turn.
       const urgent = forced || sizes.total >= budget.hard;
       let goal = budget.threshold, { retain } = budget;
+      // A second refusal leaves only what cannot be left out.
+      const again = forced && Boolean(this.overflowRetries.get(agent));
       if (forced) {
-        // A second refusal leaves only what cannot be left out.
-        const again = Boolean(this.overflowRetries.get(agent));
         goal = Math.min(goal, sizes.total * (again ? 0.4 : budget.guessed ? GUESS_RATIO : 1));
         retain = again ? 0 : Math.min(retain, sizes.total * RETAIN_RATIO);
       }
       this.shortenUsedResults(session, sizes, goal * RELIEF_RATIO);
       sizes = this.price(session);
       if (sizes.total < goal) return null;
+      // Nothing comes before the first question of a session, so there is nothing else to replace.
+      const free = sizes.total - sizes.fixed, above = limit => Math.max(0, limit - sizes.fixed);
+      const room = again ? above(goal) : budget.guessed ? free / 2
+        : RELIEF_RATIO * Math.max(above(budget.hard), above(largestRequest(budget)) / 2);
+      if (this.shortenSeed(session, sizes, free - room)) {
+        await seedShortened(agent);
+        sizes = this.price(session);
+        if (sizes.total < goal) return null;
+      }
       if (!urgent && sizes.total < (this.failedAt.get(agent) ?? 0) + budget.hard * 0.05) return null;
       const state = { route, budget, digest: false };
       this.work.set(agent, state);
@@ -248,12 +310,12 @@ export function sessionCompaction({ routeFor, outputTokens, userText }) {
       }
     }
 
-    /** Replace the text of one tool result in the session. */
-    replaceResult(session, node, content) {
-      const original = session.deriveEventMessage(node.event);
+    /** Replace the text of one tool result or question in the session. */
+    replaceMessage(session, node, content) {
+      const original = session.deriveEventMessage(node.event), message = freezeMessage({ ...original, content });
       session.append('compaction/prune', { shadowedRange: { start: node.seq, end: node.seq }, shadowedSeqs: [node.seq],
         shadowedTokenCount: this.ctx.tokenMeter.estimateMessage(original) });
-      session.append('tool/result', { ...node.event.data, message: freezeMessage({ ...original, content }) },
+      session.append(node.event.type, node.event.type === 'user/message' ? message : { ...node.event.data, message },
         { surfaceOp: { op: 'replace', startSeq: node.seq, endSeq: node.seq }, sourceEventSeqs: [node.seq] });
     }
 
@@ -269,9 +331,26 @@ export function sessionCompaction({ routeFor, outputTokens, userText }) {
         const pruned = pruner.pruneContent(content);
         if (!pruned) continue;
         size -= node.tokens * scale * (1 - textOf(pruned).length / textOf(content).length);
-        this.replaceResult(session, node, pruned.map(block => block.type === 'text'
+        this.replaceMessage(session, node, pruned.map(block => block.type === 'text'
           ? { ...block, text: block.text.replace(PRUNE_MARKER, USED_RESULT_MARKER) } : block));
       }
+    }
+
+    /** Keep fewer messages of the earlier conversation in the question that is
+     * being answered, so that the request is expected to lose `excess` tokens. */
+    shortenSeed(session, { nodes, scale }, excess) {
+      const node = nodes[questionAt(nodes)];
+      if (!node) return false;
+      const { content } = session.deriveEventMessage(node.event);
+      // Only the runtime data in front of the learner's words can hold it.
+      const text = content.length > 1 && content[0].type === 'text' && content[0].text.endsWith(BEFORE_QUESTION) ? content[0].text : '';
+      const seed = SEED.exec(text)?.[0];
+      if (!seed) return false;
+      const perChar = (1 / 4 + denseTokens(seed) / seed.length) * scale;
+      const shorter = shorterSeed(seed, Math.floor(seed.length - excess / perChar));
+      if (!shorter) return false;
+      this.replaceMessage(session, node, [{ ...content[0], text: text.replace(SEED, () => shorter) }, ...content.slice(1)]);
+      return true;
     }
 
     /** Cut results that the model has not read yet, only if a request larger than
@@ -288,7 +367,7 @@ export function sessionCompaction({ routeFor, outputTokens, userText }) {
       const most = Math.max(MIN_RESULT_CHARS, evenLimit(results.map(item => item.chars), chars - (size - goal) / perChar));
       for (const { node, content } of results) {
         const start = readableStart(content, most);
-        if (start) this.replaceResult(session, node, start);
+        if (start) this.replaceMessage(session, node, start);
       }
     }
 
@@ -370,11 +449,12 @@ export function sessionCompaction({ routeFor, outputTokens, userText }) {
       const known = this.corrections.get(session) ?? new Map();
       this.corrections.set(session, known);
       const nodes = [], events = measured.nodes.map(node => session.eventAt(node.seq));
-      const messages = events.map(event => session.deriveEventMessage(event)), sent = shareSent(messages);
+      // An answer without any text or tool call is in the session, but it is no message.
+      const messages = events.map(event => session.deriveEventMessage(event) ?? NO_MESSAGE), sent = shareSent(messages);
       let extra = 0, fixed = Math.ceil(JSON.stringify(session.requestHeader()?.tools ?? '').length / 4);
       for (const [index, node] of measured.nodes.entries()) {
         const event = events[index];
-        if (!known.has(node.seq)) known.set(node.seq, denseTokens(textOf(messages[index]?.content)));
+        if (!known.has(node.seq)) known.set(node.seq, denseTokens(textOf(messages[index].content)));
         const more = known.get(node.seq), tokens = (node.tokens + more) * sent[index];
         // Reported usage already contains the exact size up to the last answer.
         extra = reported ? event.type === 'assistant/message' ? 0 : extra + more : extra + tokens - node.tokens;
@@ -388,10 +468,15 @@ export function sessionCompaction({ routeFor, outputTokens, userText }) {
   };
 }
 
+const NO_MESSAGE = { role: '', content: [] };
+
 const total = nodes => nodes.reduce((sum, node) => sum + node.tokens, 0);
 
 /** Index of the first message that no model has answered yet. */
 const unreadFrom = nodes => nodes.findLastIndex(node => node.event.type === 'assistant/message') + 1;
+
+/** Index of the newest question of the learner, or -1. */
+const questionAt = nodes => nodes.findLastIndex(({ event }) => event.type === 'user/message' && event.data.source?.kind === 'user');
 
 /** The same messages with the long texts and tool arguments cut, so that
  * together they keep about `ratio` of their size. The system prompt stays. */
@@ -419,7 +504,7 @@ function selectRange(session, nodes, { retain, room, least }) {
   // Results that no model has read yet stay, with the message that asked for them.
   const unread = unreadFrom(nodes);
   if (nodes.slice(unread).some(node => node.event.type === 'tool/result')) keep = Math.min(keep, Math.max(0, unread - 1));
-  const asked = nodes.findLastIndex(node => node.event.type === 'user/message' && node.event.data.source?.kind === 'user');
+  const asked = questionAt(nodes);
   const spans = asked < 0 || asked >= keep ? [[0, keep]] : [[0, asked], [asked + 1, keep]];
   for (const [first, last] of spans) {
     const balanced = index => toolPairingBalancedBefore(session, nodes[index].seq);

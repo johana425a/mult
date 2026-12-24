@@ -9,11 +9,13 @@ import logging
 import os
 from pathlib import Path
 import shutil
+import sqlite3
 import stat
 import tempfile
 import threading
 import time
 from typing import Any, Callable, TypeVar
+from urllib.parse import quote
 
 from deeptutor.services.shown_files import given_way
 
@@ -178,6 +180,90 @@ def read_text(path: Path, *, max_retries: int = 5) -> str:
     )
 
 
+def file_identity(path: Path) -> tuple[int, int] | None:
+    """Tells whether another file has taken the place of *path*. Nothing when there is none."""
+    try:
+        found = path.stat()
+    except OSError:
+        return None
+    return found.st_dev, found.st_ino
+
+
+_DATABASE_WAIT_SECONDS = 4.0
+# ERROR_SHARING_VIOLATION and ERROR_LOCK_VIOLATION.
+_HELD_ON_WINDOWS = (32, 33)
+
+
+def _held_by_another_program(path: Path) -> bool:
+    """Whether SQLite could not write to the file now. Only Windows lets a program keep others out.
+
+    SQLite does not say it: when the other program lets others read, it opens
+    the file for reading, and the first write fails.
+    """
+    if os.name != "nt":
+        # Closing a second handle would also end the locks of SQLite's own there.
+        return False
+    import _winapi
+
+    try:
+        handle = _winapi.CreateFile(
+            str(path),
+            _winapi.GENERIC_READ | _winapi.GENERIC_WRITE,
+            1 | 2,  # FILE_SHARE_READ and FILE_SHARE_WRITE, like SQLite
+            _winapi.NULL,
+            _winapi.OPEN_EXISTING,
+            0,
+            _winapi.NULL,
+        )
+    except OSError as exc:
+        return exc.winerror in _HELD_ON_WINDOWS
+    _winapi.CloseHandle(handle)
+    return False
+
+
+def _read_only_address(path: Path) -> str:
+    """The address of a database that SQLite may only read.
+
+    Quoted, because "#" and "%" of a folder's name mean something else in an
+    address: for "C#notes" SQLite made an empty file "C" and read that one.
+    """
+    location = quote(path.absolute().as_posix())
+    return f"file://{location if location.startswith('/') else '/' + location}?mode=ro"
+
+
+def open_database(
+    path: Path | str, *, read_only: bool = False, **options: Any
+) -> sqlite3.Connection:
+    """``sqlite3.connect`` that waits while another program holds the file.
+
+    A file that stays held is handed out as SQLite opens it: for reading, or
+    not at all.
+    """
+    path = Path(path)
+    address: Path | str = path
+    if read_only:
+        address, options["uri"] = _read_only_address(path), True
+    started = time.monotonic()
+    delay = 0.2
+    while True:
+        patient = time.monotonic() - started <= _DATABASE_WAIT_SECONDS
+        if read_only or not patient or not _held_by_another_program(path):
+            connection = None
+            try:
+                connection = sqlite3.connect(address, **options)
+                connection.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
+                return connection
+            except sqlite3.Error as exc:
+                if connection is not None:
+                    connection.close()
+                # A file that is not there is no held file: its folder is gone.
+                held = getattr(exc, "sqlite_errorcode", 0) & 0xFF == sqlite3.SQLITE_CANTOPEN
+                if not (held and patient and path.is_file()):
+                    raise
+        time.sleep(delay)
+        delay = min(delay * 2, 1.6)
+
+
 def atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
     """Write *payload* as UTF-8 JSON without exposing a partial target file."""
     path = Path(path)
@@ -226,8 +312,10 @@ def atomic_write_text(path: Path, text: str) -> None:
 __all__ = [
     "atomic_write_json",
     "atomic_write_text",
+    "file_identity",
     "file_in_use",
     "finish_writing",
+    "open_database",
     "opened_elsewhere",
     "read_text",
     "remove_file",

@@ -21,6 +21,7 @@ from defusedxml import ElementTree as ET
 from defusedxml.common import DefusedXmlException
 import httpx
 
+from deeptutor.services.file_io import _atomic_replace
 from deeptutor.services.mcp.network import validate_mcp_url_async
 
 _ATOM = "{http://www.w3.org/2005/Atom}"
@@ -210,7 +211,7 @@ class ResearchClient:
             with tempfile.NamedTemporaryFile(dir=self.cache_root, delete=False) as handle:
                 handle.write(raw)
                 temporary = Path(handle.name)
-            temporary.replace(self.cache_root / f"{digest}.pdf")
+            _atomic_replace(temporary, self.cache_root / f"{digest}.pdf")
         paper.update(
             extracted,
             source_sha256=digest,

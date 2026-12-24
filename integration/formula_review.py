@@ -18,7 +18,7 @@ import subprocess
 import uuid
 
 from integration import awake
-from scripts.storage_paths import assert_plain_path, select_storage
+from scripts.storage_paths import assert_plain_path, select_storage, when_released
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = 2
@@ -108,7 +108,7 @@ def _write(path, value):
     path = assert_plain_path(path)
     temporary = path.with_name(path.name + '.' + uuid.uuid4().hex + '.tmp')
     temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2), 'utf-8')
-    os.replace(temporary, path)
+    when_released(lambda: os.replace(temporary, path))
 
 
 async def _local(pages, directory, seconds, source_pdf=None):

@@ -1966,7 +1966,7 @@ async def test_provider_connection(payload: ProviderProbePayload):
     clean_connection(resolved)
     from deeptutor.services.keypool import primary_api_key
 
-    key = primary_api_key(resolved.get("api_key"))
+    key = primary_api_key(resolved.get("api_key")) or None
     headers = resolved.get("extra_headers") or {}
     if isinstance(headers, str):
         try:
@@ -2032,6 +2032,8 @@ async def fetch_models_from_provider(payload: FetchModelsPayload):
             api_key = profile.get("api_key") if profile else None
         if not api_format and profile:
             api_format = str(profile.get("api_format") or "")
+    if isinstance(api_key, str):
+        api_key = clean_key(api_key)
 
     try:
         model_ids = await fetch_llm_models(binding, base_url, api_key, api_format or "auto")

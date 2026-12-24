@@ -3,13 +3,16 @@ from __future__ import annotations
 from collections.abc import Callable
 from copy import deepcopy
 import json
+import logging
 import os
 from pathlib import Path
 import tempfile
 import threading
+import time
 from typing import Any
 from uuid import uuid4
 
+from deeptutor.services.database_rescue import report_lost_file
 from deeptutor.services.file_io import _atomic_replace, read_text
 from deeptutor.services.path_service import get_path_service
 from deeptutor.services.provider_registry import (
@@ -26,6 +29,8 @@ from .embedding_endpoint import (
     normalize_embedding_endpoint_for_display,
 )
 from .pasted_values import clean_connection
+
+logger = logging.getLogger(__name__)
 
 # Fallback only — frozen at admin scope at import time. Production code should
 # enter through ``get_model_catalog_service()`` so the path is resolved from the
@@ -269,9 +274,16 @@ class ModelCatalogService:
             cls._instances[key] = cls(resolved)
         return cls._instances[key]
 
+    @property
+    def _copy(self) -> Path:
+        """The same content once more. The keys in it cannot be made again (ADR 0025)."""
+        return self.path.with_name(f".{self.path.name}.copy")
+
     def load(self) -> dict[str, Any]:
         stored = self._read_existing_catalog()
         if stored:
+            if not self._copy.exists():
+                self._keep_copy(stored)
             loaded = unseal(stored)
             catalog = _default_catalog()
             catalog.update({k: v for k, v in loaded.items() if k != "services"})
@@ -289,36 +301,76 @@ class ModelCatalogService:
         return catalog
 
     def _read_existing_catalog(self) -> dict[str, Any]:
-        if not self.path.exists() or self.path.stat().st_size == 0:
+        if not self.path.exists():
             return {}
+        found = self._parsed(self.path)
+        return self._from_copy() if found is None else found
+
+    @staticmethod
+    def _parsed(path: Path) -> dict[str, Any] | None:
+        """The content, or ``None`` where there is none that can be read."""
         try:
-            loaded = json.loads(read_text(self.path))
-        except (json.JSONDecodeError, UnicodeDecodeError):
-            return {}
-        return loaded if isinstance(loaded, dict) else {}
+            loaded = json.loads(read_text(path))
+        except (FileNotFoundError, json.JSONDecodeError, UnicodeDecodeError):
+            return None
+        return loaded if isinstance(loaded, dict) else None
+
+    def _from_copy(self) -> dict[str, Any]:
+        """Put the copy in the place of a damaged file, which stays beside it."""
+        with self._lock:
+            found = self._parsed(self.path)
+            if found is not None:
+                return found
+            copy = self._parsed(self._copy)
+            if self.path.stat().st_size:
+                kept = self.path.with_name(
+                    f"{self.path.name}.damaged-{time.strftime('%Y%m%d-%H%M%S')}"
+                )
+                _atomic_replace(self.path, kept)
+                logger.warning(
+                    "%s was damaged; %s", self.path.name,
+                    "its copy is used" if copy else "it has no copy that can be read",
+                )
+                if not copy:
+                    report_lost_file(kept, "models")
+            if copy:
+                self._write(copy, self.path)
+            return copy or {}
+
+    def _keep_copy(self, stored: dict[str, Any]) -> None:
+        try:
+            self._write(stored, self._copy)
+        except OSError as error:
+            # The settings themselves are saved.
+            logger.warning("No copy of %s could be made: %s", self.path.name, error)
 
     def save(self, catalog: dict[str, Any]) -> dict[str, Any]:
         with self._lock:
             normalized = deepcopy(catalog)
             self._normalize(normalized)
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            fd, temp_name = tempfile.mkstemp(
-                prefix=f".{self.path.name}.",
-                suffix=".tmp",
-                dir=self.path.parent,
-            )
-            temp_path = Path(temp_name)
-            try:
-                with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-                    json.dump(seal(normalized), handle, indent=2, ensure_ascii=False)
-                    handle.write("\n")
-                    handle.flush()
-                    os.fsync(handle.fileno())
-                # Windows refuses it while an answer that begins reads the file.
-                _atomic_replace(temp_path, self.path)
-            finally:
-                temp_path.unlink(missing_ok=True)
+            stored = seal(normalized)
+            self._write(stored, self.path)
+            self._keep_copy(stored)
             return normalized
+
+    def _write(self, stored: dict[str, Any], path: Path) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, temp_name = tempfile.mkstemp(
+            prefix=f".{self.path.name}.",
+            suffix=".tmp",
+            dir=path.parent,
+        )
+        temp_path = Path(temp_name)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+                json.dump(stored, handle, indent=2, ensure_ascii=False)
+                handle.write("\n")
+                handle.flush()
+                os.fsync(handle.fileno())
+            # Windows refuses it while an answer that begins reads the file.
+            _atomic_replace(temp_path, path)
+        finally:
+            temp_path.unlink(missing_ok=True)
 
     def update(self, mutator: Callable[[dict[str, Any]], None]) -> dict[str, Any]:
         with self._lock:

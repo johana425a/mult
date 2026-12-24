@@ -19,6 +19,7 @@ import tempfile
 from typing import Any
 import warnings
 
+from deeptutor.services.file_io import _atomic_replace, read_text
 from deeptutor.services.parsing.types import ParsedDocument
 
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
@@ -275,7 +276,7 @@ class VisualAssetStore:
                 raise OSError("Visual asset directory escapes knowledge base")
             if self.manifest_path.is_symlink():
                 raise OSError("Visual asset manifest must not be a symbolic link")
-            payload = json.loads(self.manifest_path.read_text(encoding="utf-8"))
+            payload = json.loads(read_text(self.manifest_path))
         except FileNotFoundError:
             return {}
         except (OSError, ValueError) as exc:
@@ -425,6 +426,6 @@ class VisualAssetStore:
                 handle.write(data)
                 handle.flush()
                 os.fsync(handle.fileno())
-            os.replace(temp_name, path)
+            _atomic_replace(Path(temp_name), path)
         finally:
             Path(temp_name).unlink(missing_ok=True)

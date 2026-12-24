@@ -32,7 +32,7 @@ export function createSeats({ describe = () => ({}), clock = Date.now, quietMs =
   const connections = new Map(), listeners = new Set();
   const get = name => {
     if (typeof name !== 'string' || !name) throw Object.assign(new Error('SEAT_CONNECTION_REQUIRED'), { code: 'SEAT_CONNECTION_REQUIRED' });
-    if (!connections.has(name)) connections.set(name, { name, holders: new Set(), queue: [], gates: new Map(), quietUntil: 0, timer: null, learned: null, cut: null });
+    if (!connections.has(name)) connections.set(name, { name, holders: new Set(), queue: [], gates: new Map(), quiet: null, timer: null, learned: null, cut: null });
     return connections.get(name);
   };
   /** What is known about a connection (model `''`) or about one of its models:
@@ -49,6 +49,7 @@ export function createSeats({ describe = () => ({}), clock = Date.now, quietMs =
     return { limit: Math.min(planned, most), local, alone: local || most === 1, learned: most < Infinity };
   };
   const changed = connection => { for (const listener of listeners) listener(connection.name); };
+  const isQuiet = connection => connection.quiet !== null && !isOver(connection.quiet, clock());
   const usedNow = connection => [...connection.holders].filter(seat => seat.priority === 'now').length;
 
   /** Places for everything that is not "now". */
@@ -56,7 +57,7 @@ export function createSeats({ describe = () => ({}), clock = Date.now, quietMs =
     const { limit, alone } = settings(connection), now = usedNow(connection);
     // Where one request is answered after another, the place must not go to a long
     // request between two steps of a chat: the next step would cut it again.
-    if (alone && (now || clock() < connection.quietUntil)) return 0;
+    if (alone && (now || isQuiet(connection))) return 0;
     const free = now ? Math.min(limit - 1, limit - now) : Math.max(1, limit - 1);
     // After a refusal one request tries first, not all that have waited.
     return Math.max(0, gate(connection).failures ? Math.min(1, free) : free);
@@ -77,8 +78,8 @@ export function createSeats({ describe = () => ({}), clock = Date.now, quietMs =
       const entry = connection.queue.shift();
       entry.done(take(connection, entry));
     }
-    if (connection.queue.length && clock() < connection.quietUntil && !connection.timer) {
-      connection.timer = setTimeout(() => { connection.timer = null; drain(connection); }, connection.quietUntil - clock() + 1);
+    if (connection.queue.length && isQuiet(connection) && !connection.timer) {
+      connection.timer = setTimeout(() => { connection.timer = null; drain(connection); }, connection.quiet.until - clock() + 1);
       connection.timer.unref?.();
     }
   }
@@ -116,14 +117,15 @@ export function createSeats({ describe = () => ({}), clock = Date.now, quietMs =
     if (seat.priority === 'now') giveWay(connection, 1);
     return !learned || most < limit;
   }
+  /** Whether the request can stand in line at once, because only the number of requests was refused. */
   function refused(connection, seat, failure) {
     const { again, scope } = failure;
     // Then nobody has to wait for a time to pass.
-    if (failure.full && full(connection, seat)) return;
+    if (failure.full && full(connection, seat)) return true;
     // A missing model is told to each work that asks for it. It pauses nobody.
-    if (scope === 'request' || scope === 'model' && (again === 'never' || !seat.model)) return;
+    if (scope === 'request' || scope === 'model' && (again === 'never' || !seat.model)) return false;
     const own = gate(connection, scope === 'model' ? seat.model : ''), round = seat.rounds.get(own);
-    if (again === 'never') { own.round++; pauseFor(connection, own, failure, Infinity); return; }
+    if (again === 'never') { own.round++; pauseFor(connection, own, failure, Infinity); return false; }
     // Three requests refused together are one refusal, not three. Nor is it one more
     // when the learner asks again during the pause: only who has waited can tell.
     if (round === own.round) { own.round++; if (!own.pause || isOver(own.pause, clock())) own.failures++; }
@@ -133,6 +135,7 @@ export function createSeats({ describe = () => ({}), clock = Date.now, quietMs =
     const until = clock() + (asked > 0 ? Math.max(asked, Math.min(grown, asked * 4 ** (own.failures - 1))) : grown);
     const current = own.pause && !isOver(own.pause, clock()) ? own.pause.until : 0;
     pauseFor(connection, own, failure, Math.max(until, current));
+    return false;
   }
   function proved(connection, seat) {
     for (const own of gates(connection, seat.model)) {
@@ -150,13 +153,16 @@ export function createSeats({ describe = () => ({}), clock = Date.now, quietMs =
     connection.holders.add(seat);
     return {
       signal: controller.signal,
-      /** `'answered'`, the failure, or nothing when the request was cut on purpose. */
+      /** `'answered'`, the failure, or nothing when the request was cut on purpose.
+       * Says after a failure whether the request only has to stand in line. */
       release(outcome) {
-        if (!connection.holders.delete(seat)) return;
+        if (!connection.holders.delete(seat)) return false;
+        let inLine = false;
         if (outcome === 'answered') proved(connection, seat);
-        else if (outcome && outcome.name !== SEAT_NEEDED) { const failure = toldFailure(outcome); if (failure) refused(connection, seat, failure); }
-        if (priority === 'now') connection.quietUntil = settings(connection).alone ? clock() + quietMs : 0;
+        else if (outcome && outcome.name !== SEAT_NEEDED) { const failure = toldFailure(outcome); if (failure) inLine = refused(connection, seat, failure); }
+        if (priority === 'now') connection.quiet = settings(connection).alone ? { from: clock(), until: clock() + quietMs } : null;
         drain(connection); changed(connection);
+        return inLine;
       },
     };
   }

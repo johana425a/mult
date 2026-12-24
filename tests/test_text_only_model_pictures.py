@@ -5,6 +5,9 @@ pictures along. The learner did not add them and cannot remove them, so they
 must not refuse the question.
 """
 
+from pathlib import Path
+import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -70,6 +73,28 @@ class TextOnlyModelPictures(unittest.IsolatedAsyncioTestCase):
                 None, session_id="s", leaf_message_id=None, limit=10)
         self.assertEqual(["file-e01", "photo"], [row["id"] for row in found])
         self.assertEqual([True, False], [bool(row.get("embedded")) for row in found])
+
+    def test_a_model_that_refused_a_picture_counts_as_text_only_for_a_while(self):
+        from integration import model_image_verification as images
+
+        config = SimpleNamespace(model="m", api_key="k", effective_url="http://127.0.0.1:1/v1", extra_headers={})
+        seeing = {"capabilities": {"vision": True}, "configuration_revision": "1"}
+        with tempfile.TemporaryDirectory() as folder:
+            registry = images.ImageVerificationRegistry(Path(folder))
+            clock = 1000.0
+            with patch.object(images.time, "monotonic", lambda: clock):
+                self.assertTrue(registry.status(config, seeing)["supported"])
+                registry.refused(config, seeing)
+                self.assertFalse(registry.status(config, seeing)["supported"])
+                # Another model of the same service is not concerned.
+                other = SimpleNamespace(**{**vars(config), "model": "n"})
+                self.assertTrue(registry.status(other, seeing)["supported"])
+                clock += images._REFUSED_SECONDS + 1
+                self.assertTrue(registry.status(config, seeing)["supported"])
+                # The learner had the connection tested with a picture, and it was read.
+                registry.refused(config, seeing)
+                registry.record(config, seeing, True)
+                self.assertTrue(registry.status(config, seeing)["supported"])
 
     def test_the_model_is_told_whether_it_can_see_the_page(self):
         from deeptutor.capabilities.reading import capability as module

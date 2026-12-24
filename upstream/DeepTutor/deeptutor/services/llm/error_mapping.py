@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 import logging
 import math
+import re
 
 # Import unified exceptions from exceptions.py
 from .exceptions import (
@@ -38,10 +39,9 @@ def _instance_of(*types: type[BaseException]) -> ErrorClassifier:
     return lambda exc: isinstance(exc, types)
 
 
-def _message_contains(*needles: str) -> ErrorClassifier:
+def _message_matches(pattern: str) -> ErrorClassifier:
     def _classifier(exc: Exception) -> bool:
-        msg = str(exc).lower()
-        return any(needle in msg for needle in needles)
+        return bool(re.search(pattern, str(exc), re.IGNORECASE))
 
     return _classifier
 
@@ -135,11 +135,11 @@ _GLOBAL_RULES: list[MappingRule] = [
         factory=_rate_limit_error,
     ),
     MappingRule(
-        classifier=_message_contains("rate limit", "429", "quota"),
+        classifier=_message_matches(r"rate limit|\b429\b|quota"),
         factory=_rate_limit_error,
     ),
     MappingRule(
-        classifier=_message_contains("context length", "maximum context"),
+        classifier=_message_matches("context length|maximum context"),
         factory=lambda exc, provider: ProviderContextWindowError(str(exc), provider=provider),
     ),
 ]

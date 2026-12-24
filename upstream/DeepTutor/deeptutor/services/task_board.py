@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from contextlib import closing
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -12,6 +13,8 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
+from deeptutor.services.database_rescue import noticing_damage, prepared, repeated
+from deeptutor.services.file_io import open_database
 from deeptutor.utils.secret_files import ensure_private_directory
 
 TaskStatus = Literal["todo", "doing", "done"]
@@ -99,9 +102,32 @@ class TaskBoardStore:
     def __init__(self, path: Path):
         self.path = path
 
+    @contextmanager
+    def _opened(self) -> Iterator[sqlite3.Connection]:
+        """One transaction on a sound file; a damaged one is replaced (ADR 0025)."""
+        connection: sqlite3.Connection | None = None
+
+        def connect() -> None:
+            nonlocal connection
+            connection = self._connect()
+
+        prepared(self.path, connect, "tasks")
+        assert connection is not None
+        with noticing_damage(self.path), closing(connection), connection:
+            yield connection
+
     def _connect(self) -> sqlite3.Connection:
         ensure_private_directory(self.path.parent)
         connection = sqlite3.connect(self.path, timeout=10)
+        try:
+            self._set_up(connection)
+        except BaseException:
+            connection.close()
+            raise
+        return connection
+
+    @staticmethod
+    def _set_up(connection: sqlite3.Connection) -> None:
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
         connection.executescript("""
@@ -138,14 +164,12 @@ class TaskBoardStore:
                 if "workspace_id" not in {
                     row[1] for row in connection.execute("PRAGMA table_info(cards)")
                 }:
-                    connection.close()
                     raise
         connection.execute(
             "INSERT OR IGNORE INTO board_state VALUES (1,0,?)",
             (StatusColors().model_dump_json(),),
         )
         connection.commit()
-        return connection
 
     @staticmethod
     def _changed(connection: sqlite3.Connection) -> None:
@@ -181,16 +205,21 @@ class TaskBoardStore:
     def read(self) -> TaskBoard:
         if not self.path.exists():
             return TaskBoard(cards=[])
-        with closing(self._connect()) as connection, connection:
-            # All SELECTs share a snapshot, even while another worker commits.
-            connection.execute("BEGIN")
-            return self._snapshot(connection)
+
+        def step() -> TaskBoard:
+            with self._opened() as connection:
+                # All SELECTs share a snapshot, even while another worker commits.
+                connection.execute("BEGIN")
+                return self._snapshot(connection)
+
+        # Every question reads the tasks of its conversation.
+        return repeated(step)
 
     def revision(self) -> int:
         """A cheap event-stream probe; unchanged boards need no snapshot assembly."""
         if not self.path.exists():
             return 0
-        with closing(sqlite3.connect(self.path, timeout=10)) as connection:
+        with noticing_damage(self.path), closing(sqlite3.connect(self.path, timeout=10)) as connection:
             try:
                 row = connection.execute("SELECT revision FROM board_state WHERE id=1").fetchone()
             except sqlite3.OperationalError as exc:
@@ -201,7 +230,7 @@ class TaskBoardStore:
 
     def create(self, payload: CreateCard) -> TaskBoard:
         now = datetime.now(timezone.utc).isoformat()
-        with closing(self._connect()) as connection, connection:
+        with self._opened() as connection:
             connection.execute("BEGIN IMMEDIATE")
             connection.execute(
                 "INSERT INTO cards (id,title,note,status,archived,created_at,updated_at) VALUES (?,?,?,'todo',0,?,?)",
@@ -214,7 +243,7 @@ class TaskBoardStore:
         if not self.path.exists():
             raise KeyError(card_id)
         changes = payload.model_dump(exclude_unset=True)
-        with closing(self._connect()) as connection, connection:
+        with self._opened() as connection:
             connection.execute("BEGIN IMMEDIATE")
             row = connection.execute("SELECT * FROM cards WHERE id=?", (card_id,)).fetchone()
             if row is None:
@@ -236,7 +265,7 @@ class TaskBoardStore:
             return self._snapshot(connection)
 
     def set_colors(self, colors: StatusColors) -> TaskBoard:
-        with closing(self._connect()) as connection, connection:
+        with self._opened() as connection:
             connection.execute("BEGIN IMMEDIATE")
             connection.execute(
                 "UPDATE board_state SET colors=? WHERE id=1", (colors.model_dump_json(),)
@@ -245,7 +274,7 @@ class TaskBoardStore:
             return self._snapshot(connection)
 
     def link_tasks(self, session_id: str, payload: LinkTasks) -> TaskBoard:
-        with closing(self._connect()) as connection, connection:
+        with self._opened() as connection:
             connection.execute("BEGIN IMMEDIATE")
             existing = {
                 row[0]
@@ -281,7 +310,7 @@ class TaskBoardStore:
             return self._snapshot(connection)
 
     def link_status(self, session_id: str, payload: LinkStatus) -> TaskBoard:
-        with closing(self._connect()) as connection, connection:
+        with self._opened() as connection:
             connection.execute("BEGIN IMMEDIATE")
             connection.execute(
                 "INSERT INTO session_task_status VALUES (?,?,?) ON CONFLICT(workspace_id,session_id) DO UPDATE SET enabled=excluded.enabled",
@@ -293,7 +322,7 @@ class TaskBoardStore:
     def move_session_links(self, session_ids: list[str], source: str, target: str) -> None:
         if not session_ids or not self.path.exists() or source == target:
             return
-        with closing(self._connect()) as connection, connection:
+        with self._opened() as connection:
             connection.execute("BEGIN IMMEDIATE")
             for sid in session_ids:
                 for statement in (
@@ -309,7 +338,7 @@ class TaskBoardStore:
     def remove_session(self, workspace_id: str, session_id: str) -> None:
         if not self.path.exists():
             return
-        with closing(self._connect()) as connection, connection:
+        with self._opened() as connection:
             connection.execute("BEGIN IMMEDIATE")
             for statement in (
                 "DELETE FROM session_tasks WHERE workspace_id=? AND session_id=?",
@@ -330,12 +359,12 @@ class TaskBoardStore:
             or source == self.path
         ):
             return
-        with closing(sqlite3.connect(f"{source.as_uri()}?mode=ro", uri=True)) as legacy:
+        with closing(open_database(source, read_only=True)) as legacy:
             legacy.row_factory = sqlite3.Row
             rows = [dict(row) for row in legacy.execute("SELECT * FROM cards")]
         if not rows:
             return
-        with closing(self._connect()) as connection, connection:
+        with self._opened() as connection:
             connection.execute("BEGIN IMMEDIATE")
             changed = False
             for raw in rows:

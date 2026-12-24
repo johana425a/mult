@@ -201,14 +201,14 @@ def _read_raw(owner_id: str) -> MCPConfig:
 
     Writes must preserve entries this deployment refuses to connect (a stdio
     entry left over from a hand edit), or saving one server would silently
-    delete another.
+    delete another. A file that another program holds raises for the same reason.
     """
     path = user_mcp_path(owner_id)
     if not path.exists():
         return MCPConfig()
     try:
         return MCPConfig.model_validate(json.loads(read_text(path)))
-    except (OSError, json.JSONDecodeError, ValueError):
+    except ValueError:
         return MCPConfig()
 
 

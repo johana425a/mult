@@ -15,6 +15,7 @@ import tempfile
 import threading
 from typing import Any, BinaryIO
 
+from deeptutor.services.file_io import _atomic_replace, read_text
 from deeptutor.utils.secret_files import seal, unseal
 
 from .contracts import CatalogSnapshot, CodexAuthError, CodexCredentials
@@ -100,7 +101,7 @@ def _atomic_write_json(path: Path, payload: Mapping[str, Any]) -> None:
             handle.flush()
             os.fsync(handle.fileno())
         os.chmod(temp_path, stat.S_IRUSR | stat.S_IWUSR)
-        os.replace(temp_path, path)
+        _atomic_replace(temp_path, path)
     finally:
         temp_path.unlink(missing_ok=True)
 
@@ -150,7 +151,7 @@ class CodexCredentialStore:
         if not path.exists():
             return None
         try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
+            payload = json.loads(read_text(path))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise CodexAuthError(code, message, 500) from exc
         if not isinstance(payload, dict):

@@ -26,7 +26,7 @@ namespace DeepSteamInstaller
 {
     internal static class Program
     {
-        internal const string Version = "2026.12.23-r11.9super";
+        internal const string Version = "2026.12.24-r11.9.2";
         internal const string InstallingMarker = ".deepsteam-installing";
         internal const string InstalledMarker = ".deepsteam-installed";
 

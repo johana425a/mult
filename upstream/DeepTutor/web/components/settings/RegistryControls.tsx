@@ -78,6 +78,8 @@ const PROBE_MESSAGES: Record<string, string> = {
   connected: "Provider connected",
   auth_error:
     "The provider rejected these credentials. Check the API key and its permissions.",
+  blocked:
+    "The provider takes no requests from this network location, or the protection of its website stopped the test; the API key is not the reason. Check where your proxy or VPN leads, then test again.",
   unavailable:
     "This provider does not expose a model list. Its connection can be verified when you test a model or search configuration.",
   rate_limited: "The provider is rate limiting requests. Try again later.",

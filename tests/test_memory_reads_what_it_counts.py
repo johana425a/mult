@@ -52,12 +52,10 @@ class UpdateMemory(unittest.TestCase):
             text, cut = answer if isinstance(answer, tuple) else (answer, False)
             if text:
                 yield text
-            if outcome is not None:
+            if isinstance(cut, Exception):
+                outcome.error = cut
+            elif outcome is not None:
                 outcome.finish_reason = 'length' if cut else 'stop'
-
-        async def complete(**request):
-            self.asked.append(request)
-            raise self.offline
 
         self.offline = ConnectionError('connection reset by peer')
         for target, name, value in (
@@ -66,7 +64,6 @@ class UpdateMemory(unittest.TestCase):
             (audit, 'load_memory_settings', lambda: self.settings),
             (update.snap, 'read_snapshot', lambda _surface: self.records),
             (_runtime, 'llm_stream', stream),
-            (_runtime, 'llm_complete', complete),
         ):
             patch = mock.patch.object(target, name, value)
             patch.start()
@@ -101,6 +98,18 @@ class UpdateMemory(unittest.TestCase):
         self.assertIn('The model connection was interrupted.', str(stopped.exception))
         self.assertEqual(self.seen(), set())
         self.assertNotIn('done', [event['stage'] for event in self.events])
+
+    def test_a_service_that_refuses_is_asked_once(self) -> None:
+        with self.assertRaises(_runtime.ModelDidNotAnswer):
+            self.update(RuntimeError('Error code: 429 - rate limit reached'))
+        self.assertEqual(len(self.asked), 1)
+
+    def test_an_answer_that_broke_off_is_asked_for_again_from_the_beginning(self) -> None:
+        self.update(('{"facts": [{"text": "在学', self.offline), fact(1), fact(2), fact(3))
+        self.assertIn('在学渗透压 1', self.document())
+        told = [event for event in self.events if event['stage'] in ('llm_io_start', 'llm_io_end')][:4]
+        self.assertEqual([(event['stage'], bool(event.get('error'))) for event in told],
+                         [('llm_io_start', False), ('llm_io_end', True), ('llm_io_start', False), ('llm_io_end', False)])
 
     def test_the_next_run_goes_on_where_this_one_stopped(self) -> None:
         with self.assertRaises(_runtime.ModelDidNotAnswer):
@@ -208,7 +217,7 @@ class UpdateMemory(unittest.TestCase):
     def test_a_learner_is_not_kept_waiting_by_many_repeats(self) -> None:
         with self.assertRaises(_runtime.ModelDidNotAnswer):
             self.update(self.offline)
-        self.assertEqual([request['max_retries'] for request in self.asked], [1, 1])
+        self.assertEqual([request['max_retries'] for request in self.asked], [1])
 
     def test_removing_repeats_does_not_call_a_silent_model_finished(self) -> None:
         self.update(fact(1), fact(2), fact(3))

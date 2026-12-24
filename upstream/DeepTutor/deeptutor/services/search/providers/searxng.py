@@ -68,6 +68,9 @@ class SearxngProvider(BaseSearchProvider):
         rows = payload.get("results") if isinstance(payload, dict) else None
         if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
             raise SearxngResponseError("SearXNG JSON response is missing a valid results list.")
+        if not rows and (refused := payload.get("unresponsive_engines")):
+            # Blocked or timed out engines answer with 200 and an empty list.
+            raise SearxngResponseError(f"No engine of SearXNG answered: {str(refused)[:300]}")
         citations: list[Citation] = []
         search_results: list[SearchResult] = []
         for idx, row in enumerate(rows[: max(1, min(int(max_results), 10))], 1):

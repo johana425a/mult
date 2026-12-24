@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import ExitStack
+import errno
 import importlib.util
 import json
 from pathlib import Path
+import sqlite3
 import sys
 import types
 import unittest
@@ -178,6 +180,7 @@ class ClassificationTests(unittest.TestCase):
             ("model_selection_unavailable", recovery.MODEL_REQUIRED, True),
             ("model_not_allowed", recovery.MODEL_REQUIRED, True),
             ("model_tools_unsupported", recovery.TOOLS_UNSUPPORTED, True),
+            ("model_vision_unsupported", recovery.IMAGE_UNSUPPORTED_CODE, True),
         ):
             cause = recovery.cause_of(code=code)
             self.assertEqual(cause, expected)
@@ -191,12 +194,33 @@ class ClassificationTests(unittest.TestCase):
         self.assertTrue(recovery.is_oversized_request("maximum context length is 8192 tokens"))
         self.assertFalse(recovery.is_oversized_request("image too large"))
 
+    def test_a_full_disk_is_known_by_every_name_it_has(self):
+        def failure(kind, **marks):
+            exc = kind("unable to write")
+            for name, value in marks.items():
+                setattr(exc, name, value)
+            return exc
+
+        for exc in (failure(OSError, errno=errno.ENOSPC), failure(OSError, winerror=112), failure(OSError, winerror=39),
+                    failure(sqlite3.OperationalError, sqlite_errorname="SQLITE_FULL"),
+                    # In WAL mode already a read fails like this.
+                    failure(sqlite3.OperationalError, sqlite_errorname="SQLITE_IOERR_SHMSIZE")):
+            self.assertEqual(recovery.cause_of(exc), "disk_full")
+        # The Host names it like Node does.
+        self.assertEqual(recovery.cause_of(text="ENOSPC: no space left on device, write"), "disk_full")
+        for exc in (failure(OSError, errno=errno.EACCES), failure(sqlite3.OperationalError, sqlite_errorname="SQLITE_IOERR_READ"),
+                    failure(sqlite3.OperationalError, sqlite_errorname="SQLITE_BUSY")):
+            self.assertEqual(recovery.cause_of(exc), "")
+
     def test_a_refused_request_rate_waits_longer(self):
         for text in ("HTTP 429", "Too Many Requests", "The model service is busy. Wait a moment and try again."):
             self.assertTrue(recovery.is_rate_limited(text=text), text)
         self.assertFalse(recovery.is_rate_limited(text="connection reset"))
-        self.assertGreaterEqual(sum(real_backoff_delay(n, rate_limited=True) for n in (0, 1)), 30)
-        self.assertLess(sum(real_backoff_delay(n) for n in (0, 1)), 5)
+        waits = range(recovery.MAX_TRANSIENT_RETRIES)
+        # A limit per minute is over before the last attempt, also when it was met at its start.
+        self.assertGreaterEqual(sum(real_backoff_delay(n, rate_limited=True) for n in waits), 60)
+        # A network that comes back after sleep, or a service that was overloaded for a moment.
+        self.assertTrue(12 <= sum(real_backoff_delay(n) for n in waits) <= 20)
 
     def test_recovery_plan_is_bounded(self):
         budget = recovery.RecoveryBudget()
@@ -209,7 +233,7 @@ class ClassificationTests(unittest.TestCase):
                 break
             seen.append(plan.reason)
             recovery.consume(budget, plan)
-        self.assertEqual(seen, ["transient", "transient"])
+        self.assertEqual(seen, ["transient"] * 3)
         self.assertIsNone(
             recovery.plan_recovery(
                 recovery.TRANSIENT,
@@ -417,7 +441,7 @@ class OrchestratorRecoveryTests(unittest.IsolatedAsyncioTestCase):
     async def test_transient_retries_are_bounded_then_calm_and_retryable(self):
         capability = _Capability(_raise(ConnectionError("Bearer sk-secretvalue123456 reset")))
         _, events = await self._run(capability, language="zh")
-        self.assertEqual(capability.calls, 3)
+        self.assertEqual(capability.calls, 4)
         errors = self._of(events, "error")
         self.assertEqual(len(errors), 1)
         self.assertTrue(recovery.is_learner_safe(errors[0].content))
@@ -565,6 +589,45 @@ class OrchestratorRecoveryTests(unittest.IsolatedAsyncioTestCase):
         _, events = await self._run(capability)
         self.assertEqual(self._shown(events), "Km is the constant.")
 
+    async def test_an_earlier_picture_does_not_stop_a_model_that_cannot_see_it(self):
+        from deeptutor.core.context import Attachment, TurnRuntimeContext
+
+        refused = _host_failure("MODEL_VISION_UNSUPPORTED: The selected model does not read pictures.", code="PI_AI_ERROR")
+        for own in (False, True):
+            with self.subTest(own=own):
+                seen = []
+
+                async def answer(context, bus):
+                    seen.append([item.id for item in context.attachments])
+                    await _say("Hello")(context, bus)
+
+                capability = _Capability(refused, answer)
+                with patch("integration.model_image_verification.note_refused_picture") as noted:
+                    _, events = await self._run(
+                        capability,
+                        language="zh",
+                        attachments=[Attachment(type="image", id="photo"), Attachment(type="file", id="notes")],
+                        runtime=TurnRuntimeContext(asks_about_picture=own),
+                    )
+                noted.assert_called_once_with()
+                if own:
+                    # The learner asks about this very picture: say what is wrong.
+                    self.assertEqual((capability.calls, seen), (1, []))
+                    error = self._of(events, "error")[-1]
+                    self.assertEqual(error.metadata["error_code"], "image_input_unsupported")
+                    self.assertIn("图片", error.content)
+                else:
+                    self.assertEqual(seen, [["notes"]])
+                    self.assertEqual(self._of(events, "error"), [])
+
+    async def test_a_model_that_calls_no_tools_is_named(self):
+        capability = _Capability(_host_failure("MODEL_TOOLS_UNSUPPORTED: The selected model does not support tools, which a conversation needs.", code="PI_AI_ERROR"))
+        _, events = await self._run(capability, language="zh")
+        self.assertEqual(capability.calls, 1)
+        error = self._of(events, "error")[-1]
+        self.assertEqual(error.metadata["error_code"], "model_tools_unsupported")
+        self.assertIn("工具", error.content)
+
     async def test_partial_native_answer_is_kept_not_duplicated(self):
         class Interrupted(Exception):
             partial_response = True
@@ -681,7 +744,7 @@ class OrchestratorRecoveryTests(unittest.IsolatedAsyncioTestCase):
     async def test_clean_failure_keeps_auto_retry_unset(self):
         capability = _Capability(_raise(ConnectionError("reset")))
         _, events = await self._run(capability)
-        self.assertEqual(capability.calls, 3)
+        self.assertEqual(capability.calls, 4)
         done = self._of(events, "done")[-1]
         self.assertNotIn("auto_retry", done.metadata)
         self.assertNotIn("auto_retry", self._of(events, "error")[-1].metadata)
@@ -700,6 +763,55 @@ class OrchestratorRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(error.metadata["error_code"], "operation_outcome_uncertain")
         self.assertEqual(done.metadata["error_code"], "operation_outcome_uncertain")
         self.assertTrue(recovery.is_learner_safe(error.content))
+
+    @staticmethod
+    def _cut(text):
+        return _host_failure("too long", before=text, code="MODEL_OUTPUT_LIMIT")
+
+    async def _answer(self, *steps):
+        capability = _Capability(*steps)
+        _, events = await self._run(capability)
+        return "".join(event.content for event in self._of(events, "content")), capability.calls, events
+
+    async def test_an_answer_longer_than_one_message_has_no_seam(self):
+        code = "看代码：\n\n```python\ndef f(x):\n    return"
+        for pieces, whole in (
+            (["线粒体的内膜上有", "电子传递链，它产生 ATP。"], "线粒体的内膜上有电子传递链，它产生 ATP。"),
+            # The model repeats its last words, or opens the block a second time.
+            (["线粒体的内膜上有许多", "内膜上有许多折叠，叫作嵴。"], "线粒体的内膜上有许多折叠，叫作嵴。"),
+            # The same few letters, or a row of zeros, are no repetition.
+            (["它有许多", "许多小的折叠，叫作嵴。"], "它有许多许多小的折叠，叫作嵴。"),
+            (["答案是 1000000000", "0000000000，后面没有了。"], "答案是 10000000000000000000，后面没有了。"),
+            (["线粒体是能量工厂，内膜上有许多", "能量工厂，内膜上有许多折叠，叫作嵴。"], "线粒体是能量工厂，内膜上有许多折叠，叫作嵴。"),
+            ([code, "```python\n x + 1\n```\n\n就是这样。"], code + " x + 1\n```\n\n就是这样。"),
+            ([code, " x\n```\n\n就是这样。"], code + " x\n```\n\n就是这样。"),
+            # A new part keeps its own line, and a short last piece is not lost.
+            (["第一部分讲完了。", "## 第二部分\n\n合成 ATP。"], "第一部分讲完了。\n\n## 第二部分\n\n合成 ATP。"),
+            (["1. 膜。", "2. 核糖体，它合成蛋白质。"], "1. 膜。\n2. 核糖体，它合成蛋白质。"),
+            (["一共有 1", "2. 接着讲核糖体。"], "一共有 12. 接着讲核糖体。"),
+            (["它", "它是一个细胞器，合成蛋白质。"], "它它是一个细胞器，合成蛋白质。"),
+            (["一，二，三，", "四，", "五，", "六。"], "一，二，三，四，五，六。"),
+        ):
+            answer, calls, events = await self._answer(*map(self._cut, pieces[:-1]), _say(pieces[-1]))
+            self.assertEqual(answer, whole)
+            self.assertEqual((calls, self._of(events, "error")), (len(pieces), []))
+
+    async def test_an_answer_without_end_stops_with_what_to_do(self):
+        answer, calls, events = await self._answer(*(self._cut(f"第{number}段很长的内容。") for number in range(9)))
+        self.assertEqual((calls, answer), (4, "".join(f"第{number}段很长的内容。" for number in range(4))))
+        error, _ = self._assert_no_auto_retry(events, side_effects=False)
+        self.assertEqual((error.metadata["cause_code"], error.metadata["retryable"]), ("model_output_limit", True))
+
+    async def test_a_dropped_connection_between_two_pieces_leaves_no_seam(self):
+        answer, calls, _ = await self._answer(
+            self._cut("线粒体的内膜上有"), _raise(ConnectionError("reset")), _say("电子传递链，它产生 ATP。"))
+        self.assertEqual((answer, calls), ("线粒体的内膜上有电子传递链，它产生 ATP。", 3))
+
+    async def test_a_model_that_sends_nothing_is_asked_again_and_then_named(self):
+        _, calls, events = await self._answer(*[_host_failure("no content", code="EMPTY_RESPONSE")] * 4)
+        self.assertEqual((calls, self._of(events, "error")[-1].metadata["cause_code"]), (4, "empty_response"))
+        answer, _, _ = await self._answer(_host_failure("no content", code="EMPTY_RESPONSE"), _say("ATP"))
+        self.assertEqual(answer, "ATP")
 
     async def test_specific_host_code_survives_a_spent_resume(self):
         capability = _Capability(
@@ -765,6 +877,39 @@ class OrchestratorRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(done.metadata["status"], "failed")
         self.assertTrue(done.metadata["retryable"])
         self.assertNotIn("sk-", json.dumps([e.to_dict() for e in events], default=str))
+
+    async def test_the_learner_hears_how_long_a_wait_takes(self):
+        def waits(events):
+            return [(e.metadata["seconds"], e.metadata["limited"]) for e in self._of(events, "progress")
+                    if e.metadata.get("trace_kind") == "service_wait"]
+
+        slept = []
+
+        async def sleep(seconds, *_):
+            slept.append(seconds)
+
+        async def a_tool_that_waits(context, bus):
+            from deeptutor.services.llm.patience import say_wait
+            await say_wait(12, limited=True)
+            await say_wait(0.6, limited=False)  # Over before anybody has read it.
+            await _say("Hello")(context, bus)
+
+        limit = "The model service is busy. Try again in 45s."
+        with patch("deeptutor.runtime.orchestrator.asyncio.sleep", sleep):
+            # In a header, in the words of the Host, and none at all.
+            refused = _HTTPError("HTTP 429", 429)
+            refused.retry_after = "31"
+            capability = _Capability(_raise(refused), _host_failure(limit), _raise(ConnectionError("connection reset")), _say("Hello"))
+            _, events = await self._run(capability)
+            self.assertEqual((capability.calls, slept), (4, [31.0, 45.0, 0.0]))
+            self.assertEqual(waits(events), [(31.0, True), (45.0, True)])
+            # Longer than a turn waits: the learner hears it at once.
+            slept.clear()
+            capability = _Capability(_host_failure("The model service is busy. Try again in 600s."), _say("never"))
+            _, events = await self._run(capability)
+            self.assertEqual((capability.calls, slept, waits(events)), (1, [], []))
+            _, events = await self._run(_Capability(a_tool_that_waits))
+            self.assertEqual(waits(events), [(12, True)])
 
     async def test_retry_deadline_stops_further_attempts(self):
         async def slow_failure(context, bus):
@@ -1107,7 +1252,7 @@ class ModelAdapterFailureTests(ProviderBaseTests):
             (_HTTPError("Rate limit reached", 429), "model_rate_or_quota_limit", recovery.TRANSIENT, ""),
             (_HTTPError("not found", 404), "model_not_found", None, recovery.MODEL_NOT_FOUND),
             (_HTTPError("Model Not Exist", 400), "model_not_found", None, recovery.MODEL_NOT_FOUND),
-            (_HTTPError("maximum context length is 8192 tokens", 400), "model_context_exceeded", recovery.REJECTED, ""),
+            (_HTTPError("maximum context length is 8192 tokens", 400), "model_window_too_small", recovery.REJECTED, recovery.WINDOW_TOO_SMALL),
             (_HTTPError("bad tool", 400), "model_request_rejected", recovery.REJECTED, ""),
             (_HTTPError("Bad gateway", 502), "model_connection_interrupted", recovery.TRANSIENT, ""),
             (_HTTPError("web server is returning an unknown error", 520), "model_connection_interrupted", recovery.TRANSIENT, ""),

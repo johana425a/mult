@@ -349,6 +349,12 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"v1 memory migration failed: {e}")
 
+    # DeepSteam (ADR 0024): the learner's tool servers come up beside the start.
+    # The first question waited for them, 15 s if one of them was away.
+    from deeptutor.services.mcp import get_mcp_manager
+
+    tool_servers = asyncio.create_task(get_mcp_manager().ensure_started())
+
     app.state.ready = True
     yield
 
@@ -373,9 +379,8 @@ async def lifespan(app: FastAPI):
     # Close MCP server connections. Each one owns an AsyncExitStack inside its
     # own task, so they must be torn down here rather than left to interpreter
     # exit (stdio servers would otherwise leak child processes).
+    tool_servers.cancel()
     try:
-        from deeptutor.services.mcp import get_mcp_manager
-
         await get_mcp_manager().shutdown()
         logger.info("MCP connections closed")
     except Exception as e:

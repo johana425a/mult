@@ -60,7 +60,16 @@ def main():
         report['elapsed_seconds'] = round(time.monotonic() - start, 3)
         temp = output / 'local-result.tmp'
         temp.write_text(json.dumps(report, ensure_ascii=False), 'utf-8')
-        os.replace(temp, output / 'local-result.json')
+        # A virus scan may hold the file for a moment (ADR 0025). This worker runs
+        # isolated in the parser's own Python and cannot import storage_paths.
+        for wait in (0.1, 0.4, 1.6, None):
+            try:
+                os.replace(temp, output / 'local-result.json')
+                break
+            except PermissionError:
+                if wait is None:
+                    raise
+                time.sleep(wait)
 
     save()
     for entry in request['pages']:

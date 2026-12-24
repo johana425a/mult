@@ -471,7 +471,7 @@ class TurnExecutor:
         with contextlib.suppress(Exception):
             await self._flush_buffered_events(execution)
         transitioned = False
-        write_failed = False
+        write_failed: Exception | None = None
         for delay in (0.0, 0.2, 0.5, 1.0):
             # A busy store must not leave the turn "running": that would
             # block every later message in this conversation.
@@ -481,16 +481,17 @@ class TurnExecutor:
                 transitioned = await self._transition_execution(
                     execution, status, error, failure_code=failure_code, retryable=retryable
                 )
-            except Exception:
-                write_failed = True
+            except Exception as exc:
+                write_failed = exc
                 logger.warning(
                     "Terminal write for turn %s failed; retrying", execution.turn_id, exc_info=True
                 )
                 continue
-            write_failed = False
+            write_failed = None
             break
         if write_failed:
             logger.error("Turn %s could not be marked %s after retries", execution.turn_id, status)
+            await self._tell_disk_full(execution, write_failed)
         if not transitioned:
             # Another owner or a previously committed answer won the race.
             # Do not contradict it with a second terminal stream.
@@ -524,6 +525,23 @@ class TurnExecutor:
         # failure, or persist ERROR if the coordinator could not publish DONE.
         with contextlib.suppress(Exception):
             await self._flush_buffered_events(execution)
+
+    async def _tell_disk_full(self, execution: _TurnExecution, failure: Exception) -> None:
+        """Nothing can be saved, so no stored event ends this turn: the page would wait until
+        there is room. Leader recovery writes the outcome then."""
+        from deeptutor.services.llm import turn_recovery as recovery
+
+        if not recovery.is_disk_full(failure):
+            return
+        language = execution.payload.get("language", "en")
+        event = StreamEvent(
+            type=StreamEventType.ERROR,
+            source=execution.capability,
+            content=recovery.cause_message(recovery.DISK_FULL, language),
+            metadata={"turn_terminal": True, **_terminal_metadata("failed", recovery.DISK_FULL, True)},
+        )
+        with contextlib.suppress(Exception):
+            await self._publish_live_event(execution, event)
 
     @workspace_writer
     @_keeps_store_open
@@ -1521,6 +1539,7 @@ class TurnExecutor:
                     subagent_consult_budget=payload.get("subagent_consult_budget"),
                     consult_partner_id=payload.get("consult_partner_id"),
                     partner_discussion_group_id=payload.get("partner_discussion_group_id"),
+                    asks_about_picture=any(item.type == "image" and item.id in sent_ids for item in attachments),
                     workspace=get_content_workspace_service().create_runtime_context(
                         capability=capability_name,
                         session_id=session_id,

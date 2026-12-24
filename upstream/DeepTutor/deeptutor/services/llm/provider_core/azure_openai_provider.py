@@ -31,7 +31,6 @@ from deeptutor.services.llm.provider_core.openai_responses import (
     conversation_body,
     convert_tool_choice,
     convert_tools,
-    parse_response_output,
     provider_fields,
 )
 
@@ -177,7 +176,8 @@ class AzureOpenAIProvider(LLMProvider):
         tool_choice: str | dict[str, Any] | None = None,
         **extra_kwargs: Any,
     ) -> LLMResponse:
-        body = self._build_body(
+        # DeepSteam: a request on which nothing is sent for long is closed on the way.
+        return await self.chat_stream(
             messages,
             tools,
             model,
@@ -185,12 +185,8 @@ class AzureOpenAIProvider(LLMProvider):
             temperature,
             reasoning_effort,
             tool_choice,
+            **extra_kwargs,
         )
-        add_chat_settings(body, extra_kwargs)
-        try:
-            return parse_response_output(await self._create(body))
-        except Exception as exc:
-            return self._handle_error(exc)
 
     async def chat_stream(
         self,

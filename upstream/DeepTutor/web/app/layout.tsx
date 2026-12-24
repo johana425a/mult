@@ -15,6 +15,7 @@ import DiagnosticReporter from "@/components/common/DiagnosticReporter";
 import ImeKeyGuard from "@/components/common/ImeKeyGuard";
 import InteractionMotion from "@/components/common/InteractionMotion";
 import PasteLimitNotice from "@/components/common/PasteLimitNotice";
+import RescuedFilesNotice from "@/components/common/RescuedFilesNotice";
 import MotionProvider from "@/components/common/MotionProvider";
 import { PartBoundary } from "@/shared/ui/PartBoundary";
 import SettingsReturnTracker from "@/components/settings/SettingsReturnTracker";
@@ -80,6 +81,7 @@ export default function RootLayout({
                   made the whole shell blink out. */}
               <Suspense>{children}</Suspense>
               <PartBoundary part="paste notice" fallback={null}><PasteLimitNotice /></PartBoundary>
+              <PartBoundary part="rescued files" fallback={null}><RescuedFilesNotice /></PartBoundary>
               <PartBoundary part="confirmation" fallback={null}><ConfirmHost /></PartBoundary>
             </I18nClientBridge>
           </MotionProvider>

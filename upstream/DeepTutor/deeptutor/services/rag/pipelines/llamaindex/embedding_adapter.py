@@ -136,11 +136,7 @@ class CustomEmbedding(BaseEmbedding):
 
     async def _aget_query_embedding(self, query: str) -> List[float]:
         client = self.refresh_client()
-        # Somebody waits for the answer. A service that keeps the connection
-        # open without a word would hold the turn for minutes otherwise.
-        embeddings = await asyncio.wait_for(
-            client.embed([query], input_type="search_query"), QUERY_TIMEOUT_SECONDS
-        )
+        embeddings = await client.embed([query], input_type="search_query")
         return validate_embedding_batch(
             embeddings,
             expected_count=1,
@@ -236,9 +232,6 @@ def current_embedding():
         return _operation_adapter.get()
     return Settings.embed_model
 
-
-# Long enough for a local model that is loaded for the first question.
-QUERY_TIMEOUT_SECONDS = 45.0
 
 _APPROXIMATE_TOKENS = re.compile(r"[A-Za-z0-9]{1,4}|[^\sA-Za-z0-9]")
 

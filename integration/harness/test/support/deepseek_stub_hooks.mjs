@@ -21,7 +21,7 @@ for (const file of readdirSync(harness).filter(name => name.endsWith('.mjs'))) {
     }
 }
 const special = new Set(['UserQuestionError', 'WebError', 'LlmError']);
-const source = ['export default {name:"deepsteam-stub",apply(){}};',
+const source = ['export default class{static name="deepsteam-stub";static apply(){}};',
   'function placeholder(){if(new.target)return this;return undefined;}',
   ...[...special].map(name => `export class ${name} extends Error{constructor(m,c){super(m);this.code=c;}}`),
   ...[...names].filter(name => !special.has(name)).map(name =>

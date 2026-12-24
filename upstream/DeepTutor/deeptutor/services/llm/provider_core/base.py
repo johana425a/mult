@@ -4,9 +4,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 import asyncio
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
-from contextlib import contextmanager
-from contextvars import ContextVar
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 import inspect
 import json
@@ -16,23 +14,7 @@ from typing import Any
 from integration import awake
 from loguru import logger
 
-_waiting: ContextVar[Callable[[dict[str, Any]], None] | None] = ContextVar(
-    "model_waiting", default=None
-)
-
-
-@contextmanager
-def tell_model_waits(tell: Callable[[dict[str, Any]], None]) -> Iterator[None]:
-    """DeepSteam: call *tell* before every wait for another attempt made inside this block.
-
-    It gets the failure under its shared name (ADR 0101) with ``wait_seconds``,
-    ``attempt`` and ``attempts``, so a page can say what it is waiting for.
-    """
-    token = _waiting.set(tell)
-    try:
-        yield
-    finally:
-        _waiting.reset(token)
+from deeptutor.services.llm.patience import say_wait, sign_of_life
 
 
 @dataclass
@@ -119,7 +101,17 @@ async def until_silent(stream: Any, is_output: Callable[[Any], bool]) -> AsyncIt
         except StopAsyncIteration:
             return
         limit = STREAM_IDLE_TIMEOUT_S if is_output(item) else FIRST_OUTPUT_TIMEOUT_S
+        sign_of_life()
         yield item
+
+
+def has_output(chunk: Any) -> bool:
+    """Whether a chat completion chunk carries text, reasoning or a tool call."""
+    delta = chunk.choices[0].delta if chunk.choices else None
+    return any(
+        getattr(delta, name, None)
+        for name in ("content", "reasoning_content", "reasoning", "tool_calls")
+    )
 
 
 def is_delta_event(event: Any) -> bool:
@@ -623,16 +615,7 @@ class LLMProvider(ABC):
                 delay,
                 (response.content or "")[:120].lower(),
             )
-            if tell := _waiting.get():
-                try:
-                    tell({
-                        **failure,
-                        "wait_seconds": delay,
-                        "attempt": attempt,
-                        "attempts": len(delays) + 1,
-                    })
-                except Exception:
-                    logger.exception("A page could not be told about the wait for a model")
+            await say_wait(delay, limited=failure["code"] == "model_rate_or_quota_limit")
             await asyncio.sleep(delay)
 
     async def chat_with_retry(

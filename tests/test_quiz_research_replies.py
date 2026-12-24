@@ -3,6 +3,7 @@
 A scripted model answers through the real loop, parser and report writer.
 """
 import asyncio
+import base64
 import functools
 import inspect
 import json
@@ -257,6 +258,13 @@ async def test_a_request_to_change_first_is_answered_in_the_conversation(monkeyp
     assert said in text_of(stream) and not asked
 
 
+@pytest.mark.parametrize('content', [b'%PDF-1.4 cut off', b'no paper'])
+async def test_a_paper_that_the_parser_refuses_too_is_named(monkeypatch, tmp_path, content):
+    paper = Attachment(type='pdf', filename='试卷.pdf', mime_type='application/pdf', base64=base64.b64encode(content).decode())
+    stream, asked = await ask_for_a_quiz(monkeypatch, tmp_path, {'mode': 'mimic'}, '照这份试卷出题', attached(试卷=None), attachments=[paper])
+    assert '没能读出来' in text_of(stream) and not asked
+
+
 async def test_a_paper_that_was_partly_read_is_still_used(monkeypatch, tmp_path):
     files = attached(封面=None, 试卷='第 1 题：酶的本质是什么？')
     stream, [asked] = await ask_for_a_quiz(monkeypatch, tmp_path, {'mode': 'mimic', 'max_questions': 4}, '照这份试卷出题', files)
@@ -319,7 +327,7 @@ async def test_a_failure_that_lasts_is_not_waited_for_twice(no_waiting):
     with pytest.raises(ProviderError) as failure:
         await quiz_pipeline()._run_labeled_step(client=Model(ProviderError(500)), messages=[], tool_schemas=None, protocol=quiz._PROTOCOL_PLAN,
                                                 stream=StreamBus(), stage='planning', iter_meta={})
-    assert failure.value.retries_spent and len(no_waiting) == 2
+    assert failure.value.retries_spent and len(no_waiting) == 3
 
 
 async def test_text_that_was_shown_is_never_written_twice(no_waiting):
@@ -419,6 +427,34 @@ async def test_a_part_cut_at_the_limit_gets_more_room_and_is_kept():
     assert failure.value.body == '## 1. 引言\n\n' + PROSE  # whole paragraphs only
     limits = [next(request[key] for key in ('max_tokens', 'max_completion_tokens') if key in request) for request in model.requests]
     assert limits == [1000, 2000, 4000]
+
+
+async def test_a_part_goes_on_after_a_pause_of_the_model(monkeypatch):
+    pause = 40
+
+    async def wait_for(chunk, timeout):
+        chunk = await chunk
+        if chunk is paused and timeout < pause:
+            raise TimeoutError
+        return chunk
+
+    def said(text, finish=None):
+        return NS(choices=[NS(delta=NS(content=text, tool_calls=None), finish_reason=finish)], usage=None)
+
+    async def create(**_request):
+        async def chunks():
+            yield said('``INTRO``\n## 1. 引言\n\n' + PROSE)
+            yield paused
+            yield said(None, 'stop')
+        return chunks()
+
+    paused = said('\n\n停顿之后写的一段。')
+    monkeypatch.setattr(asyncio, 'wait_for', wait_for)
+    part = await report_pipeline()._stream_report_step(
+        system_prompt='s', user_prompt='u', protocol=research._PROTOCOL_REPORT_INTRO, stream=StreamBus(),
+        client=NS(chat=NS(completions=NS(create=create))), label='x', call_id_root='x', max_tokens=1000,
+        expected_section_number=1, expected_title='引言')
+    assert part.endswith('停顿之后写的一段。')
 
 
 async def test_a_short_chinese_part_is_a_whole_part():
@@ -634,12 +670,12 @@ async def test_a_long_lecture_can_be_read_past_its_first_pages():
     assert set(pipeline._block_tool_names()) == set(readers)
 
 
-async def test_a_length_that_was_asked_for_is_shared_out():
-    pipeline, seen = report_pipeline(), []
+async def parts_of_a_short_report(pipeline):
+    """What the model is told for the introduction, a section and the conclusion of a report of 800 words."""
+    told = []
 
-    async def step(*, user_prompt, share, **_kwargs):
-        seen.append(user_prompt.splitlines()[-1])
-        assert f'部分约 {share} 字' in seen[-1]
+    async def step(*, system_prompt, user_prompt, share, **_kwargs):
+        told.append((system_prompt, user_prompt, share))
         return ''
     pipeline._stream_report_step = step
     sections = [{'title': '抑制', 'block_ids': []}, {'title': '判断', 'block_ids': []}]
@@ -648,6 +684,20 @@ async def test_a_length_that_was_asked_for_is_shared_out():
     await pipeline._write_intro(**given)
     await pipeline._write_section(section=outline.sections[0], section_index=1, section_count=2, section_number=2, blocks=[], citations=None, **given)
     await pipeline._write_conclusion(section_bodies=['x'], section_number=4, **given)
+    return told
+
+
+@pytest.mark.parametrize('language,rule,wrong', [('zh', '教科书', '出处照常注明'), ('en', 'textbook', 'cite as usual')])
+async def test_no_part_of_a_report_is_asked_for_a_source_that_it_was_not_given(language, rule, wrong):
+    # Asked for its sources, the introduction, which gets none, named a textbook from memory.
+    for system, user, _share in await parts_of_a_short_report(research.ResearchPipeline(language=language, runtime_config={})):
+        assert rule in system and rule in user.splitlines()[-1] and wrong not in user
+
+
+async def test_a_length_that_was_asked_for_is_shared_out():
+    told = await parts_of_a_short_report(report_pipeline())
+    seen = [user.splitlines()[-1] for _system, user, _share in told]
+    assert all(f'部分约 {share} 字' in line for line, (_system, _user, share) in zip(seen, told, strict=True))
     assert ['约 800 字' in line and re.findall('部分约 ([0-9]+) 字', line) for line in seen] == [['130'], ['270'], ['130']]
 
 

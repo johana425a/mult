@@ -24,6 +24,8 @@ test("each sentence about a failed model call has its own kind", () => {
     ["The model service is busy. Wait a moment and try again.", "busy"],
     ["The selected provider reports a usage limit for this account. Check that account quota.", "usage_limit"],
     ["MODEL_NOT_FOUND: The provider does not offer the selected model. Check its name and address in model settings.", "model_missing"],
+    ["MODEL_ACCESS_BLOCKED: The model service takes no requests from this network, or the protection of its website stopped this one. The API key is not the reason. Check where the proxy or VPN leads, or choose a model of another service.", "blocked"],
+    ["MODEL_ADDRESS_WRONG: There is no model service at the address of this connection. In model settings, enter the base URL from the documentation of the provider; it usually ends in /v1.", "address_wrong"],
     ["The request exceeds the context window of the selected model.", "too_long"],
     ["The model could not accept this request as sent. It was not retried unchanged.", "rejected"],
     ["The model service is overloaded right now. Wait a moment and try again.", "busy"],

@@ -27,6 +27,8 @@ import sqlite3
 import time
 import uuid
 
+from deeptutor.services.file_io import open_database
+
 from .answers import check_answer
 from .scheduler import DAY, Rating, day_bounds, rating_evidence
 
@@ -271,7 +273,7 @@ class PracticeStore:
 
     @contextmanager
     def connect(self):
-        conn = sqlite3.connect(self.db_path, timeout=30)
+        conn = open_database(self.db_path, timeout=30)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
         try:

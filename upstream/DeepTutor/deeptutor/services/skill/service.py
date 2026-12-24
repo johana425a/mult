@@ -58,6 +58,7 @@ from typing import Any
 
 import yaml
 
+from deeptutor.services.file_io import atomic_write_text, read_text
 from deeptutor.services.path_service import get_path_service
 
 _FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n?", re.DOTALL)
@@ -292,7 +293,7 @@ class SkillService:
         if not path.exists():
             return []
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            data = json.loads(read_text(path))
         except (OSError, json.JSONDecodeError):
             return []
         raw = data.get("tags") if isinstance(data, dict) else None
@@ -309,10 +310,7 @@ class SkillService:
     def _write_tag_vocab(self, tags: list[str]) -> None:
         self._root.mkdir(parents=True, exist_ok=True)
         payload = {"tags": self._dedupe_tags(tags)}
-        self._tags_path().write_text(
-            json.dumps(payload, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
+        atomic_write_text(self._tags_path(), json.dumps(payload, ensure_ascii=False, indent=2))
 
     def _tags_from_meta(self, meta: dict[str, Any]) -> list[str]:
         raw = meta.get("tags")
@@ -574,7 +572,7 @@ class SkillService:
             tags=clean_tags,
         )
         target_dir.mkdir(parents=True, exist_ok=False)
-        self._skill_file(slug).write_text(body, encoding="utf-8")
+        atomic_write_text(self._skill_file(slug), body)
         self._merge_tags_into_vocab(clean_tags)
         return SkillInfo(name=slug, description=description.strip(), tags=clean_tags)
 
@@ -618,7 +616,7 @@ class SkillService:
             slug = new_slug
             target_dir = new_dir
 
-        self._skill_file(slug).write_text(text, encoding="utf-8")
+        atomic_write_text(self._skill_file(slug), text)
         if clean_tags is not None:
             self._merge_tags_into_vocab(clean_tags)
         return SkillInfo(name=slug, description=final_description, tags=final_tags)
@@ -816,7 +814,7 @@ class SkillService:
         if not path.exists():
             return {}
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            data = json.loads(read_text(path))
         except (OSError, json.JSONDecodeError):
             return {}
         if not isinstance(data, dict):
@@ -829,10 +827,7 @@ class SkillService:
 
     def _write_hub_lock(self, data: dict[str, dict[str, Any]]) -> None:
         self._root.mkdir(parents=True, exist_ok=True)
-        self._hub_lock_path().write_text(
-            json.dumps(data, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
+        atomic_write_text(self._hub_lock_path(), json.dumps(data, ensure_ascii=False, indent=2))
 
     def record_hub_origin(self, name: str, origin: dict[str, Any]) -> None:
         slug = self._validate_name(name)

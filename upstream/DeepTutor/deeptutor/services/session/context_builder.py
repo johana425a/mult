@@ -650,7 +650,6 @@ class ContextBuilder:
                 f"请基于下面的材料更新摘要，总长度不超过 {target_tokens} tokens。\n\n{source_text}"
             )
         try:
-            _chunks: list[str] = []
             replay_kwargs: dict[str, Any] = {}
             if replay_request is not None:
                 # Reuse the conversation's warm prefix; only the instruction
@@ -668,16 +667,14 @@ class ContextBuilder:
                     ),
                     "tools": replay_request.get("tools"),
                 }
-            async for _c in agent.stream_llm(
+            written = await agent.whole_reply(
                 user_prompt=user_prompt,
                 system_prompt=system_prompt,
                 max_tokens=summary_budget,
                 stage="summarize_context",
                 trace_meta=trace_meta,
                 **replay_kwargs,
-            ):
-                _chunks.append(_c)
-            written = "".join(_chunks)
+            )
             # A thinking model's notes are no part of the summary.
             summary = clean_thinking_tags(written)
             if count_tokens(written) >= int(summary_budget * TRUNCATION_GUARD_RATIO):
@@ -800,7 +797,7 @@ class ContextBuilder:
             except Exception as exc:
                 logger.warning("The older turns could not be summarized: %s", type(exc).__name__)
                 refusal = failure_details(exc)
-                if smaller or refusal["code"] != "model_context_exceeded":
+                if smaller or refusal["code"] not in ("model_context_exceeded", "model_window_too_small"):
                     break
                 # The window is smaller than the settings say. The refusal may name it.
                 window = stated_context_limit(refusal["message"]) or room

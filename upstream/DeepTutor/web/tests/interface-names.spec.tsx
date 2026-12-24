@@ -45,3 +45,19 @@ it("a draft without a name leaves the name to the page", async () => {
     "细胞膜",
   ]);
 });
+
+it("counts as many conversations as the page behind the card lists", async () => {
+  // It stopped at the newest 200, and the page showed all of them.
+  const rows = Array.from({ length: 236 }, (_, number) => ({
+    session_id: `s${number}`,
+    title: `${number}`,
+    preferences: { archived: number < 6 },
+  }));
+  fetcher.mockImplementation(async (url: string) => {
+    const offset = Number(new URL(url, "http://local").searchParams.get("offset"));
+    return { ok: true, json: async () => ({ sessions: rows.slice(offset, offset + 200) }) };
+  });
+  const cards = DASHBOARD_GROUPS.flatMap((group) => group.items);
+  const history = cards.find((card) => card.key === "chat_history");
+  expect(await history?.load?.()).toBe(230);
+});

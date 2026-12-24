@@ -23,11 +23,14 @@ arguments, not a human):
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
+from functools import lru_cache
 import ipaddress
 import logging
 import re
 import socket
+import time
 from typing import Any
 from urllib.parse import urljoin, urlparse, urlsplit
 
@@ -43,6 +46,18 @@ DEFAULT_TIMEOUT_S = 15.0
 DEFAULT_USER_AGENT = "DeepTutor/1.0 (+https://hkuds.dev/deeptutor)"
 ALLOWED_SCHEMES = {"http", "https"}
 MAX_REDIRECTS = 5
+
+# Clash, sing-box and others that take the whole computer (TUN) answer every name
+# with an address of this range, which belongs to nobody (RFC 2544), and look up
+# the real one themselves. The Host has the same rule (public_web_fetch.mjs).
+_STAND_INS = ipaddress.ip_network("198.18.0.0/15")
+# Services that answer under an address of their own, so that nobody has to look
+# up theirs. The last one is in China.
+_NAME_SERVICES = (
+    "https://1.1.1.1/dns-query",
+    "https://8.8.8.8/resolve",
+    "https://223.5.5.5/resolve",
+)
 
 # Cheap inline HTML → text. Good enough for blog / docs / arxiv abstract
 # pages. For JS-heavy SPAs the tool will return the bare HTML scaffold —
@@ -115,7 +130,8 @@ async def fetch_url_as_markdown(
                 current_host = (current.hostname or "").strip()
                 if current.scheme.lower() not in ALLOWED_SCHEMES or not current_host:
                     return FetchOutcome(ok=False, error="Redirect target is not a valid HTTP URL.")
-                if validator(current_host):
+                # Looking up a name can take many seconds, and nothing else would answer meanwhile.
+                if await asyncio.to_thread(validator, current_host):
                     return FetchOutcome(
                         ok=False,
                         error=(
@@ -196,19 +212,38 @@ def _is_disallowed_host(host: str) -> bool:
     if lower.endswith(".local"):
         return True
     try:
-        infos = socket.getaddrinfo(candidate, None)
-    except OSError:
+        addresses = [
+            ipaddress.ip_address(info[4][0]) for info in socket.getaddrinfo(candidate, None)
+        ]
+        if any(ip in _STAND_INS for ip in addresses):
+            addresses = [
+                ipaddress.ip_address(found)
+                for found in _real_addresses(
+                    lower.encode("idna").decode(), int(time.monotonic() // 600)
+                )
+            ]
+    except (OSError, IndexError, TypeError, ValueError):
         return True
-    if not infos:
-        return True
-    for info in infos:
-        try:
-            ip = ipaddress.ip_address(info[4][0])
-        except (IndexError, TypeError, ValueError):
-            return True
-        if _is_disallowed_ip(ip):
-            return True
-    return False
+    return not addresses or any(_is_disallowed_ip(ip) for ip in addresses)
+
+
+@lru_cache(maxsize=256)
+def _real_addresses(name: str, _ten_minutes: int) -> tuple[str, ...]:
+    """What a name service says: no address for a name that only this network knows."""
+    with httpx.Client(timeout=4.0) as client:
+        for service in _NAME_SERVICES:
+            try:
+                answer = client.get(
+                    service,
+                    params={"name": name, "type": "A"},
+                    headers={"Accept": "application/dns-json"},
+                ).json()
+                return tuple(
+                    row["data"] for row in answer.get("Answer") or () if row.get("type") == 1
+                )
+            except (httpx.HTTPError, ValueError, AttributeError, KeyError):
+                continue
+    raise OSError(f"no name service can be reached for {name}")
 
 
 def _is_disallowed_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:

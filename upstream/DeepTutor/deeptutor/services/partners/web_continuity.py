@@ -18,6 +18,7 @@ from uuid import uuid4
 
 from deeptutor.partners.config.paths import get_partner_user_dir
 from deeptutor.partners.helpers import safe_filename
+from deeptutor.services.file_io import _atomic_replace, read_text
 
 _KEY_RE = re.compile(r'^[^<>"/\\|?*\x00-\x1f\x7f]{1,128}$')
 _lock = Lock()
@@ -72,7 +73,7 @@ def _path(partner_id: str, account_id: str) -> Path:
 
 def _read(path: Path) -> dict[str, str | bool | None]:
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(read_text(path))
     except FileNotFoundError:
         return {"enabled": False, "session_key": None}
     except (OSError, json.JSONDecodeError) as exc:
@@ -92,7 +93,7 @@ def _write(path: Path, state: dict[str, str | bool | None]) -> None:
     temporary = path.with_name(f".{path.name}.{uuid4().hex}.tmp")
     try:
         temporary.write_text(json.dumps(state), encoding="utf-8")
-        temporary.replace(path)
+        _atomic_replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
 

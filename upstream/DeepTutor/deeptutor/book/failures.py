@@ -16,6 +16,8 @@ from .errors import BookModelGone
 _LASTING_CODES = frozenset(
     {
         "model_authentication_required",
+        "model_access_blocked",
+        "model_address_wrong",
         "model_not_found",
         "model_rate_or_quota_limit",
         "model_selection_required",

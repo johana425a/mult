@@ -1082,7 +1082,7 @@ def _coerce_optional_int(value: Any) -> int | None:
     return parsed if parsed > 0 else None
 
 
-def _is_nonpublic_embedding_host(hostname: str) -> bool:
+def _is_nonpublic_host(hostname: str) -> bool:
     """Loopback, LAN, and container names that are not a public vendor host."""
     host = hostname.lower().strip("[]").rstrip(".")
     if not host:
@@ -1123,7 +1123,7 @@ def _is_legacy_lemonade_endpoint(api_base: str) -> bool:
             return False
     except ValueError:
         return False
-    if not _is_nonpublic_embedding_host(endpoint.hostname or ""):
+    if not _is_nonpublic_host(endpoint.hostname or ""):
         return False
     path = endpoint.path.rstrip("/")
     return path.endswith(("/embeddings", "/v1")) or path in {"", "/"}

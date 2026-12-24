@@ -240,6 +240,19 @@ def fail(exc, *, after=()):
     return step
 
 
+def disk_full_error():
+    """What SQLite itself raises when a database can grow no further."""
+    small = sqlite3.connect(":memory:")
+    small.execute("PRAGMA max_page_count = 2")
+    small.execute("CREATE TABLE t (a)")
+    try:
+        small.execute("INSERT INTO t VALUES (?)", ("x" * 100_000,))
+    except sqlite3.OperationalError as exc:
+        return exc
+    finally:
+        small.close()
+
+
 def hang(*chunks, gate=None):
     """Stream ``chunks`` then block until cancelled (or ``gate`` is set)."""
 
@@ -642,6 +655,52 @@ class SendingTests(JourneyCase):
         users = [m["content"] for m in await self.app.store.get_messages("s") if m["role"] == "user"]
         self.assertEqual(["第一条问题"], users)
         await self.assertNextSendWorks()
+
+    def no_room(self):
+        """The disk is full until the returned function is called."""
+        store = self.app.store
+        connect = store._connect
+
+        def full(*_args):
+            raise disk_full_error()
+
+        store._connect = full
+        return lambda: setattr(store, "_connect", connect)
+
+    async def test_a_full_disk_is_named_when_a_question_cannot_be_saved(self):
+        from deeptutor.services.llm import turn_recovery as recovery
+        from deeptutor.services.session.turn_rejection import describe_rejection
+
+        self.cap.script(say("第一条"))
+        await self.assertJourneyHealthy((await self.app.send("第一条问题"))["id"], status="completed", answer="第一条")
+        make_room = self.no_room()
+        with self.assertRaises(Exception) as caught:
+            await self.app.send("第二条问题")
+        described = describe_rejection(caught.exception, language="zh")
+        self.assertEqual(recovery.cause_message("disk_full", "zh"), described["content"])
+        self.assertEqual(("disk_full", True), (described["metadata"]["cause_code"], described["metadata"]["retryable"]))
+        make_room()
+        await self.assertNextSendWorks()
+
+    async def test_a_disk_that_fills_up_during_an_answer_does_not_leave_the_page_waiting(self):
+        gate = asyncio.Event()
+        self.cap.script(hang("半句", gate=gate))
+        turn = await self.app.send("问题")
+
+        async def until_an_error():
+            async for event in self.app.runtime.subscribe_turn(turn["id"]):
+                if event["type"] == "error":
+                    return event
+
+        page = asyncio.create_task(until_an_error())
+        await self.streamed(turn["id"], "半句")
+        make_room = self.no_room()
+        gate.set()
+        told = await asyncio.wait_for(page, PATIENCE)
+        make_room()
+        self.assertEqual(("disk_full", "disk_full", "failed", True), tuple(
+            told["metadata"][name] for name in ("error_code", "cause_code", "status", "turn_terminal")))
+        self.assertLearnerSafe(told["content"], "full disk")
 
     async def test_admission_failure_after_the_turn_row_exists(self):
         store = self.app.store
@@ -1051,6 +1110,25 @@ class StopAndRegenerateTests(JourneyCase):
         await self.assertJourneyHealthy(turn["id"], status="completed", answer="好的，我们继续。")
         self.assertEqual([None], await shown())
 
+    async def test_a_clock_that_was_put_back_does_not_leave_the_conversation_failed(self):
+        store, real = self.app.store, time.time
+        self.cap.script(fail(_HTTPError("Unauthorized", 401)))
+        turn = await self.app.send("第一次")
+        await self.app.settle(turn["id"])
+
+        async def shown():
+            sessions = [await store.get_session("s"), *await store.list_sessions(),
+                        *await store.get_session_summaries(["s"])]
+            return {row["status"] for row in sessions}
+
+        self.assertEqual({"failed"}, await shown())
+        # Windows put the time right after another system had left it wrong.
+        with patch("time.time", side_effect=lambda: real() - 9 * 3600):
+            self.cap.script(say("好的。"))
+            turn = await self.app.send("第二次")
+            await self.assertJourneyHealthy(turn["id"], status="completed", answer="好的。")
+            self.assertEqual({"completed"}, await shown())
+
     async def test_a_conversation_without_a_complete_answer_can_be_told_apart(self):
         store = self.app.store
         # The title is written after the first complete answer only.
@@ -1129,10 +1207,10 @@ class StopAndRegenerateTests(JourneyCase):
             def set_trace_callback(self, trace):
                 self.trace = trace
 
-            async def stream_llm(self, **_kw):
+            async def whole_reply(self, **_kw):
                 await self.trace({"event": "llm_call", "state": "running"})
-                yield "内部摘要"
                 await self.trace({"event": "llm_call", "state": "complete", "response": "内部摘要"})
+                return "内部摘要"
 
         plain = self.app.runtime._create_context_builder
 
@@ -1557,10 +1635,10 @@ class ContinuedAnswerTests(JourneyCase):
 class ProviderFailureTests(JourneyCase):
     async def test_offline_for_several_attempts_then_back(self):
         refused = ConnectionRefusedError(111, "Connection refused")
-        self.cap.script(fail(refused), fail(refused), fail(refused))
+        self.cap.script(*[fail(refused)] * 4)
         turn = await self.app.send("问题")
         await self.assertJourneyHealthy(turn["id"], status="failed", retryable=True)
-        self.assertEqual(3, self.cap.calls)  # bounded in-turn retries
+        self.assertEqual(4, self.cap.calls)  # bounded in-turn retries
         # Provider back: Retry and a new message both work.
         self.cap.script(say("恢复。"))
         regenerated = await self.app.regenerate()
@@ -2684,6 +2762,7 @@ class RouterTests(unittest.IsolatedAsyncioTestCase):
         auth = types.ModuleType("deeptutor.api.routers.auth")
         auth.ws_auth_failed = object()
         auth.ws_require_auth = AsyncMock(return_value=None)
+        auth.enter_workspace = lambda _ws: None
         with patch.dict(sys.modules, {auth.__name__: auth}):
             await unified_ws.unified_websocket(Socket())
         return sent

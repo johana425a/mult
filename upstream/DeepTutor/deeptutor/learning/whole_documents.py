@@ -36,6 +36,7 @@ import threading
 from typing import Any
 import uuid
 
+from deeptutor.services.file_io import _atomic_replace
 from integration import awake
 
 logger = logging.getLogger(__name__)
@@ -515,7 +516,7 @@ def _write(file: Path, text: str) -> None:
     temporary = file.with_name(f"{file.name}.{uuid.uuid4().hex}.tmp")
     try:
         temporary.write_text(text, encoding="utf-8")
-        os.replace(temporary, file)
+        _atomic_replace(temporary, file)
     finally:
         temporary.unlink(missing_ok=True)
 

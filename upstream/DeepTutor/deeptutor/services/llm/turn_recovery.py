@@ -23,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import copy
 from dataclasses import dataclass
+import errno
 import json
 import os
 import random
@@ -37,15 +38,19 @@ CANCELLED = "cancelled"
 OTHER = "other"
 
 #: Automatic retries of a transient failure inside one turn (attempts = 1 + this).
-MAX_TRANSIENT_RETRIES = 2
-#: Base backoff per transient retry, seconds. A small jitter is added.
-TRANSIENT_BACKOFF = (1.0, 2.5)
-#: Providers count requests per minute, so a refused rate needs longer pauses.
-RATE_LIMIT_BACKOFF = (8.0, 25.0)
+MAX_TRANSIENT_RETRIES = 3
+#: Base backoff per transient retry, seconds. A small jitter is added. The last
+#: one outlasts an overloaded service or a network that comes back after sleep.
+TRANSIENT_BACKOFF = (1.0, 2.5, 10.0)
+#: Providers count requests per minute, so a refused rate needs longer pauses:
+#: together more than a minute, or a limit met at its start outlasts them all.
+RATE_LIMIT_BACKOFF = (8.0, 25.0, 30.0)
 #: A rejected request is repaired and retried exactly once.
 MAX_REPAIR_RETRIES = 1
 #: Hard ceiling on capability attempts for one turn.
 MAX_ATTEMPTS = 4
+#: How often the Host goes on with an answer that is longer than one message of the model.
+MAX_CONTINUATIONS = 3
 #: Total time one turn may spend recovering before it ends calmly: the
 #: attempts in which the learner saw nothing plus the backoff between them.
 #: Retry layers stack (client idle timeouts inside an attempt, then the turn's
@@ -65,6 +70,7 @@ _TRANSIENT_CODES = frozenset(
         "provider_error",
         "transport",
         "model_connection_interrupted",
+        "model_unreachable",
         "execution_connection_interrupted",
         "execution_interrupted",
         "execution_turn_incomplete",
@@ -395,6 +401,8 @@ def classify_failure(
 
     if is_empty_account(status, words):
         return QUOTA
+    if is_access_blocked(status, words):
+        return REJECTED
     if status in _AUTH_STATUSES or any(marker in words for marker in _AUTH_MARKERS):
         return AUTH
     by_code = _code_kind(code)
@@ -444,6 +452,7 @@ class RecoveryBudget:
     transient_retries: int = 0
     repair_retries: int = 0
     other_retries: int = 0
+    continuations: int = 0
 
 
 def is_rate_limited(*, text: str = "", code: str = "") -> bool:
@@ -473,6 +482,8 @@ def plan_recovery(
     side_effects: bool,
     resumable: bool,
     rate_limited: bool = False,
+    asked: float = 0.0,
+    goes_on: bool = False,
 ) -> RecoveryPlan | None:
     """Decide whether one failed attempt is retried inside the same turn.
 
@@ -481,8 +492,17 @@ def plan_recovery(
     stays in its own run). Anything else is only retried when the learner has
     seen nothing yet and no tool/card side effect happened, so a retry can
     neither duplicate visible text nor repeat an action.
+
+    ``asked`` is the wait in seconds that the provider itself named. To ask
+    sooner only earns the next refusal.
+
+    ``goes_on`` means the attempt did not fail: its last message only reached
+    the longest length of the model, and the Host writes the rest.
     """
-    if budget.attempts >= MAX_ATTEMPTS:
+    if goes_on:
+        more = resumable and budget.continuations < MAX_CONTINUATIONS
+        return RecoveryPlan(delay=0.0, reason="continue") if more else None
+    if budget.attempts - budget.continuations >= MAX_ATTEMPTS:
         return None
     if kind in (CANCELLED, AUTH, QUOTA):
         return None
@@ -490,7 +510,7 @@ def plan_recovery(
         return None
     if kind == TRANSIENT and budget.transient_retries < MAX_TRANSIENT_RETRIES:
         delay = backoff_delay(budget.transient_retries, rate_limited=rate_limited)
-        return RecoveryPlan(delay=delay, reason="transient")
+        return RecoveryPlan(delay=max(delay, asked), reason="transient")
     if kind == REJECTED and budget.repair_retries < MAX_REPAIR_RETRIES:
         return RecoveryPlan(delay=0.3, repair=True, reason="rejected")
     if kind == OTHER and resumable and budget.other_retries < 1:
@@ -502,6 +522,17 @@ def plan_recovery(
 MAX_RETRY_AFTER_SECONDS = 60.0
 
 
+def asked_wait(exc: BaseException | None, text: str = "") -> float:
+    """Seconds that a provider asks to wait, in a header or in its words; 0 when it names none."""
+    from deeptutor.services.llm.error_mapping import retry_after_seconds
+
+    named = next(
+        (value for item in exception_chain(exc) if (value := retry_after_seconds(item)) is not None),
+        None,
+    )
+    return (named if named is not None else stated_wait((text or failure_text(exc)).lower())) or 0.0
+
+
 async def wait_to_repeat_call(exc: Exception, budget: RecoveryBudget) -> bool:
     """Wait after a failed model call that showed nothing; say if it may be repeated.
 
@@ -509,11 +540,12 @@ async def wait_to_repeat_call(exc: Exception, budget: RecoveryBudget) -> bool:
     turn again for one refused call costs all the calls before it. A failure that
     outlasts the waits carries ``retries_spent``, so that nobody waits again.
     """
-    from deeptutor.services.llm.error_mapping import retry_after_seconds
+    from deeptutor.services.llm.patience import say_wait
 
     kind = classify_failure(exc)
     if kind != TRANSIENT:
         return False
+    asked = asked_wait(exc)
     limited = is_rate_limited(text=failure_text(exc)) or status_code_of(exc) == 429
     plan = plan_recovery(
         kind,
@@ -522,13 +554,14 @@ async def wait_to_repeat_call(exc: Exception, budget: RecoveryBudget) -> bool:
         side_effects=False,
         resumable=False,
         rate_limited=limited,
+        asked=asked,
     )
-    asked = retry_after_seconds(exc) or 0.0
     if plan is None or asked > MAX_RETRY_AFTER_SECONDS:
         exc.retries_spent = True  # type: ignore[attr-defined]
         return False
     consume(budget, plan)
-    await asyncio.sleep(max(plan.delay, asked))
+    await say_wait(plan.delay, limited=limited)
+    await asyncio.sleep(plan.delay)
     return True
 
 
@@ -546,6 +579,8 @@ def consume(budget: RecoveryBudget, plan: RecoveryPlan) -> None:
         budget.transient_retries += 1
     elif plan.reason == "rejected":
         budget.repair_retries += 1
+    elif plan.reason == "continue":
+        budget.continuations += 1
     else:
         budget.other_retries += 1
 
@@ -607,12 +642,21 @@ SURFACE_TOOL_UNAVAILABLE = "surface_tool_unavailable"
 HARNESS_UNAVAILABLE = "harness_unavailable"
 INPUT_REQUIRED = "input_required"
 CONTENT_TOO_LONG = "content_too_long"
+WINDOW_TOO_SMALL = "model_window_too_small"
 MODEL_NOT_FOUND = "model_not_found"
+MODEL_ADDRESS_WRONG = "model_address_wrong"
+ACCESS_BLOCKED = "model_access_blocked"
 MODEL_REQUIRED = "model_selection_required"
 CERTIFICATE_REFUSED = "model_tls_failed"
 SPENDING_LIMIT = "spending_limit_reached"
 MODEL_DECLINED = "model_declined"
+MODEL_UNREACHABLE = "model_unreachable"
+DISK_FULL = "disk_full"
+MODEL_REPEATS = "model_repeats_itself"
+OUTPUT_LIMIT = "model_output_limit"
+EMPTY_ANSWER = "empty_response"
 TOOLS_UNSUPPORTED = "model_tools_unsupported"
+IMAGE_UNSUPPORTED_CODE = "image_input_unsupported"
 
 CAUSE_RETRYABLE: dict[str, bool] = {
     # The material changed under the request: retrying the same request
@@ -627,8 +671,13 @@ CAUSE_RETRYABLE: dict[str, bool] = {
     INPUT_REQUIRED: False,
     # The Host already shortened the conversation; the message itself is too long.
     CONTENT_TOO_LONG: False,
+    # The learner gives the model on this computer a larger window, then retries.
+    WINDOW_TOO_SMALL: True,
     # The learner corrects the model settings, then retries the same question.
     MODEL_NOT_FOUND: True,
+    MODEL_ADDRESS_WRONG: True,
+    # The learner changes the way through the network, or the service, then retries.
+    ACCESS_BLOCKED: True,
     # The learner chooses a model, then sends the same message.
     MODEL_REQUIRED: True,
     # The learner corrects the clock or the proxy, or raises the limit, then retries.
@@ -636,7 +685,19 @@ CAUSE_RETRYABLE: dict[str, bool] = {
     SPENDING_LIMIT: True,
     # The learner chooses another model, then retries; the same model declines again.
     MODEL_DECLINED: True,
+    # The learner starts the proxy or finds a network, then retries.
+    MODEL_UNREACHABLE: True,
+    # The learner makes room, then sends the question again.
+    DISK_FULL: True,
+    # The learner words the question differently, or chooses another model.
+    MODEL_REPEATS: True,
+    # The learner says "continue", or asks about a smaller part.
+    OUTPUT_LIMIT: True,
+    EMPTY_ANSWER: True,
+    # The learner picks a model that calls tools, or reads images, then retries
+    # the same question. No client retries it by itself.
     TOOLS_UNSUPPORTED: True,
+    IMAGE_UNSUPPORTED_CODE: True,
 }
 CAUSE_CODES = frozenset(CAUSE_RETRYABLE)
 
@@ -658,15 +719,26 @@ _CAUSE_ALIASES: dict[str, str] = {
     CONTENT_TOO_LONG: CONTENT_TOO_LONG,
     "context_window_exceeded": CONTENT_TOO_LONG,
     "model_context_exceeded": CONTENT_TOO_LONG,
+    WINDOW_TOO_SMALL: WINDOW_TOO_SMALL,
     MODEL_NOT_FOUND: MODEL_NOT_FOUND,
+    MODEL_ADDRESS_WRONG: MODEL_ADDRESS_WRONG,
+    ACCESS_BLOCKED: ACCESS_BLOCKED,
     MODEL_REQUIRED: MODEL_REQUIRED,
     # The chosen model disappeared, or cannot run a turn, after it was admitted.
     "model_selection_unavailable": MODEL_REQUIRED,
     "model_not_allowed": MODEL_REQUIRED,
+    TOOLS_UNSUPPORTED: TOOLS_UNSUPPORTED,
+    IMAGE_UNSUPPORTED_CODE: IMAGE_UNSUPPORTED_CODE,
+    "model_vision_unsupported": IMAGE_UNSUPPORTED_CODE,
     CERTIFICATE_REFUSED: CERTIFICATE_REFUSED,
     SPENDING_LIMIT: SPENDING_LIMIT,
     MODEL_DECLINED: MODEL_DECLINED,
-    TOOLS_UNSUPPORTED: TOOLS_UNSUPPORTED,
+    MODEL_UNREACHABLE: MODEL_UNREACHABLE,
+    DISK_FULL: DISK_FULL,
+    "enospc": DISK_FULL,
+    MODEL_REPEATS: MODEL_REPEATS,
+    OUTPUT_LIMIT: OUTPUT_LIMIT,
+    EMPTY_ANSWER: EMPTY_ANSWER,
 }
 #: Codes whose cause may still be retried inside the turn (a Host that is
 #: briefly restarting). Every other named cause ends the attempt at once:
@@ -712,10 +784,25 @@ _CAUSE_MESSAGES: dict[str, dict[str, str]] = {
         "zh": "这次的内容超过了当前模型一次能读的长度。请分成几段发送、作为文件附上，或者换一个上下文更长的模型；你的问题和聊天记录都还在。",
         "ja": "現在のモデルが一度に読める長さを超えています。分けて送るか、ファイルとして添付するか、より長い文脈に対応したモデルを選んでください。質問と会話は残っています。",
     },
+    WINDOW_TOO_SMALL: {
+        "en": "The context length of the current model is too small for DeepSteam. If the model runs on this computer (Ollama, LM Studio), raise its context length to 32K or more in the settings of that program, then send again; otherwise choose a model with a larger context. Your question and conversation are kept.",
+        "zh": "当前模型的上下文长度太小，DeepSteam 用不了。如果模型在这台电脑上运行（Ollama、LM Studio），请在那个程序的设置里把上下文长度（Context length）调到 32K 或更大，然后重新发送；否则请换一个上下文更长的模型。你的问题和聊天记录都还在。",
+        "ja": "現在のモデルのコンテキスト長が小さすぎて、DeepSteam では使えません。このコンピューターで動くモデル（Ollama、LM Studio）なら、そのプログラムの設定でコンテキスト長（Context length）を 32K 以上にしてから、もう一度送ってください。それ以外の場合は、より長い文脈に対応したモデルを選んでください。質問と会話は残っています。",
+    },
     MODEL_NOT_FOUND: {
         "en": "The provider does not offer the selected model. Check the model name and address in model settings, or choose another model, then press Retry; your question is saved.",
         "zh": "服务商那边找不到所选的模型。请在模型设置中检查模型名称和接口地址，或换一个模型，然后点「重试」；你的问题已经保存。",
         "ja": "選択したモデルが提供元に見つかりません。モデル設定でモデル名と接続先を確認するか、別のモデルを選んでから「再試行」を押してください。質問は保存されています。",
+    },
+    MODEL_ADDRESS_WRONG: {
+        "en": "There is no model service at the address of this connection; it may lead to the website of the provider. Enter the base URL from the provider's documentation in model settings, which usually ends in /v1, then press Retry; your question is saved.",
+        "zh": "这个连接的接口地址上没有模型服务，它打开的可能是服务商的网页。请在模型设置中填服务商文档写的 base URL（通常以 /v1 结尾），然后点「重试」；你的问题已经保存。",
+        "ja": "この接続の接続先にモデルのサービスがありません。提供元のウェブページのアドレスかもしれません。提供元の説明書にある base URL（ふつう /v1 で終わります）をモデル設定に入れてから「再試行」を押してください。質問は保存されています。",
+    },
+    ACCESS_BLOCKED: {
+        "en": "The model service takes no requests from this network location, or the protection of its website stopped this one; the API key is not the reason. Check whether your proxy or VPN leads to a place that the service does not serve, or choose a model of another provider, then press Retry; your question is saved.",
+        "zh": "模型服务不接受从当前网络位置发来的请求，或者它的网站防护拦下了这一次，和 API 密钥无关。请看看代理或 VPN 是不是连到了服务商不提供服务的地区，或者换一个服务商的模型，然后点「重试」；你的问题已经保存。",
+        "ja": "モデルのサービスが、今のネットワークの場所からの要求を受け付けていないか、サイトの防護機能がこの要求を止めました。API キーが原因ではありません。プロキシや VPN が、サービスの対象外の地域につながっていないか確認するか、別の提供元のモデルを選んでから「再試行」を押してください。質問は保存されています。",
     },
     MODEL_REQUIRED: {
         "en": "No model is ready for this conversation. Choose a model, or connect one in Settings, then send your message again; its text is kept.",
@@ -737,10 +824,36 @@ _CAUSE_MESSAGES: dict[str, dict[str, str]] = {
         "zh": "模型的安全检查拦下了这次回答，用同样的说法再问，多半还会被拦下。换个说法再问，或者换一个模型后点「重试」；你的问题已经保存。",
         "ja": "モデルの安全確認が、この回答を止めました。同じ言い方では、また止められる可能性が高いです。言い方を変えて質問するか、別のモデルを選んでから「再試行」を押してください。質問は保存されています。",
     },
+    DISK_FULL: {
+        "en": "The disk of this computer is full, so nothing new can be saved. Your earlier chats are safe. Make some room on it, then send the question again.",
+        "zh": "这台电脑的硬盘满了，新的内容存不下来；以前的对话都还在。请先腾出一些空间，再重新提问。",
+        "ja": "このパソコンのディスクがいっぱいで、新しい内容を保存できません。これまでの会話は残っています。空きを作ってから、もう一度質問してください。",
+    },
+    MODEL_REPEATS: {
+        "en": "The model kept repeating the same step without getting further, so this answer was stopped. Word the question differently, or choose another model and press Retry; your question is saved.",
+        "zh": "模型一直在重复同一个步骤，没有进展，所以停下了这次回答。换个说法再问，或者换一个模型后点「重试」；你的问题已经保存。",
+        "ja": "モデルが同じ手順を繰り返すだけで進まなかったため、この回答を止めました。言い方を変えて質問するか、別のモデルを選んでから「再試行」を押してください。質問は保存されています。",
+    },
+    OUTPUT_LIMIT: {
+        "en": "This answer is longer than the model can write, and its thinking counts too. If part of it is there already, send “continue” to get the rest. Or ask about a smaller part, or lower the thinking strength.",
+        "zh": "这次回答超出了模型能写的长度，思考的内容也算在里面。如果已经写出一部分，发送「继续」就能接着写；也可以把问题拆小一点，或者调低思考强度再试。",
+        "ja": "この回答はモデルが書ける長さを超えました。思考の内容も長さに含まれます。途中まで書かれている場合は「続けて」と送ると続きを書きます。質問を小さく分けるか、思考の強さを下げてもかまいません。",
+    },
+    EMPTY_ANSWER: {
+        "en": "The model sent back an empty answer several times. Try again a little later, or choose another model; your question is saved.",
+        "zh": "模型连续几次都只返回了空白内容。稍后再试，或者换一个模型；你的问题已经保存。",
+        "ja": "モデルから何度も空の回答が返されました。少し待ってからやり直すか、別のモデルを選んでください。質問は保存されています。",
+    },
+    IMAGE_UNSUPPORTED_CODE: _MESSAGES["image_unsupported"],
     TOOLS_UNSUPPORTED: {
         "en": "This model cannot call tools, and a conversation needs them to open materials and keep your learning records. Choose a model that supports tool calling, then press Retry; your question is saved.",
         "zh": "这个模型不能调用工具，而对话要靠工具来打开资料、记录学习。请换一个支持工具调用的模型，然后点「重试」；你的问题已经保存。",
         "ja": "このモデルはツールを呼び出せません。会話では、資料を開いたり学習を記録したりするためにツールを使います。ツールの呼び出しに対応したモデルを選んでから「再試行」を押してください。質問は保存されています。",
+    },
+    MODEL_UNREACHABLE: {
+        "en": "The model service could not be reached, also after several attempts. Check the network, and that your proxy or VPN, or a model on your own computer, is running. If you no longer use a proxy, switch it off in the system settings. Then press Retry; your question is saved.",
+        "zh": "试了几次都连不上模型服务。请检查网络，再看看代理、VPN 或本机的模型程序有没有在运行；已经不用代理的话，在系统设置里关掉它。然后点「重试」；你的问题已经保存。",
+        "ja": "何度か試しましたが、モデルのサービスに接続できませんでした。ネットワークと、プロキシ、VPN、またはこのパソコンで動かすモデルが起動しているかを確認してください。プロキシをもう使っていない場合は、システム設定で切ってください。その後「再試行」を押してください。質問は保存されています。",
     },
 }
 _CAUSE_SAFE = frozenset(text for group in _CAUSE_MESSAGES.values() for text in group.values())
@@ -827,6 +940,17 @@ def _codes_of(exc: BaseException | None) -> list[str]:
     return codes
 
 
+def is_disk_full(exc: BaseException | None) -> bool:
+    """Whether a file or a database could not grow. Windows has two numbers for it, and SQLite
+    calls it an I/O error when already its shared memory finds no room."""
+    return any(
+        getattr(item, "errno", None) == errno.ENOSPC
+        or getattr(item, "winerror", None) in (39, 112)
+        or getattr(item, "sqlite_errorname", None) in ("SQLITE_FULL", "SQLITE_IOERR_SHMSIZE")
+        for item in exception_chain(exc)
+    )
+
+
 def cause_of(exc: BaseException | None = None, *, code: Any = "", text: Any = "") -> str:
     """Name the cause of a failure when it is one of :data:`CAUSE_CODES`.
 
@@ -837,8 +961,12 @@ def cause_of(exc: BaseException | None = None, *, code: Any = "", text: Any = ""
     candidates = [str(code or ""), *_codes_of(exc)]
     for candidate in candidates:
         cause = normalize_cause(candidate)
+        if cause == CONTENT_TOO_LONG and WINDOW_TOO_SMALL in f"{text or ''} {failure_text(exc)}".lower():
+            return WINDOW_TOO_SMALL  # The library of the Host has one code for both.
         if cause:
             return cause
+    if is_disk_full(exc):
+        return DISK_FULL
     words = " ".join(part for part in (str(text or ""), failure_text(exc)) if part).lower()
     for token in _CAUSE_TOKEN.findall(words):
         cause = normalize_cause(token)
@@ -855,14 +983,13 @@ def cause_blocks_retry(cause: str, code: Any = "") -> bool:
     """Whether a named cause ends the attempt without an in-turn retry."""
     if not cause:
         return False
+    if cause in (MODEL_UNREACHABLE, OUTPUT_LIMIT, EMPTY_ANSWER):
+        # A network comes back by itself after sleep, the Host goes on with a
+        # message that got too long, and an empty answer is often the only one.
+        return False
     if cause == HARNESS_UNAVAILABLE:
         return str(code or "").strip().lower() not in _IN_TURN_RETRY_CODES
     return True
-
-
-#: Like MODEL_REQUIRED: the learner picks a model that reads images, then retries
-#: the same question. No client retries it by itself.
-IMAGE_UNSUPPORTED_CODE = "image_input_unsupported"
 
 
 def terminal_retryable(code: Any = "", cause: Any = "") -> bool:
@@ -1089,6 +1216,72 @@ _MISSING_MODEL = re.compile(
 )
 
 
+#: A model that calls no tools: Ollama, OpenRouter, Groq, Gemma, SiliconFlow, and vLLM and llama.cpp where it is
+#: switched off. These two are the same as in integration/harness/model_failures.mjs.
+_NO_TOOLS = re.compile(
+    r"model_tools_unsupported"
+    r"|(?:does not|doesn't|do not) support (?:native )?(?:tools?\b(?! choice)|tool[ -]?(?:use|call)|function[ -]?call)"
+    r"|(?<!parallel )\b(?:tools?|tool use|tool call(?:s|ing)?|function[ -]?call(?:s|ing)?)[`'\"]?(?: is| are)? not (?:supported|enabled)"
+    r"|(?:unknown|unsupported|unrecognized) (?:request )?(?:parameter|argument|field)s?(?: supplied)?:? ?['\"`]?tools\b(?![.\[])"
+    r"|endpoints found that support (?:tool use|the provided .?tool_choice)|tool choice requires|tools param requires"
+    r"|不支持 ?(?:工具|函数调用|function|tools?\b)"
+)
+#: A model that reads no pictures: Ollama, DeepSeek, OpenRouter, vLLM, xAI, OpenAI, SiliconFlow, GLM.
+_NO_PICTURES = re.compile(
+    r"model_vision_unsupported|"
+    r"(?:does not|doesn't) support (?:the )?(?:vision|images?\b(?! (?:larger|bigger|above|over|in|of|with))|image[ _-]?(?:input|content|url)|multi-?modal)"
+    r"|image(?:_url|s| inputs?| content)?['\"`]? (?:is |are )?not (?:supported|enabled)"
+    r"|no endpoints found that support image input|image_url is only supported by|unknown variant ['\"`]image_url"
+    r"|missing data required for image input|at most 0 image|not a (?:multi-?modal|vision) model|not a vlm\b"
+    r"|content(?:\[\d+\])?\.type[^\n]*取值范围\W*text\W*\]|不支持 ?(?:图片|图像|视觉|多模态)"
+)
+
+
+#: A relay answers the address of its website with the start page and the status 200, others with the 404 or 405 of
+#: their web server.
+_NO_SERVICE = re.compile(r"invalid url \(|404 page not found|404 not_found|cannot post /|<!doctype html|<html")
+
+
+def no_service_there(status: int | None, text: str) -> bool:
+    """Whether the address of a connection leads to something other than a model service."""
+    text = (text or "").lower()
+    return MODEL_ADDRESS_WRONG in text or status == 405 or status == 404 and bool(_NO_SERVICE.search(text))
+
+
+#: Refusals because of the place that a request comes from, with a key that is in order: OpenAI, Claude, Gemini, Groq,
+#: OpenRouter, Cloudflare, relays that tie a key to addresses; and the protection of a website, in the words of
+#: Cloudflare, Alibaba Cloud and BaoTa. The same as in integration/harness/model_failures.mjs.
+_ACCESS_BLOCKED = re.compile(
+    r"model_access_blocked|unsupported_country|country, region, or territory not supported|user location is not supported|unsupported_location"
+    r"|not (?:currently )?(?:available|supported) in your (?:country|region|location)|unavailable in this region"
+    r"|check your network settings|denied by security policy|request not allowed(?! (?:for|by|with|in|on)\b)|不在令牌允许访问"
+    r"|your request was blocked(?! (?:by|due|because|for)\b)|you have been blocked|just a moment\.\.\.|error code: 10(?:0[6-9]|1[0-2]|20)\b"
+    r"|访问被阻断|网站管理员设置拦截"
+)
+#: Whoever checks a key answers in JSON. A web page comes from what stands before the service; the bare page of nginx
+#: does not say what for.
+_WEB_PAGE = re.compile(r"<!doctype html|<html")
+_BARE_PAGE = re.compile(r"<center>(?:nginx|openresty)")
+
+
+def is_access_blocked(status: int | None, text: str) -> bool:
+    """Whether the way to the service was closed, not the account."""
+    text = (text or "").lower()
+    return (
+        status == 451
+        or bool(_ACCESS_BLOCKED.search(text))
+        or status == 403 and bool(_WEB_PAGE.search(text)) and not _BARE_PAGE.search(text)
+    )
+
+
+def calls_no_tools(text: str) -> bool:
+    return bool(_NO_TOOLS.search((text or "").lower()))
+
+
+def reads_no_pictures(text: str) -> bool:
+    return bool(_NO_PICTURES.search((text or "").lower()))
+
+
 def is_missing_model(text: str) -> bool:
     """Whether a provider says that it does not know the model name."""
     return bool(_MISSING_MODEL.search(text or ""))
@@ -1119,6 +1312,7 @@ _CONTEXT_LIMITS = tuple(
     for pattern in (
         r"maximum context length(?: of| is)?\s*\(?([\d,]+)",
         r"\bn_ctx\W{1,5}([\d,]+)",
+        r"context length of only ([\d,]+)",
         r"(?:maximum (?:prompt|model|allowed input) length|maximum number of tokens allowed|configured limit"
         r"|context (?:length|window|size)|token limit|exceeds the limit)(?: of| is|:)?\s*\(?([\d,]+)",
         r"input length should be \[\d+,\s*([\d,]+)\]",
@@ -1146,7 +1340,8 @@ def request_hints(text: str) -> set[str]:
     too_long = bool(_TOO_LONG.search(words))
     if not too_long and any(m in words for m in ("image", "vision", "multimodal", "multi-modal", "picture")):
         hints.add("image")
-    if too_long or any(
+    # A bare 413 also stood in the numbers and times that a service gives its requests, and in ports.
+    if too_long or re.search(r"\b413\b", words) or any(
         m in words
         for m in (
             "context length",
@@ -1157,7 +1352,6 @@ def request_hints(text: str) -> set[str]:
             "prompt is too long",
             "too large",
             "too long",
-            "413",
         )
     ):
         hints.add("context")

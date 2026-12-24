@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { generateSceneContent, type GeneratedSlideContent } from '@openmaic/generation';
 import { bindSourceImages } from '@/lib/server/classroom-source-references.cjs';
 import { compactAdjacentSlides, continuedTitle, numberContinuedPages } from '@/lib/server/classroom-compact-scenes.cjs';
 import { buildClassroomSourceImages, picturesForPages, validClassroomImageSources } from '@/lib/server/classroom-image-sources';
@@ -88,5 +89,38 @@ describe('pages with pictures and pages that continue', () => {
     // A continued page that was made again and needed two pages carries two marks until it is numbered.
     const again = [slide('a', 'o', '作图'), slide('b', 'o_page_2', '作图（续 2）'), slide('c', 'o_page_2_page_2', '作图（续 2）（续 2）')];
     expect(numberContinuedPages(again).map((scene: { title: string }) => scene.title)).toEqual(['作图', '作图（续 2）', '作图（续 3）']);
+  });
+});
+
+describe('a line drawn on a picture of the material', () => {
+  /** The curve of the lecture, 545 x 392, with a vertical line through `at` of its width, as a model writes such a page. */
+  const page = async (width: number, height: number, at = 0.5) => {
+    const written = { background: { type: 'solid', color: '#ffffff' }, elements: [
+      { id: 'title', type: 'text', left: 60, top: 50, width: 880, height: 66, content: '<p style="font-size:32px">氧合曲线</p>', defaultFontName: '', defaultColor: '#333333' },
+      { id: 'curve', type: 'image', left: 60, top: 130, width, height, src: 'img_4', fixedRatio: true },
+      { id: 'pressure', type: 'line', left: 60 + width * at, top: 140, width: 2, start: [0, 0], end: [0, height - 40], style: 'solid', color: '#b42318', points: ['', ''] },
+      { id: 'text', type: 'text', left: 520, top: 130, width: 420, height: 102, content: '<p style="font-size:24px">沿这条竖线比较：同一氧分压下，pH 越低，饱和度越低。</p>', defaultFontName: '', defaultColor: '#333333' },
+    ] };
+    const picture = { id: 'img_4', src: png('AAAA'), pageNumber: 2, width: 545, height: 392 };
+    const content = await generateSceneContent({ id: 's1', type: 'slide', title: '氧合曲线', description: '', keyPoints: ['同一氧分压'], order: 1 },
+      async () => JSON.stringify(written), { assignedImages: [picture], imageMapping: { img_4: picture.src } }) as GeneratedSlideContent;
+    const image = content.elements.find(element => element.type === 'image')!, line = content.elements.find(element => element.type === 'line')!;
+    return { image: image as typeof image & { height: number }, line };
+  };
+
+  it('stays where it was drawn when the model rounded the size of the picture', async () => {
+    // 288 for 287.7, and a height worked out with the proportions rounded to two digits.
+    for (const [width, height] of [[400, 288], [300, 216], [283, 283 / 1.39]]) {
+      const { image, line } = await page(width, height, 0.4);
+      expect(image.width / image.height).toBeCloseTo(545 / 392, 9);
+      expect(Math.abs(image.width - width)).toBeLessThan(2);
+      expect((line.left - image.left) / image.width).toBeCloseTo(0.4, 2);
+    }
+  });
+
+  it('is written again when the picture was given another shape, with the height that is right', async () => {
+    // Neither a little too flat nor a square: in another box the line would meet another pressure.
+    await expect(page(400, 270)).rejects.toThrow('with width 400 its height is 287.7');
+    await expect(page(400, 400)).rejects.toThrow('with width 400 its height is 287.7');
   });
 });

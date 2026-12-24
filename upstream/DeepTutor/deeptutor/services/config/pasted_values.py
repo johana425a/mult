@@ -23,6 +23,8 @@ _SCHEME = re.compile(r"[a-z][a-z0-9+.-]*://", re.IGNORECASE)
 _WEB_SCHEME = re.compile(r"(https?|wss?)(?::/*|//+)", re.IGNORECASE)
 # The documentation of a service shows the whole endpoint; the settings ask for what stands before.
 _CHAT_ENDPOINT = re.compile(r"/+(?:chat/+completions|completions|responses|messages)/*$")
+# As it stands in the header of a request.
+_BEARER = re.compile(r"bearer\s+", re.IGNORECASE)
 _HOST = re.compile(r"(\[[0-9a-f:]+\]|[\w-]+(?:\.[\w-]+)*)(:\d+)?(?=[/?#]|$)", re.IGNORECASE)
 
 
@@ -40,7 +42,10 @@ def clean_key(value: Any) -> Any:
         return [clean_key(item) for item in value]
     if not isinstance(value, str):
         return value
-    return _shown(value, spaces=False).strip(_AROUND).translate(_TO_ASCII)
+    key = _shown(value, spaces=True).strip(_AROUND)
+    if header := _BEARER.match(key):
+        key = key[header.end() :]
+    return key.replace(" ", "").strip(_AROUND).translate(_TO_ASCII)
 
 
 def can_be_sent(text: str) -> bool:
@@ -62,7 +67,8 @@ def clean_address(value: Any) -> Any:
     if not isinstance(value, str):
         return value
     address = _shown(value, spaces=False).strip(_AROUND).translate(_TO_ASCII)
-    address = _CHAT_ENDPOINT.sub("", address)
+    if "/deployments/" not in address:  # Azure OpenAI reads the whole one.
+        address = _CHAT_ENDPOINT.sub("", address)
     if written := _WEB_SCHEME.match(address):
         return f"{written[1]}://{address[written.end() :]}"
     host = _HOST.match(address)

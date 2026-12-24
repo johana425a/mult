@@ -8,12 +8,13 @@
  */
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { awake } from './awake.mjs';
-import { DECLINED, failureDetails, ProviderError, withRecovery } from './model_failures.mjs';
+import { DECLINED, failureDetails, ProviderError, readsNoPictures, withRecovery, WITHOUT_SIGHT } from './model_failures.mjs';
 import { AnswerReader, readChat, readResponses } from './model_answers.mjs';
 import { KeptThoughts, countOn } from './kept_thoughts.mjs';
 import { RequestLimits } from './model_limits.mjs';
-import { postJson } from './model_network.mjs';
+import { followProxy, postJson } from './model_network.mjs';
 import { providerRequest } from './model_requests.mjs';
+import { refuseWhatIsCut, showsOllama } from './ollama_window.mjs';
 import { connectionName, modelSeats, takeSeat } from './model_seats.mjs';
 
 export const PLAN_VERSION = 1;
@@ -23,12 +24,15 @@ const COOLING_MS = 60_000, RESPONSES_PAUSE_MS = 300_000;
 const NO_RESPONSES = ['responses', 'response api', 'max_output_tokens', 'instructions', 'previous_response',
   'unknown parameter', 'unrecognized request argument', 'unsupported', 'not supported'];
 
+/** For waits and ages: the clock of the computer can be put right in the middle of an answer. */
+const elapsed = () => performance.now();
+
 /** Takes turns between the keys of a connection. A key that is refused twice for its rate rests for a minute. */
 class Keys {
   #next = 0; #strikes = new Map(); #until = new Map();
   constructor(keys) { this.keys = keys; }
   next() {
-    const now = Date.now();
+    const now = elapsed();
     for (let offset = 0; offset < this.keys.length; offset += 1) {
       const index = (this.#next + offset) % this.keys.length, key = this.keys[index];
       if ((this.#until.get(key) ?? 0) > now) continue;
@@ -40,7 +44,7 @@ class Keys {
   }
   limited(key) {
     const strikes = (this.#strikes.get(key) ?? 0) + 1; this.#strikes.set(key, strikes);
-    if (strikes >= 2) this.#until.set(key, Date.now() + COOLING_MS);
+    if (strikes >= 2) this.#until.set(key, elapsed() + COOLING_MS);
   }
 }
 
@@ -52,6 +56,20 @@ const namedToolRefused = error => refusedWith(error, [400, 422], text => /tool[_
   && !/missing field|failed to deserialize/.test(text) && /does not support|not supported|unsupported|not allowed|cannot be used/.test(text));
 const responsesRefused = error => refusedWith(error, [400, 404, 422], text => NO_RESPONSES.some(word => text.includes(word))
   || /reasoning_(?:text|content)/.test(text) && text.includes('thinking mode') && text.includes('passed back'));
+
+const isPicture = part => part?.type === 'image_url';
+const hasPictures = message => Array.isArray(message.content) && message.content.some(isPicture);
+/** How the agent's library begins the message that brings the pictures of a tool. */
+const FROM_A_TOOL = 'Attached image(s) from tool result:';
+const UNSEEN = { type: 'text', text: '[A picture was here, but the selected model does not read pictures. Do not guess what it shows. '
+  + 'If the learner needs it, say that a model that reads pictures can answer this.]' };
+
+/** The pictures of the question itself stay: the learner has to know that this model cannot see them. */
+function withoutOtherPictures(messages) {
+  const question = messages.findLastIndex(message => message.role === 'user' && message.content?.[0]?.text !== FROM_A_TOOL);
+  return messages.map((message, index) => index === question || !hasPictures(message) ? message
+    : { ...message, content: message.content.map(part => isPicture(part) ? UNSEEN : part) });
+}
 
 /** The place of the message whose `status` a compatible service does not know. */
 function refusedStatus(error) {
@@ -68,10 +86,12 @@ const withoutStatus = request => ({ ...request, input: request.input.map(item =>
 }) });
 
 export class ModelConnections {
-  #seatOf = new WeakMap(); #open = new Map(); #keys = new Map(); #limits = new RequestLimits(); #thoughts = new KeptThoughts();
-  #noFormat = new Set(); #noNamedTool = new Set(); #noStatus = new Set(); #responses = new Map();
+  #sent = new WeakMap(); #open = new Map(); #keys = new Map(); #limits = new RequestLimits(); #thoughts = new KeptThoughts();
+  #noFormat = new Set(); #noNamedTool = new Set(); #noStatus = new Set(); #noPictures = new Set(); #responses = new Map();
   /** Whether a model's service marks the end of its answers. */
   #marksEnd = new Map();
+  /** What a question waits for before it is asked again, by the id of its plan. */
+  #waits = new Map();
 
   /** `readCalls` asks the backend, the one place that reads and repairs tool calls. */
   constructor({ readCalls, post = postJson, limits, retry, seats = modelSeats() } = {}) { Object.assign(this, { readCalls, post, times: limits, retry, seats }); }
@@ -79,6 +99,7 @@ export class ModelConnections {
   /** Keep the plan of one execution. */
   open(id, guard, plan) {
     if (plan?.version !== PLAN_VERSION) throw Object.assign(new Error('Unknown model connection plan'), { code: 'MODEL_CONNECTION_INVALID' });
+    followProxy(plan.network?.computer);
     const now = awake.now();  // An execution goes on after a weekend with the lid closed.
     for (const [key, item] of this.#open) if (now - item.created > LIFETIME_MS) this.#open.delete(key);
     while (this.#open.size >= MOST_OPEN) this.#open.delete(this.#open.keys().next().value);
@@ -91,13 +112,17 @@ export class ModelConnections {
     return item && expected.length && given.length === expected.length && timingSafeEqual(given, expected) ? item.plan : null;
   }
 
+  /** `{ code, until }` while a question of this plan waits for its next attempt. */
+  waiting(id) { const wait = this.#waits.get(id); return wait?.until > Date.now() ? wait : undefined; }
+
   /** One answer: `{ calls, finish, usage }`. Text and thoughts go to `onContent` and `onReasoning`. */
   async ask(plan, body, { signal, onContent = () => {}, onReasoning = () => {} } = {}) {
     const reader = new AnswerReader(body.tools, { content: onContent, reasoning: onReasoning });
     const answer = await withRecovery(delivered => this.#withThoughts(plan, body, signal, {
       content: text => { delivered.any = true; reader.feed(text); },
       reasoning: text => { delivered.any = true; onReasoning(text); },
-    }), { signal, ...this.retry });
+    }), { signal, onWait: (ms, code) => this.#waits.set(body.model, { code, until: Date.now() + ms }), ...this.retry })
+      .finally(() => this.#waits.delete(body.model));
     const text = reader.finish();
     if (!text && !answer.calls.length) return answer;
     const read = await this.#read(text, body.tools, answer.calls, signal);
@@ -142,11 +167,11 @@ export class ModelConnections {
     if (plan.fallback) {
       const key = JSON.stringify([plan.base_url, plan.shape.model, plan.shape.steps.tools.body.reasoning ?? null]);
       const state = this.#responses.get(key) ?? { failures: 0, at: 0 };
-      if (state.failures < 2 || Date.now() - state.at >= RESPONSES_PAUSE_MS) {
+      if (state.failures < 2 || elapsed() - state.at >= RESPONSES_PAUSE_MS) {
         try { const answer = await this.#call(plan, plan.shape, body, signal, out, kept); this.#responses.delete(key); return answer; }
         catch (error) {
           if (!responsesRefused(error)) throw error;
-          this.#responses.set(key, { failures: state.failures + 1, at: Date.now() });
+          this.#responses.set(key, { failures: state.failures + 1, at: elapsed() });
         }
       }
       return this.#call(plan, plan.fallback, body, signal, out, kept);
@@ -163,17 +188,20 @@ export class ModelConnections {
       const stalled = new AbortController();
       const both = signal ? AbortSignal.any([signal, stalled.signal]) : stalled.signal;
       const asked = { ...body, ...(this.#noFormat.has(model) ? { response_format: undefined } : {}),
-        ...(this.#noNamedTool.has(model) && typeof body.tool_choice === 'object' ? { tool_choice: 'required' } : {}) };
+        ...(this.#noNamedTool.has(model) && typeof body.tool_choice === 'object' ? { tool_choice: 'required' } : {}),
+        ...(this.#noPictures.has(model) ? { messages: withoutOtherPictures(body.messages) } : {}) };
+      const pictures = asked.messages.filter(hasPictures).length;
       const { path, extras, request } = providerRequest(shape, asked, longest, kept);
       const ready = path === '/responses' && this.#noStatus.has(model) ? withoutStatus(request) : request;
       try {
         const response = await this.#limits.send(plan.base_url, ready, extras, sent => this.#post(plan, path, sent, both));
-        const seat = this.#seatOf.get(response);
+        const { seat, signed } = this.#sent.get(response);
         try {
-          const { ended, ...answer } = await read(response, out, { ...this.times, abort: () => stalled.abort() });
+          const { ended, ...answer } = await read(response, out, { ...this.times, abort: () => stalled.abort(), signed });
           if (this.#brokeOff(model, ended)) throw new ProviderError('The stream ended before the answer was complete', { network: true });
           if (answer.finish === 'content_filter') throw new ProviderError(DECLINED, { status: 400 });
           seat.release('answered');
+          if (pictures) this.#noPictures.delete(model);
           return answer;
         } catch (error) { seat.release(signal?.aborted ? undefined : error); throw error; }
       } catch (error) {
@@ -182,7 +210,11 @@ export class ModelConnections {
         if (asked.response_format && formatRefused(error)) this.#noFormat.add(model);
         else if (typeof asked.tool_choice === 'object' && asked.tool_choice && namedToolRefused(error)) this.#noNamedTool.add(model);
         else if (path === '/responses' && !this.#noStatus.has(model) && 'status' in (ready.input[refusedStatus(error)] ?? {})) this.#noStatus.add(model);
-        else throw error;
+        else if (pictures && (readsNoPictures(error?.text) || refusedWith(error, [400, 422], text => text.includes('content') && /must be a string|expected a? ?string/.test(text)))) {
+          if (this.#noPictures.has(model) || !withoutOtherPictures(asked.messages).some((message, index) => message !== asked.messages[index]))
+            throw new ProviderError(WITHOUT_SIGHT, { status: 400 });
+          this.#noPictures.add(model);
+        } else throw error;
       }
     }
   }
@@ -199,19 +231,24 @@ export class ModelConnections {
     const id = JSON.stringify([plan.base_url, plan.keys]);
     if (!this.#keys.has(id)) this.#keys.set(id, new Keys(plan.keys));
     const keys = this.#keys.get(id);
-    for (let left = Math.max(2, plan.keys.length); ; left -= 1) {
+    // Once with each key. A refused rate asked again at once was refused again, and
+    // counted against the limit. Only a place in line is worth another request.
+    for (let left = plan.keys.length, stood = false; ; left -= 1) {
       const key = keys.next();
       // The learner waits for this answer: it takes its seat at once.
       const seat = await takeSeat(this.seats, connectionName(plan.base_url, key), { priority: 'now', model: body.model, signal });
       try {
-        const response = await this.post(plan.base_url + path, { headers: { ...plan.headers, Authorization: `Bearer ${key}` }, body, network: plan.network, signal });
-        this.#seatOf.set(response, seat);
+        const url = plan.base_url + path, way = { headers: { ...plan.headers, Authorization: `Bearer ${key}` }, network: plan.network, signal };
+        await refuseWhatIsCut(url, body, way);
+        const response = await this.post(url, { ...way, body });
+        this.#sent.set(response, { seat, signed: signature => showsOllama(url, signature) ? refuseWhatIsCut(url, body, way) : undefined });
         return response;
       } catch (error) {
-        seat.release(error);
+        const inLine = seat.release(error);
         if (error?.status !== 429) throw error;
         keys.limited(key);
-        if (left <= 1) throw error;
+        if (left <= 1 && (stood || !inLine)) throw error;
+        stood ||= inLine;
       }
     }
   }
