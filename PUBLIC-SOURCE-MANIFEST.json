@@ -12,7 +12,7 @@
     "PACKAGE-MANIFEST.json",
     "PUBLIC-SOURCE-MANIFEST.json"
   ],
-  "file_count": 13066,
+  "file_count": 13068,
   "files": [
     {
       "path": ".gitattributes",
@@ -136,9 +136,15 @@
     },
     {
       "path": "AGENTS.md",
-      "bytes": 6938,
-      "sha256": "7343d7e6536d629c89e7a94a515f49f7d96e11d69ecc7cffb1bbebbd1442aedd",
-      "git_blob_sha": "81bbc51e27e78cec35677d85a7bd2f8192abc4cc"
+      "bytes": 8063,
+      "sha256": "fe45eba4d99da724798d543fd42cc552973c9a767b08c60a61eea58e08cdd461",
+      "git_blob_sha": "da6fe188e6e5087f01e63bbd2a4e37c3e7dd9886"
+    },
+    {
+      "path": "CLAUDE.md",
+      "bytes": 157,
+      "sha256": "abb6e35afcd9cabcecd06b0b9321ed7b5c013b7c804d25001c640dd4fc6839d4",
+      "git_blob_sha": "7ca454e35a8f6d7d299ed569ec928446eae98065"
     },
     {
       "path": "Check-DeepSteam.cmd",
@@ -1177,6 +1183,12 @@
       "bytes": 7938,
       "sha256": "5fc0850e3ca8dcd0844fc7dd4f0ca70e62d267e16bc1e51b512331f2a8939b93",
       "git_blob_sha": "41d7a44c052509fe4cff1c47689a2b8a90909a39"
+    },
+    {
+      "path": "docs/agent-coordination.md",
+      "bytes": 2924,
+      "sha256": "ff667be5af4750550a11fadcb3522f53d171ef33281843f2441b6c04e91cc3b2",
+      "git_blob_sha": "b2f95113870401ca16bbb30c18dc3126b0639bdc"
     },
     {
       "path": "docs/architecture.md",
