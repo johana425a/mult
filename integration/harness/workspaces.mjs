@@ -1073,7 +1073,7 @@ export async function createWorkspaceAdapter(ctx, options) {
     languageFor: agent => requestLanguages.get(agent.id) || modelStates[agent.id]?.task_context?.interaction?.language });
   ctx.effect(() => ctx.tools.register(defineTool({
     name: 'load_harness_tools',
-    description: 'Load tools for a specific task: subagents, skills, goals, schedule, browser, computer, or configured MCP services. Tools become available for following calls. Browser uses its own isolated profile and opens only public websites. MCP services need Full computer access and the user\'s approval each time. Schedule only tasks the user requested.',
+    description: 'Load tools for a specific task: subagents, skills, goals, schedule, browser, computer, or configured MCP services. Tools become available for following calls. Browser uses its own isolated profile and opens only public websites. Computer opens programs and reads, clicks and types in the windows of this computer; the user is asked each time, and it needs Full computer access. MCP services need Full computer access and the user\'s approval each time. Schedule only tasks the user requested.',
     parameters: { capability: { type: 'string', required: true, enum: CAPABILITY_GROUPS } },
     output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     async execute(args, exec) {
