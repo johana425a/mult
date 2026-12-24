@@ -12,7 +12,7 @@
     "PACKAGE-MANIFEST.json",
     "PUBLIC-SOURCE-MANIFEST.json"
   ],
-  "file_count": 13159,
+  "file_count": 13160,
   "files": [
     {
       "path": ".gitattributes",
@@ -1339,6 +1339,12 @@
       "bytes": 775,
       "sha256": "bdfd9254a25f76e045cfa81f2933e4080ceaa3c03e7b37534d147f5cf4154c72",
       "git_blob_sha": "b309e733b1861a2590230e9668fd3cebd31ff87a"
+    },
+    {
+      "path": "docs/adr-0147-lesson-request-cost.md",
+      "bytes": 1866,
+      "sha256": "e5e138b47e37ee4ac0d6eafd8af6142206f54e31ac509b1d063a38142710540f",
+      "git_blob_sha": "8e245d6215591d9f903ea86f7eaf396cfa237467"
     },
     {
       "path": "docs/agent-coordination.md",
@@ -2854,9 +2860,9 @@
     },
     {
       "path": "integration/harness/workspaces.mjs",
-      "bytes": 125089,
-      "sha256": "03d7877825a1ed722876739adb1d7c77cf0c9b87d4c5601c3cad01a7fac9bd61",
-      "git_blob_sha": "0d60866bcd0a838648ddc8aa8a245d6bf35df479"
+      "bytes": 128206,
+      "sha256": "8d55e215d54718e00f55f764d5f4348938fab43b3aadbe6189e5fad548284bbb",
+      "git_blob_sha": "755a1e9b79fca49bb788d2f14b398bff55c191c9"
     },
     {
       "path": "integration/harness_bridge.py",
@@ -49267,9 +49273,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/capabilities/mastery/loop.py",
-      "bytes": 70201,
-      "sha256": "0b2ee45fe5b1720c19400a894e83e223996304d1bebb978bd80b457f749e0b83",
-      "git_blob_sha": "f90b91dd8ea9599916110da0e9fdcf8852dbce40"
+      "bytes": 70281,
+      "sha256": "04ba00e38276549823210e5eff6eb327c8c4529f66da41fa1a5857881748b239",
+      "git_blob_sha": "c919499502f72f5087ad300cc327317279760360"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/capabilities/mastery/mode.py",
@@ -49285,21 +49291,21 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/capabilities/mastery/pipeline.py",
-      "bytes": 5583,
-      "sha256": "6f51917e413a0b2fb4ea4644ea0452d660dd0f7cfaa8277b9e953864b3df48c5",
-      "git_blob_sha": "f54788d0200b14765f362b508b482e537be779bd"
+      "bytes": 6804,
+      "sha256": "a3a0d05ee7725bf244dcfa88bb6b4bda911ffd74315d13a8def533edcaab8ab8",
+      "git_blob_sha": "fcc86afc9f56a6b2075ee881b11d9522d9f0f04d"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/capabilities/mastery/prompts/en/mastery_loop.yaml",
-      "bytes": 28321,
-      "sha256": "7d09dac010f9deba47969f3f05a2a215277a5d3857c5bc03e1359d87f3b7ee93",
-      "git_blob_sha": "77adc7119955df316879b1c6f8043f5c86bf658c"
+      "bytes": 29463,
+      "sha256": "0683e6ad3679757fa1823e7b432d4ad77fcdac6d5ef7f2e76346c6548ace3bd3",
+      "git_blob_sha": "4317f618a582b2312d74cfaa31257953d5bec672"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/capabilities/mastery/prompts/zh/mastery_loop.yaml",
-      "bytes": 25981,
-      "sha256": "ebe6b8c04f00331ccfcb908c9b893007f13ddc69098255f8aa2c3b285cd503af",
-      "git_blob_sha": "0358dde145544c06ae3954f3fc49c312a5e51cde"
+      "bytes": 26964,
+      "sha256": "029c502d985647ff86c6e5f78ada5f98c372fdb7bfb8e79459eaf5de5af4180b",
+      "git_blob_sha": "a950d8ec397fbba5e99b9632ebc5f7818aa282d4"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/capabilities/mastery/tools.py",

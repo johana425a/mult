@@ -28,20 +28,46 @@ from typing import Any
 from deeptutor.agents.loop.pipeline import AgenticLoopPipeline
 from deeptutor.agents.loop.prompt_blocks import LoopPromptAssembler, PromptBlock
 from deeptutor.capabilities.mastery.loop import NATIVE_LOOP_FLAG
-from deeptutor.capabilities.mastery.mode import normalize_mode
+from deeptutor.capabilities.mastery.mode import OUTLINE, REVIEW, STUDY, normalize_mode
 from deeptutor.capabilities.mastery.turn_policy import prepare_turn_policy
 from deeptutor.core.context import UnifiedContext
+from deeptutor.learning.mastery_policy import MasteryTurnPolicy
 
 
 class MasteryPromptAssembler(LoopPromptAssembler):
     """Open the system prompt with the tutor's protocol, not chat's.
 
-    The one block that varies is what *this* conversation is for. It sits
+    The block that says what *this* conversation is for sits
     directly after the tutor's identity and before the loop protocol, because
     a sitting's purpose is the frame everything below it is read through —
     "design the outline" and "clear what is due" produce very different right
     answers from the same playbook.
     """
+
+    def teaching_rules(self, policy: MasteryTurnPolicy | None = None) -> tuple[str, str]:
+        """Choose fixed instructions by mode, never by a changing lesson step (ADR 0147)."""
+        mode = getattr(policy, "mode", None)
+        # An unbuilt path opened for study can go straight from building to a
+        # card. Keep both sets for that case and for callers without a policy.
+        cards = mode != OUTLINE or getattr(policy, "follow_up_tools", None) != ()
+        design = mode not in (STUDY, REVIEW)
+
+        def join(*keys: str) -> str:
+            return "\n\n".join(part for key in keys if key and (part := self._t(key).strip()))
+
+        return (
+            join("loop.system", "loop.cards" if cards else ""),
+            join(
+                "playbook",
+                "outline_design" if design else "",
+                "lesson_steps" if cards else "",
+                "course_changes",
+                "lesson_progress" if cards else "",
+                "learning_goals",
+                "lesson_cards" if cards else "",
+                "materials_and_preferences",
+            ),
+        )
 
     def foundation_blocks(self, context: UnifiedContext) -> list[PromptBlock]:
         policy = context.metadata.get("mastery_policy")
@@ -49,13 +75,14 @@ class MasteryPromptAssembler(LoopPromptAssembler):
         kind = getattr(policy, "mode", "") or normalize_mode(
             context.metadata.get("mastery_session_mode")
         )
+        protocol, playbook = self.teaching_rules(policy)
         return [
             PromptBlock("mastery_tutor", self._t("general")),
             PromptBlock("mastery_session_mode", self._t(f"session.{kind}")),
             PromptBlock("runtime_context", self._runtime_context_block()),
             PromptBlock("runtime_policy", self._t("runtime_policy")),
-            PromptBlock("mastery_loop", self._t("loop.system")),
-            PromptBlock("mastery_playbook", self._t("playbook")),
+            PromptBlock("mastery_loop", protocol),
+            PromptBlock("mastery_playbook", playbook),
             PromptBlock("formula_source_policy",
                 "Before teaching, correcting or assessing a formula from the learner's selected document, "
                 "read the relevant source and inspect its original pixels and formula-review notes. "

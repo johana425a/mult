@@ -1185,8 +1185,9 @@ class MasteryLoopCapability:
             "[Current-turn mastery_status snapshot]\n"
             "The runtime has already read mastery_status for this turn and active path. "
             "Use this result directly; do not call mastery_status again just to begin. "
-            "Refresh with mastery_status after changing the path, mode, outline, or progress "
-            "when updated state is needed. Earlier turns' snapshots are historical only.\n"
+            "After a change use the current result's next and instruction if sufficient. "
+            "Refresh with mastery_status when the required updated state is missing or uncertain. "
+            "Earlier turns' snapshots are historical only.\n"
             + "\n\n".join([result.content, *filter(None, notes)])
         )
         return _LessonSnapshot(
@@ -1439,6 +1440,7 @@ def _load_playbook(language: str) -> str:
     One source of truth with the tutor loop, which renders these very sections
     as separate foundation blocks: a rule fixed in one place is fixed for both.
     """
+    from deeptutor.capabilities.mastery.pipeline import MasteryPromptAssembler
     from deeptutor.services.prompt import get_prompt_manager
 
     pack = (
@@ -1449,12 +1451,10 @@ def _load_playbook(language: str) -> str:
         )
         or {}
     )
-    loop_section = pack.get("loop") if isinstance(pack.get("loop"), dict) else {}
     sections = (
         pack.get("general"),
         pack.get("runtime_policy"),
-        loop_section.get("system"),
-        pack.get("playbook"),
+        *MasteryPromptAssembler(prompts=pack, language=language).teaching_rules(),
     )
     return "\n\n".join(text for section in sections if (text := str(section or "").strip()))
 
