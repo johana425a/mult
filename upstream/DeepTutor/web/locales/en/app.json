@@ -6246,5 +6246,8 @@
   "The file with your models and keys was damaged and could not be read. Connect your model again in the settings.": "The file with your models and keys was damaged and could not be read. Connect your model again in the settings.",
   "The provider takes no requests from this network location, or the protection of its website stopped the test; the API key is not the reason. Check where your proxy or VPN leads, then test again.": "The provider takes no requests from this network location, or the protection of its website stopped the test; the API key is not the reason. Check where your proxy or VPN leads, then test again.",
   "The embedding service takes no requests from this network location, or the protection of its website stopped them; the API key is not the reason. Check where your proxy or VPN leads, then try again.": "The embedding service takes no requests from this network location, or the protection of its website stopped them; the API key is not the reason. Check where your proxy or VPN leads, then try again.",
-  "Only DeepSteam's own pages": "Only DeepSteam's own pages"
+  "Only DeepSteam's own pages": "Only DeepSteam's own pages",
+  "{{title}} (unsaved changes)": "{{title}} (unsaved changes)",
+  "This document was changed in a chat meanwhile. Your unsaved text is a document of its own now.": "This document was changed in a chat meanwhile. Your unsaved text is a document of its own now.",
+  "The note was changed or deleted in Co-Writer meanwhile. This text was saved as a note of its own.": "The note was changed or deleted in Co-Writer meanwhile. This text was saved as a note of its own."
 }

@@ -8,7 +8,6 @@ import {
   interpolateScrollMarker,
   redoEditorEdit,
   replaceSelectedText,
-  shouldCommitAutosave,
   undoEditorEdit,
 } from "../features/co-writer/model/editor-state";
 import {
@@ -16,6 +15,7 @@ import {
   LEGACY_DRAFT_STORAGE_PREFIX,
   clearDraft,
   loadDraft,
+  reconcileDraft,
   saveDraft,
   type KeyValueStorage,
 } from "../features/co-writer/storage/drafts";
@@ -81,9 +81,14 @@ test("panel ratios clamp and scroll markers interpolate", () => {
   );
 });
 
-test("autosave results only commit for the latest revision", () => {
-  assert.equal(shouldCommitAutosave(3, 4), false);
-  assert.equal(shouldCommitAutosave(4, 4), true);
+test("a draft comes back only when nothing newer is on the server, and is never dropped", () => {
+  const document = { content: "server", updated_at: 100 };
+  const draft = { version: 2 as const, docId: "doc", content: "draft", revision: 1 };
+  assert.deepEqual(reconcileDraft(document, null), { content: "server" });
+  assert.deepEqual(reconcileDraft(document, { ...draft, updatedAt: 100_001 }), { content: "draft" });
+  assert.deepEqual(reconcileDraft(document, { ...draft, updatedAt: 99_999, unsaved: true }), { content: "server", beside: "draft" });
+  // An earlier version kept a copy of each document that was only opened.
+  assert.deepEqual(reconcileDraft(document, { ...draft, updatedAt: 99_999 }), { content: "server" });
 });
 
 test("draft storage validates v2 data and migrates the legacy raw draft", () => {
@@ -102,6 +107,7 @@ test("draft storage validates v2 data and migrates the legacy raw draft", () => 
     content: "new text",
     revision: 2,
     updatedAt: 123,
+    unsaved: true,
   });
   assert.equal(clearDraft(storage, "doc/a"), true);
   assert.equal(loadDraft(storage, "doc/a"), null);

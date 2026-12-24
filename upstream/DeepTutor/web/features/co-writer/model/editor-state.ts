@@ -111,10 +111,3 @@ export function interpolateScrollMarker(
   }
   return last.target;
 }
-
-export function shouldCommitAutosave(
-  requestRevision: number,
-  currentRevision: number,
-): boolean {
-  return requestRevision === currentRevision;
-}

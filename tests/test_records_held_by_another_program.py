@@ -183,6 +183,12 @@ def test_a_draft_and_the_links_of_a_partner_stay(tmp_path, held, monkeypatch):
     document = writer.create_document(title='Essay', content='text')
     with held(writer.manifest_path(document.id)):
         assert writer.load_document(document.id).content == 'text'
+    # One that stays held is not a deleted one: the page would say so, and a chat would write its note anew.
+    with held(writer.manifest_path(document.id), times=5), pytest.raises(PermissionError):
+        writer.load_document(document.id)
+    with held(writer.manifest_path(document.id), times=5):
+        assert writer.list_documents() == []
+    assert writer.load_document('gone') is None
 
 
 def test_connected_tools_and_their_keys_stay(tmp_path, held, monkeypatch):
