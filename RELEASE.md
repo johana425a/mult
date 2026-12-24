@@ -10,7 +10,7 @@ r11.7 は 2026年12月22日に[プレリリース](https://github.com/johana425a
 
 ## r11.9.1 Super の後に `main` へ入った変更（未リリース）
 
-`main` の版番号は `2026.12.24-r11.9.2` です。新しい機能はありません。質問が失敗する、止まったままになる、回答が途中で終わる問題を直しました（[PR 94](https://github.com/johana425a/mult/pull/94)、[リリースノート](docs/release-r11.9.2.md)）。
+`main` の版番号は `2026.12.24-r11.9.2super` です。新しい機能はありません。質問が失敗する、止まったままになる、回答が途中で終わる問題を直しました（[PR 94](https://github.com/johana425a/mult/pull/94)、[リリースノート](docs/release-r11.9.2super.md)）。
 
 - **モデルのサービスとネットワーク**　混雑と回数の制限は、質問の中で待って頼み直します。つながらない、接続先が違う、地域や経路のために断られた、を別々に伝えます（[ADR 0101](docs/adr-0101-one-name-for-a-failure-and-one-record-of-use.md)）。
 - **長い回答と、長く考えるモデル**　長さの上限に達した回答は、自分で続きを書きます。短い作業も、モデルが書いている間は待ちます（[ADR 0057](docs/adr-0057-what-openai-models-accept.md)）。

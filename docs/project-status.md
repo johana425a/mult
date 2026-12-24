@@ -7,7 +7,7 @@
 | r11.9.1 Super | [プレリリース](https://github.com/johana425a/mult/releases/tag/r11.9.1super)として公開中。版番号は `2026.12.24-r11.9.1super`。r11.7 の公開後に PR 10～23、PR 25、PR 26、PR 30、PR 32、PR 35～40、PR 43、PR 45、PR 47、PR 48、PR 51、PR 56、PR 72、PR 74、PR 75、PR 84、PR 85、PR 89、PR 92、PR 93、PR 95、PR 96 を統合しています。PR 24、27～29、31、33、34 の変更は PR 32、PR 36、PR 39 に、PR 41、42、44、45、46 の変更は PR 47 に、PR 49、50、53、54、55 の変更は PR 48 に、PR 66、73、76 の変更は PR 75 に、PR 87 の変更は PR 85 に、PR 86 と 88 の変更は PR 89 に、PR 90 と 91 の変更は PR 92 に入っています。新しい Windows 環境での導入、起動、停止、アンインストールと、旧版からの引き継ぎを[自動で確認](https://github.com/johana425a/mult/actions/runs/51482370914)済み |
 | r11.7 | 以前の[プレリリース](https://github.com/johana425a/mult/releases/tag/r11.7)。動いている間は、同じパソコンのブラウザーで開いたウェブサイトが、会話、資料、ノートを読み書きできることがあります。r11.9.1 Super で修正（[ADR 0017](adr-0017-host-permission-owner.md)） |
 | r11.6.8 | 安定版として公開中 |
-| `main` | 公開中の r11.9.1 Super に、その後の修正（PR 94）を加えたソースです。版番号は `2026.12.24-r11.9.2` ですが、まだ公開していません。内容は[更新内容](../RELEASE.md#main-after-r11-9-1super)と[リリースノート](release-r11.9.2.md)にあります |
+| `main` | 公開中の r11.9.1 Super に、その後の修正（PR 94）を加えたソースです。版番号は `2026.12.24-r11.9.2super` ですが、まだ公開していません。内容は[更新内容](../RELEASE.md#main-after-r11-9-1super)と[リリースノート](release-r11.9.2super.md)にあります |
 | r11.9 Super | 公開していません。後からフォルダーに入れた資料が一覧に出ない問題が見つかったため、r11.9.1 Super に替えました |
 | r11.8、r11.8.1 | 公開していません。下書きも使わないでください。旧版から引き継ぐと、どの質問にも答えられなくなります（[issue 67](https://github.com/johana425a/mult/issues/67)）。r11.9.1 Super で修正 |
 
