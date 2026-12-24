@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       paths:
-        description: 'Optional space-separated Python test files or folders (default: all suites)'
+        description: 'Optional space-separated test files: .py, or .mjs and .cjs of the Host and the desktop (default: all suites)'
         required: false
         default: ''
 
@@ -31,6 +31,7 @@ env:
 jobs:
   python:
     name: Python suites (Windows runtime)
+    if: ${{ contains(inputs.paths, '.py') || !(contains(inputs.paths, '.mjs') || contains(inputs.paths, '.cjs')) }}
     runs-on: windows-latest
     timeout-minutes: 120
     steps:
@@ -65,7 +66,7 @@ jobs:
         env:
           TEST_PATHS: ${{ inputs.paths }}
         run: |
-          $paths = @("$env:TEST_PATHS".Split(' ', [System.StringSplitOptions]::RemoveEmptyEntries))
+          $paths = @("$env:TEST_PATHS".Split(' ', [System.StringSplitOptions]::RemoveEmptyEntries) | Where-Object { $_ -notmatch '\.[mc]js$' })
           python .github/ci/backend_tests.py run --python runtime\python\python.exe --node D:\ci\tools\node\node.exe --out D:\ci\test-results @paths
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
@@ -78,6 +79,7 @@ jobs:
 
   host:
     name: Host and desktop suites (Windows runtime)
+    if: ${{ !inputs.paths || contains(inputs.paths, '.mjs') || contains(inputs.paths, '.cjs') }}
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
@@ -116,9 +118,12 @@ jobs:
       - name: The browser that DeepSteam ships
         run: python .github/ci/windows_build.py browser --cache D:\ci\browser --dest runtime\chromium
       - name: Run test files
-        run: >-
-          python .github/ci/backend_tests.py node --python runtime\python\python.exe
-          --node D:\ci\tools\node\node.exe --out D:\ci\test-results
+        env:
+          TEST_PATHS: ${{ inputs.paths }}
+        run: |
+          $paths = @("$env:TEST_PATHS".Split(' ', [System.StringSplitOptions]::RemoveEmptyEntries) | Where-Object { $_ -match '\.[mc]js$' })
+          python .github/ci/backend_tests.py node --python runtime\python\python.exe --node D:\ci\tools\node\node.exe --out D:\ci\test-results @paths
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -129,6 +134,7 @@ jobs:
 
   classroom:
     name: Classroom suites
+    if: ${{ !inputs.paths }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -147,6 +153,7 @@ jobs:
 
   web:
     name: Chat page suites
+    if: ${{ !inputs.paths }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

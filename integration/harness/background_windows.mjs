@@ -14,6 +14,20 @@ const operations = new Map([
   ['set_value', [[...element,'value'], [], 'Set one observed control through UI Automation (UIA).']]
 ]);
 export const backgroundGuidance = 'Background window actions only. Use list_windows, then get_window_state with pid, window_id, include_screenshot=false and include_accessibility_tree=true. Before each action obtain a new snapshot. Use its same pid, window_id, snapshot_id and element_index. Use delivery_mode="background" for click or type_text. Use set_value only to replace a value. Verify the change by reading the window or artifact. Stop if unsupported. Never retry via the foreground, clipboard, shell or another tool.';
+// With the whole grant. The driver offers 57 tools, whose definitions alone take some
+// 22,000 tokens of every request: more than a small model has left. Left out are those that
+// record the screen, install a program, end one, or take over the learner's own browser
+// with its sign-ins, which the question on the card does not mention.
+const whole = new Set(['list_apps', 'list_windows', 'get_window_state', 'get_desktop_state', 'get_screen_size', 'zoom',
+  'verify_state', 'launch_app', 'bring_to_front', 'set_window_frame', 'invoke_menu', 'click', 'double_click', 'right_click',
+  'drag', 'scroll', 'type_text', 'press_key', 'hotkey', 'set_value', 'clipboard_read', 'clipboard_write']);
+const inner = new Set(['session', 'cursor_id', 'capture_mode', 'screenshot_out_file']);
+export const wholeTool = name => name.startsWith(prefix) && whole.has(name.slice(prefix.length));
+export function wholeSchema(tool) {
+  const {properties = {}, ...rest} = tool.parameters;
+  return {...tool, parameters: {...rest,
+    properties: Object.fromEntries(Object.entries(properties).filter(([field]) => !inner.has(field)))}};
+}
 const operation = name => name.startsWith(prefix) && operations.get(name.slice(prefix.length));
 export const backgroundTool = name => Boolean(operation(name));
 

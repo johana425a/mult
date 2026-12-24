@@ -1078,7 +1078,9 @@ export async function createWorkspaceAdapter(ctx, options) {
     output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     async execute(args, exec) {
       if (args.capability === 'computer' && !allowDesktop(exec.agent)) {
-        return {capability:'computer',status:'unavailable',tools:[],reason:'Desktop tools require a full-access root task with interactive consent outside plan mode.'};
+        return {capability:'computer',status:'unavailable',tools:[],reason: accessLevel(exec.agent.id) === 'full'
+          ? 'Desktop tools require a full-access root task with interactive consent outside plan mode.'
+          : 'The user chose Workspace only for this conversation, and windows can be operated only with Full computer access. Tell them to set the access switch below the message box to Full computer access (整个电脑) and to ask again. Do not work around it.'};
       }
       const reason = withoutPage(exec.agent.id, args.capability);
       if (reason) return {capability:args.capability,status:'unavailable',tools:[],reason};

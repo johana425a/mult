@@ -16,9 +16,14 @@ import BrowserUse from '@deepseek-ai/dsh-browser-use';
 import ComputerUse from '@deepseek-ai/dsh-computer-use';
 import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
 import { configurationTransaction } from './configuration_transaction.mjs';
-import { backgroundTool, backgroundError, backgroundSchema, observedControls, noTextControl } from './background_windows.mjs';
+import { backgroundTool, backgroundError, backgroundSchema, observedControls, noTextControl, wholeSchema, wholeTool } from './background_windows.mjs';
 import { isExternalMcpTool, blockedBrowserCall, FULL_ACCESS_ONLY } from './permission_policy.mjs';
+
+/** Milliseconds that the end of an answer waits for the driver. A window that hangs can hold it much longer. */
+const RELEASE_WAIT = 5000;
+const BUSY = 'Another answer is using the desktop, or its last use has not ended yet, for example because a window does not answer. Say so, and ask the user to try again a little later.';
 
 export const CAPABILITY_GROUPS = ['subagents', 'skills', 'goals', 'schedule', 'browser', 'computer', 'mcp'];
 
@@ -119,10 +124,9 @@ export async function createCapabilities(ctx, options) {
   }
   const fullDesktop = agent => owns(agent) && desktop.mode === 'full';
   function projectTools(agent, tools) {
-    if (fullDesktop(agent)) return tools;
-    const restricted = owns(agent) && desktop.mode === 'background';
-    return tools.filter(t => !native(t.name) || (restricted && backgroundTool(t.name)))
-      .map(t => native(t.name) ? backgroundSchema(t) : t);
+    const [offered, schema] = fullDesktop(agent) ? [wholeTool, wholeSchema] : [backgroundTool, backgroundSchema];
+    return tools.filter(t => !native(t.name) || (owns(agent) && offered(t.name)))
+      .map(t => native(t.name) ? schema(t) : t);
   }
   // A service loaded in an earlier Full computer turn stays registered on the
   // agent. Its tools run only while the task still has Full computer access.
@@ -133,19 +137,21 @@ export async function createCapabilities(ctx, options) {
     if (!native(exec.name)) return;
     if (!owns(exec.agent)) return 'Desktop access is not active in this turn.';
     if (desktop.mode !== 'full') return backgroundError(exec.name,exec.arguments,desktop.snapshot);
+    if (!wholeTool(exec.name)) return 'This desktop tool is not available in DeepSteam.';
   });
   async function release(agent) {
     const held = desktop;
     if (!held || held.agent !== agent) return;
-    if (held.closing) return held.closing;
+    if (held.closing) return Promise.race([held.closing, wait(RELEASE_WAIT, undefined, {ref: false})]);
     held.ready = false;
     live.delete(`${agent.id}:computer`);
     groups.get(agent)?.delete('computer');
     held.closing = (async () => {
-      if (held.fiber) await held.fiber.dispose();
-      if (desktop === held) desktop = undefined;
+      try { if (held.fiber) await held.fiber.dispose(); }
+      catch (error) { ctx.logger.warn('The driver of the desktop did not shut down.', error); }
+      finally { if (desktop === held) desktop = undefined; }
     })();
-    return held.closing;
+    return Promise.race([held.closing, wait(RELEASE_WAIT, undefined, {ref: false})]);
   }
   let desktopQueue = Promise.resolve();
   ctx.on('tools/execute', async (execution, next) => {
@@ -223,8 +229,9 @@ export async function createCapabilities(ctx, options) {
     if (group === 'computer') {
       if (!exec || !runSignal || runSignal.aborted || agent.session.header.parentSession)
         throw new Error('desktop_requires_active_root_turn');
+      if (desktop?.closing) await Promise.race([desktop.closing, wait(RELEASE_WAIT, undefined, {ref: false})]);
       if (desktop && (desktop.agent !== agent || desktop.signal !== runSignal || desktop.closing))
-        return {capability:group,status:'busy',tools:[]};
+        return {capability:group,status:'busy',tools:[],reason:BUSY};
       mode = await requestDesktop(agent,runSignal,exec);
       if (!mode)
         return {capability:group,status:'denied',tools:[]};
@@ -232,7 +239,7 @@ export async function createCapabilities(ctx, options) {
       runSignal.throwIfAborted();
       if (!options.allowDesktop?.(agent)) return {capability:group,status:'unavailable',tools:[]};
       if (desktop && (desktop.agent !== agent || desktop.signal !== runSignal || desktop.closing))
-        return {capability:group,status:'busy',tools:[]};
+        return {capability:group,status:'busy',tools:[],reason:BUSY};
     }
     if (!CAPABILITY_GROUPS.includes(group)) throw new Error('capability_unknown');
     let loaded = groups.get(agent);
@@ -302,7 +309,7 @@ export async function createCapabilities(ctx, options) {
       }
       const result = { capability: group, status: 'ready', ...(mode ? {desktop_mode:mode} : {}),
         tools: scope.tools.schemas(agent).map(tool => tool.name).filter(name => !native(name) ||
-          (group === 'computer' && owns(agent) && (mode === 'full' || backgroundTool(name)))) };
+          (group === 'computer' && owns(agent) && (mode === 'full' ? wholeTool : backgroundTool)(name))) };
       live.set(`${agent.id}:${group}`, result);
       return result;
     })();
