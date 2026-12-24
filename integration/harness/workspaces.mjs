@@ -1003,7 +1003,7 @@ export async function createWorkspaceAdapter(ctx, options) {
     ctx.effect(() => ctx.tools.register(defineTool({
       name,
       description: name === 'catalog_workspace'
-        ? 'Enumerate all workspace sources, or those in one folder, in persistent batches before an all-files task. A partial catalog must be continued using its cursor. Lists up to 100 paths for read_document, unread first; when next_offset is not null, read the others with read_task_progress(folder, offset).'
+        ? 'Enumerate all workspace sources, or those in one folder, in persistent batches before an all-files task. Without a cursor it lists the folder as it is now. A partial catalog must be continued using its cursor. Lists up to 100 paths for read_document, unread first; when next_offset is not null, read the others with read_task_progress(folder, offset).'
         : name === 'read_task_progress' ? 'Read durable source coverage, locators, pending ranges and previous batch summaries. Without source_path: the sources, unread first, with paths for read_document. Paginate until next_offset is null when reviewing all sources. With source_path: the saved notes and the units of that source.'
           : 'Save a concise task/batch summary with source locators and next steps before continuing or compacting context. Cannot mark unread documents as read.',
       parameters: name === 'catalog_workspace' ? { path: { type: 'string' }, cursor: { type: 'string' } }
@@ -1026,7 +1026,7 @@ export async function createWorkspaceAdapter(ctx, options) {
           page = await documentOperation(member(exec.agent.id).id, 'inventory', { path: args.path ?? '.', ...(cursor ? { cursor } : {}), limit: 200 }, exec.signal, accessLevel(exec.agent.id) === 'full');
           if (!page.ok) return page;
           cursor = page.next_cursor; inventoryId = page.inventory_id;
-          await ledger.manifest(rootId, page.entries ?? [], page.catalog_complete === true && cursor == null, cursor, page);
+          await ledger.manifest(rootId, page.entries ?? [], page.catalog_complete === true && cursor == null, cursor, page, args.path);
         } while (cursor != null && performance.now() < deadline);
         return { ...await ledger.read(rootId, 0, 100, args.path), inventory_id: inventoryId, next_cursor: cursor,
           catalog_complete: page.catalog_complete === true && cursor == null, total_discovered: page.total_discovered };

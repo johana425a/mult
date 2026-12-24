@@ -4,11 +4,11 @@
 
 ## 中文
 
-r11.9.2 是 r11.9 Super 之后的修正版。没有新功能，只修“问着问着报错、卡住不动、答到一半没有下文”这类问题。每一个问题都先重现，再修好。
+r11.9.2 是 r11.9.1 Super 之后的修正版。没有新功能，只修“问着问着报错、卡住不动、答到一半没有下文”这类问题。每一个问题都先重现，再修好。
 
 **这是预发布版。** 还没有在家用电脑上装过，模型服务都是用模拟的程序测试的。
 
-### 和 r11.9 Super 相比
+### 和 r11.9.1 Super 相比
 
 **模型服务和网络**
 
@@ -68,11 +68,11 @@ r11.9.2 是 r11.9 Super 之后的修正版。没有新功能，只修“问着�
 
 ### 安装和升级
 
-和 r11.9 Super 一样：先退出旧版，再运行安装程序。新版装在单独的文件夹里，第一次打开时把记录复制过来，旧版原样不动。安装包还没有代码签名，Windows 拦下来时，点“更多信息”，再点“仍要运行”。
+和 r11.9.1 Super 一样：先退出旧版，再运行安装程序。新版装在单独的文件夹里，第一次打开时把记录复制过来，旧版原样不动。安装包还没有代码签名，Windows 拦下来时，点“更多信息”，再点“仍要运行”。
 
 ### 还没有修好的
 
-- [r11.9 Super 的说明](https://github.com/johana425a/mult/blob/main/docs/release-r11.9super.md)里“还没有修好的”，除了看不了图的模型、关掉的代理和 Ollama 这三条，其余仍然有效。
+- [r11.9.1 Super 的说明](https://github.com/johana425a/mult/blob/main/docs/release-r11.9.1super.md)里“还没有修好的”，除了使用次数受限、看不了图的模型、关掉的代理和 Ollama 这四条，其余仍然有效。
 - LM Studio 和 llama.cpp 的上下文太小时，设置里的“连接测试”看不出来，要到提问时才会告诉你。
 
 ### 没有测试过的
@@ -82,7 +82,7 @@ r11.9.2 是 r11.9 Super 之后的修正版。没有新功能，只修“问着�
 
 ## 日本語
 
-r11.9 Super の後の修正版です。新しい機能はありません。質問が失敗する、止まったままになる、回答が途中で終わる問題を直しました。どれも、先に再現してから直しています。
+r11.9.1 Super の後の修正版です。新しい機能はありません。質問が失敗する、止まったままになる、回答が途中で終わる問題を直しました。どれも、先に再現してから直しています。
 
 **プレリリースです。** 家庭のパソコンと、実際のモデルのサービスでは確認していません。確認には、サービスの代わりをするプログラムを使いました。
 
@@ -95,4 +95,4 @@ r11.9 Super の後の修正版です。新しい機能はありません。質�
 
 ## English summary
 
-A repair release after r11.9 Super, without new features. It fixes questions that failed, stood still or ended halfway: busy services, limits per minute, dead proxies, wrong addresses, long answers, models that think long, small windows in Ollama, full disks, moved workspace folders, damaged databases, and files that another program holds open. Each fault was reproduced first. It was tested with stand-ins for the model services, not on a home computer. The whole list is in [PR 94](https://github.com/johana425a/mult/pull/94).
+A repair release after r11.9.1 Super, without new features. It fixes questions that failed, stood still or ended halfway: busy services, limits per minute, dead proxies, wrong addresses, long answers, models that think long, small windows in Ollama, full disks, moved workspace folders, damaged databases, and files that another program holds open. Each fault was reproduced first. It was tested with stand-ins for the model services, not on a home computer. The whole list is in [PR 94](https://github.com/johana425a/mult/pull/94).

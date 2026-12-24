@@ -142,10 +142,10 @@ class ThePictureOfThePage(unittest.TestCase):
         """Read the page; the extractor has a copy of the page of its own, and ``figures``."""
         from deeptutor.reading.pdf_on_demand import read_page
 
-        def extract(_source, *, include_assets, leave_out):
+        def extract(_source, *, include_assets, may_be_empty, without):
             return {"units": [{"text": "Enzymes lower the activation energy."}], "images": [
                 {"name": f"source-{ident}.png", "data": b"png", "mime_type": "image/png", "unit_index": 0,
-                 "source_asset_id": ident} for ident in ("pdf-page:1", *figures) if ident not in leave_out]}
+                 "source_asset_id": ident} for ident in ("pdf-page:1", *figures) if ident not in without]}
 
         with patch("integration.shared_document_extraction.extract_document", extract):
             return read_page(self.store, self.material, 1)

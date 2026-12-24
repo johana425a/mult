@@ -84,6 +84,7 @@ from deeptutor.services.settings.starter_settings import (
     TRACE_COUNT_RANGE as STARTER_TRACE_COUNT_RANGE,
 )
 from deeptutor.tools.builtin import USER_TOGGLEABLE_TOOL_NAMES
+from integration.own_pages import in_force as own_pages_only
 
 router = APIRouter()
 # Public UI-settings router. The app shell bootstraps the interface language
@@ -892,9 +893,11 @@ def _network_settings_payload() -> dict[str, Any]:
             "frontend_url": f"http://localhost:{effective_system['frontend_port']}",
             "browser_api_base": browser_api_base,
             "api_base_source": _api_base_source(effective_system),
-            "cors_mode": "explicit" if auth_enabled else "permissive",
+            "cors_mode": (
+                "own_pages" if own_pages_only() else "explicit" if auth_enabled else "permissive"
+            ),
             "cors_origins": cors_origins,
-            "allow_remote_http_origins": not auth_enabled,
+            "allow_remote_http_origins": not auth_enabled and not own_pages_only(),
         },
         "auth": {
             "enabled": auth_enabled,

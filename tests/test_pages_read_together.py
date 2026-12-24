@@ -117,6 +117,28 @@ class PagesReadTogether(Library):
             self.assertEqual(alone.unit_text(material_id, page).splitlines()[0], together[page].splitlines()[0])
             self.assertEqual(len(alone.media_items_at(material_id, page)), pictures[page])
 
+    def test_blank_pages_are_empty_and_a_drawing_keeps_its_picture(self):
+        import pymupdf
+
+        with pymupdf.open() as document:
+            document.new_page().insert_text((40, 60), 'Enzymes lower the activation energy. ' * 4)
+            document.new_page()
+            document.new_page().draw_line((20, 20), (90, 200))
+            document.new_page().insert_text((40, 60), 'Km is the concentration at half Vmax. ' * 4)
+            for _ in range(3):
+                document.new_page()
+            file = self.root / '空白页.pdf'
+            document.save(file)
+        library = self.stores['']
+        material_id = library.ingest(file).material_id
+        answer = self.read(material_id, '1-4')
+        self.assertEqual((answer.locators, self.requests), ((1, 2, 3, 4), ['read']))
+        self.assertIn('--- Page 2 ---\n(empty)', answer.text)
+        self.assertEqual([len(library.media_items_at(material_id, page)) for page in (1, 2, 3, 4)], [1, 0, 1, 1])
+        self.assertIn('original-page-3.png', library.unit_text(material_id, 3))
+        self.assertEqual(self.read(material_id, '5-7').text.count('(empty)'), 3)
+        self.assertEqual(self.requests, ['read'] * 2)
+
     def test_of_a_scan_only_a_few_pages_go_together(self):
         material_id = self.scan(10)
         answer = self.read(material_id, '2-10')

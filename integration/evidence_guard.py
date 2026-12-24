@@ -253,6 +253,10 @@ _NOT_DONE = re.compile(
 # "Most textbooks say" describes a genre, not a text somebody opened.
 _ANY_TEXT = re.compile(rf'(?:多数|大部分|不同|许多|很多|各种|各类|有些|有的|常见|任何|所有|每本|一般|通常|经典|主流)的?[^，,。]{{0,4}}{_DOC}|'
                        rf'{_DOC}(?:里|中)?(?:都(?!支持|证实)|一般|通常|往往|大多|常)')
+# "逐项对照原文，排除偷换对象的" is a step for the learner. A claim says that it was done, or what came of it.
+_STEP = re.compile(r'(?:逐[项句条字段词题]|再|然后|最后|接着|随后|回头|时[，,]|记得|务必)$')
+_NEXT_DO = re.compile(r'[^，,。；;]{0,4}?[，,]?\s*(?:排除|选(?!项)|找|划|圈|标出|检查|核对|把|写|补|改|删|比较|判断|确认|看(?!到|出|来))')
+_CAME_OUT = re.compile(r'我|已|了|过(?!程|渡)|发现|可[见知]|得知|一致(?!的)|相符|吻合|对得上|[都全均]对|答案[是为选]|结论|无误|出入|正确(?!的)|没有?(?:问题|错)')
 # "I can sort this into a card for your notes" offers something, however long the thing is called.
 _CAN_DO = re.compile(r'(?:我|你|您)[也还就]?可以(?!看出|看到|得知|确认|知道)')
 # "The search failed, so this follows what biochemistry textbooks say" names common
@@ -409,6 +413,9 @@ def _holds(kind, sentence, hit) -> bool:
     if _NOT_DONE.search(before if reports else before + hit.group()):
         return False
     if kind == MATERIAL:
+        if (hit.group().startswith('对照') and _STEP.search(sentence[:hit.start()])
+                and _NEXT_DO.match(sentence, hit.end()) and not _CAME_OUT.search(sentence)):
+            return False
         return not _ANY_TEXT.search(before + hit.group())
     return kind != ANY or not _is_own_work(sentence, hit)
 

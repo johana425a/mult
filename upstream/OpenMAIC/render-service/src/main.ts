@@ -58,6 +58,7 @@ import type { JobStore } from './job-store.js';
 import type { ArtifactStore } from './artifact-store.js';
 import { isTerminal, type RenderOptions } from './types.js';
 import { collectRuntimeVersions } from './runtime-info.js';
+import { asksFromAWebsite } from './websites.js';
 import { publicResourceProfile, validateResourceProfileStartup } from './resource-profile.js';
 import type { RuntimeVersions } from './types.js';
 
@@ -252,6 +253,11 @@ export function createApp(deps: AppDeps): Hono {
     deps.previewGate ?? new PreviewGate(config.previewMaxInFlight, config.previewMaxPerUser);
 
   const app = new Hono();
+
+  app.use(async (c, next) => {
+    if (asksFromAWebsite(c.req.raw.headers)) return c.json({ error: 'Not for websites' }, 403);
+    await next();
+  });
 
   app.get('/health', (c) =>
     c.json({

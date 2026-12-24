@@ -404,6 +404,17 @@ function elementBounds(element: PPTElement): Bounds {
     top: Math.min(...points.map((p) => p.y)), bottom: Math.max(...points.map((p) => p.y)) };
 }
 
+/**
+ * The part of a text box that letters can stand in: the renderer keeps 10px free on every side and
+ * leaves a gap below the last paragraph. Boxes that only touch or share these empty edges read well.
+ */
+function letterBounds(element: PPTElement): Bounds {
+  if (element.type !== 'text') return elementBounds(element);
+  const written = Math.min(element.height, textHeight(element, element.width));
+  return elementBounds({ ...element, left: element.left + 10, top: element.top + 10,
+    width: element.width - 20, height: Math.max(1, written - 20 - Math.max(5, element.paragraphSpace ?? 5)) });
+}
+
 /** Whether something was placed for the box the model wrote for this picture. In another box it would point elsewhere. */
 export function isDrawnOn(picture: PPTImageElement, elements: readonly PPTElement[]): boolean {
   return elements.some(element => {
@@ -553,7 +564,8 @@ function readableDiagram(unit: LayoutUnit, options: SlideLayoutOptions): PPTElem
     if ((first.type === 'image' && ['text', 'latex'].includes(second.type)) ||
       (second.type === 'image' && ['text', 'latex'].includes(first.type)) ||
       (['text', 'latex'].includes(first.type) && ['text', 'latex'].includes(second.type))) {
-      const x = elementBounds(first), y = elementBounds(second);
+      const picture = first.type === 'image' || second.type === 'image';
+      const x = picture ? elementBounds(first) : letterBounds(first), y = picture ? elementBounds(second) : letterBounds(second);
       if (Math.min(x.right, y.right) > Math.max(x.left, y.left) && Math.min(x.bottom, y.bottom) > Math.max(x.top, y.top)) {
         const label = (item: PPTElement) => item.type === 'text'
           ? textLines(item.content).join(' / ').slice(0, 120)
