@@ -1089,6 +1089,8 @@ class QuestionJourneys(JourneyCase):
             reply = await self.ask(waiter, record)
         self.assertEqual(reply, {'answers': [{'id': 'terminal_permission', 'selected': ['Allow once']}]})
         self.assertIn('ls -la', ''.join(e[1] for e in self.stream.of('content')))
+        # The card holds the program. The answer, which is copied and read aloud, does not.
+        self.assertEqual(self.stream.shown(), 'Thanks.')
 
     def capture_cards(self):
         """Record each ask_user card the learner is shown, in order."""
@@ -1128,7 +1130,7 @@ class QuestionJourneys(JourneyCase):
             {'id': 'terminal_permission', 'selected': ['Allow once']},
             {'id': 'desktop_permission', 'selected': ['Keep desktop off']},
             {'id': 'other', 'selected': ['4']}]})
-        self.assertIn('pytest -q', self.stream.shown())
+        self.assertIn('pytest -q', ''.join(e[1] for e in self.stream.of('content')))
 
     async def test_dismissing_the_second_permission_card_cancels_only_then(self):
         record = {'id': 'perm', 'questions': [

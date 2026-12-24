@@ -30,6 +30,14 @@
 - 一覧にない資料の要点を保存しようとしたときは、使えるパスの例を添えて断ります。別の道具で読んだファイルの要点は保存できます。
 - 読んだあとで日付か大きさが変わったファイルは、もう一度「未読」になります。次に読んだ内容が前と同じなら、記録と要点がそのまま戻ります。違うときは新しい版として始め、前の版の要点は `earlier_versions` に残します。
 
+### 一覧を新しくする（2026-12-24 追加）
+
+`catalog_workspace` は、フォルダーごとに最初に作った一覧を保存し、その後のどの質問とどの会話にも渡していました。後から入れたファイルは載らず、消したファイルは残ります。モデルは、あるはずの講義を「見当たらない」と答えました。
+
+- 続きの位置（`cursor`）を示さない頼みでは、フォルダーを見直して新しい一覧を作ります。途中の一覧は `cursor` で最後まで進められます。残すのは、一つのフォルダーにつき新しい五つの一覧だけです（`integration/workspace_document_inventory.py`）。
+- アプリ自身のフォルダー、つまり渡したファイルの写し（`outputs/.harness-deliveries`）と、実行したプログラム（`outputs/.deepsteam-execution`）は一覧に入れません。毎回見直すので、入れると、直すたびに同じ資料が一つずつ増えて見えます。
+- 会話の記録は、最後まで作った一覧と比べます。フォルダーから消えたファイルは、まだ読んでいなければ記録からも外します。読んだファイルの要点は残し、`no_longer_in_folder` を付け、残りの数には入れません。開けない場所が一つでもあった一覧では、何も外しません（`integration/harness/task_ledger.mjs`、`workspaces.mjs`）。
+
 ### 指示
 
 - 一つの依頼の間、指示に入れる一覧は、始まったときのものを使います。今の状態は `read_task_progress` で見ます。会話を圧縮したときは新しくします。
@@ -59,4 +67,4 @@
 | 80 字のノートを一つ読んだ結果 | 2,089 字 | 438 字 |
 | 教科書を 5 ページ読んだ結果（本文は 11,992 字） | 18,023 字 | 13,845 字 |
 
-`integration/harness/test/task_ledger.test.mjs`、`reading_many_files.test.mjs`、`documents.test.mjs`、`second_review.test.mjs`、`tests/test_local_documents_in_full.py`。623 個の資料を読む `large_workspace_composite.test.mjs` は、直す前は一覧のパスを開けずに失敗し、今は最後まで通ります。
+`integration/harness/test/task_ledger.test.mjs`、`reading_many_files.test.mjs`、`documents.test.mjs`、`second_review.test.mjs`、`tests/test_local_documents_in_full.py`、`tests/test_workspace_document_inventory.py`。623 個の資料を読む `large_workspace_composite.test.mjs` は、直す前は一覧のパスを開けずに失敗し、今は最後まで通ります。

@@ -34,7 +34,7 @@ type NetworkSettingsPayload = {
     frontend_url: string;
     browser_api_base: string;
     api_base_source: string;
-    cors_mode: "explicit" | "permissive";
+    cors_mode: "own_pages" | "explicit" | "permissive";
     cors_origins: string[];
     allow_remote_http_origins: boolean;
   };
@@ -274,13 +274,13 @@ export default function NetworkSettingsPage() {
             <DetailTile
               label={t("CORS mode")}
               value={
-                payload.effective.cors_mode === "permissive"
-                  ? t("Permissive until auth is enabled")
-                  : t("Explicit origins required")
+                payload.effective.cors_mode === "own_pages"
+                  ? t("Only DeepSteam's own pages")
+                  : payload.effective.cors_mode === "permissive"
+                    ? t("Permissive until auth is enabled")
+                    : t("Explicit origins required")
               }
-              tone={
-                payload.effective.cors_mode === "permissive" ? "ok" : "warn"
-              }
+              tone={payload.effective.cors_mode === "explicit" ? "warn" : "ok"}
             />
             <DetailTile
               label={t("Auth cookie")}

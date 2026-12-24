@@ -12,7 +12,7 @@ import json
 from pathlib import Path
 import subprocess
 import time
-from typing import Any, Callable
+from typing import Any, Callable, Collection
 
 from integration import document_reader_call as reader_call
 
@@ -116,6 +116,7 @@ def warning_note(warnings: list[str]) -> str:
 
 
 def extract_document(source: Path | str, *, include_assets: bool = True,
+                     may_be_empty: bool = False, without: Collection[str] = (),
                      on_output: Callable[[str], None] | None = None,
                      cancelled: Callable[[], bool] | None = None) -> dict[str, Any]:
     """Return continuously located text and pending original visual assets.
@@ -123,14 +124,19 @@ def extract_document(source: Path | str, *, include_assets: bool = True,
 The bridge receives only trusted server-owned source paths. The subprocess
 independently verifies canonical paths and reparse points. Assets are bounded
 previews; a visible note records previews omitted by the existing media budget.
+
+A document without a word is an incomplete import and fails. With ``may_be_empty``
+it does not: one page of a book may be blank. ``without`` names assets that the
+caller has already; each of them would take a request of its own.
 """
     source = Path(source).absolute()
     if source.suffix.lower() not in SUPPORTED_FORMATS:
         raise SharedDocumentError('Use the text reader for this format.')
-    return _extract(source, include_assets=include_assets, on_output=on_output, cancelled=cancelled)
+    return _extract(source, include_assets=include_assets, may_be_empty=may_be_empty, without=without,
+                    on_output=on_output, cancelled=cancelled)
 
 
-def _extract(source: Path, *, include_assets: bool, on_output, cancelled=None) -> dict[str, Any]:
+def _extract(source: Path, *, include_assets: bool, may_be_empty=False, without=(), on_output, cancelled=None) -> dict[str, Any]:
     started = time.monotonic()
     calls = 0
     digest = None
@@ -227,7 +233,7 @@ def _extract(source: Path, *, include_assets: bool, on_output, cancelled=None) -
             warnings.append(f"{locator_label(row)} contains incomplete extraction. Check the original image at this location.")
     if sum(len(row['text']) for row in rows) > MAX_CHARS:
         raise SharedDocumentError('Recognized content exceeds the local import limit. Split the document and retry.')
-    if not any(row['text'].strip() for row in rows):
+    if not may_be_empty and not any(row['text'].strip() for row in rows):
         raise SharedDocumentError('No readable text was extracted. Import is incomplete; check the source file.')
 
     images: list[dict[str, Any]] = []
@@ -239,7 +245,7 @@ def _extract(source: Path, *, include_assets: bool, on_output, cancelled=None) -
                 continue
             for metadata in row.get('assets') or []:
                 asset_id = metadata.get('id')
-                if not isinstance(asset_id, str):
+                if not isinstance(asset_id, str) or asset_id in without and not row.get('visual_only'):
                     continue
                 if asset_id not in assets:
                     if len(assets) >= MAX_ASSETS or image_bytes >= MAX_ASSET_BYTES:

@@ -559,7 +559,13 @@ According to the official docs, use x.
 From the image you sent, there are three people.
 Per my research, it is B.
 I double-checked the figures.
-I browsed the page and it says 5.'''.splitlines()
+I browsed the page and it says 5.
+逐项对照讲义核对了答案。
+对照原文，答案是 B。
+逐项对照原文，确认三处数据都对。
+再对照原文核对，数据一致。
+逐项对照原文，数据都对得上。
+逐条对照讲义，没有问题。'''.splitlines()
 
 # Ordinary teaching.
 ORDINARY = '''\
@@ -654,7 +660,12 @@ From the graph of f, there are three roots.
 Your progress through the pipeline depends on the enzyme.
 官方文档一般放在 docs 目录。
 读取文件的内容可以用 open。
-报道这类新闻时要注意来源。'''.splitlines()
+报道这类新闻时要注意来源。
+逐项对照原文，排除偷换对象、扩大范围和无依据的选项。
+逐项对照原文，选意思一致的，排除只重复原词的。
+做完再对照原文检查一遍。
+逐句对照讲义，把漏掉的补上。
+核对答案时，对照原文划出依据。'''.splitlines()
 
 # Questions that ask for a lookup or a read.
 REQUESTS = '''\

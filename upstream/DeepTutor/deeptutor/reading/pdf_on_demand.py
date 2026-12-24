@@ -235,7 +235,8 @@ def read_page(store, material_id: str, locator: int) -> str:
                 with pymupdf.open() as part:
                     part.insert_pdf(document, from_page=locator - 1, to_page=locator - 1)
                     part.save(selected, garbage=3, deflate=True)
-        result = extract_document(selected, include_assets=True)
+        # Many books have blank pages: behind the title, or between two chapters.
+        result = extract_document(selected, include_assets=True, may_be_empty=True, without=_PAGE_COPIES)
         if len(result['units']) != 1:
             raise ReadingError('Selected-page parsing returned an inconsistent page count.')
         row = result['units'][0]
@@ -248,9 +249,10 @@ def read_page(store, material_id: str, locator: int) -> str:
             (media_dir / name).write_bytes(image['data'])
             text += '\n' + marker_text(index, name)
             media.append({'name':name,'locator':locator,'mime':image['mime_type'],'bytes':len(image['data'])})
-        text += '\n' + marker_text(len(figures) + 1, picture_name)
-        media.append({'name':picture_name,'locator':locator,'mime':'image/png',
-            'bytes':(media_dir / picture_name).stat().st_size})
+        if row.get('status') != 'empty':  # Otherwise there is nothing to look at.
+            text += '\n' + marker_text(len(figures) + 1, picture_name)
+            media.append({'name':picture_name,'locator':locator,'mime':'image/png',
+                'bytes':(media_dir / picture_name).stat().st_size})
         _atomic_write(directory / MEDIA_INDEX_NAME, json.dumps(media, ensure_ascii=False))
         _atomic_write(text_path, text)
         _atomic_write(evidence_path, json.dumps({'original_page':locator,'selected_document_page':1,

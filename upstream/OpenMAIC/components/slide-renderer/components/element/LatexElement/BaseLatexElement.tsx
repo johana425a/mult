@@ -2,6 +2,7 @@
 
 import { useRef, useState, useLayoutEffect } from 'react';
 import type { PPTLatexElement } from '@openmaic/dsl';
+import { fitFormula } from './fit-formula';
 
 export interface BaseLatexElementProps {
   elementInfo: PPTLatexElement;
@@ -86,11 +87,7 @@ function KatexContent({
 
   useLayoutEffect(() => {
     if (!innerRef.current) return;
-    const naturalW = innerRef.current.scrollWidth;
-    const naturalH = innerRef.current.scrollHeight;
-    if (naturalW > 0 && naturalH > 0) {
-      setScale(Math.min(width / naturalW, height / naturalH));
-    }
+    return fitFormula(innerRef.current, { width, height }, setScale, document.fonts);
   }, [html, width, height]);
 
   const justify = ALIGN_MAP[align];
