@@ -2608,9 +2608,9 @@
     },
     {
       "path": "integration/harness/test/tool_time_limits.test.mjs",
-      "bytes": 1905,
-      "sha256": "d3611c8ca8d22b2d5234ac2f8ffbf9d777328366e0b53a806932483920345ddc",
-      "git_blob_sha": "644deb2c455a1b1a808a81e90130957f9db2513c"
+      "bytes": 2427,
+      "sha256": "31a5401a5740c792175efb71bf75e634b85153e455fa235bdebfaf24b9e07f2e",
+      "git_blob_sha": "9d0d318340ad95b2ee707310a61c5b1ff9b9e316"
     },
     {
       "path": "integration/harness/test/workspace_jobs_session.test.mjs",
@@ -7498,9 +7498,9 @@
     },
     {
       "path": "tests/desktop-snapshot.test.mjs",
-      "bytes": 15212,
-      "sha256": "101b520ea5bb6f822d0027fcb8d7aa4221495e90d1f29b8bc15e9dc5c09d9275",
-      "git_blob_sha": "72421056dde312cd71e7deb47256d164b9bf1602"
+      "bytes": 16501,
+      "sha256": "816a972035ff07906663675658dc121ea2e0021c52605589e6014e3cb6b1643b",
+      "git_blob_sha": "2383d6c4d9db7b48f3023e59c1b17eee162e7ebc"
     },
     {
       "path": "tests/fixture-harness-transport.mjs",
@@ -7588,9 +7588,9 @@
     },
     {
       "path": "tests/management-agent.test.mjs",
-      "bytes": 18786,
-      "sha256": "8442c67189172803c8692b5a6c67187785ad0e7f87c5300556535fc9a21a40f5",
-      "git_blob_sha": "7827879048bc3346e05343930bba0e9c22bf8dcd"
+      "bytes": 18810,
+      "sha256": "d096531d0a0336ab4209708b8dc2db5b47901d13185e84169462a1edf82821cb",
+      "git_blob_sha": "4dc059f29886a5a762be67242fd355296dd623ad"
     },
     {
       "path": "tests/management-background.test.mjs",
