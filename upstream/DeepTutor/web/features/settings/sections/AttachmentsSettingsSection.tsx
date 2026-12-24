@@ -13,6 +13,7 @@ import {
 } from "@/components/settings/shared";
 import { useSettings } from "@/features/settings/store/SettingsStore";
 import { apiFetch, apiUrl } from "@/lib/api";
+import { keepAttachmentLimits } from "@/lib/attachment-limits";
 import { EXTENSION_ENDPOINTS } from "@/lib/settings-extensions";
 
 type AttachmentSettings = {
@@ -36,7 +37,6 @@ type AttachmentSettingsPayload = {
     max_total_mb: [number, number];
     chars: [number, number];
   };
-  restart_required_for_larger_uploads: boolean;
 };
 
 function normalizeDraft(
@@ -134,6 +134,7 @@ export default function AttachmentSettingsPage() {
         );
       }
       const next = data as AttachmentSettingsPayload;
+      keepAttachmentLimits(next.effective);
       setPayload(next);
       setDraft(normalizeDraft(next));
     } catch (err) {

@@ -908,6 +908,8 @@ class OrchestratorRecoveryTests(unittest.IsolatedAsyncioTestCase):
             capability = _Capability(_host_failure("The model service is busy. Try again in 600s."), _say("never"))
             _, events = await self._run(capability)
             self.assertEqual((capability.calls, slept, waits(events)), (1, [], []))
+            self.assertEqual(self._of(events, "done")[-1].metadata["cause_code"], "model_limited_for_minutes")
+            self.assertIn("several minutes", self._of(events, "error")[0].content)
             _, events = await self._run(_Capability(a_tool_that_waits))
             self.assertEqual(waits(events), [(12, True)])
 

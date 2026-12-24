@@ -155,7 +155,7 @@ def failure_details(exc):
         # set in the system while its program is closed. That lasts until the learner acts.
         code='model_unreachable';phase='connection';retryable=True
         message='MODEL_UNREACHABLE: The model service could not be reached. Check the network, and whether your proxy or VPN is running; the selected model has not been changed.'
-    elif status in (408,502,504,520,522,524) or any(x in names+' '+words for x in ('connecterror','connectionerror','connection failed','connection error','connection reset','connection refused','connection aborted','connection attempts failed','peer closed connection','transport request failed','remoteprotocolerror','connecttimeout','readtimeout','timed out','timeout','stream stalled')):
+    elif status in (408,502,504,520,522,524) or any(type(item).__name__ in LOST for item in chain) or any(x in names+' '+words for x in ('connecterror','connectionerror','connection failed','connection error','connection reset','connection refused','connection aborted','connection attempts failed','peer closed connection','transport request failed','remoteprotocolerror','connecttimeout','readtimeout','timed out','timeout','stream stalled')):
         status=status or 502;code='model_connection_interrupted';phase='connection';retryable=True
         message='The model connection was interrupted. Check the network or proxy and retry; the selected model has not been changed.'
     elif status==409:
@@ -170,6 +170,8 @@ def failure_details(exc):
             **({'retry_after_ms':round(hint*1000)} if hint is not None else {})}
 
 
+#: A connection that is lost in the middle often says nothing, or only the words of Windows in its own language.
+LOST={'ReadError','WriteError','CloseError','ConnectionResetError','ConnectionAbortedError','BrokenPipeError','SSLEOFError'}
 #: The same tables as in integration/harness/model_failures.mjs.
 AGAIN={'model_connection_interrupted':'soon','model_unreachable':'soon'}
 SCOPE={'model_authentication_required':'connection','model_access_blocked':'connection','model_tls_failed':'connection','model_rate_or_quota_limit':'connection',

@@ -248,6 +248,8 @@ _TRANSIENT_TYPE_MARKERS = (
     "remoteprotocolerror",
     "readerror",
     "writeerror",
+    "closeerror",
+    "ssleoferror",
     "apiconnectionerror",
     "internalservererror",
     "serviceunavailable",
@@ -651,6 +653,8 @@ CERTIFICATE_REFUSED = "model_tls_failed"
 SPENDING_LIMIT = "spending_limit_reached"
 MODEL_DECLINED = "model_declined"
 MODEL_UNREACHABLE = "model_unreachable"
+#: The provider limits the questions, and names a wait that is longer than a turn waits.
+MODEL_LIMITED = "model_limited_for_minutes"
 DISK_FULL = "disk_full"
 MODEL_REPEATS = "model_repeats_itself"
 OUTPUT_LIMIT = "model_output_limit"
@@ -683,6 +687,8 @@ CAUSE_RETRYABLE: dict[str, bool] = {
     # The learner corrects the clock or the proxy, or raises the limit, then retries.
     CERTIFICATE_REFUSED: True,
     SPENDING_LIMIT: True,
+    # The learner waits, or chooses another model.
+    MODEL_LIMITED: True,
     # The learner chooses another model, then retries; the same model declines again.
     MODEL_DECLINED: True,
     # The learner starts the proxy or finds a network, then retries.
@@ -723,6 +729,7 @@ _CAUSE_ALIASES: dict[str, str] = {
     MODEL_NOT_FOUND: MODEL_NOT_FOUND,
     MODEL_ADDRESS_WRONG: MODEL_ADDRESS_WRONG,
     ACCESS_BLOCKED: ACCESS_BLOCKED,
+    MODEL_LIMITED: MODEL_LIMITED,
     MODEL_REQUIRED: MODEL_REQUIRED,
     # The chosen model disappeared, or cannot run a turn, after it was admitted.
     "model_selection_unavailable": MODEL_REQUIRED,
@@ -788,6 +795,11 @@ _CAUSE_MESSAGES: dict[str, dict[str, str]] = {
         "en": "The context length of the current model is too small for DeepSteam. If the model runs on this computer (Ollama, LM Studio), raise its context length to 32K or more in the settings of that program, then send again; otherwise choose a model with a larger context. Your question and conversation are kept.",
         "zh": "当前模型的上下文长度太小，DeepSteam 用不了。如果模型在这台电脑上运行（Ollama、LM Studio），请在那个程序的设置里把上下文长度（Context length）调到 32K 或更大，然后重新发送；否则请换一个上下文更长的模型。你的问题和聊天记录都还在。",
         "ja": "現在のモデルのコンテキスト長が小さすぎて、DeepSteam では使えません。このコンピューターで動くモデル（Ollama、LM Studio）なら、そのプログラムの設定でコンテキスト長（Context length）を 32K 以上にしてから、もう一度送ってください。それ以外の場合は、より長い文脈に対応したモデルを選んでください。質問と会話は残っています。",
+    },
+    MODEL_LIMITED: {
+        "en": "The model service limits the number of questions, and this account has to wait for several minutes. Press Retry after a while, or choose another model; your question is saved.",
+        "zh": "模型服务限制了提问的次数，这个账号要再等好几分钟才能继续用。过一会儿点「重试」，或者换一个模型；你的问题已经保存。",
+        "ja": "モデルのサービスが質問の回数を制限していて、このアカウントは数分以上待つ必要があります。しばらくしてから「再試行」を押すか、別のモデルを選んでください。質問は保存されています。",
     },
     MODEL_NOT_FOUND: {
         "en": "The provider does not offer the selected model. Check the model name and address in model settings, or choose another model, then press Retry; your question is saved.",

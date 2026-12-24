@@ -35,11 +35,15 @@ export interface AttachmentRejection {
   name: string;
   type: string;
   reason: AttachmentRejectionReason;
+  /** The size that it goes beyond, in the words of the settings ("20 MB"). */
+  limit?: string;
 }
 
 const REJECTION_TEXTS = {
-  too_large: "File too large: {{name}}",
-  quota: "Too many files, skipped some",
+  too_large:
+    "Too large to attach: {{name}}. A file in a message can have at most {{limit}}. A larger PDF can be opened under Immersive reading, or raise the limit in Settings, Attachments.",
+  quota:
+    "Not attached: {{name}}. The files of one message can have at most {{limit}} together. Send the others with the next message.",
   unreadable:
     "{{name}} could not be read, so it was not attached. It may have been moved, be locked by another program, or exist only in the cloud.",
 } as const;
@@ -53,16 +57,21 @@ export function attachmentRejectionText(
   t: (key: string, values?: Record<string, string>) => string,
 ): string {
   const namesByText = new Map<string, string[]>();
-  for (const { name, type, reason } of rejected) {
+  const limitByText = new Map<string, string>();
+  for (const { name, type, reason, limit } of rejected) {
     const text =
       reason === "unsupported"
         ? unsupportedFileText({ name, type })
         : REJECTION_TEXTS[reason];
     namesByText.set(text, [...(namesByText.get(text) ?? []), name]);
+    if (limit) limitByText.set(text, limit);
   }
   return Array.from(namesByText, ([text, names]) => {
     const named = names.slice(0, NAMED_FILES).join(t("source list separator"));
-    return t(text, { name: names.length > NAMED_FILES ? `${named}…` : named });
+    return t(text, {
+      name: names.length > NAMED_FILES ? `${named}…` : named,
+      limit: limitByText.get(text) ?? "",
+    });
   }).join(" ");
 }
 
@@ -74,8 +83,13 @@ export function selectAttachmentFiles(
   let runningTotal = existingBytes;
   const accepted: File[] = [];
   const rejected: AttachmentRejection[] = [];
-  const reject = (file: File, reason: AttachmentRejectionReason) =>
-    rejected.push({ name: file.name, type: file.type, reason });
+  const reject = (file: File, reason: AttachmentRejectionReason, bytes?: number) =>
+    rejected.push({
+      name: file.name,
+      type: file.type,
+      reason,
+      ...(bytes ? { limit: `${Number((bytes / 1024 ** 2).toFixed(1))} MB` } : {}),
+    });
 
   for (const file of files) {
     if (!classifyFile(file)) {
@@ -83,12 +97,12 @@ export function selectAttachmentFiles(
       continue;
     }
     if (file.size > limits.maxFileBytes) {
-      reject(file, "too_large");
+      reject(file, "too_large", limits.maxFileBytes);
       continue;
     }
     if (runningTotal + file.size > limits.maxTotalBytes) {
-      reject(file, "quota");
-      break;
+      reject(file, "quota", limits.maxTotalBytes);
+      continue; // A smaller one behind it may still fit in, and all others are named.
     }
     runningTotal += file.size;
     accepted.push(file);

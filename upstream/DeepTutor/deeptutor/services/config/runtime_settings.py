@@ -1516,8 +1516,13 @@ def get_prior_image_reinject_limit() -> int:
 
 
 def get_ws_max_size() -> int:
-    """Frame ceiling for the current settings — wire into every uvicorn launch."""
-    return compute_ws_max_size(get_chat_attachment_limits().max_total_bytes)
+    """Frame ceiling for every uvicorn launch, for the highest total that can be set.
+
+    It is fixed when the server starts. With the total of that moment a learner who
+    raised the limit and sent a larger file lost the connection instead. Every
+    message is measured against the policy once more, so this need not be tight.
+    """
+    return compute_ws_max_size(CHAT_ATTACHMENT_MAX_TOTAL_MB_RANGE[1] * 1024 * 1024)
 
 
 # Idle keep-alive window for backend HTTP connections — wire into every uvicorn

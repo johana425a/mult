@@ -120,3 +120,13 @@ class SignInWithAChatGPTAccount(unittest.IsolatedAsyncioTestCase):
                 for self.setting in ({}, CLASH, {}):
                     await client.post('https://auth.openai.test/oauth/token', data={'grant_type': 'refresh_token'})
         self.assertEqual(asked, [None, 'http://127.0.0.1:7890', None])
+
+
+class SafetyCheckOfSearchResults(unittest.TestCase):
+    def test_the_check_goes_out_through_the_present_proxy(self):
+        from deeptutor.services.search import source_filter
+
+        for proxy in ("http://127.0.0.1:7890", "http://127.0.0.1:7897"):
+            with patch.dict(os.environ, {"HTTPS_PROXY": proxy, "https_proxy": proxy}):
+                ways = [h.proxies.get("https") for h in source_filter._opener().handlers if hasattr(h, "proxies")]
+            self.assertEqual([proxy], ways)

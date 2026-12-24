@@ -139,13 +139,15 @@ class ThePictureOfThePage(unittest.TestCase):
         self.material = self.store.ingest(root / "a.pdf").material_id
 
     def read(self, *figures):
-        """Read the page; the extractor returns its own page copy and ``figures``."""
+        """Read the page; the extractor has a copy of the page of its own, and ``figures``."""
         from deeptutor.reading.pdf_on_demand import read_page
 
-        images = [{"name": f"source-{ident}.png", "data": b"png", "mime_type": "image/png",
-                   "source_asset_id": ident} for ident in ("pdf-page:1", *figures)]
-        result = {"units": [{"text": "Enzymes lower the activation energy."}], "images": images}
-        with patch("integration.shared_document_extraction.extract_document", return_value=result):
+        def extract(_source, *, include_assets, leave_out):
+            return {"units": [{"text": "Enzymes lower the activation energy."}], "images": [
+                {"name": f"source-{ident}.png", "data": b"png", "mime_type": "image/png", "unit_index": 0,
+                 "source_asset_id": ident} for ident in ("pdf-page:1", *figures) if ident not in leave_out]}
+
+        with patch("integration.shared_document_extraction.extract_document", extract):
             return read_page(self.store, self.material, 1)
 
     def attached(self):

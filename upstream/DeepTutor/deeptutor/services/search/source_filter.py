@@ -238,6 +238,11 @@ def _moderation_rejections(
     return {text: bool(decision) for text, decision in zip(payloads, flagged, strict=True)}
 
 
+def _opener() -> urllib.request.OpenerDirector:
+    """A new one each time: the one of ``urlopen`` keeps the proxy of its first request (ADR 0100)."""
+    return urllib.request.build_opener()
+
+
 def _request_openai_moderation(texts: list[str], *, api_key: str) -> list[bool]:
     body = json.dumps({"input": texts}).encode("utf-8")
     request = urllib.request.Request(
@@ -250,7 +255,7 @@ def _request_openai_moderation(texts: list[str], *, api_key: str) -> list[bool]:
         },
         method="POST",
     )
-    with urllib.request.urlopen(request, timeout=_MODERATION_TIMEOUT_S) as response:  # nosec B310 - hardcoded https constant URL
+    with _opener().open(request, timeout=_MODERATION_TIMEOUT_S) as response:  # nosec B310 - hardcoded https constant URL
         raw = json.loads(response.read().decode("utf-8"))
     results = raw.get("results") if isinstance(raw, dict) else None
     if not isinstance(results, list) or len(results) != len(texts):
@@ -268,7 +273,7 @@ def _request_web_risk(url: str, *, api_key: str) -> bool:
         headers={"User-Agent": "DeepTutor-source-filter/1.0"},
         method="GET",
     )
-    with urllib.request.urlopen(request, timeout=_WEB_RISK_TIMEOUT_S) as response:  # nosec B310 - hardcoded https constant URL
+    with _opener().open(request, timeout=_WEB_RISK_TIMEOUT_S) as response:  # nosec B310 - hardcoded https constant URL
         raw = json.loads(response.read().decode("utf-8"))
     threat = raw.get("threat") if isinstance(raw, dict) else None
     return bool(isinstance(threat, dict) and threat)
