@@ -22,6 +22,7 @@ from collections import Counter
 from collections.abc import Iterator
 import contextlib
 import datetime
+import functools
 import hashlib
 import importlib.metadata
 import io
@@ -723,15 +724,30 @@ def _sign_of_glyph(glyph: str, layout: dict[str, str], symbols: dict[int, str]) 
     return layout.get(chr(code), chr(code)) if 0x20 < code < 0x7F else ""
 
 
+def _layout_of(font: str) -> dict[str, str]:
+    """What the characters and the names of the glyphs stand for in the font of a publisher."""
+    family = re.sub(r"^[A-Z][a-z]{5}(?=Adv|TeX)", "", font.rsplit("+", 1)[-1])
+    family = re.sub(r"[-_ ]", "", family.split(".", 1)[0].split(",", 1)[0])
+    known = re.match(r"Calibri|CMEX|MTEX|TeXCMMathsExtensio|MathematicalPi(?:One|Four|Five)", family)
+    return _PUBLISHERS_FONTS.get(known[0] if known else family, {})
+
+
+@functools.lru_cache(maxsize=1)
+def copied_signs() -> dict[str, frozenset[str]]:
+    """What a page can show for a character that a browser copies from it: "m" is an m or a μ."""
+    signs: dict[str, set[str]] = {ring: {"°"} for ring in "◦˚º"}
+    for layout in (*_PUBLISHERS_FONTS.values(), _by_code(SYMBOL_SIGNS), _by_code(WINGDINGS_SIGNS)):
+        for character, sign in layout.items():
+            if len(character) == 1 and sign:
+                signs.setdefault(character, set()).add(sign)
+    return {character: frozenset(shown - {character}) for character, shown in signs.items()}
+
+
 def _signs_of_font(page: Any, font: str, characters: set[str]) -> dict[str, str]:
     """What the reader of a page sees for these characters of a font, where it is something else."""
     import pymupdf
 
-    family = re.sub(r"^[A-Z][a-z]{5}(?=Adv|TeX)", "", font.rsplit("+", 1)[-1])
-    family = re.sub(r"[-_ ]", "", family.split(".", 1)[0].split(",", 1)[0])
-    known = re.match(r"Calibri|CMEX|MTEX|TeXCMMathsExtensio|MathematicalPi(?:One|Four|Five)", family)
-    layout = _PUBLISHERS_FONTS.get(known[0] if known else family, {})
-    symbols = font_signs(font)
+    layout, symbols = _layout_of(font), font_signs(font)
     codes = _SYMBOL_LETTERS if symbols is SYMBOL_SIGNS else range(0x20, 0x100)
     signs = {character: layout[character] if character in layout else shown_signs(character, font, codes) for character in characters}
     if "Math" in font:  # Only half of the number of a letter in a formula: U+D6FC for U+1D6FC, an italic α.
@@ -1006,6 +1022,13 @@ def _as_written(parts: list[list[list[PageRow]]]) -> str:
             text += "\n" if re.search(r"[\w,\-\u00ad，、]$", text) else "\n\n"
         text += _laid_out(part[0] if len(part) == 1 else _by_place(part))
     return text
+
+
+def words_of_page(page: Any) -> str:
+    """The words and signs of a page for a search through a whole book; only a font for signs makes it slower."""
+    if any(_layout_of(font[3][:31]) or font_signs(font[3]) for font in page.get_fonts()):
+        return page_text(page, sort=False)
+    return (page.get_text("text") or "").translate(_PLAIN_SIGNS)
 
 
 def page_text(page: Any, *, sort: bool = True) -> str:

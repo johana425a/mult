@@ -42,8 +42,9 @@ def a_page(*pieces, names: dict[str, str] | None = None, characters: dict[str, d
                     f'{len(characters[font])} beginbfchar {table}endbfchar endcmap end end')
             objects.append(f'<</Length {len(text)}>>stream\n{text}\nendstream')
             extra += f'/ToUnicode {len(objects)} 0 R'
-        # Every glyph is 0.6 of the size wide, so that the pieces stand side by side.
-        objects.append(f'<</Type/Font/Subtype/Type1/BaseFont/{font}/FirstChar 0/LastChar 255/Widths[{"600 " * 256}]{extra}>>')
+        # Every glyph is 0.6 of the size wide, so that the pieces stand side by side; a control character of a text has no width.
+        widths = '0 ' * 32 + '600 ' * 224 if font == PLAIN else '600 ' * 256
+        objects.append(f'<</Type/Font/Subtype/Type1/BaseFont/{font}/FirstChar 0/LastChar 255/Widths[{widths}]{extra}>>')
         places.append(len(objects))
     resources = ' '.join(f'/F{index} ' + (objects[place - 1] if inside else f'{place} 0 R') for index, place in enumerate(places))
     objects[2] = f'<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents 4 0 R/Resources<</Font<<{resources}>>>>>>'

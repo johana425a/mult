@@ -77,7 +77,7 @@ class SavedPagesTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             for content in (page(), page(code='').replace(PICTURE, '')):
                 file = Path(folder, '页.html')
-                file.write_text(content, encoding='utf-8')
+                file.write_bytes(content.encode())
                 seen = file.stat()
                 self.assertEqual(
                     attachment_reading._text_in(str(file), file.name, len(content), seen.st_size),

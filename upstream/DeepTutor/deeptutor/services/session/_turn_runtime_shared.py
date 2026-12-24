@@ -525,17 +525,19 @@ def _reading_action_context(
         return "The Reading workspace has no material open."
     try:
         from deeptutor.reading import ReadingStore, material_summary, search_material
+        from deeptutor.reading._grounding import shown_passage
 
         store = ReadingStore()
         manifest = store.manifest(material_id)
         lines = [f"Open material: {material_summary(manifest)}"]
         locator = int(viewport.get("locator") or 0)
         selection = str(viewport.get("selection") or "").strip()
+        page = store.unit_text(material_id, locator) if 1 <= locator <= manifest.unit_count else ""
         if selection:
+            selection = shown_passage(page, selection)
             lines.append(f"Selected quote at {manifest.unit} {locator or '?'}: {selection}")
-        if 1 <= locator <= manifest.unit_count:
-            visible = _clip_text(store.unit_text(material_id, locator), limit=5_000)
-            lines.append(f"Visible {manifest.unit} {locator}:\n{visible}")
+        if page:
+            lines.append(f"Visible {manifest.unit} {locator}:\n{_clip_text(page, limit=5_000)}")
         result = search_material(store, material_id, question, limit=4)
         if result.hits:
             lines.append("Relevant matches:")
